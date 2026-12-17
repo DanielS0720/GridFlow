@@ -64,7 +64,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T11 | Gastos | [#30](https://github.com/DanielS0720/GridFlow/pull/30) | ✅ |
 | T12 | Cobros y pagos con diferencia cambiaria | [#31](https://github.com/DanielS0720/GridFlow/pull/31) | ✅ |
 | T13 | Transferencias y aportaciones/retiros del dueño | [#32](https://github.com/DanielS0720/GridFlow/pull/32) | ✅ |
-| T14 | Tipo de cambio sugerido de Banxico (FIX) | — | ✅ |
+| T14 | Tipo de cambio sugerido de Banxico (FIX) | [#33](https://github.com/DanielS0720/GridFlow/pull/33) | ✅ |
 | T15 | Ajustes de inventario | — | 📝 |
 | T16 | Devoluciones de clientes y a proveedores | — | 📝 |
 | T17 | Descuentos de venta y de compra | — | 📝 |
