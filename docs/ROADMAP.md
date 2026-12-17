@@ -2,7 +2,7 @@
 
 Vista rápida del avance. El diseño completo está en [`specs/2026-12-16-gridflow-design.md`](superpowers/specs/2026-12-16-gridflow-design.md) (§14 Fases) y cada fase tiene su plan en [`superpowers/plans/`](superpowers/plans/).
 
-**Leyenda:** ✅ terminada · 🔄 en curso · ⏳ pendiente · 📝 plan por escribir
+**Leyenda:** ✅ terminada · 🔄 en curso · 📝 plan por escribir
 
 ```mermaid
 flowchart LR
@@ -21,11 +21,11 @@ flowchart LR
 | # | Fase | Qué incluye | Plan | Estado |
 |---|------|-------------|------|--------|
 | 1 | **Fundaciones** | Dinero, monedas, tipo de cambio, IVA, libro de partida doble, almacenamiento SQLite + PostgreSQL, API con configuración inicial, login y usuarios, CI | [phase-1-foundations](superpowers/plans/2026-12-16-phase-1-foundations.md) | 🔄 12/13 tareas |
-| 2 | **Compra-venta** | Productos, compras, ventas, gastos, crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, Banxico, devoluciones, cancelaciones, cierre de periodo, apertura, activos fijos | — | 📝 |
+| 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | — | 📝 |
 | 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA | — | 📝 |
 | 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés | — | 📝 |
 | 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida | — | 📝 |
-| 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue | — | 📝 |
+| 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue, README | — | 📝 |
 
 Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no lo ejecuta hasta que el dueño lo aprueba.
 
@@ -67,6 +67,7 @@ flowchart LR
     D --> E{Revisor<br/>independiente}
     E -- cambios --> C
     E -- aprobado --> F{CI verde}
+    F -- no --> C
     F -- sí --> G[Merge a develop]
     G --> A
 ```
