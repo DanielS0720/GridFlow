@@ -2,8 +2,11 @@ mod common;
 
 use chrono::{NaiveDate, Utc};
 use common::{TestApp, engines};
-use gridflow_core::{AccountRef, Currency, JournalEntry, JournalLine, SystemAccount};
-use gridflow_store::{MoneyMovement, Operation, OperationKind, OperationStatus, Role};
+use gridflow_core::{AccountRef, Currency, JournalEntry, JournalLine, Quantity, SystemAccount};
+use gridflow_store::{
+    InventoryLayer, MoneyMovement, Operation, OperationKind, OperationStatus, Role, SerialItem,
+    SerialStatus,
+};
 use reqwest::{Method, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -754,7 +757,7 @@ async fn money_accounts_have_unique_names_and_a_fixed_currency() {
     }
 }
 
-async fn record_movements(app: &TestApp, movements: &[(&str, i64, i64)]) {
+async fn draft_operation(app: &TestApp, kind: OperationKind) -> (JournalEntry, Operation) {
     let owner = app
         .store()
         .list_users()
@@ -772,7 +775,7 @@ async fn record_movements(app: &TestApp, movements: &[(&str, i64, i64)]) {
     };
     let entry = JournalEntry::new(
         on,
-        "contribution".to_owned(),
+        kind.key().to_owned(),
         vec![
             line(AccountRef::Money(Uuid::now_v7()), 100, 0),
             line(AccountRef::System(SystemAccount::Revenue), 0, 100),
@@ -781,12 +784,12 @@ async fn record_movements(app: &TestApp, movements: &[(&str, i64, i64)]) {
     .unwrap();
     let operation = Operation {
         id: Uuid::now_v7(),
-        kind: OperationKind::OwnerContribution,
+        kind,
         date: on,
         contact_id: None,
         currency: Currency::parse("MXN").unwrap(),
         rate: None,
-        memo: "contribution".to_owned(),
+        memo: kind.key().to_owned(),
         status: OperationStatus::Active,
         related_id: None,
         cancels_id: None,
@@ -794,6 +797,11 @@ async fn record_movements(app: &TestApp, movements: &[(&str, i64, i64)]) {
         created_by: owner.id,
         created_at: Utc::now(),
     };
+    (entry, operation)
+}
+
+async fn record_movements(app: &TestApp, movements: &[(&str, i64, i64)]) {
+    let (entry, operation) = draft_operation(app, OperationKind::OwnerContribution).await;
     let rows: Vec<MoneyMovement> = movements
         .iter()
         .map(|(account, amount, amount_base)| MoneyMovement {
@@ -877,6 +885,349 @@ async fn money_account_balances_sum_their_movements() {
         let viewer = app.viewer_token().await;
         let listed = list(&app, "/money-accounts", &viewer, "money_accounts").await;
         assert_eq!(balances(listed), expected, "{}", app.engine);
+    }
+}
+
+fn uuid_of(row: &Value) -> Uuid {
+    Uuid::parse_str(row["id"].as_str().unwrap()).unwrap()
+}
+
+fn layer(product: &Value, line_no: i32, quantity_milli: i64, cost: i64) -> InventoryLayer {
+    InventoryLayer {
+        id: Uuid::now_v7(),
+        product_id: uuid_of(product),
+        operation_id: Uuid::nil(),
+        line_no,
+        date: NaiveDate::from_ymd_opt(2026, 12, 17).unwrap(),
+        qty_in: Quantity::from_milli(quantity_milli),
+        cost_in: cost,
+        qty_remaining: Quantity::from_milli(quantity_milli),
+        cost_remaining: cost,
+        active: true,
+    }
+}
+
+fn unit(product: &Value, serial: &str, cost: i64, status: SerialStatus) -> SerialItem {
+    SerialItem {
+        id: Uuid::now_v7(),
+        product_id: uuid_of(product),
+        serial: serial.to_owned(),
+        cost,
+        status,
+    }
+}
+
+async fn record_stock(app: &TestApp, layers: Vec<InventoryLayer>, units: &[SerialItem]) {
+    let (entry, operation) = draft_operation(app, OperationKind::Purchase).await;
+    let mut tx = app.store().begin().await.unwrap();
+    tx.post_journal_entry(&entry).await.unwrap();
+    tx.insert_operation(&operation).await.unwrap();
+    for layer in layers {
+        tx.insert_layer(&InventoryLayer {
+            operation_id: operation.id,
+            ..layer
+        })
+        .await
+        .unwrap();
+    }
+    for item in units {
+        tx.insert_serial_item(item).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+}
+
+fn stock_of(products: &[Value], product: &Value) -> (String, i64) {
+    let row = products
+        .iter()
+        .find(|row| row["id"] == product["id"])
+        .unwrap();
+    (
+        row["on_hand"].as_str().unwrap().to_owned(),
+        row["stock_value_base"].as_i64().unwrap(),
+    )
+}
+
+fn serials_of(body: &Value) -> Vec<(String, i64, String)> {
+    body["serials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            assert_eq!(row.as_object().unwrap().len(), 4);
+            assert!(Uuid::parse_str(row["id"].as_str().unwrap()).is_ok());
+            (
+                row["serial"].as_str().unwrap().to_owned(),
+                row["cost"].as_i64().unwrap(),
+                row["status"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn products_show_the_stock_their_layers_and_serial_units_hold() {
+    for app in engines().await {
+        let token = app.bookkeeper_token().await;
+        let product = |name: &str, serial_tracked: bool| json!({ "name": name, "kind": "resale", "unit": "pza", "serial_tracked": serial_tracked });
+        let bolts = created(
+            &app,
+            "/products",
+            &token,
+            "product",
+            &product("Bolts", false),
+        )
+        .await;
+        let washers = created(
+            &app,
+            "/products",
+            &token,
+            "product",
+            &product("Washers", false),
+        )
+        .await;
+        let laptops = created(
+            &app,
+            "/products",
+            &token,
+            "product",
+            &product("Laptops", true),
+        )
+        .await;
+        let idle = created(
+            &app,
+            "/products",
+            &token,
+            "product",
+            &product("Idle", false),
+        )
+        .await;
+        for product in [&bolts, &laptops] {
+            assert_eq!(product["on_hand"], "0");
+            assert_eq!(product["stock_value_base"], 0);
+        }
+        let products = list(&app, "/products", &token, "products").await;
+        for product in [&bolts, &washers, &laptops, &idle] {
+            assert_eq!(
+                stock_of(&products, product),
+                ("0".to_owned(), 0),
+                "{}",
+                app.engine
+            );
+        }
+
+        let mut retired = layer(&bolts, 2, 9_000, 9_000);
+        retired.active = false;
+        let mut used_up = layer(&bolts, 3, 2_000, 2_000);
+        used_up.qty_remaining = Quantity::ZERO;
+        used_up.cost_remaining = 0;
+        let sale_layer = layer(&bolts, 0, 3_000, 3_000);
+        let sold_layer = sale_layer.id;
+        record_stock(
+            &app,
+            vec![
+                sale_layer,
+                layer(&bolts, 1, 1_500, 1_250),
+                retired,
+                used_up,
+                layer(&washers, 4, 125, 77),
+            ],
+            &[
+                unit(&laptops, "LT-3", 300_000, SerialStatus::InStock),
+                unit(&laptops, "LT-1", 100_000, SerialStatus::InStock),
+                unit(&laptops, "LT-2", 200_000, SerialStatus::Sold),
+                unit(&laptops, "LT-4", 400_000, SerialStatus::WrittenOff),
+                unit(&laptops, "LT-5", 500_000, SerialStatus::Returned),
+                unit(&laptops, "LT-6", 600_000, SerialStatus::Cancelled),
+            ],
+        )
+        .await;
+
+        let expected = |bolts_stock: (&str, i64), laptops_stock: (&str, i64)| {
+            [
+                (&bolts, (bolts_stock.0.to_owned(), bolts_stock.1)),
+                (&washers, ("0.125".to_owned(), 77)),
+                (&laptops, (laptops_stock.0.to_owned(), laptops_stock.1)),
+                (&idle, ("0".to_owned(), 0)),
+            ]
+        };
+        for token in [token.clone(), app.viewer_token().await] {
+            let products = list(&app, "/products", &token, "products").await;
+            for (product, stock) in expected(("4.5", 4_250), ("2", 400_000)) {
+                assert_eq!(stock_of(&products, product), stock, "{}", app.engine);
+            }
+        }
+
+        let renamed: Value = patch(
+            &app,
+            &format!("/products/{}", id_of(&bolts)),
+            &token,
+            &json!({ "name": "Bolts v2" }),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(renamed["product"]["on_hand"], "4.5");
+        assert_eq!(renamed["product"]["stock_value_base"], 4_250);
+        let renamed: Value = patch(
+            &app,
+            &format!("/products/{}", id_of(&idle)),
+            &token,
+            &json!({ "active": false }),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(renamed["product"]["on_hand"], "0");
+
+        let mut tx = app.store().begin().await.unwrap();
+        tx.lock_products(&[uuid_of(&bolts), uuid_of(&laptops)])
+            .await
+            .unwrap();
+        tx.update_layer(sold_layer, Quantity::from_milli(500), 500, true)
+            .await
+            .unwrap();
+        let sold = tx
+            .serial_items(uuid_of(&laptops), &["LT-1".to_owned()])
+            .await
+            .unwrap();
+        tx.set_serial_status(sold[0].id, SerialStatus::Sold, None)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let products = list(&app, "/products", &token, "products").await;
+        for (product, stock) in expected(("2", 1_750), ("1", 300_000)) {
+            assert_eq!(stock_of(&products, product), stock, "{}", app.engine);
+        }
+    }
+}
+
+#[tokio::test]
+async fn serials_are_listed_by_serial_and_filtered_by_status() {
+    for app in engines().await {
+        let token = app.bookkeeper_token().await;
+        let laptops = created(
+            &app,
+            "/products",
+            &token,
+            "product",
+            &json!({ "name": "Laptops", "kind": "resale", "unit": "pza", "serial_tracked": true }),
+        )
+        .await;
+        let bolts = created(
+            &app,
+            "/products",
+            &token,
+            "product",
+            &json!({ "name": "Bolts", "kind": "resale", "unit": "pza" }),
+        )
+        .await;
+        let path = format!("/products/{}/serials", id_of(&laptops));
+        let body: Value = get(&app, &path, &token).await.json().await.unwrap();
+        assert_eq!(body, json!({ "serials": [] }), "{}", app.engine);
+
+        record_stock(
+            &app,
+            Vec::new(),
+            &[
+                unit(&laptops, "LT-3", 300_000, SerialStatus::InStock),
+                unit(&laptops, "LT-10", 1_000_000, SerialStatus::WrittenOff),
+                unit(&laptops, "LT-1", 100_000, SerialStatus::InStock),
+                unit(&laptops, "LT-2", 200_000, SerialStatus::Sold),
+                unit(&laptops, "lt-0", 50_000, SerialStatus::Returned),
+                unit(&laptops, "LT-9", 900_000, SerialStatus::Cancelled),
+            ],
+        )
+        .await;
+        let row =
+            |serial: &str, cost: i64, status: &str| (serial.to_owned(), cost, status.to_owned());
+        let everything = vec![
+            row("LT-1", 100_000, "in_stock"),
+            row("LT-10", 1_000_000, "written_off"),
+            row("LT-2", 200_000, "sold"),
+            row("LT-3", 300_000, "in_stock"),
+            row("LT-9", 900_000, "cancelled"),
+            row("lt-0", 50_000, "returned"),
+        ];
+        for token in [token.clone(), app.viewer_token().await] {
+            let body: Value = get(&app, &path, &token).await.json().await.unwrap();
+            assert_eq!(serials_of(&body), everything, "{}", app.engine);
+        }
+        for (status, expected) in [
+            (
+                "in_stock",
+                vec![everything[0].clone(), everything[3].clone()],
+            ),
+            ("sold", vec![everything[2].clone()]),
+            ("returned", vec![everything[5].clone()]),
+            ("written_off", vec![everything[1].clone()]),
+            ("cancelled", vec![everything[4].clone()]),
+        ] {
+            let body: Value = get(&app, &format!("{path}?status={status}"), &token)
+                .await
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(serials_of(&body), expected, "{status} on {}", app.engine);
+        }
+
+        let body: Value = get(
+            &app,
+            &format!("/products/{}/serials", id_of(&bolts)),
+            &token,
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(
+            body,
+            json!({ "serials": [] }),
+            "a product that is not serial tracked"
+        );
+
+        for bad in [
+            "?status=lost",
+            "?status=",
+            "?status=In_Stock",
+            "?state=sold",
+            "?status=sold&limit=1",
+        ] {
+            assert_error(
+                &app,
+                get(&app, &format!("{path}{bad}"), &token).await,
+                422,
+                "validation_error",
+            )
+            .await;
+        }
+        assert_error(
+            &app,
+            get(&app, "/products/not-a-uuid/serials", &token).await,
+            422,
+            "validation_error",
+        )
+        .await;
+        assert_error(
+            &app,
+            get(
+                &app,
+                "/products/00000000-0000-7000-8000-000000000000/serials",
+                &token,
+            )
+            .await,
+            404,
+            "not_found",
+        )
+        .await;
+        let anonymous = app
+            .client
+            .get(app.url(&format!("/api/v1{path}")))
+            .send()
+            .await
+            .unwrap();
+        assert_error(&app, anonymous, 401, "unauthenticated").await;
     }
 }
 
@@ -1026,6 +1377,7 @@ async fn the_openapi_document_describes_the_master_data_routes() {
             ("/api/v1/money-accounts/{id}", vec!["patch"]),
             ("/api/v1/products", vec!["get", "post"]),
             ("/api/v1/products/{id}", vec!["patch"]),
+            ("/api/v1/products/{id}/serials", vec!["get"]),
             ("/api/v1/settings", vec!["get", "patch"]),
         ] {
             for method in methods {
@@ -1039,6 +1391,17 @@ async fn the_openapi_document_describes_the_master_data_routes() {
                 );
                 assert_eq!(operation["security"], json!([{ "bearer": [] }]));
             }
+        }
+        let parameters = paths["/api/v1/products/{id}/serials"]["get"]["parameters"]
+            .as_array()
+            .unwrap();
+        for (name, place) in [("id", "path"), ("status", "query")] {
+            assert!(
+                parameters
+                    .iter()
+                    .any(|p| p["name"] == name && p["in"] == place),
+                "{parameters:?}"
+            );
         }
         let locale = &document["components"]["schemas"]["Locale"];
         assert_eq!(locale["enum"], json!(["es", "en"]));

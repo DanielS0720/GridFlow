@@ -1,0 +1,40 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT l.product_id AS \"product_id!: Hyphenated\",\n                  COALESCE(SUM(CASE WHEN l.active THEN l.qty_remaining ELSE 0 END), 0)\n                      AS \"on_hand!: i64\",\n                  COALESCE(SUM(CASE WHEN l.active THEN l.cost_remaining ELSE 0 END), 0)\n                      AS \"value_base!: i64\"\n           FROM inventory_layers l JOIN products p ON p.id = l.product_id\n           WHERE p.serial_tracked = 0\n           GROUP BY l.product_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "product_id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "product_id"
+          }
+        }
+      },
+      {
+        "name": "on_hand!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "value_base!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "6309c0ab34d9e9b1dca8152da0b43ab565c0a58576feefc8ebe468ccc4d2484c"
+}

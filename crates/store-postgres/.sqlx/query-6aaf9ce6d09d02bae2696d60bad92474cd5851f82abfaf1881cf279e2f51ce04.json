@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.product_id AS \"product_id!\",\n                  COALESCE(SUM(l.qty_remaining) FILTER (WHERE l.active), 0)::BIGINT\n                      AS \"on_hand!\",\n                  COALESCE(SUM(l.cost_remaining) FILTER (WHERE l.active), 0)::BIGINT\n                      AS \"value_base!\"\n           FROM inventory_layers l JOIN products p ON p.id = l.product_id\n           WHERE NOT p.serial_tracked\n           GROUP BY l.product_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "product_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "product_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "on_hand!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "value_base!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "6aaf9ce6d09d02bae2696d60bad92474cd5851f82abfaf1881cf279e2f51ce04"
+}

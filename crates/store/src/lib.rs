@@ -14,11 +14,12 @@ mod model;
 mod tx;
 
 pub use model::{
-    BusinessSettings, Category, Contact, ContactKind, DEFAULT_MXN_SERIAL_THRESHOLD, MoneyAccount,
-    MoneyAccountKind, MoneyMovement, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser,
-    OpenItem, OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind,
-    OperationLine, OperationStatus, Product, ProductKind, Role, Session, SettlementRow, User,
-    normalize_username,
+    BusinessSettings, Category, Consumption, Contact, ContactKind, DEFAULT_MXN_SERIAL_THRESHOLD,
+    Direction, InventoryLayer, MoneyAccount, MoneyAccountKind, MoneyMovement, NewCategory,
+    NewContact, NewMoneyAccount, NewProduct, NewUser, OpenItem, OpenItemKind, Operation,
+    OperationDetail, OperationFilter, OperationKind, OperationLine, OperationStatus, Product,
+    ProductKind, Role, SerialItem, SerialMovement, SerialStatus, Session, SettlementRow, StockRow,
+    User, normalize_username,
 };
 pub use tx::{REVERSED_ENTRY_NOT_FOUND, StoreTx, validate_entry};
 
@@ -266,6 +267,24 @@ pub trait Store: Send + Sync {
         account: &AccountRef,
         up_to: NaiveDate,
     ) -> Result<i64, StoreError>;
+
+    /// What is in stock, one row per product that has any layer or serial item, by product id.
+    /// A product without either is not listed: its stock is implicitly zero.
+    ///
+    /// For a product that is not serial tracked, `on_hand` and `value_base` sum `qty_remaining`
+    /// and `cost_remaining` over its active layers. For a serial-tracked product, `on_hand` is the
+    /// number of its `in_stock` items as whole units (one unit is 1000 thousandths) and
+    /// `value_base` the sum of their costs. A total that does not fit in an `i64` fails with
+    /// [`StoreError::Backend`] instead of wrapping.
+    async fn stock(&self) -> Result<Vec<StockRow>, StoreError>;
+
+    /// The serial items of a product, by serial (compared byte by byte), optionally only those
+    /// with `status`. [`StoreError::NotFound`] if there is no such product.
+    async fn serial_items_for_product(
+        &self,
+        product_id: Uuid,
+        status: Option<SerialStatus>,
+    ) -> Result<Vec<SerialItem>, StoreError>;
 }
 
 const _: () = {

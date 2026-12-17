@@ -93,7 +93,7 @@ struct LineRow {
     source_line_no: Option<i64>,
 }
 
-fn decode_line_no(value: i64) -> Result<i32, StoreError> {
+pub(crate) fn decode_line_no(value: i64) -> Result<i32, StoreError> {
     i32::try_from(value).map_err(|error| corrupt("line number", &value.to_string(), error))
 }
 

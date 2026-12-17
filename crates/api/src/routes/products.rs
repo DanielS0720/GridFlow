@@ -1,19 +1,21 @@
 //! `/api/v1/products`: what the business buys, makes and sells.
 
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use gridflow_core::{CategoryLevel, Quantity};
-use gridflow_store::{NewProduct, Product, ProductKind};
+use gridflow_store::{NewProduct, Product, ProductKind, SerialItem, SerialStatus, StockRow};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::AppState;
 use crate::auth::extract::{AuthUser, Writer};
 use crate::dto::nullable;
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::{ApiJson, ApiPath};
+use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::validate;
 
 /// A product as the API shows it.
@@ -45,8 +47,9 @@ pub struct ProductDto {
     pub stock_value_base: i64,
 }
 
-impl From<Product> for ProductDto {
-    fn from(product: Product) -> Self {
+impl ProductDto {
+    /// A product with its stock; `None` is a product that has never had any.
+    fn new(product: Product, stock: Option<&StockRow>) -> Self {
         ProductDto {
             id: product.id,
             sku: product.sku,
@@ -56,10 +59,64 @@ impl From<Product> for ProductDto {
             unit: product.unit,
             revenue_category_id: product.revenue_category_id,
             active: product.active,
-            on_hand: Quantity::ZERO,
-            stock_value_base: 0,
+            on_hand: stock.map_or(Quantity::ZERO, |stock| stock.on_hand),
+            stock_value_base: stock.map_or(0, |stock| stock.value_base),
         }
     }
+}
+
+async fn stock_by_product(state: &AppState) -> Result<HashMap<Uuid, StockRow>, ApiError> {
+    Ok(state
+        .store
+        .stock()
+        .await?
+        .into_iter()
+        .map(|row| (row.product_id, row))
+        .collect())
+}
+
+/// One unit of a serial-tracked product.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SerialDto {
+    pub id: Uuid,
+    /// The serial number, exactly as it was recorded.
+    #[schema(example = "SN-0001")]
+    pub serial: String,
+    /// What the unit cost, in minor units of the base currency.
+    #[schema(example = 1_500_000)]
+    pub cost: i64,
+    /// One of `in_stock`, `sold`, `returned`, `written_off` or `cancelled`. Only `in_stock`
+    /// units count as stock.
+    #[schema(value_type = String, example = "in_stock")]
+    pub status: SerialStatus,
+}
+
+impl From<SerialItem> for SerialDto {
+    fn from(item: SerialItem) -> Self {
+        SerialDto {
+            id: item.id,
+            serial: item.serial,
+            cost: item.cost,
+            status: item.status,
+        }
+    }
+}
+
+/// The units of one product.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SerialsResponse {
+    pub serials: Vec<SerialDto>,
+}
+
+/// Narrows the serials of a product.
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct SerialsQuery {
+    /// Only the units with this status: `in_stock`, `sold`, `returned`, `written_off` or
+    /// `cancelled`. Leave it out for every unit.
+    #[param(value_type = Option<String>, example = "in_stock")]
+    pub status: Option<SerialStatus>,
 }
 
 /// Every product.
@@ -135,7 +192,9 @@ async fn require_revenue_category(state: &AppState, id: Uuid) -> Result<(), ApiE
 
 /// Lists every product, inactive ones included, oldest first.
 ///
-/// `on_hand` and `stock_value_base` are `0` until stock movements are recorded.
+/// `on_hand` and `stock_value_base` are the stock now: for a product that is not serial tracked,
+/// what is left in its active purchase layers and what that cost; for a serial-tracked product,
+/// its `in_stock` units and their cost. A product without stock shows `0`.
 #[utoipa::path(
     get,
     path = "/products",
@@ -153,8 +212,49 @@ pub async fn list_products(
     _user: AuthUser,
 ) -> Result<Json<ProductsResponse>, ApiError> {
     let products = state.store.list_products().await?;
+    let stock = stock_by_product(&state).await?;
     Ok(Json(ProductsResponse {
-        products: products.into_iter().map(ProductDto::from).collect(),
+        products: products
+            .into_iter()
+            .map(|product| {
+                let row = stock.get(&product.id);
+                ProductDto::new(product, row)
+            })
+            .collect(),
+    }))
+}
+
+/// Lists the units of a serial-tracked product, by serial number.
+///
+/// Any signed-in user can read it. `status` narrows the list to one status. A product that is
+/// not serial tracked has no units, so its list is empty.
+#[utoipa::path(
+    get,
+    path = "/products/{id}/serials",
+    tag = "products",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "The id of the product"), SerialsQuery),
+    responses(
+        (status = 200, description = "The units of the product", body = SerialsResponse),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 404, description = "There is no such product (`not_found`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = "The id is not a UUID, the status is unknown, or another query parameter was sent (`validation_error`)", body = ErrorBody),
+        (status = 500, description = "The storage backend failed", body = ErrorBody),
+    )
+)]
+pub async fn list_serials(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiPath(id): ApiPath<Uuid>,
+    ApiQuery(query): ApiQuery<SerialsQuery>,
+) -> Result<Json<SerialsResponse>, ApiError> {
+    let items = state
+        .store
+        .serial_items_for_product(id, query.status)
+        .await?;
+    Ok(Json(SerialsResponse {
+        serials: items.into_iter().map(SerialDto::from).collect(),
     }))
 }
 
@@ -204,7 +304,7 @@ pub async fn create_product(
     Ok((
         StatusCode::CREATED,
         Json(ProductResponse {
-            product: product.into(),
+            product: ProductDto::new(product, None),
         }),
     ))
 }
@@ -247,7 +347,9 @@ pub async fn update_product(
         .store
         .update_product(id, name, sku, request.revenue_category_id, request.active)
         .await?;
+    let stock = stock_by_product(&state).await?;
+    let row = stock.get(&product.id);
     Ok(Json(ProductResponse {
-        product: product.into(),
+        product: ProductDto::new(product, row),
     }))
 }

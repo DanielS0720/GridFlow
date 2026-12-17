@@ -19,11 +19,12 @@ use gridflow_core::{
 use uuid::Uuid;
 
 use crate::{
-    BusinessSettings, Category, Contact, ContactKind, DEFAULT_MXN_SERIAL_THRESHOLD, MoneyAccount,
-    MoneyAccountKind, MoneyMovement, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser,
-    OpenItem, OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind,
-    OperationLine, OperationStatus, Product, ProductKind, REVERSED_ENTRY_NOT_FOUND, Role, Session,
-    SettlementRow, Store, StoreError, StoreTx, User,
+    BusinessSettings, Category, Consumption, Contact, ContactKind, DEFAULT_MXN_SERIAL_THRESHOLD,
+    Direction, InventoryLayer, MoneyAccount, MoneyAccountKind, MoneyMovement, NewCategory,
+    NewContact, NewMoneyAccount, NewProduct, NewUser, OpenItem, OpenItemKind, Operation,
+    OperationDetail, OperationFilter, OperationKind, OperationLine, OperationStatus, Product,
+    ProductKind, REVERSED_ENTRY_NOT_FOUND, Role, SerialItem, SerialMovement, SerialStatus, Session,
+    SettlementRow, StockRow, Store, StoreError, StoreTx, User,
 };
 
 /// Runs every contract check, each against a fresh empty store from `make`.
@@ -76,6 +77,18 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(active_operation_queries);
     run_check!(dependents_follow_related_and_settlements);
     run_check!(tx_operation_locks_serialize);
+    run_check!(layers_fifo_order);
+    run_check!(consumption_updates_layer);
+    run_check!(layer_writes_are_checked);
+    run_check!(serial_items_unique_per_product);
+    run_check!(serial_items_lookup_and_status);
+    run_check!(serial_movements_round_trip);
+    run_check!(tx_serial_item_locks_serialize);
+    run_check!(stock_sums_layers_and_serials);
+    run_check!(stock_layer_cost_overflow_fails_loudly);
+    run_check!(stock_layer_quantity_overflow_fails_loudly);
+    run_check!(stock_serial_cost_overflow_fails_loudly);
+    run_check!(concurrent_layer_consumption);
 
     assert!(
         failures.is_empty(),
@@ -2919,4 +2932,1066 @@ async fn tx_operation_locks_serialize<S: Store>(store: &S) {
             .map(|items| (items[0].outstanding, items[0].active)),
         Ok((0, false))
     );
+}
+
+fn milli(value: i64) -> Quantity {
+    Quantity::from_milli(value)
+}
+
+async fn stocked_product<S: Store>(store: &S, sku: &str, serial_tracked: bool) -> Product {
+    store
+        .create_product(NewProduct {
+            serial_tracked,
+            ..new_product(Some(sku), sku, ProductKind::Resale)
+        })
+        .await
+        .unwrap_or_else(|error| panic!("create_product({sku:?}) failed: {error}"))
+}
+
+fn layer(
+    id: u128,
+    product_id: Uuid,
+    operation_id: Uuid,
+    line_no: i32,
+    on: NaiveDate,
+    quantity_milli: i64,
+    cost: i64,
+) -> InventoryLayer {
+    InventoryLayer {
+        id: Uuid::from_u128(id),
+        product_id,
+        operation_id,
+        line_no,
+        date: on,
+        qty_in: milli(quantity_milli),
+        cost_in: cost,
+        qty_remaining: milli(quantity_milli),
+        cost_remaining: cost,
+        active: true,
+    }
+}
+
+fn serial_item(
+    id: u128,
+    product_id: Uuid,
+    serial: &str,
+    cost: i64,
+    status: SerialStatus,
+) -> SerialItem {
+    SerialItem {
+        id: Uuid::from_u128(id),
+        product_id,
+        serial: serial.to_owned(),
+        cost,
+        status,
+    }
+}
+
+async fn commit_layers<S: Store>(store: &S, layers: &[InventoryLayer]) {
+    let mut tx = begin(store).await;
+    for layer in layers {
+        tx.insert_layer(layer)
+            .await
+            .unwrap_or_else(|error| panic!("insert_layer({}) failed: {error}", layer.id));
+    }
+    tx.commit().await.expect("commit");
+}
+
+async fn commit_serial_items<S: Store>(store: &S, items: &[SerialItem]) {
+    let mut tx = begin(store).await;
+    for item in items {
+        tx.insert_serial_item(item).await.unwrap_or_else(|error| {
+            panic!("insert_serial_item({:?}) failed: {error}", item.serial)
+        });
+    }
+    tx.commit().await.expect("commit");
+}
+
+async fn layers_fifo_order<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let bolts = stocked_product(store, "BOLT", false).await;
+    let nuts = stocked_product(store, "NUT", false).await;
+    let first = drafted(&owner, 1, OperationKind::Purchase, date(2026, 12, 1));
+    let second = drafted(&owner, 2, OperationKind::Purchase, date(2026, 12, 5));
+    write_operation(store, &first, &[]).await;
+    write_operation(store, &second, &[]).await;
+
+    let newest = layer(
+        0x30,
+        bolts.id,
+        second.1.id,
+        1,
+        date(2026, 12, 5),
+        2_000,
+        2_000,
+    );
+    let tie_high = layer(
+        0x50,
+        bolts.id,
+        first.1.id,
+        0,
+        date(2026, 12, 3),
+        1_000,
+        1_500,
+    );
+    let oldest = layer(
+        0x40,
+        bolts.id,
+        first.1.id,
+        2,
+        date(2026, 12, 1),
+        5_000,
+        4_000,
+    );
+    let tie_low = layer(
+        0x10,
+        bolts.id,
+        second.1.id,
+        2,
+        date(2026, 12, 3),
+        3_000,
+        2_100,
+    );
+    let used_up = InventoryLayer {
+        qty_remaining: Quantity::ZERO,
+        cost_remaining: 0,
+        ..layer(0x01, bolts.id, first.1.id, 1, date(2026, 11, 1), 1_000, 900)
+    };
+    let retired = InventoryLayer {
+        active: false,
+        ..layer(
+            0x02,
+            bolts.id,
+            second.1.id,
+            0,
+            date(2026, 11, 2),
+            1_000,
+            900,
+        )
+    };
+    let other_product = layer(0x03, nuts.id, second.1.id, 0, date(2026, 10, 1), 500, 250);
+    commit_layers(
+        store,
+        &[
+            newest.clone(),
+            tie_high.clone(),
+            oldest.clone(),
+            tie_low.clone(),
+            used_up.clone(),
+            retired.clone(),
+            other_product.clone(),
+        ],
+    )
+    .await;
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.open_layers(bolts.id).await,
+        Ok(vec![
+            oldest.clone(),
+            tie_low.clone(),
+            tie_high.clone(),
+            newest.clone()
+        ]),
+        "active layers with goods left, by date and then id, whatever the insertion order"
+    );
+    assert_eq!(
+        tx.open_layers(nuts.id).await,
+        Ok(vec![other_product.clone()]),
+        "only the layers of the product"
+    );
+    assert_eq!(
+        tx.open_layers(Uuid::from_u128(0x6057)).await,
+        Ok(Vec::new()),
+        "an unknown product has no layers"
+    );
+    assert_eq!(
+        tx.layers_for_operation(first.1.id).await,
+        Ok(vec![tie_high, used_up, oldest]),
+        "every layer of the operation, used up or not, by line number"
+    );
+    assert_eq!(
+        tx.layers_for_operation(second.1.id).await,
+        Ok(vec![retired, other_product, newest, tie_low]),
+        "by line number and then id"
+    );
+    assert_eq!(
+        tx.layers_for_operation(Uuid::from_u128(0x6057)).await,
+        Ok(Vec::new())
+    );
+}
+
+async fn consumption_updates_layer<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let bolts = stocked_product(store, "BOLT", false).await;
+    let purchase = drafted(&owner, 1, OperationKind::Purchase, date(2026, 12, 1));
+    let sale = drafted(&owner, 2, OperationKind::Sale, date(2026, 12, 10));
+    let later_sale = drafted(&owner, 3, OperationKind::Sale, date(2026, 12, 11));
+    write_operation(store, &purchase, &[]).await;
+    write_operation(store, &sale, &[]).await;
+    write_operation(store, &later_sale, &[]).await;
+    let big = layer(
+        0x10,
+        bolts.id,
+        purchase.1.id,
+        0,
+        date(2026, 12, 1),
+        10_000,
+        5_000,
+    );
+    let small = layer(
+        0x20,
+        bolts.id,
+        purchase.1.id,
+        1,
+        date(2026, 12, 2),
+        4_000,
+        3_000,
+    );
+    commit_layers(store, &[big.clone(), small.clone()]).await;
+
+    let taken = |operation_id, line_no, layer: &InventoryLayer, quantity_milli, cost| Consumption {
+        operation_id,
+        line_no,
+        layer_id: layer.id,
+        quantity: milli(quantity_milli),
+        cost,
+    };
+    let sale_rows = [
+        taken(sale.1.id, 1, &small, 1_000, 750),
+        taken(sale.1.id, 1, &big, 6_000, 3_000),
+        taken(sale.1.id, 0, &big, 4_000, 2_000),
+    ];
+    let emptied = InventoryLayer {
+        qty_remaining: Quantity::ZERO,
+        cost_remaining: 0,
+        ..big.clone()
+    };
+    let reduced = InventoryLayer {
+        qty_remaining: milli(3_000),
+        cost_remaining: 2_250,
+        ..small.clone()
+    };
+
+    let mut tx = begin(store).await;
+    tx.lock_products(&[bolts.id]).await.expect("lock_products");
+    tx.update_layer(big.id, Quantity::ZERO, 0, true)
+        .await
+        .expect("update_layer");
+    tx.update_layer(small.id, milli(3_000), 2_250, true)
+        .await
+        .expect("update_layer");
+    tx.insert_consumptions(&sale_rows)
+        .await
+        .expect("insert_consumptions");
+    assert_eq!(
+        tx.open_layers(bolts.id).await,
+        Ok(vec![reduced.clone()]),
+        "the transaction sees its own writes: a layer with nothing left is not open"
+    );
+    assert_eq!(
+        tx.consumptions_for_operation(sale.1.id)
+            .await
+            .map(|rows| rows.len()),
+        Ok(3)
+    );
+    drop(tx);
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.open_layers(bolts.id).await,
+        Ok(vec![big.clone(), small.clone()]),
+        "a dropped transaction leaves the layers as they were"
+    );
+    assert_eq!(
+        tx.consumptions_for_operation(sale.1.id).await,
+        Ok(Vec::new())
+    );
+    tx.lock_products(&[bolts.id]).await.expect("lock_products");
+    tx.update_layer(big.id, Quantity::ZERO, 0, true)
+        .await
+        .expect("update_layer");
+    tx.update_layer(small.id, milli(3_000), 2_250, true)
+        .await
+        .expect("update_layer");
+    tx.insert_consumptions(&sale_rows)
+        .await
+        .expect("insert_consumptions");
+    tx.commit().await.expect("commit");
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.open_layers(bolts.id).await,
+        Ok(vec![reduced.clone()]),
+        "only the layer with goods left is open"
+    );
+    assert_eq!(
+        tx.layers_for_operation(purchase.1.id).await,
+        Ok(vec![emptied.clone(), reduced.clone()]),
+        "a used-up layer stays; qty_in and cost_in never change"
+    );
+    assert_eq!(
+        tx.consumptions_for_operation(sale.1.id).await,
+        Ok(vec![
+            taken(sale.1.id, 0, &big, 4_000, 2_000),
+            taken(sale.1.id, 1, &big, 6_000, 3_000),
+            taken(sale.1.id, 1, &small, 1_000, 750),
+        ]),
+        "by line number and then layer id"
+    );
+    assert_eq!(
+        tx.consumptions_for_operation(purchase.1.id).await,
+        Ok(Vec::new())
+    );
+    drop(tx);
+
+    let last = taken(later_sale.1.id, 0, &small, 3_000, 2_250);
+    let mut tx = begin(store).await;
+    tx.update_layer(small.id, Quantity::ZERO, 0, false)
+        .await
+        .expect("update_layer");
+    tx.insert_consumptions(std::slice::from_ref(&last))
+        .await
+        .expect("insert_consumptions");
+    tx.commit().await.expect("commit");
+    let retired = InventoryLayer {
+        qty_remaining: Quantity::ZERO,
+        cost_remaining: 0,
+        active: false,
+        ..small.clone()
+    };
+    let mut tx = begin(store).await;
+    assert_eq!(tx.open_layers(bolts.id).await, Ok(Vec::new()));
+    assert_eq!(
+        tx.layers_for_operation(purchase.1.id).await,
+        Ok(vec![emptied.clone(), retired]),
+        "an inactive layer keeps its other fields"
+    );
+    assert_eq!(
+        tx.consumptions_for_operation(later_sale.1.id).await,
+        Ok(vec![last])
+    );
+    assert_eq!(
+        tx.consumptions_for_operation(sale.1.id)
+            .await
+            .map(|rows| rows.len()),
+        Ok(3),
+        "each operation has its own rows"
+    );
+    drop(tx);
+
+    let mut tx = begin(store).await;
+    tx.update_layer(big.id, milli(10_000), 5_000, true)
+        .await
+        .expect("a layer can be restored, as a cancellation does");
+    tx.commit().await.expect("commit");
+    let mut tx = begin(store).await;
+    assert_eq!(tx.open_layers(bolts.id).await, Ok(vec![big]));
+}
+
+async fn layer_writes_are_checked<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let bolts = stocked_product(store, "BOLT", false).await;
+    let purchase = drafted(&owner, 1, OperationKind::Purchase, date(2026, 12, 1));
+    write_operation(store, &purchase, &[]).await;
+    let good = layer(
+        0x10,
+        bolts.id,
+        purchase.1.id,
+        0,
+        date(2026, 12, 1),
+        10_000,
+        5_000,
+    );
+    commit_layers(store, std::slice::from_ref(&good)).await;
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.update_layer(Uuid::from_u128(0x6057), Quantity::ZERO, 0, true)
+            .await,
+        Err(StoreError::NotFound)
+    );
+    drop(tx);
+    for (quantity, cost) in [(10_001, 5_000), (-1, 5_000), (5_000, -1)] {
+        let mut tx = begin(store).await;
+        assert!(
+            matches!(
+                tx.update_layer(good.id, milli(quantity), cost, true).await,
+                Err(StoreError::Invalid(_))
+            ),
+            "update_layer({quantity}, {cost})"
+        );
+    }
+
+    let bad_layers = [
+        InventoryLayer {
+            qty_in: Quantity::ZERO,
+            qty_remaining: Quantity::ZERO,
+            ..good.clone()
+        },
+        InventoryLayer {
+            qty_in: milli(-1_000),
+            qty_remaining: Quantity::ZERO,
+            ..good.clone()
+        },
+        InventoryLayer {
+            qty_remaining: milli(10_001),
+            ..good.clone()
+        },
+        InventoryLayer {
+            qty_remaining: milli(-1),
+            ..good.clone()
+        },
+        InventoryLayer {
+            cost_in: -1,
+            ..good.clone()
+        },
+        InventoryLayer {
+            cost_remaining: -1,
+            ..good.clone()
+        },
+    ]
+    .map(|layer| InventoryLayer {
+        id: Uuid::from_u128(0x11),
+        ..layer
+    });
+    for bad in bad_layers {
+        let mut tx = begin(store).await;
+        assert!(
+            matches!(tx.insert_layer(&bad).await, Err(StoreError::Invalid(_))),
+            "{bad:?}"
+        );
+    }
+
+    let consumption = Consumption {
+        operation_id: purchase.1.id,
+        line_no: 0,
+        layer_id: good.id,
+        quantity: milli(1_000),
+        cost: 500,
+    };
+    for bad in [
+        Consumption {
+            quantity: Quantity::ZERO,
+            ..consumption.clone()
+        },
+        Consumption {
+            quantity: milli(-1_000),
+            ..consumption.clone()
+        },
+        Consumption {
+            cost: -1,
+            ..consumption.clone()
+        },
+    ] {
+        let mut tx = begin(store).await;
+        assert!(
+            matches!(
+                tx.insert_consumptions(std::slice::from_ref(&bad)).await,
+                Err(StoreError::Invalid(_))
+            ),
+            "{bad:?}"
+        );
+    }
+    let mut tx = begin(store).await;
+    tx.insert_consumptions(&[Consumption {
+        cost: 0,
+        ..consumption
+    }])
+    .await
+    .expect("a consumption may carry no cost");
+    drop(tx);
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.layers_for_operation(purchase.1.id).await,
+        Ok(vec![good]),
+        "none of the refused writes left anything"
+    );
+}
+
+async fn serial_items_unique_per_product<S: Store>(store: &S) {
+    init_owner(store).await;
+    let phones = stocked_product(store, "PHONE", true).await;
+    let laptops = stocked_product(store, "LAPTOP", true).await;
+    let first = serial_item(0x10, phones.id, "SN-1", 1_000, SerialStatus::InStock);
+    commit_serial_items(store, std::slice::from_ref(&first)).await;
+
+    let mut tx = begin(store).await;
+    let again = SerialItem {
+        id: Uuid::from_u128(0x11),
+        ..first.clone()
+    };
+    assert_eq!(
+        tx.insert_serial_item(&again).await,
+        Err(StoreError::Conflict("serial_taken")),
+        "the same serial of the same product"
+    );
+    let second = serial_item(0x12, phones.id, "SN-2", 2_000, SerialStatus::InStock);
+    tx.insert_serial_item(&second)
+        .await
+        .expect("a conflict leaves the transaction usable");
+    assert_eq!(
+        tx.insert_serial_item(&SerialItem {
+            id: Uuid::from_u128(0x13),
+            ..second.clone()
+        })
+        .await,
+        Err(StoreError::Conflict("serial_taken")),
+        "a serial written earlier in the same transaction"
+    );
+    tx.commit().await.expect("commit");
+
+    let sold = serial_item(0x14, phones.id, "SN-3", 3_000, SerialStatus::Sold);
+    commit_serial_items(store, std::slice::from_ref(&sold)).await;
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.insert_serial_item(&SerialItem {
+            id: Uuid::from_u128(0x15),
+            status: SerialStatus::InStock,
+            ..sold.clone()
+        })
+        .await,
+        Err(StoreError::Conflict("serial_taken")),
+        "a serial stays taken whatever the status of its item"
+    );
+    drop(tx);
+
+    let elsewhere = serial_item(0x20, laptops.id, "SN-1", 9_000, SerialStatus::InStock);
+    let lower_case = serial_item(0x21, phones.id, "sn-1", 1_000, SerialStatus::InStock);
+    let mut tx = begin(store).await;
+    tx.insert_serial_item(&elsewhere)
+        .await
+        .expect("the same serial in another product");
+    tx.insert_serial_item(&lower_case)
+        .await
+        .expect("serials are compared exactly");
+    tx.commit().await.expect("commit");
+
+    let mut tx = begin(store).await;
+    tx.insert_serial_item(&serial_item(
+        0x30,
+        phones.id,
+        "SN-9",
+        500,
+        SerialStatus::InStock,
+    ))
+    .await
+    .expect("insert_serial_item");
+    drop(tx);
+    let reused = serial_item(0x31, phones.id, "SN-9", 600, SerialStatus::InStock);
+    commit_serial_items(store, std::slice::from_ref(&reused)).await;
+
+    let mut tx = begin(store).await;
+    let negative = serial_item(0x40, phones.id, "SN-NEG", -1, SerialStatus::InStock);
+    assert!(
+        matches!(
+            tx.insert_serial_item(&negative).await,
+            Err(StoreError::Invalid(_))
+        ),
+        "a negative cost"
+    );
+    drop(tx);
+    assert_eq!(
+        store.serial_items_for_product(phones.id, None).await,
+        Ok(vec![first, second, sold, reused, lower_case]),
+        "the rolled-back serial was never stored and the refused writes left nothing"
+    );
+}
+
+async fn serial_items_lookup_and_status<S: Store>(store: &S) {
+    init_owner(store).await;
+    let phones = stocked_product(store, "PHONE", true).await;
+    let laptops = stocked_product(store, "LAPTOP", true).await;
+    let empty = stocked_product(store, "EMPTY", true).await;
+    let sn3 = serial_item(0x30, phones.id, "SN-3", 300, SerialStatus::Sold);
+    let sn1 = serial_item(0x10, phones.id, "SN-1", 100, SerialStatus::InStock);
+    let sn2 = serial_item(0x20, phones.id, "SN-2", 200, SerialStatus::InStock);
+    let sn10 = serial_item(0x40, phones.id, "SN-10", 1_000, SerialStatus::WrittenOff);
+    let lower = serial_item(0x50, phones.id, "a-1", 10, SerialStatus::InStock);
+    let upper = serial_item(0x60, phones.id, "B-1", 20, SerialStatus::Cancelled);
+    let on_laptop = serial_item(0x70, laptops.id, "SN-1", 9_100, SerialStatus::InStock);
+    commit_serial_items(
+        store,
+        &[
+            sn3.clone(),
+            sn1.clone(),
+            sn2.clone(),
+            sn10.clone(),
+            lower.clone(),
+            upper.clone(),
+            on_laptop.clone(),
+        ],
+    )
+    .await;
+
+    let wanted = |serials: &[&str]| {
+        serials
+            .iter()
+            .map(|serial| (*serial).to_owned())
+            .collect::<Vec<_>>()
+    };
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.serial_items(phones.id, &wanted(&["SN-3", "ghost", "SN-1", "SN-3"]))
+            .await,
+        Ok(vec![sn3.clone(), sn1.clone()]),
+        "in the order asked, any status, unknown serials skipped, repeated ones once"
+    );
+    assert_eq!(
+        tx.serial_items(phones.id, &wanted(&["SN-2", "SN-1", "B-1", "SN-10"]))
+            .await,
+        Ok(vec![sn2.clone(), sn1.clone(), upper.clone(), sn10.clone()]),
+        "the order of the input, not of the ids"
+    );
+    assert_eq!(tx.serial_items(phones.id, &[]).await, Ok(Vec::new()));
+    assert_eq!(
+        tx.serial_items(laptops.id, &wanted(&["SN-1", "SN-2"]))
+            .await,
+        Ok(vec![on_laptop.clone()]),
+        "only the items of the product"
+    );
+    assert_eq!(
+        tx.serial_items(Uuid::from_u128(0x6057), &wanted(&["SN-1"]))
+            .await,
+        Ok(Vec::new())
+    );
+    assert_eq!(
+        tx.serial_items(phones.id, &wanted(&["sn-1", "SN-1 "]))
+            .await,
+        Ok(Vec::new()),
+        "serials match exactly"
+    );
+
+    tx.set_serial_status(sn1.id, SerialStatus::Sold, None)
+        .await
+        .expect("set_serial_status");
+    tx.set_serial_status(sn2.id, SerialStatus::Returned, Some(150))
+        .await
+        .expect("set_serial_status");
+    assert_eq!(
+        tx.set_serial_status(Uuid::from_u128(0x6057), SerialStatus::Sold, None)
+            .await,
+        Err(StoreError::NotFound)
+    );
+    let sold_sn1 = SerialItem {
+        status: SerialStatus::Sold,
+        ..sn1.clone()
+    };
+    let returned_sn2 = SerialItem {
+        status: SerialStatus::Returned,
+        cost: 150,
+        ..sn2.clone()
+    };
+    assert_eq!(
+        tx.serial_items(phones.id, &wanted(&["SN-1", "SN-2"])).await,
+        Ok(vec![sold_sn1.clone(), returned_sn2.clone()]),
+        "the status changes, and the cost only when one is given"
+    );
+    drop(tx);
+    assert_eq!(
+        store
+            .serial_items_for_product(phones.id, Some(SerialStatus::Returned))
+            .await,
+        Ok(Vec::new()),
+        "a dropped transaction changes nothing"
+    );
+
+    let mut tx = begin(store).await;
+    assert!(
+        matches!(
+            tx.set_serial_status(sn1.id, SerialStatus::Sold, Some(-1))
+                .await,
+            Err(StoreError::Invalid(_))
+        ),
+        "a negative cost"
+    );
+    drop(tx);
+    let mut tx = begin(store).await;
+    for item in [&sold_sn1, &returned_sn2] {
+        tx.set_serial_status(item.id, item.status, Some(item.cost))
+            .await
+            .expect("set_serial_status");
+    }
+    tx.commit().await.expect("commit");
+
+    assert_eq!(
+        store.serial_items_for_product(phones.id, None).await,
+        Ok(vec![
+            upper.clone(),
+            sold_sn1.clone(),
+            sn10.clone(),
+            returned_sn2.clone(),
+            sn3.clone(),
+            lower.clone(),
+        ]),
+        "by serial, byte by byte: uppercase before lowercase, `SN-10` between `SN-1` and `SN-2`"
+    );
+    assert_eq!(
+        store
+            .serial_items_for_product(phones.id, Some(SerialStatus::Sold))
+            .await,
+        Ok(vec![sold_sn1, sn3])
+    );
+    for (status, expected) in [
+        (SerialStatus::InStock, vec![lower]),
+        (SerialStatus::Returned, vec![returned_sn2]),
+        (SerialStatus::WrittenOff, vec![sn10]),
+        (SerialStatus::Cancelled, vec![upper]),
+    ] {
+        assert_eq!(
+            store
+                .serial_items_for_product(phones.id, Some(status))
+                .await,
+            Ok(expected),
+            "{status:?}"
+        );
+    }
+    assert_eq!(
+        store.serial_items_for_product(laptops.id, None).await,
+        Ok(vec![on_laptop])
+    );
+    assert_eq!(
+        store.serial_items_for_product(empty.id, None).await,
+        Ok(Vec::new()),
+        "a product without items"
+    );
+    assert_eq!(
+        store
+            .serial_items_for_product(Uuid::from_u128(0x6057), None)
+            .await,
+        Err(StoreError::NotFound),
+        "no such product"
+    );
+}
+
+async fn serial_movements_round_trip<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let phones = stocked_product(store, "PHONE", true).await;
+    let purchase = drafted(&owner, 1, OperationKind::Purchase, date(2026, 12, 1));
+    let sale = drafted(&owner, 2, OperationKind::Sale, date(2026, 12, 10));
+    write_operation(store, &purchase, &[]).await;
+    write_operation(store, &sale, &[]).await;
+    let items = [
+        serial_item(0x10, phones.id, "SN-1", 100, SerialStatus::InStock),
+        serial_item(0x20, phones.id, "SN-2", 200, SerialStatus::InStock),
+        serial_item(0x30, phones.id, "SN-3", 300, SerialStatus::InStock),
+    ];
+    commit_serial_items(store, &items).await;
+    let moved = |item: &SerialItem, operation_id, line_no, direction| SerialMovement {
+        serial_item_id: item.id,
+        operation_id,
+        line_no,
+        direction,
+        cost: item.cost,
+    };
+    let arrivals = [
+        moved(&items[1], purchase.1.id, 1, Direction::In),
+        moved(&items[2], purchase.1.id, 0, Direction::In),
+        moved(&items[0], purchase.1.id, 1, Direction::In),
+    ];
+    let departure = moved(&items[0], sale.1.id, 0, Direction::Out);
+
+    let mut tx = begin(store).await;
+    tx.insert_serial_movements(&arrivals)
+        .await
+        .expect("insert_serial_movements");
+    drop(tx);
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.serial_movements_for_operation(purchase.1.id).await,
+        Ok(Vec::new()),
+        "a dropped transaction writes nothing"
+    );
+    tx.insert_serial_movements(&arrivals)
+        .await
+        .expect("insert_serial_movements");
+    tx.insert_serial_movements(std::slice::from_ref(&departure))
+        .await
+        .expect("insert_serial_movements");
+    tx.commit().await.expect("commit");
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.serial_movements_for_operation(purchase.1.id).await,
+        Ok(vec![
+            arrivals[1].clone(),
+            arrivals[2].clone(),
+            arrivals[0].clone()
+        ]),
+        "by line number and then serial item id"
+    );
+    assert_eq!(
+        tx.serial_movements_for_operation(sale.1.id).await,
+        Ok(vec![departure])
+    );
+    assert_eq!(
+        tx.serial_movements_for_operation(Uuid::from_u128(0x6057))
+            .await,
+        Ok(Vec::new())
+    );
+}
+
+async fn tx_serial_item_locks_serialize<S: Store>(store: &S) {
+    init_owner(store).await;
+    let phones = stocked_product(store, "PHONE", true).await;
+    let unit = serial_item(0x10, phones.id, "SN-1", 100, SerialStatus::InStock);
+    commit_serial_items(store, std::slice::from_ref(&unit)).await;
+    let serials = vec!["SN-1".to_owned()];
+    let (locked_tx, locked_rx) = futures::channel::oneshot::channel::<()>();
+
+    // The holder reads the item through `serial_items`, signals, and holds on to it while it
+    // reads it again. The changer starts only after the signal, so it must wait for the holder to
+    // commit: without the row lock it would change the status in the middle of the holder's
+    // transaction.
+    let holder = async {
+        let mut tx = begin(store).await;
+        tx.lock_products(&[phones.id]).await.expect("lock_products");
+        let first = tx
+            .serial_items(phones.id, &serials)
+            .await
+            .expect("serial_items");
+        assert_eq!(first[0].status, SerialStatus::InStock);
+        locked_tx.send(()).expect("the changer is waiting");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let second = tx
+            .serial_items(phones.id, &serials)
+            .await
+            .expect("serial_items again");
+        assert_eq!(
+            second[0].status,
+            SerialStatus::InStock,
+            "a serial item read by a transaction cannot change under it"
+        );
+        tx.commit().await.expect("commit");
+    };
+    let changer = async {
+        locked_rx
+            .await
+            .expect("the holder signals once it holds the item");
+        let mut tx = begin(store).await;
+        tx.set_serial_status(unit.id, SerialStatus::Cancelled, None)
+            .await
+            .expect("set_serial_status");
+        tx.commit().await.expect("commit");
+    };
+    tokio::join!(holder, changer);
+
+    assert_eq!(
+        store
+            .serial_items_for_product(phones.id, Some(SerialStatus::Cancelled))
+            .await
+            .map(|items| items.len()),
+        Ok(1),
+        "the change is kept"
+    );
+}
+
+async fn stock_sums_layers_and_serials<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    assert_eq!(store.stock().await, Ok(Vec::new()), "nothing in stock");
+    let bolts = stocked_product(store, "BOLT", false).await;
+    let nuts = stocked_product(store, "NUT", false).await;
+    let washers = stocked_product(store, "WASHER", false).await;
+    let idle = stocked_product(store, "IDLE", false).await;
+    let phones = stocked_product(store, "PHONE", true).await;
+    let laptops = stocked_product(store, "LAPTOP", true).await;
+    let spare = stocked_product(store, "SPARE", true).await;
+    let purchase = drafted(&owner, 1, OperationKind::Purchase, date(2026, 12, 1));
+    write_operation(store, &purchase, &[]).await;
+    let op = purchase.1.id;
+
+    commit_layers(
+        store,
+        &[
+            layer(0x10, bolts.id, op, 0, date(2026, 12, 1), 3_000, 3_000),
+            layer(0x11, bolts.id, op, 1, date(2026, 12, 2), 1_500, 1_250),
+            InventoryLayer {
+                active: false,
+                ..layer(0x12, bolts.id, op, 2, date(2026, 12, 3), 9_000, 9_000)
+            },
+            InventoryLayer {
+                qty_remaining: Quantity::ZERO,
+                cost_remaining: 0,
+                ..layer(0x13, bolts.id, op, 3, date(2026, 12, 4), 2_000, 2_000)
+            },
+            layer(0x20, nuts.id, op, 4, date(2026, 12, 1), 125, 77),
+            InventoryLayer {
+                active: false,
+                ..layer(0x30, washers.id, op, 5, date(2026, 12, 1), 4_000, 400)
+            },
+        ],
+    )
+    .await;
+    let item = |id, product: &Product, serial: &str, cost, status| {
+        serial_item(id, product.id, serial, cost, status)
+    };
+    commit_serial_items(
+        store,
+        &[
+            item(0x40, &phones, "P-1", 100, SerialStatus::InStock),
+            item(0x41, &phones, "P-2", 200, SerialStatus::InStock),
+            item(0x42, &phones, "P-3", 300, SerialStatus::InStock),
+            item(0x43, &phones, "P-4", 400, SerialStatus::Sold),
+            item(0x44, &phones, "P-5", 500, SerialStatus::WrittenOff),
+            item(0x45, &phones, "P-6", 600, SerialStatus::Cancelled),
+            item(0x46, &phones, "P-7", 700, SerialStatus::Returned),
+            item(0x50, &laptops, "L-1", 9_000, SerialStatus::Sold),
+        ],
+    )
+    .await;
+
+    let row = |product: &Product, on_hand_milli, value_base| StockRow {
+        product_id: product.id,
+        on_hand: milli(on_hand_milli),
+        value_base,
+    };
+    let mut expected = vec![
+        row(&bolts, 4_500, 4_250),
+        row(&nuts, 125, 77),
+        row(&washers, 0, 0),
+        row(&phones, 3_000, 600),
+        row(&laptops, 0, 0),
+    ];
+    expected.sort_by_key(|row| row.product_id);
+    assert_eq!(
+        store.stock().await,
+        Ok(expected),
+        "one row per product with layers or serial items, by product id; only active layers \
+         and in-stock items count, and a serial unit is 1000 thousandths; {} and {} have no row",
+        idle.id,
+        spare.id
+    );
+
+    let mut tx = begin(store).await;
+    tx.update_layer(Uuid::from_u128(0x10), milli(1_000), 1_000, true)
+        .await
+        .expect("update_layer");
+    tx.set_serial_status(Uuid::from_u128(0x43), SerialStatus::InStock, None)
+        .await
+        .expect("set_serial_status");
+    tx.commit().await.expect("commit");
+    let after = store.stock().await.expect("stock");
+    let find = |product: &Product| {
+        after
+            .iter()
+            .find(|row| row.product_id == product.id)
+            .copied()
+    };
+    assert_eq!(
+        find(&bolts),
+        Some(row(&bolts, 2_500, 2_250)),
+        "stock follows the layers"
+    );
+    assert_eq!(
+        find(&phones),
+        Some(row(&phones, 4_000, 1_000)),
+        "a unit back in stock counts again, at its cost"
+    );
+}
+
+async fn stock_overflow_fails_loudly<S: Store>(
+    store: &S,
+    serial_tracked: bool,
+    quantity_milli: i64,
+    cost: i64,
+) {
+    let owner = init_owner(store).await;
+    let product = stocked_product(store, "BIG", serial_tracked).await;
+    let purchase = drafted(&owner, 1, OperationKind::Purchase, date(2026, 12, 1));
+    write_operation(store, &purchase, &[]).await;
+    if serial_tracked {
+        commit_serial_items(
+            store,
+            &[
+                serial_item(0x10, product.id, "A", cost, SerialStatus::InStock),
+                serial_item(0x11, product.id, "B", cost, SerialStatus::InStock),
+            ],
+        )
+        .await;
+    } else {
+        let big = |id, line_no| {
+            layer(
+                id,
+                product.id,
+                purchase.1.id,
+                line_no,
+                date(2026, 12, 1),
+                quantity_milli,
+                cost,
+            )
+        };
+        commit_layers(store, &[big(0x10, 0), big(0x11, 1)]).await;
+    }
+    assert!(
+        matches!(store.stock().await, Err(StoreError::Backend(_))),
+        "a total that does not fit in an i64 must fail, not wrap"
+    );
+}
+
+async fn stock_layer_cost_overflow_fails_loudly<S: Store>(store: &S) {
+    stock_overflow_fails_loudly(store, false, 1_000, i64::MAX).await;
+}
+
+async fn stock_layer_quantity_overflow_fails_loudly<S: Store>(store: &S) {
+    stock_overflow_fails_loudly(store, false, i64::MAX / 2 + 1, 1).await;
+}
+
+async fn stock_serial_cost_overflow_fails_loudly<S: Store>(store: &S) {
+    stock_overflow_fails_loudly(store, true, 1_000, i64::MAX).await;
+}
+
+async fn concurrent_layer_consumption<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let product = stocked_product(store, "LAST", false).await;
+    let purchase = drafted(&owner, 1, OperationKind::Purchase, date(2026, 12, 1));
+    write_operation(store, &purchase, &[]).await;
+    let last_unit = layer(
+        0x10,
+        product.id,
+        purchase.1.id,
+        0,
+        date(2026, 12, 1),
+        1_000,
+        700,
+    );
+    commit_layers(store, std::slice::from_ref(&last_unit)).await;
+
+    // `join!` starts both tasks in the same poll, so they race for the product lock. Each one
+    // holds what it read for a while before writing: without the lock both would see the unit
+    // and both would take it.
+    let take_the_unit = || async {
+        let mut tx = begin(store).await;
+        tx.lock_products(&[product.id])
+            .await
+            .expect("lock_products");
+        let layers = tx.open_layers(product.id).await.expect("open_layers");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        match layers.first() {
+            Some(layer) if layer.qty_remaining >= milli(1_000) => {
+                tx.update_layer(layer.id, Quantity::ZERO, 0, true)
+                    .await
+                    .expect("update_layer");
+                tx.commit().await.expect("commit");
+                true
+            }
+            _ => false,
+        }
+    };
+    let (first, second) = tokio::join!(take_the_unit(), take_the_unit());
+    assert_eq!(
+        [first, second].iter().filter(|taken| **taken).count(),
+        1,
+        "exactly one task takes the last unit: the other must see it gone"
+    );
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.layers_for_operation(purchase.1.id)
+            .await
+            .map(|layers| layers.iter().map(|l| l.qty_remaining).collect::<Vec<_>>()),
+        Ok(vec![Quantity::ZERO]),
+        "nothing is left"
+    );
+    assert_eq!(tx.open_layers(product.id).await, Ok(Vec::new()));
 }

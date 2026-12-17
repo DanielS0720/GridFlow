@@ -2,7 +2,7 @@
 
 use axum::Json;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{FromRequest, FromRequestParts, Path, Request};
+use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use serde::de::DeserializeOwned;
@@ -50,6 +50,29 @@ where
         match Path::<T>::from_request_parts(parts, state).await {
             Ok(Path(value)) => Ok(ApiPath(value)),
             Err(rejection) => Err(path_rejection_to_error(&rejection)),
+        }
+    }
+}
+
+/// Query-string parameters that are rejected with an [`ApiError`] instead of axum's plain-text
+/// rejection.
+///
+/// A value that does not parse, such as an unknown status for an enum, becomes
+/// `422 validation_error`. Parameters left out are the handler's defaults: declare them as
+/// `Option` or with `#[serde(default)]`.
+pub struct ApiQuery<T>(pub T);
+
+impl<S, T> FromRequestParts<S> for ApiQuery<T>
+where
+    S: Send + Sync,
+    T: DeserializeOwned,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        match Query::<T>::from_request_parts(parts, state).await {
+            Ok(Query(value)) => Ok(ApiQuery(value)),
+            Err(rejection) => Err(ApiError::Validation(rejection.body_text())),
         }
     }
 }
@@ -110,6 +133,51 @@ mod tests {
             assert!(
                 matches!(&error, ApiError::Validation(message) if !message.is_empty()),
                 "{content_type:?} {body:?}: {error:?}"
+            );
+        }
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Filter {
+        status: Option<String>,
+        limit: Option<u32>,
+    }
+
+    async fn query(uri: &str) -> Result<Filter, ApiError> {
+        let (mut parts, _) = Request::builder()
+            .uri(uri)
+            .body(Body::empty())
+            .unwrap()
+            .into_parts();
+        ApiQuery::<Filter>::from_request_parts(&mut parts, &())
+            .await
+            .map(|ApiQuery(filter)| filter)
+    }
+
+    #[tokio::test]
+    async fn a_valid_query_is_extracted_and_parameters_are_optional() {
+        let filter = query("/?status=sold&limit=3").await.unwrap();
+        assert_eq!(
+            (filter.status.as_deref(), filter.limit),
+            (Some("sold"), Some(3))
+        );
+        let filter = query("/").await.unwrap();
+        assert_eq!((filter.status, filter.limit), (None, None));
+    }
+
+    #[tokio::test]
+    async fn a_bad_query_is_a_validation_error() {
+        for uri in [
+            "/?limit=many",
+            "/?limit=-1",
+            "/?unknown=1",
+            "/?status=a&status=b",
+        ] {
+            let error = query(uri).await.unwrap_err();
+            assert!(
+                matches!(&error, ApiError::Validation(message) if !message.is_empty()),
+                "{uri}: {error:?}"
             );
         }
     }

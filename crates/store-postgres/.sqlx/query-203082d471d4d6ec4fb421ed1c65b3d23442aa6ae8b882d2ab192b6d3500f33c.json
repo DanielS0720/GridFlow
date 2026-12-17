@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO serial_items (id, product_id, serial, cost, status)\n         VALUES ($1, $2, $3, $4, $5)\n         ON CONFLICT (product_id, serial) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "203082d471d4d6ec4fb421ed1c65b3d23442aa6ae8b882d2ab192b6d3500f33c"
+}

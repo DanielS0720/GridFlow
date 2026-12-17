@@ -1,6 +1,7 @@
 #![doc = "SQLite implementation of the GridFlow storage contract."]
 
 pub mod backup;
+mod inventory;
 mod operations;
 mod tx;
 
@@ -16,8 +17,8 @@ use gridflow_core::{
 use gridflow_store::{
     BusinessSettings, Category, Contact, ContactKind, MoneyAccount, MoneyAccountKind, NewCategory,
     NewContact, NewMoneyAccount, NewProduct, NewUser, OpenItem, OpenItemKind, Operation,
-    OperationDetail, OperationFilter, Product, ProductKind, Role, Session, Store, StoreError,
-    StoreTx, User, normalize_username,
+    OperationDetail, OperationFilter, Product, ProductKind, Role, SerialItem, SerialStatus,
+    Session, StockRow, Store, StoreError, StoreTx, User, normalize_username,
 };
 use sqlx::error::ErrorKind;
 use sqlx::migrate::Migrator;
@@ -1187,5 +1188,20 @@ impl Store for SqliteStore {
         .fetch_one(&self.pool)
         .await
         .map_err(backend)
+    }
+
+    async fn stock(&self) -> Result<Vec<StockRow>, StoreError> {
+        inventory::stock(&self.pool).await
+    }
+
+    async fn serial_items_for_product(
+        &self,
+        product_id: Uuid,
+        status: Option<SerialStatus>,
+    ) -> Result<Vec<SerialItem>, StoreError> {
+        if !inventory::product_exists(&self.pool, product_id).await? {
+            return Err(StoreError::NotFound);
+        }
+        inventory::serial_items_for_product(&self.pool, product_id, status).await
     }
 }

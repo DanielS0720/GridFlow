@@ -420,11 +420,11 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
   - `Store` reads: `stock() -> Vec<StockRow { product_id, on_hand: Quantity, value_base: i64 }>` (layers sum for normal products; in-stock serial count × 1 and cost sum for serial products), `serial_items_for_product(product_id, status: Option<SerialStatus>)`.
   - `GET /products` now fills `on_hand` and `stock_value_base`; `GET /products/{id}/serials?status=` is added.
 
-- [ ] **Step 1: Write the failing contract checks:** `layers_fifo_order` (layers inserted out of date order come back ordered by date then id); `consumption_updates_layer` ; `serial_items_unique_per_product` (`Conflict("serial_taken")`); `stock_sums_layers_and_serials`; `concurrent_layer_consumption`: two tasks each `begin` → `lock_products([p])` → read `open_layers` (one layer, qty 1) → if `qty_remaining >= 1` set it to 0 and commit, else drop → exactly one task consumed, final `qty_remaining == 0` (both engines).
-- [ ] **Step 2:** `cargo test --workspace` → fail.
-- [ ] **Step 3:** Implement; regenerate `.sqlx`.
-- [ ] **Step 4:** `cargo test --workspace`, `bash scripts/sqlx-check.sh` → pass.
-- [ ] **Step 5:** Commit `feat(store): fifo layers and serial items`.
+- [x] **Step 1: Write the failing contract checks:** `layers_fifo_order` (layers inserted out of date order come back ordered by date then id); `consumption_updates_layer` ; `serial_items_unique_per_product` (`Conflict("serial_taken")`); `stock_sums_layers_and_serials`; `concurrent_layer_consumption`: two tasks each `begin` → `lock_products([p])` → read `open_layers` (one layer, qty 1) → if `qty_remaining >= 1` set it to 0 and commit, else drop → exactly one task consumed, final `qty_remaining == 0` (both engines).
+- [x] **Step 2:** `cargo test --workspace` → fail.
+- [x] **Step 3:** Implement; regenerate `.sqlx`.
+- [x] **Step 4:** `cargo test --workspace`, `bash scripts/sqlx-check.sh` → pass.
+- [x] **Step 5:** Commit `feat(store): fifo layers and serial items`.
 
 ---
 

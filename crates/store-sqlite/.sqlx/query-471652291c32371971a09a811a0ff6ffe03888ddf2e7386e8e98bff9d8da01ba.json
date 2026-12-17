@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT serial_item_id AS \"serial_item_id!: Hyphenated\",\n                  operation_id AS \"operation_id!: Hyphenated\", line_no AS \"line_no!\",\n                  direction AS \"direction!\", cost AS \"cost!: i64\"\n           FROM serial_movements WHERE operation_id = ? ORDER BY line_no, serial_item_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "serial_item_id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "serial_movements",
+            "name": "serial_item_id"
+          }
+        }
+      },
+      {
+        "name": "operation_id!: Hyphenated",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "serial_movements",
+            "name": "operation_id"
+          }
+        }
+      },
+      {
+        "name": "line_no!",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "serial_movements",
+            "name": "line_no"
+          }
+        }
+      },
+      {
+        "name": "direction!",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "serial_movements",
+            "name": "direction"
+          }
+        }
+      },
+      {
+        "name": "cost!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "serial_movements",
+            "name": "cost"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "471652291c32371971a09a811a0ff6ffe03888ddf2e7386e8e98bff9d8da01ba"
+}

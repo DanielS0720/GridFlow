@@ -8,15 +8,20 @@
 //! deadlocks: settings row → operations → products → open items → fixed assets, and within
 //! each kind by ascending id. SQLite takes the database write lock when the transaction begins
 //! (`BEGIN IMMEDIATE`), so there its lock methods are plain reads.
+//!
+//! **Inventory.** The product lock is what serializes work on a product's stock: take it with
+//! [`StoreTx::lock_products`] before reading or writing the product's layers, so no method locks
+//! layers. Serial items are locked by [`StoreTx::serial_items`], always after their products.
 
 use async_trait::async_trait;
 use chrono::NaiveDate;
-use gridflow_core::JournalEntry;
+use gridflow_core::{JournalEntry, Quantity};
 use uuid::Uuid;
 
 use crate::{
-    BusinessSettings, Category, Contact, MoneyAccount, MoneyMovement, OpenItem, Operation,
-    OperationKind, OperationLine, OperationStatus, Product, SettlementRow, StoreError,
+    BusinessSettings, Category, Consumption, Contact, InventoryLayer, MoneyAccount, MoneyMovement,
+    OpenItem, Operation, OperationKind, OperationLine, OperationStatus, Product, SerialItem,
+    SerialMovement, SerialStatus, SettlementRow, StoreError,
 };
 
 /// An open write transaction, from [`Store::begin`](crate::Store::begin).
@@ -166,6 +171,94 @@ pub trait StoreTx: Send {
     /// those, other than itself, with a settlement on one of its open items. Each appears once,
     /// ordered by date and then id.
     async fn dependents(&mut self, operation_id: Uuid) -> Result<Vec<Operation>, StoreError>;
+
+    /// The layers of `product_id` that can still be sold from: active, with something remaining,
+    /// oldest first (by date, then id).
+    ///
+    /// A plain read. Call [`StoreTx::lock_products`] first: the product lock is what keeps
+    /// another transaction from taking the same goods, so a PostgreSQL implementation does not
+    /// lock the layers themselves.
+    async fn open_layers(&mut self, product_id: Uuid) -> Result<Vec<InventoryLayer>, StoreError>;
+
+    /// Writes a layer of an operation already inserted, of a product locked with
+    /// [`StoreTx::lock_products`].
+    ///
+    /// A `qty_in` that is not positive, a `qty_remaining` outside `0..=qty_in` or a negative cost
+    /// fails with [`StoreError::Invalid`]. Other constraint failures, such as an unknown
+    /// reference or an id that already exists, are [`StoreError::Backend`]; checking references
+    /// first is the caller's job.
+    async fn insert_layer(&mut self, layer: &InventoryLayer) -> Result<(), StoreError>;
+
+    /// The layers an operation created, whether or not they are active or used up, by line number
+    /// and then id.
+    async fn layers_for_operation(
+        &mut self,
+        operation_id: Uuid,
+    ) -> Result<Vec<InventoryLayer>, StoreError>;
+
+    /// Stores what is left of a layer and whether it still counts. The caller must hold the
+    /// product's lock.
+    ///
+    /// [`StoreError::NotFound`] for an unknown id; a `qty_remaining` above the layer's `qty_in`
+    /// or a negative quantity or cost fails with [`StoreError::Invalid`].
+    async fn update_layer(
+        &mut self,
+        id: Uuid,
+        qty_remaining: Quantity,
+        cost_remaining: i64,
+        active: bool,
+    ) -> Result<(), StoreError>;
+
+    /// Writes what operation lines took from layers. A `quantity` that is not positive or a
+    /// negative `cost` fails with [`StoreError::Invalid`]; other constraint failures are
+    /// [`StoreError::Backend`], as for [`StoreTx::insert_layer`].
+    async fn insert_consumptions(&mut self, rows: &[Consumption]) -> Result<(), StoreError>;
+
+    /// What an operation took from layers, by line number and then layer id.
+    async fn consumptions_for_operation(
+        &mut self,
+        operation_id: Uuid,
+    ) -> Result<Vec<Consumption>, StoreError>;
+
+    /// The items of `product_id` whose serial is in `serials`, of any status, in the order of
+    /// `serials`. Unknown serials are skipped and a repeated serial is returned once, at its first
+    /// position.
+    ///
+    /// On PostgreSQL the rows are taken `FOR UPDATE`, in ascending id order, so a status change
+    /// cannot race with a cancellation; the caller holds the product's lock first (products
+    /// before items), which is what serializes operations on the same product. On SQLite this is
+    /// a plain read.
+    async fn serial_items(
+        &mut self,
+        product_id: Uuid,
+        serials: &[String],
+    ) -> Result<Vec<SerialItem>, StoreError>;
+
+    /// Writes a serial item of a product locked with [`StoreTx::lock_products`].
+    ///
+    /// A serial the product already has fails with `Conflict("serial_taken")` and leaves the
+    /// transaction usable. A negative cost fails with [`StoreError::Invalid`]; other constraint
+    /// failures are [`StoreError::Backend`], as for [`StoreTx::insert_layer`].
+    async fn insert_serial_item(&mut self, item: &SerialItem) -> Result<(), StoreError>;
+
+    /// Changes the status of a serial item and, with `Some`, its cost. [`StoreError::NotFound`]
+    /// for an unknown id; a negative cost fails with [`StoreError::Invalid`].
+    async fn set_serial_status(
+        &mut self,
+        id: Uuid,
+        status: SerialStatus,
+        cost: Option<i64>,
+    ) -> Result<(), StoreError>;
+
+    /// Writes serial movements of operations and serial items already inserted. Constraint
+    /// failures are [`StoreError::Backend`], as for [`StoreTx::insert_layer`].
+    async fn insert_serial_movements(&mut self, rows: &[SerialMovement]) -> Result<(), StoreError>;
+
+    /// The serial movements an operation made, by line number and then serial item id.
+    async fn serial_movements_for_operation(
+        &mut self,
+        operation_id: Uuid,
+    ) -> Result<Vec<SerialMovement>, StoreError>;
 
     /// Writes the entry header and all its lines, keeping the line order.
     ///

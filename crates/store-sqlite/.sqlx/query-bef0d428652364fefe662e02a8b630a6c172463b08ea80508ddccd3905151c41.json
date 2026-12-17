@@ -1,0 +1,40 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT s.product_id AS \"product_id!: Hyphenated\",\n                  COUNT(CASE WHEN s.status = 'in_stock' THEN 1 END) AS \"units!: i64\",\n                  COALESCE(SUM(CASE WHEN s.status = 'in_stock' THEN s.cost ELSE 0 END), 0)\n                      AS \"value_base!: i64\"\n           FROM serial_items s JOIN products p ON p.id = s.product_id\n           WHERE p.serial_tracked = 1\n           GROUP BY s.product_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "product_id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "serial_items",
+            "name": "product_id"
+          }
+        }
+      },
+      {
+        "name": "units!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "value_base!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "bef0d428652364fefe662e02a8b630a6c172463b08ea80508ddccd3905151c41"
+}
