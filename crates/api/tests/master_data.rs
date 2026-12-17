@@ -1,0 +1,874 @@
+mod common;
+
+use common::{TestApp, engines};
+use reqwest::{Method, Response};
+use serde_json::{Value, json};
+
+async fn call(app: &TestApp, method: Method, path: &str, token: &str, body: &Value) -> Response {
+    app.client
+        .request(method, app.url(&format!("/api/v1{path}")))
+        .bearer_auth(token)
+        .json(body)
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn get(app: &TestApp, path: &str, token: &str) -> Response {
+    app.client
+        .get(app.url(&format!("/api/v1{path}")))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn post(app: &TestApp, path: &str, token: &str, body: &Value) -> Response {
+    call(app, Method::POST, path, token, body).await
+}
+
+async fn patch(app: &TestApp, path: &str, token: &str, body: &Value) -> Response {
+    call(app, Method::PATCH, path, token, body).await
+}
+
+async fn created(app: &TestApp, path: &str, token: &str, key: &str, body: &Value) -> Value {
+    let response = post(app, path, token, body).await;
+    assert_eq!(response.status(), 201, "{} {path}", app.engine);
+    let mut body: Value = response.json().await.unwrap();
+    body[key].take()
+}
+
+async fn assert_error(response: Response, status: u16, code: &str) {
+    assert_eq!(response.status(), status);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["code"], code);
+    assert!(body["message"].as_str().is_some_and(|m| !m.is_empty()));
+}
+
+async fn list(app: &TestApp, path: &str, token: &str, key: &str) -> Vec<Value> {
+    let response = get(app, path, token).await;
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.unwrap();
+    body[key].as_array().unwrap().clone()
+}
+
+fn id_of(row: &Value) -> String {
+    row["id"].as_str().unwrap().to_owned()
+}
+
+async fn category_id(app: &TestApp, token: &str, level: &str, name: &str) -> String {
+    let categories = list(app, "/categories", token, "categories").await;
+    let found = categories
+        .iter()
+        .find(|c| c["level"] == level && c["name"] == name)
+        .unwrap();
+    id_of(found)
+}
+
+fn seeded(categories: &[Value]) -> Vec<(String, String)> {
+    categories
+        .iter()
+        .map(|c| {
+            (
+                c["level"].as_str().unwrap().to_owned(),
+                c["name"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn pair(level: &str, name: &str) -> (String, String) {
+    (level.to_owned(), name.to_owned())
+}
+
+fn setup_body(extra: Value) -> Value {
+    let mut body = json!({
+        "business_name": "Acme Supplies",
+        "base_currency": "MXN",
+        "username": "daniel",
+        "display_name": "Daniel Suarez",
+        "password": "correct horse battery",
+    });
+    for (key, value) in extra.as_object().unwrap() {
+        body[key] = value.clone();
+    }
+    body
+}
+
+async fn setup(app: &TestApp, extra: Value) {
+    let response = post(app, "/setup", "", &setup_body(extra)).await;
+    assert_eq!(response.status(), 201);
+}
+
+#[tokio::test]
+async fn setup_seeds_spanish_categories_by_default() {
+    for app in engines().await {
+        setup(&app, json!({})).await;
+        let token = app.owner_token().await;
+        let categories = list(&app, "/categories", &token, "categories").await;
+        assert_eq!(categories.len(), 12, "{}", app.engine);
+        assert!(categories.iter().all(|c| c["active"] == true));
+        let seeds = seeded(&categories);
+        assert!(seeds.contains(&pair("operating_expenses", "Renta")));
+        assert!(seeds.contains(&pair("revenue", "Ventas")));
+        assert!(seeds.contains(&pair("income_tax", "ISR")));
+        assert!(!seeds.contains(&pair("operating_expenses", "Rent")));
+    }
+}
+
+#[tokio::test]
+async fn setup_seeds_english_categories_on_request() {
+    for app in engines().await {
+        setup(&app, json!({ "locale": "en" })).await;
+        let token = app.owner_token().await;
+        let seeds = seeded(&list(&app, "/categories", &token, "categories").await);
+        assert_eq!(seeds.len(), 12, "{}", app.engine);
+        assert!(seeds.contains(&pair("operating_expenses", "Rent")));
+        assert!(seeds.contains(&pair("revenue", "Sales")));
+        assert!(seeds.contains(&pair("income_tax", "Income tax")));
+        assert!(!seeds.contains(&pair("operating_expenses", "Renta")));
+    }
+}
+
+#[tokio::test]
+async fn setup_rejects_an_unknown_locale_and_seeds_nothing() {
+    for app in engines().await {
+        let response = post(&app, "/setup", "", &setup_body(json!({ "locale": "fr" }))).await;
+        assert_error(response, 422, "validation_error").await;
+        setup(&app, json!({})).await;
+        let token = app.owner_token().await;
+        assert_eq!(
+            list(&app, "/categories", &token, "categories").await.len(),
+            12
+        );
+    }
+}
+
+#[tokio::test]
+async fn viewer_cannot_create_but_can_list() {
+    for app in engines().await {
+        let viewer = app.viewer_token().await;
+        let bodies = [
+            (
+                "/categories",
+                json!({ "name": "Extra", "level": "revenue" }),
+            ),
+            ("/contacts", json!({ "name": "Ana", "kind": "customer" })),
+            (
+                "/money-accounts",
+                json!({ "name": "Caja", "kind": "cash", "currency": "MXN" }),
+            ),
+            (
+                "/products",
+                json!({ "name": "Cable", "kind": "resale", "unit": "pza" }),
+            ),
+        ];
+        let ghost = "00000000-0000-7000-8000-000000000000";
+        for (path, body) in bodies {
+            let response = post(&app, path, &viewer, &body).await;
+            assert_error(response, 403, "forbidden").await;
+            let response = patch(&app, &format!("{path}/{ghost}"), &viewer, &json!({})).await;
+            assert_error(response, 403, "forbidden").await;
+            let response = post(&app, path, &viewer, &json!("not an object")).await;
+            assert_error(response, 403, "forbidden").await;
+            assert_eq!(get(&app, path, &viewer).await.status(), 200, "{path}");
+        }
+        assert_eq!(get(&app, "/settings", &viewer).await.status(), 200);
+    }
+}
+
+#[tokio::test]
+async fn master_data_requires_a_signed_in_user() {
+    for app in engines().await {
+        app.owner_token().await;
+        for path in [
+            "/categories",
+            "/contacts",
+            "/money-accounts",
+            "/products",
+            "/settings",
+        ] {
+            assert_error(get(&app, path, "nope").await, 401, "unauthenticated").await;
+            let response = app
+                .client
+                .get(app.url(&format!("/api/v1{path}")))
+                .send()
+                .await
+                .unwrap();
+            assert_error(response, 401, "unauthenticated").await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn bookkeeper_can_create_product() {
+    for app in engines().await {
+        let token = app.bookkeeper_token().await;
+        let product = created(
+            &app,
+            "/products",
+            &token,
+            "product",
+            &json!({
+                "sku": " CAB-1 ",
+                "name": " USB cable ",
+                "kind": "resale",
+                "unit": "pza",
+            }),
+        )
+        .await;
+        assert_eq!(product["sku"], "CAB-1");
+        assert_eq!(product["name"], "USB cable");
+        assert_eq!(product["kind"], "resale");
+        assert_eq!(product["serial_tracked"], false);
+        assert_eq!(product["unit"], "pza");
+        assert_eq!(product["revenue_category_id"], Value::Null);
+        assert_eq!(product["active"], true);
+        assert_eq!(product["on_hand"], "0");
+        assert_eq!(product["stock_value_base"], 0);
+        let listed = list(&app, "/products", &token, "products").await;
+        assert_eq!(listed, vec![product]);
+    }
+}
+
+#[tokio::test]
+async fn product_with_unknown_or_expense_revenue_category_is_rejected() {
+    for app in engines().await {
+        setup(&app, json!({})).await;
+        let token = app.owner_token().await;
+        let sales = category_id(&app, &token, "revenue", "Ventas").await;
+        let rent = category_id(&app, &token, "operating_expenses", "Renta").await;
+        let interest = category_id(&app, &token, "other_income", "Intereses ganados").await;
+        let new_product = |category: &str, name: &str| json!({ "name": name, "kind": "resale", "unit": "pza", "revenue_category_id": category });
+        for category in [
+            "00000000-0000-7000-8000-000000000000",
+            rent.as_str(),
+            interest.as_str(),
+        ] {
+            let response = post(&app, "/products", &token, &new_product(category, "A")).await;
+            assert_error(response, 422, "validation_error").await;
+        }
+        let response = patch(
+            &app,
+            &format!("/categories/{sales}"),
+            &token,
+            &json!({ "active": false }),
+        )
+        .await;
+        assert_eq!(response.status(), 200);
+        let response = post(&app, "/products", &token, &new_product(&sales, "A")).await;
+        assert_error(response, 422, "validation_error").await;
+        patch(
+            &app,
+            &format!("/categories/{sales}"),
+            &token,
+            &json!({ "active": true }),
+        )
+        .await;
+        let product = created(
+            &app,
+            "/products",
+            &token,
+            "product",
+            &new_product(&sales, "A"),
+        )
+        .await;
+        assert_eq!(product["revenue_category_id"], sales);
+        assert!(list(&app, "/products", &token, "products").await.len() == 1);
+
+        let path = format!("/products/{}", id_of(&product));
+        let response = patch(&app, &path, &token, &json!({ "revenue_category_id": rent })).await;
+        assert_error(response, 422, "validation_error").await;
+        let response = patch(&app, &path, &token, &json!({ "revenue_category_id": null })).await;
+        assert_eq!(response.status(), 200);
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["product"]["revenue_category_id"], Value::Null);
+        let response = patch(
+            &app,
+            &path,
+            &token,
+            &json!({ "revenue_category_id": sales }),
+        )
+        .await;
+        assert_eq!(response.status(), 200);
+        let response = patch(&app, &path, &token, &json!({ "name": "B" })).await;
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["product"]["revenue_category_id"], sales);
+    }
+}
+
+#[tokio::test]
+async fn service_products_cannot_be_serial_tracked() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let service = |serial: bool| json!({ "name": "Repair", "kind": "service", "unit": "h", "serial_tracked": serial });
+        let response = post(&app, "/products", &token, &service(true)).await;
+        assert_error(response, 422, "validation_error").await;
+        assert!(list(&app, "/products", &token, "products").await.is_empty());
+        let plain = created(&app, "/products", &token, "product", &service(false)).await;
+        assert_eq!(plain["serial_tracked"], false);
+        let laptop = created(
+            &app,
+            "/products",
+            &token,
+            "product",
+            &json!({ "name": "Laptop", "kind": "resale", "unit": "pza", "serial_tracked": true }),
+        )
+        .await;
+        assert_eq!(laptop["serial_tracked"], true);
+    }
+}
+
+#[tokio::test]
+async fn only_owner_patches_settings() {
+    for app in engines().await {
+        let owner = app.owner_token().await;
+        let bookkeeper = app.bookkeeper_token().await;
+        let viewer = app.viewer_token().await;
+        let response = get(&app, "/settings", &viewer).await;
+        let before: Value = response.json().await.unwrap();
+        assert_eq!(before["business_name"], "Acme Supplies");
+        assert_eq!(before["base_currency"], "MXN");
+        assert_eq!(before["closed_through"], Value::Null);
+        assert_eq!(before["serial_threshold"], 5_000_000);
+
+        for token in [&bookkeeper, &viewer] {
+            let response = patch(
+                &app,
+                "/settings",
+                token,
+                &json!({ "serial_threshold": null }),
+            )
+            .await;
+            assert_error(response, 403, "forbidden").await;
+        }
+        let unchanged: Value = get(&app, "/settings", &owner).await.json().await.unwrap();
+        assert_eq!(unchanged, before);
+
+        let response = patch(
+            &app,
+            "/settings",
+            &owner,
+            &json!({ "serial_threshold": null }),
+        )
+        .await;
+        assert_eq!(response.status(), 200);
+        let patched: Value = response.json().await.unwrap();
+        assert_eq!(patched["serial_threshold"], Value::Null);
+        assert_eq!(patched["business_name"], "Acme Supplies");
+        let shown: Value = get(&app, "/settings", &bookkeeper)
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(shown["serial_threshold"], Value::Null);
+
+        let renamed: Value = patch(
+            &app,
+            "/settings",
+            &owner,
+            &json!({ "business_name": " New Name " }),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(renamed["business_name"], "New Name");
+        assert_eq!(
+            renamed["serial_threshold"],
+            Value::Null,
+            "absent means no change"
+        );
+
+        let set: Value = patch(
+            &app,
+            "/settings",
+            &owner,
+            &json!({ "serial_threshold": 250 }),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(set["serial_threshold"], 250);
+        assert_eq!(set["business_name"], "New Name");
+        let same: Value = patch(&app, "/settings", &owner, &json!({}))
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(same, set);
+    }
+}
+
+#[tokio::test]
+async fn settings_patch_rejects_bad_values() {
+    for app in engines().await {
+        let owner = app.owner_token().await;
+        let before: Value = get(&app, "/settings", &owner).await.json().await.unwrap();
+        for body in [
+            json!({ "serial_threshold": 0 }),
+            json!({ "serial_threshold": -5 }),
+            json!({ "serial_threshold": "10" }),
+            json!({ "business_name": "   " }),
+            json!({ "business_name": "x".repeat(201) }),
+            json!({ "base_currency": "USD" }),
+            json!({ "closed_through": "2027-01-31" }),
+        ] {
+            let response = patch(&app, "/settings", &owner, &body).await;
+            assert_error(response, 422, "validation_error").await;
+        }
+        let after: Value = get(&app, "/settings", &owner).await.json().await.unwrap();
+        assert_eq!(after, before);
+    }
+}
+
+#[tokio::test]
+async fn categories_are_unique_per_level_and_can_be_renamed_and_deactivated() {
+    for app in engines().await {
+        let token = app.bookkeeper_token().await;
+        let revenue = created(
+            &app,
+            "/categories",
+            &token,
+            "category",
+            &json!({ "name": " Online ", "level": "revenue" }),
+        )
+        .await;
+        assert_eq!(revenue["name"], "Online");
+        assert_eq!(revenue["level"], "revenue");
+        assert_eq!(revenue["active"], true);
+        let other = created(
+            &app,
+            "/categories",
+            &token,
+            "category",
+            &json!({ "name": "Online", "level": "other_income" }),
+        )
+        .await;
+        let response = post(
+            &app,
+            "/categories",
+            &token,
+            &json!({ "name": "Online", "level": "revenue" }),
+        )
+        .await;
+        assert_error(response, 409, "name_taken").await;
+        for body in [
+            json!({ "name": "", "level": "revenue" }),
+            json!({ "name": "x".repeat(201), "level": "revenue" }),
+            json!({ "name": "A", "level": "bogus" }),
+            json!({ "name": "A" }),
+            json!({ "name": "A", "level": "revenue", "active": false }),
+        ] {
+            assert_error(
+                post(&app, "/categories", &token, &body).await,
+                422,
+                "validation_error",
+            )
+            .await;
+        }
+
+        let path = format!("/categories/{}", id_of(&revenue));
+        let renamed: Value = patch(&app, &path, &token, &json!({ "name": "Web" }))
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(renamed["category"]["name"], "Web");
+        assert_eq!(renamed["category"]["active"], true);
+        let off: Value = patch(&app, &path, &token, &json!({ "active": false }))
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(off["category"]["active"], false);
+        assert_eq!(off["category"]["name"], "Web");
+        let same: Value = patch(&app, &path, &token, &json!({}))
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(same, off);
+        let other_path = format!("/categories/{}", id_of(&other));
+        let response = patch(&app, &other_path, &token, &json!({ "name": "Web" })).await;
+        assert_eq!(response.status(), 200, "the same name in another level");
+        let response = patch(&app, &path, &token, &json!({ "name": "Web" })).await;
+        assert_eq!(response.status(), 200, "restating the current name");
+
+        assert_error(
+            patch(&app, &path, &token, &json!({ "level": "income_tax" })).await,
+            422,
+            "validation_error",
+        )
+        .await;
+        let ghost = "/categories/00000000-0000-7000-8000-000000000000";
+        assert_error(
+            patch(&app, ghost, &token, &json!({ "active": false })).await,
+            404,
+            "not_found",
+        )
+        .await;
+        assert_error(
+            patch(&app, "/categories/nope", &token, &json!({})).await,
+            422,
+            "validation_error",
+        )
+        .await;
+        assert_eq!(
+            list(&app, "/categories", &token, "categories").await.len(),
+            14
+        );
+    }
+}
+
+#[tokio::test]
+async fn contacts_keep_their_kind_and_can_clear_the_tax_id() {
+    for app in engines().await {
+        let token = app.bookkeeper_token().await;
+        let ana = created(
+            &app,
+            "/contacts",
+            &token,
+            "contact",
+            &json!({ "name": " Ana ", "kind": "customer", "tax_id": " XAXX010101000 " }),
+        )
+        .await;
+        assert_eq!(ana["name"], "Ana");
+        assert_eq!(ana["tax_id"], "XAXX010101000");
+        let blank = created(
+            &app,
+            "/contacts",
+            &token,
+            "contact",
+            &json!({ "name": "Ana", "kind": "both", "tax_id": "  " }),
+        )
+        .await;
+        assert_eq!(blank["tax_id"], Value::Null);
+        let bare = created(
+            &app,
+            "/contacts",
+            &token,
+            "contact",
+            &json!({ "name": "Luis", "kind": "supplier" }),
+        )
+        .await;
+        assert_eq!(bare["tax_id"], Value::Null);
+        for body in [
+            json!({ "name": "A", "kind": "customer", "tax_id": "x".repeat(21) }),
+            json!({ "name": " ", "kind": "customer" }),
+            json!({ "name": "A", "kind": "vendor" }),
+            json!({ "kind": "customer" }),
+        ] {
+            assert_error(
+                post(&app, "/contacts", &token, &body).await,
+                422,
+                "validation_error",
+            )
+            .await;
+        }
+
+        let path = format!("/contacts/{}", id_of(&ana));
+        let kept: Value = patch(&app, &path, &token, &json!({ "name": "Ana Perez" }))
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(kept["contact"]["tax_id"], "XAXX010101000");
+        assert_eq!(kept["contact"]["kind"], "customer");
+        let replaced: Value = patch(&app, &path, &token, &json!({ "tax_id": "PEPA800101AAA" }))
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(replaced["contact"]["tax_id"], "PEPA800101AAA");
+        let cleared: Value = patch(
+            &app,
+            &path,
+            &token,
+            &json!({ "tax_id": null, "active": false }),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(cleared["contact"]["tax_id"], Value::Null);
+        assert_eq!(cleared["contact"]["active"], false);
+        assert_eq!(cleared["contact"]["name"], "Ana Perez");
+        assert_error(
+            patch(&app, &path, &token, &json!({ "kind": "supplier" })).await,
+            422,
+            "validation_error",
+        )
+        .await;
+        assert_error(
+            patch(&app, &path, &token, &json!({ "tax_id": "x".repeat(21) })).await,
+            422,
+            "validation_error",
+        )
+        .await;
+        let ghost = "/contacts/00000000-0000-7000-8000-000000000000";
+        assert_error(
+            patch(&app, ghost, &token, &json!({})).await,
+            404,
+            "not_found",
+        )
+        .await;
+        assert_eq!(list(&app, "/contacts", &token, "contacts").await.len(), 3);
+    }
+}
+
+#[tokio::test]
+async fn money_accounts_have_unique_names_and_a_fixed_currency() {
+    for app in engines().await {
+        let token = app.bookkeeper_token().await;
+        let cash = created(
+            &app,
+            "/money-accounts",
+            &token,
+            "money_account",
+            &json!({ "name": "Caja", "kind": "cash", "currency": "MXN" }),
+        )
+        .await;
+        assert_eq!(cash["currency"], "MXN");
+        assert_eq!(cash["balance"], 0);
+        assert_eq!(cash["balance_base"], 0);
+        let dollars = created(
+            &app,
+            "/money-accounts",
+            &token,
+            "money_account",
+            &json!({ "name": "Dolares", "kind": "bank", "currency": " usd " }),
+        )
+        .await;
+        assert_eq!(dollars["currency"], "USD");
+        let response = post(
+            &app,
+            "/money-accounts",
+            &token,
+            &json!({ "name": "Caja", "kind": "bank", "currency": "USD" }),
+        )
+        .await;
+        assert_error(response, 409, "name_taken").await;
+        for body in [
+            json!({ "name": "A", "kind": "cash", "currency": "XXX" }),
+            json!({ "name": "A", "kind": "cash", "currency": "" }),
+            json!({ "name": "A", "kind": "wallet", "currency": "MXN" }),
+            json!({ "name": "", "kind": "cash", "currency": "MXN" }),
+        ] {
+            assert_error(
+                post(&app, "/money-accounts", &token, &body).await,
+                422,
+                "validation_error",
+            )
+            .await;
+        }
+
+        let path = format!("/money-accounts/{}", id_of(&cash));
+        let renamed: Value = patch(
+            &app,
+            &path,
+            &token,
+            &json!({ "name": "Caja chica", "active": false }),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(renamed["money_account"]["name"], "Caja chica");
+        assert_eq!(renamed["money_account"]["active"], false);
+        assert_eq!(renamed["money_account"]["currency"], "MXN");
+        assert_error(
+            patch(&app, &path, &token, &json!({ "name": "Dolares" })).await,
+            409,
+            "name_taken",
+        )
+        .await;
+        assert_error(
+            patch(&app, &path, &token, &json!({ "currency": "USD" })).await,
+            422,
+            "validation_error",
+        )
+        .await;
+        assert_error(
+            patch(&app, &path, &token, &json!({ "kind": "bank" })).await,
+            422,
+            "validation_error",
+        )
+        .await;
+        let ghost = "/money-accounts/00000000-0000-7000-8000-000000000000";
+        assert_error(
+            patch(&app, ghost, &token, &json!({})).await,
+            404,
+            "not_found",
+        )
+        .await;
+        assert_eq!(
+            list(&app, "/money-accounts", &token, "money_accounts")
+                .await
+                .len(),
+            2
+        );
+    }
+}
+
+#[tokio::test]
+async fn products_have_unique_skus_and_fixed_kind_unit_and_tracking() {
+    for app in engines().await {
+        let token = app.bookkeeper_token().await;
+        let body = |sku: &str, name: &str| json!({ "sku": sku, "name": name, "kind": "resale", "unit": "pza" });
+        let first = created(&app, "/products", &token, "product", &body("A-1", "First")).await;
+        let second = created(&app, "/products", &token, "product", &body("A-2", "Second")).await;
+        let bare = created(
+            &app,
+            "/products",
+            &token,
+            "product",
+            &json!({ "name": "No sku", "kind": "raw_material", "unit": "m" }),
+        )
+        .await;
+        let also_bare = created(
+            &app,
+            "/products",
+            &token,
+            "product",
+            &json!({ "name": "No sku", "kind": "finished_good", "unit": "kg" }),
+        )
+        .await;
+        assert_eq!(bare["sku"], Value::Null);
+        assert_eq!(also_bare["sku"], Value::Null);
+        assert_error(
+            post(&app, "/products", &token, &body("A-1", "Third")).await,
+            409,
+            "sku_taken",
+        )
+        .await;
+        for bad in [
+            json!({ "sku": "", "name": "A", "kind": "resale", "unit": "pza" }),
+            json!({ "sku": "x".repeat(65), "name": "A", "kind": "resale", "unit": "pza" }),
+            json!({ "name": "A", "kind": "resale", "unit": "" }),
+            json!({ "name": "A", "kind": "resale", "unit": "x".repeat(17) }),
+            json!({ "name": "A", "kind": "gadget", "unit": "pza" }),
+            json!({ "name": "", "kind": "resale", "unit": "pza" }),
+            json!({ "name": "A", "kind": "resale" }),
+        ] {
+            assert_error(
+                post(&app, "/products", &token, &bad).await,
+                422,
+                "validation_error",
+            )
+            .await;
+        }
+
+        let path = format!("/products/{}", id_of(&first));
+        let renamed: Value = patch(
+            &app,
+            &path,
+            &token,
+            &json!({ "name": "First v2", "sku": "A-3" }),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(renamed["product"]["name"], "First v2");
+        assert_eq!(renamed["product"]["sku"], "A-3");
+        let reused = created(
+            &app,
+            "/products",
+            &token,
+            "product",
+            &body("A-1", "Reuses a freed SKU"),
+        )
+        .await;
+        assert_eq!(reused["sku"], "A-1");
+        let cleared: Value = patch(
+            &app,
+            &path,
+            &token,
+            &json!({ "sku": null, "active": false }),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(cleared["product"]["sku"], Value::Null);
+        assert_eq!(cleared["product"]["active"], false);
+        let second_path = format!("/products/{}", id_of(&second));
+        assert_error(
+            patch(&app, &second_path, &token, &json!({ "sku": "A-1" })).await,
+            409,
+            "sku_taken",
+        )
+        .await;
+        assert_error(
+            patch(&app, &second_path, &token, &json!({ "sku": "" })).await,
+            422,
+            "validation_error",
+        )
+        .await;
+        for fixed in [
+            json!({ "kind": "service" }),
+            json!({ "unit": "kg" }),
+            json!({ "serial_tracked": true }),
+        ] {
+            assert_error(
+                patch(&app, &second_path, &token, &fixed).await,
+                422,
+                "validation_error",
+            )
+            .await;
+        }
+        let ghost = "/products/00000000-0000-7000-8000-000000000000";
+        assert_error(
+            patch(&app, ghost, &token, &json!({})).await,
+            404,
+            "not_found",
+        )
+        .await;
+        assert_eq!(list(&app, "/products", &token, "products").await.len(), 5);
+    }
+}
+
+#[tokio::test]
+async fn the_openapi_document_describes_the_master_data_routes() {
+    for app in engines().await {
+        let document: Value = app
+            .client
+            .get(app.url("/api/v1/openapi.json"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let paths = &document["paths"];
+        for (path, methods) in [
+            ("/api/v1/categories", vec!["get", "post"]),
+            ("/api/v1/categories/{id}", vec!["patch"]),
+            ("/api/v1/contacts", vec!["get", "post"]),
+            ("/api/v1/contacts/{id}", vec!["patch"]),
+            ("/api/v1/money-accounts", vec!["get", "post"]),
+            ("/api/v1/money-accounts/{id}", vec!["patch"]),
+            ("/api/v1/products", vec!["get", "post"]),
+            ("/api/v1/products/{id}", vec!["patch"]),
+            ("/api/v1/settings", vec!["get", "patch"]),
+        ] {
+            for method in methods {
+                let operation = &paths[path][method];
+                assert!(operation.is_object(), "{method} {path}");
+                assert!(
+                    operation["description"]
+                        .as_str()
+                        .is_some_and(|d| !d.is_empty())
+                        || operation["summary"].as_str().is_some()
+                );
+                assert_eq!(operation["security"], json!([{ "bearer": [] }]));
+            }
+        }
+        let locale = &document["components"]["schemas"]["Locale"];
+        assert_eq!(locale["enum"], json!(["es", "en"]));
+        let threshold = &document["components"]["schemas"]["UpdateSettingsRequest"]["properties"]["serial_threshold"];
+        assert!(threshold.to_string().contains("null"), "{threshold}");
+    }
+}

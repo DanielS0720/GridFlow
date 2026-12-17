@@ -26,6 +26,8 @@ The contract test needs a server where it may create databases. It makes one thr
 GRIDFLOW_TEST_PG_URL=postgres://gridflow:gridflow@127.0.0.1:5432/postgres cargo test -p gridflow-store-postgres
 ```
 
+The API tests (`cargo test -p gridflow-api`) read the same variable: every API flow test runs on SQLite and, when the variable is set, again on a throwaway PostgreSQL database per test app. With `GRIDFLOW_REQUIRE_PG=1` they fail instead of skipping PostgreSQL when it is unset.
+
 Use `127.0.0.1` rather than `localhost` in these URLs. On Windows `localhost` tries `::1` first, and the closed port there costs about two seconds per connection.
 
 Without `GRIDFLOW_TEST_PG_URL` the test prints `skipping: GRIDFLOW_TEST_PG_URL not set` and passes, except when `CI=true`, where it fails so CI can never skip it silently.
@@ -47,7 +49,7 @@ Commit the updated `.sqlx/` files together with the change.
 
 `initialize` takes `LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE` before it checks for users, so of two concurrent calls the second waits and then sees the first one's user. `update_user` locks the target and every active owner with one `SELECT ... ORDER BY id FOR NO KEY UPDATE`, so concurrent changes queue in the same order (no deadlocks) and the last-owner count is taken over rows nobody else can change. Both run at READ COMMITTED regardless of the server default.
 
-`Store::begin` returns a `StoreTx` that also runs at READ COMMITTED. Its lock methods take row locks in one global order (settings row, operations, products, open items, fixed assets; ascending id within each kind) so concurrent operations queue instead of deadlocking. `settings_for_posting` holds the settings row `FOR SHARE` and `lock_settings` holds it `FOR UPDATE`, so a period close waits for postings in flight and postings that start after it see the new `closed_through`.
+`Store::begin` returns a `StoreTx` that also runs at READ COMMITTED. Its lock methods take row locks in one global order (settings row, operations, products, open items, fixed assets; ascending id within each kind) so concurrent operations queue instead of deadlocking. `lock_products` is one `SELECT ... WHERE id = ANY($1) ORDER BY id FOR UPDATE`, so a batch of products is always locked in id order. `settings_for_posting` holds the settings row `FOR SHARE` and `lock_settings` holds it `FOR UPDATE`, so a period close waits for postings in flight and postings that start after it see the new `closed_through`.
 
 ## Upgrading
 

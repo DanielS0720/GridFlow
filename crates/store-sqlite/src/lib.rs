@@ -9,9 +9,13 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, SubsecRound, Utc};
-use gridflow_core::{AccountRef, Currency, JournalEntry, JournalLine, SystemAccount};
+use gridflow_core::{
+    AccountRef, CategoryLevel, Currency, JournalEntry, JournalLine, SystemAccount,
+};
 use gridflow_store::{
-    BusinessSettings, NewUser, Role, Session, Store, StoreError, StoreTx, User, normalize_username,
+    BusinessSettings, Category, Contact, ContactKind, MoneyAccount, MoneyAccountKind, NewCategory,
+    NewContact, NewMoneyAccount, NewProduct, NewUser, Product, ProductKind, Role, Session, Store,
+    StoreError, StoreTx, User, normalize_username,
 };
 use sqlx::error::ErrorKind;
 use sqlx::migrate::Migrator;
@@ -282,12 +286,226 @@ async fn insert_user(conn: &mut SqliteConnection, user: &NewUser) -> Result<User
     })
 }
 
+/// Maps a unique violation to `Conflict(code)`; every other failure is a backend error.
+fn conflict_on_unique(code: &'static str) -> impl Fn(sqlx::Error) -> StoreError {
+    move |error| {
+        if is_violation(&error, ErrorKind::UniqueViolation) {
+            StoreError::Conflict(code)
+        } else {
+            backend(error)
+        }
+    }
+}
+
+/// A product write can break its unique SKU, its revenue category reference or the rule that a
+/// service is never serial tracked.
+fn product_write_error(error: sqlx::Error) -> StoreError {
+    if is_violation(&error, ErrorKind::UniqueViolation) {
+        StoreError::Conflict("sku_taken")
+    } else if is_violation(&error, ErrorKind::ForeignKeyViolation) {
+        StoreError::Invalid("revenue_category_id does not name a category".to_owned())
+    } else if is_violation(&error, ErrorKind::CheckViolation) {
+        StoreError::Invalid("a service cannot be serial tracked".to_owned())
+    } else {
+        backend(error)
+    }
+}
+
+struct CategoryRow {
+    id: Hyphenated,
+    name: String,
+    level: String,
+    active: bool,
+}
+
+impl CategoryRow {
+    fn into_category(self) -> Result<Category, StoreError> {
+        Ok(Category {
+            id: self.id.into_uuid(),
+            name: self.name,
+            level: CategoryLevel::from_key(&self.level)
+                .ok_or_else(|| corrupt("category level", &self.level, "unknown level"))?,
+            active: self.active,
+        })
+    }
+}
+
+struct ContactRow {
+    id: Hyphenated,
+    name: String,
+    kind: String,
+    tax_id: Option<String>,
+    active: bool,
+}
+
+impl ContactRow {
+    fn into_contact(self) -> Result<Contact, StoreError> {
+        Ok(Contact {
+            id: self.id.into_uuid(),
+            name: self.name,
+            kind: ContactKind::from_key(&self.kind)
+                .ok_or_else(|| corrupt("contact kind", &self.kind, "unknown kind"))?,
+            tax_id: self.tax_id,
+            active: self.active,
+        })
+    }
+}
+
+struct MoneyAccountRow {
+    id: Hyphenated,
+    name: String,
+    kind: String,
+    currency: String,
+    active: bool,
+}
+
+impl MoneyAccountRow {
+    fn into_money_account(self) -> Result<MoneyAccount, StoreError> {
+        Ok(MoneyAccount {
+            id: self.id.into_uuid(),
+            name: self.name,
+            kind: MoneyAccountKind::from_key(&self.kind)
+                .ok_or_else(|| corrupt("money account kind", &self.kind, "unknown kind"))?,
+            currency: Currency::parse(&self.currency)
+                .map_err(|error| corrupt("currency", &self.currency, error))?,
+            active: self.active,
+        })
+    }
+}
+
+struct ProductRow {
+    id: Hyphenated,
+    sku: Option<String>,
+    name: String,
+    kind: String,
+    serial_tracked: bool,
+    unit: String,
+    revenue_category_id: Option<Hyphenated>,
+    active: bool,
+}
+
+impl ProductRow {
+    fn into_product(self) -> Result<Product, StoreError> {
+        Ok(Product {
+            id: self.id.into_uuid(),
+            sku: self.sku,
+            name: self.name,
+            kind: ProductKind::from_key(&self.kind)
+                .ok_or_else(|| corrupt("product kind", &self.kind, "unknown kind"))?,
+            serial_tracked: self.serial_tracked,
+            unit: self.unit,
+            revenue_category_id: self.revenue_category_id.map(Hyphenated::into_uuid),
+            active: self.active,
+        })
+    }
+}
+
+pub(crate) async fn fetch_category<'e>(
+    executor: impl Executor<'e, Database = Sqlite>,
+    id: Uuid,
+) -> Result<Category, StoreError> {
+    sqlx::query_as!(
+        CategoryRow,
+        r#"SELECT id AS "id!: Hyphenated", name AS "name!", level AS "level!",
+                  active AS "active!: bool"
+           FROM categories WHERE id = ?"#,
+        id.hyphenated()
+    )
+    .fetch_optional(executor)
+    .await
+    .map_err(backend)?
+    .ok_or(StoreError::NotFound)?
+    .into_category()
+}
+
+pub(crate) async fn fetch_contact<'e>(
+    executor: impl Executor<'e, Database = Sqlite>,
+    id: Uuid,
+) -> Result<Contact, StoreError> {
+    sqlx::query_as!(
+        ContactRow,
+        r#"SELECT id AS "id!: Hyphenated", name AS "name!", kind AS "kind!", tax_id AS "tax_id?",
+                  active AS "active!: bool"
+           FROM contacts WHERE id = ?"#,
+        id.hyphenated()
+    )
+    .fetch_optional(executor)
+    .await
+    .map_err(backend)?
+    .ok_or(StoreError::NotFound)?
+    .into_contact()
+}
+
+pub(crate) async fn fetch_money_account<'e>(
+    executor: impl Executor<'e, Database = Sqlite>,
+    id: Uuid,
+) -> Result<MoneyAccount, StoreError> {
+    sqlx::query_as!(
+        MoneyAccountRow,
+        r#"SELECT id AS "id!: Hyphenated", name AS "name!", kind AS "kind!",
+                  currency AS "currency!", active AS "active!: bool"
+           FROM money_accounts WHERE id = ?"#,
+        id.hyphenated()
+    )
+    .fetch_optional(executor)
+    .await
+    .map_err(backend)?
+    .ok_or(StoreError::NotFound)?
+    .into_money_account()
+}
+
+pub(crate) async fn fetch_product<'e>(
+    executor: impl Executor<'e, Database = Sqlite>,
+    id: Uuid,
+) -> Result<Product, StoreError> {
+    sqlx::query_as!(
+        ProductRow,
+        r#"SELECT id AS "id!: Hyphenated", sku AS "sku?", name AS "name!", kind AS "kind!",
+                  serial_tracked AS "serial_tracked!: bool", unit AS "unit!",
+                  revenue_category_id AS "revenue_category_id?: Hyphenated",
+                  active AS "active!: bool"
+           FROM products WHERE id = ?"#,
+        id.hyphenated()
+    )
+    .fetch_optional(executor)
+    .await
+    .map_err(backend)?
+    .ok_or(StoreError::NotFound)?
+    .into_product()
+}
+
+/// Inserts an active category. The only user-chosen unique value is the name within its level.
+async fn insert_category(
+    conn: &mut SqliteConnection,
+    category: &NewCategory,
+) -> Result<Category, StoreError> {
+    let id = Uuid::now_v7();
+    let created_at = encode_timestamp(now())?;
+    sqlx::query!(
+        "INSERT INTO categories (id, name, level, active, created_at) VALUES (?, ?, ?, 1, ?)",
+        id.hyphenated(),
+        category.name,
+        category.level.key(),
+        created_at
+    )
+    .execute(conn)
+    .await
+    .map_err(conflict_on_unique("name_taken"))?;
+    Ok(Category {
+        id,
+        name: category.name.clone(),
+        level: category.level,
+        active: true,
+    })
+}
+
 #[async_trait]
 impl Store for SqliteStore {
     async fn initialize(
         &self,
         settings: BusinessSettings,
         owner: NewUser,
+        categories: Vec<NewCategory>,
     ) -> Result<User, StoreError> {
         let mut tx = self.begin_write().await?;
         let has_users =
@@ -311,6 +529,9 @@ impl Store for SqliteStore {
         .await
         .map_err(backend)?;
         let user = insert_user(&mut tx, &owner).await?;
+        for category in &categories {
+            insert_category(&mut tx, category).await?;
+        }
         tx.commit().await.map_err(backend)?;
         Ok(user)
     }
@@ -573,6 +794,294 @@ impl Store for SqliteStore {
             return Err(StoreError::NotFound);
         }
         Ok(())
+    }
+
+    async fn update_settings(
+        &self,
+        business_name: Option<String>,
+        serial_threshold: Option<Option<i64>>,
+    ) -> Result<BusinessSettings, StoreError> {
+        let mut tx = self.begin_write().await?;
+        let current = fetch_settings(&mut *tx).await?;
+        let updated = BusinessSettings {
+            business_name: business_name.unwrap_or(current.business_name),
+            serial_threshold: serial_threshold.unwrap_or(current.serial_threshold),
+            ..current
+        };
+        sqlx::query!(
+            "UPDATE settings SET business_name = ?, serial_threshold = ? WHERE id = 1",
+            updated.business_name,
+            updated.serial_threshold
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        Ok(updated)
+    }
+
+    async fn create_category(&self, category: NewCategory) -> Result<Category, StoreError> {
+        let mut conn = self.pool.acquire().await.map_err(backend)?;
+        insert_category(&mut conn, &category).await
+    }
+
+    async fn update_category(
+        &self,
+        id: Uuid,
+        name: Option<String>,
+        active: Option<bool>,
+    ) -> Result<Category, StoreError> {
+        sqlx::query_as!(
+            CategoryRow,
+            r#"UPDATE categories SET name = COALESCE(?, name), active = COALESCE(?, active)
+               WHERE id = ?
+               RETURNING id AS "id!: Hyphenated", name AS "name!", level AS "level!",
+                         active AS "active!: bool""#,
+            name,
+            active,
+            id.hyphenated()
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(conflict_on_unique("name_taken"))?
+        .ok_or(StoreError::NotFound)?
+        .into_category()
+    }
+
+    async fn list_categories(&self) -> Result<Vec<Category>, StoreError> {
+        sqlx::query_as!(
+            CategoryRow,
+            r#"SELECT id AS "id!: Hyphenated", name AS "name!", level AS "level!",
+                      active AS "active!: bool"
+               FROM categories ORDER BY created_at, id"#
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(backend)?
+        .into_iter()
+        .map(CategoryRow::into_category)
+        .collect()
+    }
+
+    async fn create_contact(&self, contact: NewContact) -> Result<Contact, StoreError> {
+        let id = Uuid::now_v7();
+        let created_at = encode_timestamp(now())?;
+        sqlx::query!(
+            "INSERT INTO contacts (id, name, kind, tax_id, active, created_at)
+             VALUES (?, ?, ?, ?, 1, ?)",
+            id.hyphenated(),
+            contact.name,
+            contact.kind.key(),
+            contact.tax_id,
+            created_at
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(backend)?;
+        Ok(Contact {
+            id,
+            name: contact.name,
+            kind: contact.kind,
+            tax_id: contact.tax_id,
+            active: true,
+        })
+    }
+
+    async fn update_contact(
+        &self,
+        id: Uuid,
+        name: Option<String>,
+        tax_id: Option<Option<String>>,
+        active: Option<bool>,
+    ) -> Result<Contact, StoreError> {
+        let set_tax_id = tax_id.is_some();
+        let tax_id = tax_id.flatten();
+        sqlx::query_as!(
+            ContactRow,
+            r#"UPDATE contacts
+               SET name = COALESCE(?, name), tax_id = CASE WHEN ? THEN ? ELSE tax_id END,
+                   active = COALESCE(?, active)
+               WHERE id = ?
+               RETURNING id AS "id!: Hyphenated", name AS "name!", kind AS "kind!",
+                         tax_id AS "tax_id?", active AS "active!: bool""#,
+            name,
+            set_tax_id,
+            tax_id,
+            active,
+            id.hyphenated()
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(backend)?
+        .ok_or(StoreError::NotFound)?
+        .into_contact()
+    }
+
+    async fn list_contacts(&self) -> Result<Vec<Contact>, StoreError> {
+        sqlx::query_as!(
+            ContactRow,
+            r#"SELECT id AS "id!: Hyphenated", name AS "name!", kind AS "kind!",
+                      tax_id AS "tax_id?", active AS "active!: bool"
+               FROM contacts ORDER BY created_at, id"#
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(backend)?
+        .into_iter()
+        .map(ContactRow::into_contact)
+        .collect()
+    }
+
+    async fn create_money_account(
+        &self,
+        account: NewMoneyAccount,
+    ) -> Result<MoneyAccount, StoreError> {
+        let id = Uuid::now_v7();
+        let created_at = encode_timestamp(now())?;
+        sqlx::query!(
+            "INSERT INTO money_accounts (id, name, kind, currency, active, created_at)
+             VALUES (?, ?, ?, ?, 1, ?)",
+            id.hyphenated(),
+            account.name,
+            account.kind.key(),
+            account.currency.code(),
+            created_at
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(conflict_on_unique("name_taken"))?;
+        Ok(MoneyAccount {
+            id,
+            name: account.name,
+            kind: account.kind,
+            currency: account.currency,
+            active: true,
+        })
+    }
+
+    async fn update_money_account(
+        &self,
+        id: Uuid,
+        name: Option<String>,
+        active: Option<bool>,
+    ) -> Result<MoneyAccount, StoreError> {
+        sqlx::query_as!(
+            MoneyAccountRow,
+            r#"UPDATE money_accounts SET name = COALESCE(?, name), active = COALESCE(?, active)
+               WHERE id = ?
+               RETURNING id AS "id!: Hyphenated", name AS "name!", kind AS "kind!",
+                         currency AS "currency!", active AS "active!: bool""#,
+            name,
+            active,
+            id.hyphenated()
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(conflict_on_unique("name_taken"))?
+        .ok_or(StoreError::NotFound)?
+        .into_money_account()
+    }
+
+    async fn list_money_accounts(&self) -> Result<Vec<MoneyAccount>, StoreError> {
+        sqlx::query_as!(
+            MoneyAccountRow,
+            r#"SELECT id AS "id!: Hyphenated", name AS "name!", kind AS "kind!",
+                      currency AS "currency!", active AS "active!: bool"
+               FROM money_accounts ORDER BY created_at, id"#
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(backend)?
+        .into_iter()
+        .map(MoneyAccountRow::into_money_account)
+        .collect()
+    }
+
+    async fn create_product(&self, product: NewProduct) -> Result<Product, StoreError> {
+        let id = Uuid::now_v7();
+        let created_at = encode_timestamp(now())?;
+        let revenue_category_id = product.revenue_category_id.map(|id| id.hyphenated());
+        sqlx::query!(
+            "INSERT INTO products
+                 (id, sku, name, kind, serial_tracked, unit, revenue_category_id, active, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)",
+            id.hyphenated(),
+            product.sku,
+            product.name,
+            product.kind.key(),
+            product.serial_tracked,
+            product.unit,
+            revenue_category_id,
+            created_at
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(product_write_error)?;
+        Ok(Product {
+            id,
+            sku: product.sku,
+            name: product.name,
+            kind: product.kind,
+            serial_tracked: product.serial_tracked,
+            unit: product.unit,
+            revenue_category_id: product.revenue_category_id,
+            active: true,
+        })
+    }
+
+    async fn update_product(
+        &self,
+        id: Uuid,
+        name: Option<String>,
+        sku: Option<Option<String>>,
+        revenue_category_id: Option<Option<Uuid>>,
+        active: Option<bool>,
+    ) -> Result<Product, StoreError> {
+        let set_sku = sku.is_some();
+        let sku = sku.flatten();
+        let set_revenue_category = revenue_category_id.is_some();
+        let revenue_category_id = revenue_category_id.flatten().map(|id| id.hyphenated());
+        sqlx::query_as!(
+            ProductRow,
+            r#"UPDATE products
+               SET name = COALESCE(?, name), sku = CASE WHEN ? THEN ? ELSE sku END,
+                   revenue_category_id = CASE WHEN ? THEN ? ELSE revenue_category_id END,
+                   active = COALESCE(?, active)
+               WHERE id = ?
+               RETURNING id AS "id!: Hyphenated", sku AS "sku?", name AS "name!", kind AS "kind!",
+                         serial_tracked AS "serial_tracked!: bool", unit AS "unit!",
+                         revenue_category_id AS "revenue_category_id?: Hyphenated",
+                         active AS "active!: bool""#,
+            name,
+            set_sku,
+            sku,
+            set_revenue_category,
+            revenue_category_id,
+            active,
+            id.hyphenated()
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(product_write_error)?
+        .ok_or(StoreError::NotFound)?
+        .into_product()
+    }
+
+    async fn list_products(&self) -> Result<Vec<Product>, StoreError> {
+        sqlx::query_as!(
+            ProductRow,
+            r#"SELECT id AS "id!: Hyphenated", sku AS "sku?", name AS "name!", kind AS "kind!",
+                      serial_tracked AS "serial_tracked!: bool", unit AS "unit!",
+                      revenue_category_id AS "revenue_category_id?: Hyphenated",
+                      active AS "active!: bool"
+               FROM products ORDER BY created_at, id"#
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(backend)?
+        .into_iter()
+        .map(ProductRow::into_product)
+        .collect()
     }
 
     async fn post_journal_entry(&self, entry: &JournalEntry) -> Result<(), StoreError> {

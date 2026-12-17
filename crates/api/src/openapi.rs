@@ -22,6 +22,11 @@ use crate::AppState;
         (name = "setup", description = "First-run setup of the business and its owner"),
         (name = "auth", description = "Login, logout and the caller's sessions"),
         (name = "users", description = "User accounts and roles, for owners only"),
+        (name = "settings", description = "Business-wide settings: any signed-in user reads, owners change"),
+        (name = "categories", description = "Income statement categories: any signed-in user reads, owners and bookkeepers write"),
+        (name = "contacts", description = "Customers and suppliers: any signed-in user reads, owners and bookkeepers write"),
+        (name = "money-accounts", description = "Cash, bank and card accounts: any signed-in user reads, owners and bookkeepers write"),
+        (name = "products", description = "Products and services: any signed-in user reads, owners and bookkeepers write"),
     ),
     modifiers(&BearerAuth)
 )]

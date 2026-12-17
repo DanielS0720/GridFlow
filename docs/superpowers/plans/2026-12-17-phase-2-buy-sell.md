@@ -375,16 +375,16 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
   - Validation (422): names trimmed, 1–200 chars; SKU 1–64; unit 1–16; `tax_id` 0–20; money account currency must parse; product `revenue_category_id` must be an active `revenue` category; `serial_threshold` ≥ 1 or `null`.
   - `crates/api/tests/common::engines() -> Vec<TestApp>` and `TestApp::owner_token()`, `bookkeeper_token()`, `viewer_token()` helpers; PostgreSQL uses a fresh database per `TestApp` (same approach as `crates/store-postgres/tests`), dropped at the end.
 
-- [ ] **Step 1: Write the failing tests:** contract `master_data_round_trip` (create, list, update, deactivate each kind; duplicate name → `Conflict`), `initialize_seeds_categories`; API (`master_data.rs`, every test loops over `engines()`):
-  - `setup_seeds_spanish_categories_by_default` (13 categories, includes `("operating_expenses", "Renta")`), `setup_seeds_english_categories_on_request`.
+- [x] **Step 1: Write the failing tests:** contract `master_data_round_trip` (create, list, update, deactivate each kind; duplicate name → `Conflict`), `initialize_seeds_categories`; API (`master_data.rs`, every test loops over `engines()`):
+  - `setup_seeds_spanish_categories_by_default` (12 categories, as the table lists, includes `("operating_expenses", "Renta")`), `setup_seeds_english_categories_on_request`.
   - `viewer_cannot_create_but_can_list` (403 / 200), `bookkeeper_can_create_product`.
   - `product_with_unknown_or_expense_revenue_category_is_rejected` (422).
   - `service_products_cannot_be_serial_tracked` (422).
   - `only_owner_patches_settings` (bookkeeper 403; owner sets `serial_threshold: null` → `GET /settings` shows `null`).
-- [ ] **Step 2:** `cargo test --workspace` → fail.
-- [ ] **Step 3:** Implement store methods (both engines), routes, OpenAPI entries.
-- [ ] **Step 4:** `cargo test --workspace` → pass.
-- [ ] **Step 5:** Commit `feat(api): master data, settings and writer role`.
+- [x] **Step 2:** `cargo test --workspace` → fail.
+- [x] **Step 3:** Implement store methods (both engines), routes, OpenAPI entries.
+- [x] **Step 4:** `cargo test --workspace` → pass.
+- [x] **Step 5:** Commit `feat(api): master data, settings and writer role`.
 
 ---
 

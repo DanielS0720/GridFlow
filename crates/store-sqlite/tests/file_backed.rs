@@ -93,7 +93,10 @@ async fn file_backed_data_survives_reconnect() {
 
     let first = SqliteStore::connect(&url(&path)).await.unwrap();
     assert!(path.exists(), "connect creates a missing database file");
-    let created = first.initialize(settings.clone(), owner).await.unwrap();
+    let created = first
+        .initialize(settings.clone(), owner, Vec::new())
+        .await
+        .unwrap();
     drop(first);
 
     let second = SqliteStore::connect(&url(&path)).await.unwrap();

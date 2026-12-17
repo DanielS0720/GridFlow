@@ -7,11 +7,16 @@ use async_trait::async_trait;
 use chrono::NaiveDate;
 use gridflow_core::JournalEntry;
 use gridflow_store::{
-    BusinessSettings, REVERSED_ENTRY_NOT_FOUND, StoreError, StoreTx, validate_entry,
+    BusinessSettings, Category, Contact, MoneyAccount, Product, REVERSED_ENTRY_NOT_FOUND,
+    StoreError, StoreTx, validate_entry,
 };
 use sqlx::{Sqlite, Transaction};
+use uuid::Uuid;
 
-use crate::{backend, encode_account, encode_date, encode_timestamp, fetch_settings, now};
+use crate::{
+    backend, encode_account, encode_date, encode_timestamp, fetch_category, fetch_contact,
+    fetch_money_account, fetch_product, fetch_settings, now,
+};
 
 /// A write transaction that owns its pooled connection. Dropping it rolls back.
 pub(crate) struct SqliteTx {
@@ -45,6 +50,29 @@ impl StoreTx for SqliteTx {
             return Err(StoreError::NotFound);
         }
         Ok(())
+    }
+
+    async fn category(&mut self, id: Uuid) -> Result<Category, StoreError> {
+        fetch_category(&mut *self.tx, id).await
+    }
+
+    async fn contact(&mut self, id: Uuid) -> Result<Contact, StoreError> {
+        fetch_contact(&mut *self.tx, id).await
+    }
+
+    async fn money_account(&mut self, id: Uuid) -> Result<MoneyAccount, StoreError> {
+        fetch_money_account(&mut *self.tx, id).await
+    }
+
+    async fn lock_products(&mut self, ids: &[Uuid]) -> Result<Vec<Product>, StoreError> {
+        let mut ids = ids.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut products = Vec::with_capacity(ids.len());
+        for id in ids {
+            products.push(fetch_product(&mut *self.tx, id).await?);
+        }
+        Ok(products)
     }
 
     async fn post_journal_entry(&mut self, entry: &JournalEntry) -> Result<(), StoreError> {

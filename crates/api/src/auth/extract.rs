@@ -94,6 +94,27 @@ impl FromRequestParts<AppState> for OwnerOnly {
     }
 }
 
+/// Proof that the request is authenticated and made by an owner or a bookkeeper, with the user
+/// behind it.
+///
+/// Like [`OwnerOnly`] it is an extractor, so it runs before the body and the path are read: a
+/// viewer gets `403 forbidden` whatever else is wrong with the request.
+#[derive(Debug, Clone)]
+pub struct Writer(pub AuthUser);
+
+impl FromRequestParts<AppState> for Writer {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let auth = AuthUser::from_request_parts(parts, state).await?;
+        require_role(&auth, &[Role::Owner, Role::Bookkeeper])?;
+        Ok(Writer(auth))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
