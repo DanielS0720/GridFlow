@@ -582,9 +582,9 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
   - `POST /customer-returns { date, sale_id, refund_account_id?, memo?, lines: [{ source_line_no, quantity, serials? }] }` (§7.7): allowed against sales from closed periods (dated in an open one). Per line: returned quantity + previously returned (active returns) ≤ sold quantity (422); revenue, tax and cost shares with `share_remaining` over the source line (`subtotal_base`, `tax_base`, `cost_base`, document `subtotal`/`tax`); non-serial goods come back as a new layer dated on the return with `cost_in = C_r`; serial goods: the same serial items return to `in_stock` with their original cost. `related_id = sale_id`.
   - `POST /supplier-returns { date, purchase_id, refund_account_id?, memo?, lines: [{ source_line_no, quantity, serials? }] }`: non-serial lines take from the purchase line's own layer (`qty_remaining < quantity` → 409 `layer_consumed`); `C_r = share(cost_remaining, q, qty_remaining)`; serial items must be `in_stock` (else 409 `serial_unavailable`) → `returned`. `related_id = purchase_id`.
 
-- [ ] **Step 1: Write the failing tests:** `partial_return_of_credit_sale_reduces_receivable_and_restocks_at_original_cost`; `return_of_paid_sale_refunds_from_account`; `returns_add_up_to_the_sale_exactly` (return 1 of 3 three times → revenue, VAT and cost reversed equal the sale's exactly); `serial_return_brings_back_the_same_piece`; `over_return_rejected`; `supplier_return_from_consumed_layer` → 409 `layer_consumed`; `supplier_return_reduces_payable_and_vat`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): customer and supplier returns`.
+- [x] **Step 1: Write the failing tests:** `partial_return_of_credit_sale_reduces_receivable_and_restocks_at_original_cost`; `return_of_paid_sale_refunds_from_account`; `returns_add_up_to_the_sale_exactly` (return 1 of 3 three times → revenue, VAT and cost reversed equal the sale's exactly); `serial_return_brings_back_the_same_piece`; `over_return_rejected`; `supplier_return_from_consumed_layer` → 409 `layer_consumed`; `supplier_return_reduces_payable_and_vat`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): customer and supplier returns`.
 
 ---
 
