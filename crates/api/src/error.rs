@@ -40,7 +40,8 @@ pub enum ApiError {
     /// `insufficient_stock`, `serial_taken` (the serial number exists for the product),
     /// `serial_unavailable` (unknown, sold or otherwise not in stock), `layer_consumed` (stock
     /// it brought in was already used), `has_dependents` (other active operations depend on
-    /// it), `already_cancelled`, `not_cancellable` and `opening_exists`.
+    /// it), `already_cancelled`, `not_cancellable`, `asset_not_active` (a disposed fixed asset
+    /// or one whose purchase was cancelled) and `opening_exists`.
     #[error("the request conflicts with existing data ({0})")]
     Conflict(&'static str),
     /// `409 insufficient_stock`: a sale asked for more than the product has. It names the
