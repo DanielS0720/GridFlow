@@ -70,7 +70,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T17 | Descuentos de venta y de compra | [#36](https://github.com/DanielS0720/GridFlow/pull/36) | ✅ |
 | T18 | Cancelaciones | [#37](https://github.com/DanielS0720/GridFlow/pull/37) | ✅ |
 | T19 | Activos fijos, depreciación y baja | [#38](https://github.com/DanielS0720/GridFlow/pull/38) | ✅ |
-| T20 | Cierre de periodo | — | ✅ |
+| T20 | Cierre de periodo | [#39](https://github.com/DanielS0720/GridFlow/pull/39) | ✅ |
 | T21 | Saldos de apertura | — | 📝 |
 | T22 | Recuperar contraseña del dueño (decisión 3C) | — | 📝 |
 | T23 | Escenario completo de la ferretería + documentación | — | 📝 |
