@@ -719,6 +719,37 @@ impl Store for SqliteStore {
         })
     }
 
+    async fn set_password(
+        &self,
+        id: Uuid,
+        password_hash: &str,
+        activate: bool,
+    ) -> Result<User, StoreError> {
+        let mut tx = self.begin_write().await?;
+        let current = fetch_user(&mut *tx, id).await?;
+        let active = current.active || activate;
+        sqlx::query!(
+            "UPDATE users SET password_hash = ?, active = ? WHERE id = ?",
+            password_hash,
+            active,
+            id.hyphenated()
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(backend)?;
+        let revoked_at = encode_timestamp(now())?;
+        sqlx::query!(
+            "UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+            revoked_at,
+            id.hyphenated()
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        Ok(User { active, ..current })
+    }
+
     async fn create_session(
         &self,
         user_id: Uuid,

@@ -124,6 +124,21 @@ pub trait Store: Send + Sync {
         active: Option<bool>,
     ) -> Result<User, StoreError>;
 
+    /// Replaces a user's password hash and returns the user, in one transaction.
+    ///
+    /// Every session of the user is revoked, whatever their state, even the ones created while
+    /// the user was inactive, so none of them can come alive if `activate` makes the user active
+    /// again. With `activate` the user also becomes active; without it the active flag is left
+    /// as it is. Only the hash and the sessions change: the role never does. The caller hashes
+    /// the password and checks the password rules. [`StoreError::NotFound`] for an unknown id,
+    /// whatever the flag.
+    async fn set_password(
+        &self,
+        id: Uuid,
+        password_hash: &str,
+        activate: bool,
+    ) -> Result<User, StoreError>;
+
     /// Stores a new session keyed by the hash of its token.
     async fn create_session(
         &self,

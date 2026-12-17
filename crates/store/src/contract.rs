@@ -55,6 +55,8 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(noop_update_changes_nothing);
     run_check!(sessions_expire_and_revoke);
     run_check!(inactive_user_sessions_invalid);
+    run_check!(set_password_revokes_sessions);
+    run_check!(set_password_activation);
     run_check!(unknown_ids_are_not_found);
     run_check!(journal_round_trip);
     run_check!(journal_atomic);
@@ -790,6 +792,151 @@ async fn inactive_user_sessions_invalid<S: Store>(store: &S) {
     );
 }
 
+async fn password_hash_of<S: Store>(store: &S, username: &str) -> String {
+    store
+        .credentials_by_username(username)
+        .await
+        .expect("credentials_by_username")
+        .unwrap_or_else(|| panic!("no credentials for {username:?}"))
+        .1
+}
+
+async fn set_password_revokes_sessions<S: Store>(store: &S) {
+    let at = now();
+    let expires = at + Duration::hours(1);
+    let owner = init_owner(store).await;
+    let bookkeeper = add_user(store, "bookkeeper", Role::Bookkeeper).await;
+    open_session(store, &bookkeeper, 1, expires).await;
+    open_session(store, &bookkeeper, 2, expires).await;
+    open_session(store, &owner, 3, expires).await;
+    assert_eq!(
+        password_hash_of(store, "bookkeeper").await,
+        "hash-bookkeeper"
+    );
+
+    let updated = store
+        .set_password(bookkeeper.id, "new-hash", false)
+        .await
+        .expect("set_password");
+    assert_eq!(
+        essentials(&updated),
+        essentials(&bookkeeper),
+        "only the hash changes"
+    );
+    assert_eq!(
+        store.user_by_id(bookkeeper.id).await.map(|u| u.role),
+        Ok(Role::Bookkeeper)
+    );
+    assert_eq!(password_hash_of(store, "bookkeeper").await, "new-hash");
+    for n in [1, 2] {
+        assert!(
+            lookup(store, n, at).await.is_none(),
+            "token {n} must be revoked by the password change"
+        );
+    }
+    assert!(
+        listed_ids(store, &bookkeeper, at).await.is_empty(),
+        "no active sessions remain"
+    );
+    assert!(
+        lookup(store, 3, at).await.is_some(),
+        "other users' sessions are untouched"
+    );
+    assert_eq!(
+        password_hash_of(store, "owner").await,
+        "hash-owner",
+        "other users' hashes are untouched"
+    );
+
+    open_session(store, &bookkeeper, 4, expires).await;
+    assert!(
+        lookup(store, 4, at).await.is_some(),
+        "a session created after the change is valid"
+    );
+    store
+        .set_password(bookkeeper.id, "newer-hash", false)
+        .await
+        .expect("set_password again");
+    assert_eq!(password_hash_of(store, "bookkeeper").await, "newer-hash");
+    assert!(
+        lookup(store, 4, at).await.is_none(),
+        "every change revokes the sessions opened since the last one"
+    );
+
+    let own = store
+        .set_password(owner.id, "owner-new-hash", false)
+        .await
+        .expect("an owner can change their own hash");
+    assert_eq!(essentials(&own), essentials(&owner));
+    assert!(
+        lookup(store, 3, at).await.is_none(),
+        "the owner's own sessions end too"
+    );
+}
+
+async fn set_password_activation<S: Store>(store: &S) {
+    let at = now();
+    let expires = at + Duration::hours(1);
+    let owner = init_owner(store).await;
+    let bookkeeper = add_user(store, "bookkeeper", Role::Bookkeeper).await;
+    store
+        .update_user(bookkeeper.id, None, Some(false))
+        .await
+        .expect("deactivate");
+    if store
+        .create_session(bookkeeper.id, token(1), expires, None)
+        .await
+        .is_ok()
+    {
+        assert!(lookup(store, 1, at).await.is_none(), "inactive user");
+    }
+
+    let still_off = store
+        .set_password(bookkeeper.id, "second-hash", false)
+        .await
+        .expect("set_password without activating");
+    assert!(
+        !still_off.active,
+        "activate = false keeps the user inactive"
+    );
+    assert_eq!(still_off.role, Role::Bookkeeper);
+    assert_eq!(password_hash_of(store, "bookkeeper").await, "second-hash");
+    assert!(
+        !store.user_by_id(bookkeeper.id).await.unwrap().active,
+        "the stored flag stays false"
+    );
+
+    let on = store
+        .set_password(bookkeeper.id, "third-hash", true)
+        .await
+        .expect("set_password with activate");
+    assert!(on.active, "activate = true reactivates the user");
+    assert_eq!(on.role, Role::Bookkeeper, "the role is untouched");
+    assert_eq!(password_hash_of(store, "bookkeeper").await, "third-hash");
+    assert!(store.user_by_id(bookkeeper.id).await.unwrap().active);
+    assert!(
+        lookup(store, 1, at).await.is_none(),
+        "a session opened while the user was inactive must not come alive"
+    );
+    open_session(store, &bookkeeper, 2, expires).await;
+    assert!(
+        lookup(store, 2, at).await.is_some(),
+        "the reactivated user can open sessions"
+    );
+
+    let owner_again = store
+        .set_password(owner.id, "owner-new-hash", true)
+        .await
+        .expect("activate an active owner");
+    assert!(owner_again.active);
+    assert_eq!(owner_again.role, Role::Owner);
+    assert_eq!(
+        store.update_user(owner.id, None, Some(false)).await,
+        Err(StoreError::LastOwner),
+        "the owner guard still applies"
+    );
+}
+
 async fn unknown_ids_are_not_found<S: Store>(store: &S) {
     init_owner(store).await;
     let ghost = Uuid::from_u128(0x6057);
@@ -808,6 +955,13 @@ async fn unknown_ids_are_not_found<S: Store>(store: &S) {
         Err(StoreError::NotFound),
         "update_user without changes"
     );
+    for activate in [false, true] {
+        assert_eq!(
+            store.set_password(ghost, "new-hash", activate).await,
+            Err(StoreError::NotFound),
+            "set_password with activate = {activate}"
+        );
+    }
     assert_eq!(
         store.journal_entry(ghost).await,
         Err(StoreError::NotFound),
