@@ -6,7 +6,7 @@ Vista rápida del avance. El diseño completo está en [`specs/2026-12-16-gridfl
 
 ```mermaid
 flowchart LR
-    F1["1 · Fundaciones<br/>✅"]:::done --> F2["2 · Compra-venta<br/>📝"]:::todo
+    F1["1 · Fundaciones<br/>✅"]:::done --> F2["2 · Compra-venta<br/>🔄"]:::doing
     F2 --> F3["3 · Reportes<br/>📝"]:::todo
     F3 --> F4["4 · App de escritorio<br/>📝"]:::todo
     F4 --> F5["5 · Producción<br/>📝"]:::todo
@@ -21,7 +21,7 @@ flowchart LR
 | # | Fase | Qué incluye | Plan | Estado |
 |---|------|-------------|------|--------|
 | 1 | **Fundaciones** | Dinero, monedas, tipo de cambio, IVA, libro de partida doble, almacenamiento SQLite + PostgreSQL, API con configuración inicial, login y usuarios, CI | [phase-1-foundations](superpowers/plans/2026-12-16-phase-1-foundations.md) | ✅ 13/13 tareas |
-| 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | — | 📝 |
+| 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | [phase-2-buy-sell](superpowers/plans/2026-12-17-phase-2-buy-sell.md) | ⏳ esperando aprobación del dueño (0/23) |
 | 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA | — | 📝 |
 | 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés | — | 📝 |
 | 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida | — | 📝 |
@@ -47,11 +47,39 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T12 | Gestión de usuarios y roles | [#15](https://github.com/DanielS0720/GridFlow/pull/15) | ✅ |
 | T13 | CI completo (Linux/Windows/macOS) + CI local en Docker | [#17](https://github.com/DanielS0720/GridFlow/pull/17) | ✅ |
 
+## Fase 2 — detalle
+
+| Tarea | Qué hace | PR | Estado |
+|-------|----------|----|--------|
+| T1 | Cantidades, prorrateo, niveles de categoría | — | 📝 |
+| T2 | Capas PEPS y cálculo de cobros/pagos | — | 📝 |
+| T3 | Constructor de asientos y depreciación | — | 📝 |
+| T4 | Esquema de la Fase 2 + respaldo SQLite antes de migrar | — | 📝 |
+| T5 | Objeto de transacción (decisión 1B) | — | 📝 |
+| T6 | Catálogos: categorías, contactos, cuentas de dinero, productos; configuración | — | 📝 |
+| T7 | Operaciones, saldos pendientes y movimientos de dinero (almacenamiento) | — | 📝 |
+| T8 | Inventario en el almacenamiento (capas, números de serie) | — | 📝 |
+| T9 | Contexto de registro + compras | — | 📝 |
+| T10 | Ventas (PEPS y número de serie) | — | 📝 |
+| T11 | Gastos | — | 📝 |
+| T12 | Cobros y pagos con diferencia cambiaria | — | 📝 |
+| T13 | Transferencias y aportaciones/retiros del dueño | — | 📝 |
+| T14 | Tipo de cambio sugerido de Banxico (FIX) | — | 📝 |
+| T15 | Ajustes de inventario | — | 📝 |
+| T16 | Devoluciones de clientes y a proveedores | — | 📝 |
+| T17 | Descuentos de venta y de compra | — | 📝 |
+| T18 | Cancelaciones | — | 📝 |
+| T19 | Activos fijos, depreciación y baja | — | 📝 |
+| T20 | Cierre de periodo | — | 📝 |
+| T21 | Saldos de apertura | — | 📝 |
+| T22 | Recuperar contraseña del dueño (decisión 3C) | — | 📝 |
+| T23 | Escenario completo de la ferretería + documentación | — | 📝 |
+
 ## Decisiones pendientes del dueño
 
 | Tema | Por qué importa | Cuándo decidir |
 |------|-----------------|----------------|
-| Límite de intentos de login o bloqueo temporal | Sin esto, alguien podría probar contraseñas sin parar si la API queda expuesta en internet | Antes de usar el modo servidor (VPS/nube) |
+| ~~Límite de intentos de login~~ | **Decidido (2A):** por IP y por usuario, con bloqueo temporal y respuesta 429 | Se implementa antes del modo servidor (Fase 6) |
 | Documentación `/docs` sin internet | Hoy la pantalla de `/docs` descarga su código de un CDN; en la app de escritorio sin internet no cargaría | Fase 4 |
 | Checks obligatorios en `develop` | Que GitHub no deje unir un PR si el CI falla | Al terminar la Fase 1 |
 | Cuenta bot para los agentes | Hoy los agentes usan tu cuenta de GitHub | Opcional |

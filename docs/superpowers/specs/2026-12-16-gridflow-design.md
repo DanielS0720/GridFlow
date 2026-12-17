@@ -346,3 +346,11 @@ El modelo de datos contempla producción desde la fase 1 para no rehacer nada de
 - Diseño visual detallado de pantallas y plantillas PDF, dentro del estilo descrito.
 - Librería de i18n para textos fuera de Slint (API y PDF).
 - Estrategia exacta de pruebas, más allá de "integración contra ambos motores y pruebas unitarias del dominio en `core`".
+
+## 18. Decisiones posteriores a la aprobación
+
+**2026-12-17, al terminar la Fase 1** [Decisión del dueño]:
+
+1. **Transacciones (opción 1B):** el almacenamiento ofrece un objeto de transacción (`Store::begin()` → `StoreTx`, con métodos pequeños y `commit`). Las reglas de negocio (PEPS, IVA, cobros, asientos) se escriben una sola vez en Rust; cada motor de BD solo implementa lecturas, bloqueos y escrituras pequeñas. Descartadas: una función por operación (lógica duplicada en SQL para cada motor) y concurrencia optimista con reintentos (excesiva para pocos usuarios).
+2. **Límite de intentos de login (opción 2A):** por IP y por usuario (por ejemplo, 5 fallos → 15 minutos de espera, respuesta 429). Se implementa antes de usar el modo servidor (Fase 6); en modo local la API solo escucha en `127.0.0.1`.
+3. **Recuperar la contraseña del dueño (opción 3C):** comando `gridflow-api reset-owner <usuario>` en la terminal del servidor o de la PC (Fase 2) y restablecimiento por otro dueño desde la app (endpoint en la Fase 2, pantalla en la Fase 4).
