@@ -468,7 +468,7 @@ async fn redo_opening_before_other_operations() {
         assert_eq!(balance(&app, &token, &books.cash).await, (0, 0));
         assert_eq!(balance(&app, &token, &books.dollars).await, (0, 0));
 
-        let second = open(&app, &token, &full(&books, "2023-02-28", ["SN-3", "SN-4"])).await;
+        let second = open(&app, &token, &full(&books, "2023-02-28", ["SN-1", "SN-2"])).await;
         assert_eq!(second["date"], "2023-02-28", "{}", app.engine);
         assert_eq!(
             stock(&app, &token, &books.cable).await,
@@ -481,6 +481,17 @@ async fn redo_opening_before_other_operations() {
         assert_eq!(
             balance(&app, &token, &books.cash).await,
             (1_500_000, 1_500_000)
+        );
+        let mut units = serial_statuses(&app, &token, &books.phone).await;
+        units.sort();
+        assert_eq!(
+            units,
+            vec![
+                ("SN-1".into(), "cancelled".into()),
+                ("SN-1".into(), "in_stock".into()),
+                ("SN-2".into(), "cancelled".into()),
+                ("SN-2".into(), "in_stock".into())
+            ]
         );
         let loaded = assets(&app, &token).await;
         assert_eq!(loaded.len(), 2);
@@ -707,7 +718,6 @@ async fn opening_validation() {
         let taken = stock_of(
             json!({ "product_id": books.phone, "quantity": "1", "cost_base": 5, "serials": [{ "serial": "TAKEN", "cost_base": 5 }] }),
         );
-        refused(&app, &token, &taken, 409, "serial_taken").await;
 
         let mut tx = app.store().begin().await.unwrap();
         tx.lock_settings().await.unwrap();
@@ -723,7 +733,20 @@ async fn opening_validation() {
             "period_closed",
         )
         .await;
-        open(&app, &token, &cash_only(&books, "2023-04-01", 5)).await;
+        let mut taken = taken;
+        taken["date"] = json!("2023-04-01");
+        open(&app, &token, &taken).await;
+        let mut units = serial_statuses(&app, &token, &books.phone).await;
+        units.sort();
+        assert_eq!(
+            units,
+            vec![
+                ("TAKEN".into(), "cancelled".into()),
+                ("TAKEN".into(), "in_stock".into())
+            ],
+            "{}",
+            app.engine
+        );
     }
 }
 

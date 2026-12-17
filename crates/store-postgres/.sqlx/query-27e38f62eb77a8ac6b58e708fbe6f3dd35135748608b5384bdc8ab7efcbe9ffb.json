@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, product_id, serial, cost, status\n         FROM serial_items WHERE product_id = $1 AND serial = ANY($2)\n         ORDER BY id FOR UPDATE",
+  "query": "SELECT id, product_id, serial, cost, status\n         FROM serial_items\n         WHERE product_id = $1 AND serial = ANY($2) AND status <> 'cancelled'\n         ORDER BY id FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -73,5 +73,5 @@
       false
     ]
   },
-  "hash": "2460a13b08aa3b9e5680c771f2750efdb2bde32bdb24989904a597c12a25aebb"
+  "hash": "27e38f62eb77a8ac6b58e708fbe6f3dd35135748608b5384bdc8ab7efcbe9ffb"
 }

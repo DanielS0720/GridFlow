@@ -291,7 +291,8 @@ pub(crate) async fn serial_items(
     let rows = sqlx::query_as!(
         SerialItemRow,
         "SELECT id, product_id, serial, cost, status
-         FROM serial_items WHERE product_id = $1 AND serial = ANY($2)
+         FROM serial_items
+         WHERE product_id = $1 AND serial = ANY($2) AND status <> 'cancelled'
          ORDER BY id FOR UPDATE",
         product_id,
         serials
@@ -337,13 +338,13 @@ pub(crate) async fn insert_serial_item(
     conn: &mut PgConnection,
     item: &SerialItem,
 ) -> Result<(), StoreError> {
-    // `ON CONFLICT DO NOTHING` names only the (product, serial) rule, so an id that already
-    // exists is still an error, and a taken serial is told apart without aborting the
-    // transaction.
+    // `ON CONFLICT DO NOTHING` names only the (product, serial) rule of the items that are not
+    // cancelled, so an id that already exists is still an error, and a taken serial is told
+    // apart without aborting the transaction.
     let result = sqlx::query!(
         "INSERT INTO serial_items (id, product_id, serial, cost, status)
          VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (product_id, serial) DO NOTHING",
+         ON CONFLICT (product_id, serial) WHERE status <> 'cancelled' DO NOTHING",
         item.id,
         item.product_id,
         item.serial,
