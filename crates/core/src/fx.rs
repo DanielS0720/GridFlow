@@ -1,7 +1,4 @@
-use std::str::FromStr;
-
 use rust_decimal::Decimal;
-use rust_decimal::prelude::ToPrimitive;
 
 use crate::{CoreError, Currency, Money, round_to_minor};
 
@@ -26,34 +23,37 @@ impl ExchangeRate {
 
     /// Parses a plain decimal string such as `"17.85"` with at most six decimals.
     ///
-    /// Trailing zeros past the sixth decimal are accepted because they lose nothing
-    /// (`"17.8500000"`). Signs, exponents, separators and surrounding whitespace are rejected.
+    /// The rule is textual: the fractional part may have at most six digits, so `"17.8500000"`
+    /// is rejected even though no value is lost. Signs, exponents, separators and surrounding
+    /// whitespace are rejected too. The value is built with integer arithmetic only.
     pub fn parse(text: &str) -> Result<ExchangeRate, CoreError> {
-        if !is_plain_decimal(text) {
+        let (whole, fraction) = match text.split_once('.') {
+            Some((_, "")) => return Err(CoreError::InvalidRate),
+            Some(parts) => parts,
+            None => (text, ""),
+        };
+        let all_digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+        if whole.is_empty()
+            || !all_digits(whole)
+            || !all_digits(fraction)
+            || fraction.len() > RATE_DECIMALS as usize
+        {
             return Err(CoreError::InvalidRate);
         }
-        let value = Decimal::from_str(text)
-            .map_err(|_| CoreError::InvalidRate)?
-            .normalize();
-        if value.scale() > RATE_DECIMALS {
-            return Err(CoreError::InvalidRate);
-        }
-        let micro = value
-            .checked_mul(Decimal::from(MICRO_ONE))
-            .and_then(|scaled| scaled.to_i64())
+
+        let whole: i64 = whole.parse().map_err(|_| CoreError::InvalidRate)?;
+        let fraction_micro: i64 = if fraction.is_empty() {
+            0
+        } else {
+            let digits: i64 = fraction.parse().map_err(|_| CoreError::InvalidRate)?;
+            digits * 10_i64.pow(RATE_DECIMALS - fraction.len() as u32)
+        };
+        let micro = whole
+            .checked_mul(MICRO_ONE)
+            .and_then(|whole_micro| whole_micro.checked_add(fraction_micro))
             .ok_or(CoreError::InvalidRate)?;
         ExchangeRate::from_micro(micro)
     }
-}
-
-/// Digits with at most one dot that has digits on both sides.
-fn is_plain_decimal(text: &str) -> bool {
-    let (whole, fraction) = match text.split_once('.') {
-        Some((whole, fraction)) => (whole, Some(fraction)),
-        None => (text, None),
-    };
-    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
-    digits(whole) && fraction.is_none_or(digits)
 }
 
 /// Converts `amount` into `target` using `rate`, rounding once, half away from zero.
@@ -74,6 +74,7 @@ pub fn convert(amount: Money, rate: ExchangeRate, target: Currency) -> Result<Mo
     let scaled = Decimal::from(amount.minor)
         .checked_mul(Decimal::from(rate.micro))
         .ok_or(CoreError::Overflow)?;
+    // Unreachable for the built-in currencies (minor units are 0 or 2); kept so this never panics.
     let shift = (RATE_DECIMALS + amount.currency.minor_units())
         .checked_sub(target.minor_units())
         .ok_or(CoreError::Overflow)?;
@@ -86,7 +87,6 @@ pub fn convert(amount: Money, rate: ExchangeRate, target: Currency) -> Result<Mo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CoreError, Currency, Money};
 
     fn mxn() -> Currency {
         Currency::parse("MXN").unwrap()
@@ -98,6 +98,10 @@ mod tests {
 
     fn jpy(minor: i64) -> Money {
         Money::new(minor, Currency::parse("JPY").unwrap())
+    }
+
+    fn eur(minor: i64) -> Money {
+        Money::new(minor, Currency::parse("EUR").unwrap())
     }
 
     #[test]
@@ -145,21 +149,37 @@ mod tests {
         assert_eq!(convert(usd(-50_000), r, mxn()).unwrap().minor, -892_500);
     }
 
-    fn eur(minor: i64) -> Money {
-        Money::new(minor, Currency::parse("EUR").unwrap())
-    }
-
     #[test]
     fn parses_whole_and_fractional_rates() {
         assert_eq!(ExchangeRate::parse("17").unwrap().micro, 17_000_000);
         assert_eq!(ExchangeRate::parse("17.8542").unwrap().micro, 17_854_200);
         assert_eq!(ExchangeRate::parse("0.000001").unwrap().micro, 1);
         assert_eq!(ExchangeRate::parse("17.123456").unwrap().micro, 17_123_456);
+        assert_eq!(ExchangeRate::parse("17.850000").unwrap().micro, 17_850_000);
+        assert_eq!(ExchangeRate::parse("0.5").unwrap().micro, 500_000);
+        assert_eq!(ExchangeRate::parse("007.05").unwrap().micro, 7_050_000);
     }
 
     #[test]
-    fn trailing_zeros_past_six_decimals_lose_nothing() {
-        assert_eq!(ExchangeRate::parse("17.8500000").unwrap().micro, 17_850_000);
+    fn more_than_six_decimals_are_rejected_even_when_zeros() {
+        assert_eq!(
+            ExchangeRate::parse("17.8500000"),
+            Err(CoreError::InvalidRate)
+        );
+    }
+
+    #[test]
+    fn long_fractions_are_never_silently_truncated() {
+        for text in [
+            "17.123456000000000000000000000001",
+            "17.1234560000000000000000000000000000001",
+        ] {
+            assert_eq!(
+                ExchangeRate::parse(text),
+                Err(CoreError::InvalidRate),
+                "{text:?}"
+            );
+        }
     }
 
     #[test]
@@ -181,6 +201,7 @@ mod tests {
             "1,5",
             "1.2.3",
             "17.0000001",
+            "17.8500000",
             "-0.5",
             "9999999999999999",
             "99999999999999999999999999999999",
