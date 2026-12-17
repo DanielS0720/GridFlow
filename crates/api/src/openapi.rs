@@ -43,6 +43,7 @@ use crate::AppState;
         (name = "owner-withdrawals", description = "Money the owner takes out of a money account, posted to owner equity: owners and bookkeepers"),
         (name = "operations", description = "Every recorded operation with its lines, settlements, money movements and journal entry: any signed-in user reads"),
         (name = "open-items", description = "Receivables and payables: any signed-in user reads"),
+        (name = "periods", description = "Closing accounting periods, posting the depreciation due: owners only"),
         (name = "exchange-rates", description = "Exchange rates suggested by Banxico's FIX series, only a suggestion: any signed-in user reads"),
     ),
     modifiers(&BearerAuth)
