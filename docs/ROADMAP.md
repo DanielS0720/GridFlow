@@ -21,7 +21,7 @@ flowchart LR
 | # | Fase | Qué incluye | Plan | Estado |
 |---|------|-------------|------|--------|
 | 1 | **Fundaciones** | Dinero, monedas, tipo de cambio, IVA, libro de partida doble, almacenamiento SQLite + PostgreSQL, API con configuración inicial, login y usuarios, CI | [phase-1-foundations](superpowers/plans/2026-12-16-phase-1-foundations.md) | ✅ 13/13 tareas |
-| 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | [phase-2-buy-sell](superpowers/plans/2026-12-17-phase-2-buy-sell.md) | 🔄 9/23 tareas |
+| 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | [phase-2-buy-sell](superpowers/plans/2026-12-17-phase-2-buy-sell.md) | 🔄 10/23 tareas |
 | 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA | — | 📝 |
 | 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés | — | 📝 |
 | 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida | — | 📝 |
@@ -60,7 +60,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T7 | Operaciones, saldos pendientes y movimientos de dinero (almacenamiento) | [#26](https://github.com/DanielS0720/GridFlow/pull/26) | ✅ |
 | T8 | Inventario en el almacenamiento (capas, números de serie) | [#27](https://github.com/DanielS0720/GridFlow/pull/27) | ✅ |
 | T9 | Contexto de registro + compras | [#28](https://github.com/DanielS0720/GridFlow/pull/28) | ✅ |
-| T10 | Ventas (PEPS y número de serie) | — | 📝 |
+| T10 | Ventas (PEPS y número de serie) | — | ✅ |
 | T11 | Gastos | — | 📝 |
 | T12 | Cobros y pagos con diferencia cambiaria | — | 📝 |
 | T13 | Transferencias y aportaciones/retiros del dueño | — | 📝 |
