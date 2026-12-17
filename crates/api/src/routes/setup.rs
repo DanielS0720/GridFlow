@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use gridflow_core::Currency;
-use gridflow_store::{BusinessSettings, NewUser, Role, normalize_username};
+use gridflow_store::{BusinessSettings, NewUser, Role};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -13,11 +13,9 @@ use crate::auth::password::{hash_password_blocking, validate_password};
 use crate::dto::UserDto;
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::ApiJson;
+use crate::validate;
 
 const MAX_BUSINESS_NAME_CHARS: usize = 200;
-const MAX_DISPLAY_NAME_CHARS: usize = 100;
-const MIN_USERNAME_CHARS: usize = 3;
-pub(crate) const MAX_USERNAME_CHARS: usize = 32;
 
 /// What the first-run setup needs: the business and its owner.
 #[derive(Deserialize, ToSchema)]
@@ -61,7 +59,7 @@ struct ValidSetup {
 
 impl SetupRequest {
     fn validate(self) -> Result<ValidSetup, ApiError> {
-        let business_name = trimmed(
+        let business_name = validate::trimmed(
             "business_name",
             &self.business_name,
             MAX_BUSINESS_NAME_CHARS,
@@ -69,9 +67,8 @@ impl SetupRequest {
         let base_currency = Currency::parse(self.base_currency.trim()).map_err(|_| {
             ApiError::Validation("base_currency is not a supported ISO 4217 currency code".into())
         })?;
-        let username = normalize_username(&self.username);
-        validate_username(&username)?;
-        let display_name = trimmed("display_name", &self.display_name, MAX_DISPLAY_NAME_CHARS)?;
+        let username = validate::username(&self.username)?;
+        let display_name = validate::display_name(&self.display_name)?;
         validate_password(&self.password)?;
         Ok(ValidSetup {
             settings: BusinessSettings {
@@ -82,31 +79,6 @@ impl SetupRequest {
             display_name,
             password: self.password,
         })
-    }
-}
-
-fn trimmed(field: &str, value: &str, max_chars: usize) -> Result<String, ApiError> {
-    let value = value.trim();
-    let length = value.chars().count();
-    if (1..=max_chars).contains(&length) {
-        Ok(value.to_owned())
-    } else {
-        Err(ApiError::Validation(format!(
-            "{field} must be between 1 and {max_chars} characters"
-        )))
-    }
-}
-
-fn validate_username(username: &str) -> Result<(), ApiError> {
-    let length = username.chars().count();
-    let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c);
-    if (MIN_USERNAME_CHARS..=MAX_USERNAME_CHARS).contains(&length) && username.chars().all(allowed)
-    {
-        Ok(())
-    } else {
-        Err(ApiError::Validation(format!(
-            "username must be {MIN_USERNAME_CHARS} to {MAX_USERNAME_CHARS} characters of a-z, 0-9, '.', '_' or '-'"
-        )))
     }
 }
 
@@ -189,16 +161,6 @@ mod tests {
             let mut invalid = request();
             mutate(&mut invalid);
             assert!(matches!(invalid.validate(), Err(ApiError::Validation(_))));
-        }
-    }
-
-    #[test]
-    fn usernames_allow_only_lowercase_ascii_digits_and_separators() {
-        for good in ["abc", "a.b_c-9", &"a".repeat(32)] {
-            assert!(validate_username(good).is_ok(), "{good}");
-        }
-        for bad in ["", "ab", &"a".repeat(33), "A", "a b", "a@b", "ñandú", "a/b"] {
-            assert!(validate_username(bad).is_err(), "{bad}");
         }
     }
 }

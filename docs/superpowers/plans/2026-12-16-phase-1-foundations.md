@@ -427,11 +427,11 @@ Schema: same tables as Task 7, with native types: `UUID`, `DATE`, `TIMESTAMPTZ`,
   - `PATCH /api/v1/users/{id}` `{role?, active?}` → 200 (409 `last_owner`; sessions revoked by the store).
 - `bookkeeper` and `viewer` can use `/auth/*` but get 403 on `/users`.
 
-- [ ] **Step 1: Write failing tests:** the owner creates a viewer → the viewer logs in, and `GET /users` → 403; deactivating the viewer makes their existing token → 401 and their login → 401; changing the viewer to bookkeeper revokes their old token; the owner demoting themselves as sole owner → 409 `last_owner`; a duplicate username with different case → 409 `username_taken`.
-- [ ] **Step 2:** Run `cargo test -p gridflow-api users`. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Rerun. Expected: PASS.
-- [ ] **Step 5:** Commit `feat(api): user management with roles`.
+- [x] **Step 1: Write failing tests:** the owner creates a viewer → the viewer logs in, and `GET /users` → 403; deactivating the viewer makes their existing token → 401 and their login → 401; changing the viewer to bookkeeper revokes their old token; the owner demoting themselves as sole owner → 409 `last_owner`; a duplicate username with different case → 409 `username_taken`.
+- [x] **Step 2:** Run `cargo test -p gridflow-api users`. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Rerun. Expected: PASS.
+- [x] **Step 5:** Commit `feat(api): user management with roles`.
 
 ---
 
