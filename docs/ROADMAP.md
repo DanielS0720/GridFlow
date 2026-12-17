@@ -59,7 +59,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T6 | Catálogos: categorías, contactos, cuentas de dinero, productos; configuración | [#25](https://github.com/DanielS0720/GridFlow/pull/25) | ✅ |
 | T7 | Operaciones, saldos pendientes y movimientos de dinero (almacenamiento) | [#26](https://github.com/DanielS0720/GridFlow/pull/26) | ✅ |
 | T8 | Inventario en el almacenamiento (capas, números de serie) | [#27](https://github.com/DanielS0720/GridFlow/pull/27) | ✅ |
-| T9 | Contexto de registro + compras | — | ✅ |
+| T9 | Contexto de registro + compras | [#28](https://github.com/DanielS0720/GridFlow/pull/28) | ✅ |
 | T10 | Ventas (PEPS y número de serie) | — | 📝 |
 | T11 | Gastos | — | 📝 |
 | T12 | Cobros y pagos con diferencia cambiaria | — | 📝 |
