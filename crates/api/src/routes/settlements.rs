@@ -1,0 +1,92 @@
+//! `/api/v1/collections` and `/api/v1/payments`: settling open items from a money account.
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+
+use crate::AppState;
+use crate::auth::extract::Writer;
+use crate::error::{ApiError, ErrorBody};
+use crate::extract::ApiJson;
+use crate::ops::settlement::{SettlementRequest, collection, payment};
+use crate::routes::purchases::PostedOperationResponse;
+
+/// Collects receivables from a money account. Owners and bookkeepers only.
+///
+/// One collection settles 1 to 100 receivables of one currency, each for part or all of what is
+/// outstanding. The money account is in that currency (`amount` is the sum of the allocations and
+/// `rate` the day's rate to the base currency, required for a foreign currency) or in the base
+/// currency (`amount` is the base value received, `rate` is refused). For each allocation the
+/// entry debits the money account for its share of the base value received and credits Accounts
+/// receivable for the base value the allocation was carried at; the difference is a realized
+/// exchange gain or loss, and the VAT moves from pending to collected in proportion to what was
+/// settled, so the last collection of an invoice clears everything exactly. The operation's
+/// currency is the money account's and its contact is the items' contact when they all share
+/// one. `warnings` is always empty.
+#[utoipa::path(
+    post,
+    path = "/collections",
+    tag = "collections",
+    security(("bearer" = [])),
+    request_body = SettlementRequest,
+    responses(
+        (status = 201, description = "The collection was recorded", body = PostedOperationResponse),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
+        (status = 409, description = "The date is in a closed period (`period_closed`), or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = "A field is invalid: the allocations (count, repeated, over what is outstanding), an unknown, cancelled or settled open item or one that is not a receivable, items in different currencies, an unknown or inactive money account or one in a third currency, the amount, the rate, the memo, a date before the opening balance, or a body that is not the expected JSON (`validation_error`)", body = ErrorBody),
+        (status = 500, description = "The storage backend failed", body = ErrorBody),
+    )
+)]
+pub async fn create_collection(
+    State(state): State<AppState>,
+    Writer(user): Writer,
+    ApiJson(request): ApiJson<SettlementRequest>,
+) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
+    let detail = collection(&state.store, user.user.id, request).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(PostedOperationResponse {
+            operation: detail.into(),
+            warnings: Vec::new(),
+        }),
+    ))
+}
+
+/// Pays payables from a money account. Owners and bookkeepers only.
+///
+/// Works like a collection, in the other direction: the entry credits the money account for each
+/// allocation's share of the base value paid and debits Accounts payable for the base value the
+/// allocation was carried at; the difference is a realized exchange gain (paid less than
+/// carried) or loss, and the VAT moves from pending to paid input VAT. Paying a foreign-currency
+/// payable from a base-currency account takes `amount` as the base value paid and refuses `rate`.
+/// `warnings` is always empty.
+#[utoipa::path(
+    post,
+    path = "/payments",
+    tag = "payments",
+    security(("bearer" = [])),
+    request_body = SettlementRequest,
+    responses(
+        (status = 201, description = "The payment was recorded", body = PostedOperationResponse),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
+        (status = 409, description = "The date is in a closed period (`period_closed`), or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = "A field is invalid: the allocations (count, repeated, over what is outstanding), an unknown, cancelled or settled open item or one that is not a payable, items in different currencies, an unknown or inactive money account or one in a third currency, the amount, the rate, the memo, a date before the opening balance, or a body that is not the expected JSON (`validation_error`)", body = ErrorBody),
+        (status = 500, description = "The storage backend failed", body = ErrorBody),
+    )
+)]
+pub async fn create_payment(
+    State(state): State<AppState>,
+    Writer(user): Writer,
+    ApiJson(request): ApiJson<SettlementRequest>,
+) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
+    let detail = payment(&state.store, user.user.id, request).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(PostedOperationResponse {
+            operation: detail.into(),
+            warnings: Vec::new(),
+        }),
+    ))
+}

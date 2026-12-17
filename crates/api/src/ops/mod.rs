@@ -142,11 +142,7 @@ impl PostingContext {
             (false, None) => Err(ApiError::Validation(
                 "rate is required when the currency is not the base currency".into(),
             )),
-            (false, Some(text)) => ExchangeRate::parse(text).map(Some).map_err(|_| {
-                ApiError::Validation(
-                    "rate must be a positive decimal number with at most 6 decimals".into(),
-                )
-            }),
+            (false, Some(text)) => parse_rate(text).map(Some),
         }
     }
 
@@ -241,6 +237,15 @@ impl PostingContext {
         self.tx.commit().await?;
         Ok(self.store.operation_detail(op_id).await?)
     }
+}
+
+/// An exchange rate as a request states it: a positive decimal string with up to 6 decimals.
+pub fn parse_rate(text: &str) -> Result<ExchangeRate, ApiError> {
+    ExchangeRate::parse(text).map_err(|_| {
+        ApiError::Validation(
+            "rate must be a positive decimal number with at most 6 decimals".into(),
+        )
+    })
 }
 
 /// A reference to a row the request names, read from the store: an unknown id is a broken

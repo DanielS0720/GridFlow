@@ -17,6 +17,7 @@ pub mod products;
 pub mod purchases;
 pub mod sales;
 pub mod settings;
+pub mod settlements;
 pub mod setup;
 pub mod users;
 
@@ -51,6 +52,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(purchases::create_purchase))
         .routes(routes!(sales::create_sale))
         .routes(routes!(expenses::create_expense))
+        .routes(routes!(settlements::create_collection))
+        .routes(routes!(settlements::create_payment))
         .routes(routes!(operations::list_operations))
         .routes(routes!(operations::get_operation))
         .routes(routes!(open_items::list_open_items))

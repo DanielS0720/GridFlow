@@ -1,16 +1,176 @@
 //! Paying payables and collecting receivables: the journal lines, settlement rows, money
 //! movement and updated open items of one payment or collection, whether it is its own
-//! operation or the cash side of a document.
+//! operation ([`collection`], [`payment`]) or the cash side of a document.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use chrono::NaiveDate;
 use gridflow_core::{
     AccountRef, Currency, EntryBuilder, ExchangeRate, Money, OpenBalance, SystemAccount, convert,
     settle, split_paid,
 };
-use gridflow_store::{MoneyAccount, MoneyMovement, OpenItem, OpenItemKind, SettlementRow};
+use gridflow_store::{
+    MoneyAccount, MoneyMovement, OpenItem, OpenItemKind, OperationDetail, OperationKind,
+    SettlementRow, Store,
+};
+use serde::Deserialize;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::error::ApiError;
-use crate::ops::{PostingContext, checked_sum};
+use crate::ops::document::invalid;
+use crate::ops::{PostingContext, checked_sum, parse_rate, referenced};
+use crate::validate;
+
+/// The most open items one collection or payment may settle.
+pub const MAX_ALLOCATIONS: usize = 100;
+
+/// A collection of receivables or a payment of payables, from one money account.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SettlementRequest {
+    /// After the last closed period and not before the opening balance.
+    pub date: NaiveDate,
+    /// An active money account, in the currency of the open items or in the base currency.
+    pub money_account_id: Uuid,
+    /// How much money moves, in minor units of the money account's currency. When the account is
+    /// in the open items' currency it must equal the sum of the allocations; otherwise it is the
+    /// base-currency value paid, and the exchange difference to what the items were carried at is
+    /// posted as an exchange gain or loss.
+    #[schema(example = 116000)]
+    pub amount: i64,
+    /// The exchange rate to the base currency of the day of the payment, a decimal string with up
+    /// to 6 decimals. Required when the money account is in a foreign currency, refused when it
+    /// is in the base currency.
+    #[schema(example = "18.000000")]
+    pub rate: Option<String>,
+    /// Up to 500 characters.
+    pub memo: Option<String>,
+    /// 1 to 100 open items, each at most once.
+    pub allocations: Vec<AllocationRequest>,
+}
+
+/// How much of one open item a collection or payment settles.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AllocationRequest {
+    /// An open item of the right kind (receivable to collect, payable to pay) that is still
+    /// open. All the items of a request are in one currency.
+    pub open_item_id: Uuid,
+    /// Greater than zero and at most what is outstanding, in minor units of the open item's
+    /// currency.
+    #[schema(example = 58000)]
+    pub amount: i64,
+}
+
+/// Collects receivables: validate → begin → read the money account and lock the open items →
+/// plan → record → settlements, money movement and open items → commit.
+pub async fn collection(
+    store: &Arc<dyn Store>,
+    user_id: Uuid,
+    request: SettlementRequest,
+) -> Result<OperationDetail, ApiError> {
+    settle_items(
+        store,
+        user_id,
+        OpenItemKind::Receivable,
+        OperationKind::Collection,
+        request,
+    )
+    .await
+}
+
+/// Pays payables, in the same steps as [`collection`].
+pub async fn payment(
+    store: &Arc<dyn Store>,
+    user_id: Uuid,
+    request: SettlementRequest,
+) -> Result<OperationDetail, ApiError> {
+    settle_items(
+        store,
+        user_id,
+        OpenItemKind::Payable,
+        OperationKind::Payment,
+        request,
+    )
+    .await
+}
+
+/// The operation's currency is the money account's: `amount` and the movement are in it, and
+/// `rate` is its rate to the base currency, which only exists for a foreign account in the items'
+/// currency. The contact is the items' when they all share one.
+async fn settle_items(
+    store: &Arc<dyn Store>,
+    user_id: Uuid,
+    item_kind: OpenItemKind,
+    op_kind: OperationKind,
+    request: SettlementRequest,
+) -> Result<OperationDetail, ApiError> {
+    let what = match item_kind {
+        OpenItemKind::Receivable => "collection",
+        OpenItemKind::Payable => "payment",
+    };
+    if request.allocations.is_empty() || request.allocations.len() > MAX_ALLOCATIONS {
+        return invalid(&format!(
+            "a {what} needs 1 to {MAX_ALLOCATIONS} allocations"
+        ));
+    }
+    let memo = validate::memo(request.memo.as_deref())?;
+    let rate = request.rate.as_deref().map(parse_rate).transpose()?;
+
+    let mut ctx = PostingContext::begin(store, user_id).await?;
+    ctx.check_date(request.date)?;
+    let account = referenced(
+        ctx.tx.money_account(request.money_account_id).await,
+        "money_account_id",
+    )?;
+    let ids: Vec<Uuid> = request
+        .allocations
+        .iter()
+        .map(|allocation| allocation.open_item_id)
+        .collect();
+    let locked: HashMap<Uuid, OpenItem> =
+        referenced(ctx.tx.lock_open_items(&ids).await, "open_item_id")?
+            .into_iter()
+            .map(|item| (item.id, item))
+            .collect();
+    let mut items = Vec::with_capacity(request.allocations.len());
+    for allocation in &request.allocations {
+        let item = locked
+            .get(&allocation.open_item_id)
+            .ok_or_else(|| ApiError::Backend("lock_open_items skipped an open item".into()))?;
+        items.push((item.clone(), allocation.amount));
+    }
+
+    let mut entry = EntryBuilder::new(request.date, memo.clone());
+    let pending = plan_settlement(
+        &mut entry,
+        ctx.base(),
+        item_kind,
+        &account,
+        request.amount,
+        rate,
+        &items,
+    )?;
+    let contact_id = items[0].0.contact_id;
+    let contact_id = items
+        .iter()
+        .all(|(item, _)| item.contact_id == contact_id)
+        .then_some(contact_id)
+        .flatten();
+    let mut op = ctx.new_operation(
+        op_kind,
+        request.date,
+        contact_id,
+        account.currency,
+        rate,
+        memo,
+    );
+    ctx.record(&mut op, &[], entry).await?;
+    write_settlement(&mut ctx, op.id, pending).await?;
+    ctx.commit(op.id).await
+}
 
 /// One allocation, computed but not yet written.
 #[derive(Debug, Clone, PartialEq, Eq)]
