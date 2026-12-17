@@ -654,9 +654,9 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
 **Interfaces:**
 - Produces: `POST /periods/close { through }` (owner). `through` must be a month end and after the current `closed_through` (422). In one transaction: `lock_settings` (so it waits for, and then blocks, posting transactions that hold the settings row `FOR SHARE`), `active_fixed_assets_for_update`, `post_depreciation(asset, through)` for each, `set_closed_through(through)`. Response `{ closed_through, depreciation_operations: [ids] }`. Closing is cumulative: closing March closes every earlier month. There is no reopening in Phase 2.
 
-- [ ] **Step 1: Write the failing tests:** `close_posts_depreciation_and_blocks_old_dates` (asset in service 2027-01-10, close 2027-03-31 → two depreciation operations, then a sale dated 2027-03-15 → 409 `period_closed`); `close_must_be_month_end_and_forward` (422); `bookkeeper_cannot_close` (403); `posting_racing_a_close` (start a sale dated in the month being closed and the close together with `tokio::join!` → either the sale is 201 and dated before the close took effect, or it is 409; never a 201 sale dated ≤ `closed_through` written after the close) (Review Focus 3).
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): period close`.
+- [x] **Step 1: Write the failing tests:** `close_posts_depreciation_and_blocks_old_dates` (asset in service 2027-01-10, close 2027-03-31 → two depreciation operations, then a sale dated 2027-03-15 → 409 `period_closed`); `close_must_be_month_end_and_forward` (422); `bookkeeper_cannot_close` (403); `posting_racing_a_close` (start a sale dated in the month being closed and the close together with `tokio::join!` → either the sale is 201 and dated before the close took effect, or it is 409; never a 201 sale dated ≤ `closed_through` written after the close) (Review Focus 3).
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): period close`.
 
 ---
 

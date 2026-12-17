@@ -74,12 +74,13 @@ pub fn require_role(user: &AuthUser, allowed: &[Role]) -> Result<(), ApiError> {
     }
 }
 
-/// Proof that the request is authenticated and made by an owner.
+/// Proof that the request is authenticated and made by an owner, with the user behind it.
 ///
 /// Because it is an extractor, it runs before the body and the path of the request are read:
 /// authentication and then authorization come before any validation, so a caller who is not an
 /// owner gets `403 forbidden` whatever else is wrong with the request.
-pub struct OwnerOnly;
+#[derive(Debug, Clone)]
+pub struct OwnerOnly(pub AuthUser);
 
 impl FromRequestParts<AppState> for OwnerOnly {
     type Rejection = ApiError;
@@ -90,7 +91,7 @@ impl FromRequestParts<AppState> for OwnerOnly {
     ) -> Result<Self, Self::Rejection> {
         let auth = AuthUser::from_request_parts(parts, state).await?;
         require_role(&auth, &[Role::Owner])?;
-        Ok(OwnerOnly)
+        Ok(OwnerOnly(auth))
     }
 }
 

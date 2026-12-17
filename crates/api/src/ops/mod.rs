@@ -7,7 +7,8 @@
 //! `gridflow-core`, adding lines to one [`EntryBuilder`] → [`PostingContext::record`] → write
 //! the kind-specific rows (layers, serial items, open items, settlements, money movements),
 //! which reference the operation → [`PostingContext::commit`]. Any error before `commit` drops
-//! the transaction, so nothing is written.
+//! the transaction, so nothing is written. The one transaction that changes the settings, the
+//! period close of [`close`], starts with [`PostingContext::begin_locked`] instead.
 
 use std::sync::Arc;
 
@@ -28,6 +29,7 @@ use crate::error::ApiError;
 pub mod adjustment;
 pub mod asset;
 pub mod cancel;
+pub mod close;
 pub mod discount;
 pub mod document;
 pub mod expense;
@@ -85,8 +87,9 @@ pub fn checked_sum(amounts: impl IntoIterator<Item = i64>) -> Result<i64, ApiErr
 /// The open write transaction of one operation, with what every operation needs to know.
 pub struct PostingContext {
     pub tx: Box<dyn StoreTx>,
-    /// Read with [`StoreTx::settings_for_posting`]: on PostgreSQL a period close waits until this
-    /// transaction ends.
+    /// Read with [`StoreTx::settings_for_posting`], or with [`StoreTx::lock_settings`] for a
+    /// [`PostingContext::begin_locked`] context: on PostgreSQL a period close waits until a
+    /// posting transaction ends, and a posting that starts after a close waits for it.
     pub settings: BusinessSettings,
     /// The signed-in user, recorded as `created_by`.
     pub user_id: Uuid,
@@ -99,7 +102,32 @@ impl PostingContext {
     /// Before setup the settings do not exist: `409 not_initialized`.
     pub async fn begin(store: &Arc<dyn Store>, user_id: Uuid) -> Result<Self, ApiError> {
         let mut tx = store.begin().await?;
-        let settings = match tx.settings_for_posting().await {
+        let settings = tx.settings_for_posting().await;
+        Self::with_settings(store, tx, settings, user_id).await
+    }
+
+    /// Like [`PostingContext::begin`], but takes the settings locked for change
+    /// ([`StoreTx::lock_settings`]), as a period close does: on PostgreSQL it waits for every
+    /// posting that holds the settings and blocks every later one until it ends. The settings it
+    /// holds, `closed_through` included, are the ones nobody can change before this transaction
+    /// ends.
+    ///
+    /// The settings lock must be the first one taken. A transaction that read the settings with
+    /// [`PostingContext::begin`] and then locked them for change would deadlock with another doing
+    /// the same, so a transaction that changes the settings never starts with `begin`.
+    pub async fn begin_locked(store: &Arc<dyn Store>, user_id: Uuid) -> Result<Self, ApiError> {
+        let mut tx = store.begin().await?;
+        let settings = tx.lock_settings().await;
+        Self::with_settings(store, tx, settings, user_id).await
+    }
+
+    async fn with_settings(
+        store: &Arc<dyn Store>,
+        mut tx: Box<dyn StoreTx>,
+        settings: Result<BusinessSettings, gridflow_store::StoreError>,
+        user_id: Uuid,
+    ) -> Result<Self, ApiError> {
+        let settings = match settings {
             Err(gridflow_store::StoreError::NotFound) => return Err(ApiError::NotInitialized),
             other => other?,
         };
@@ -111,6 +139,11 @@ impl PostingContext {
             store: Arc::clone(store),
             opening_date,
         })
+    }
+
+    /// The date of the active opening balance, if there is one.
+    pub fn opening_date(&self) -> Option<NaiveDate> {
+        self.opening_date
     }
 
     /// The business's base currency.

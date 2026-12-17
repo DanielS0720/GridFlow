@@ -18,6 +18,7 @@ pub mod money_accounts;
 pub mod money_movements;
 pub mod open_items;
 pub mod operations;
+pub mod periods;
 pub mod products;
 pub mod purchases;
 pub mod returns;
@@ -77,5 +78,6 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(operations::get_operation))
         .routes(routes!(operations::cancel_operation))
         .routes(routes!(open_items::list_open_items))
+        .routes(routes!(periods::close_period))
         .routes(routes!(exchange_rates::suggested_exchange_rate))
 }
