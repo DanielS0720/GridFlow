@@ -25,13 +25,17 @@ struct Seen {
 
 #[derive(Clone)]
 struct Mock {
-    reply: Arc<Mutex<(StatusCode, String)>>,
+    reply: Arc<Mutex<(StatusCode, String, Option<String>)>>,
     seen: Arc<Mutex<Vec<Seen>>>,
 }
 
 impl Mock {
     fn respond(&self, status: u16, body: impl Into<String>) {
-        *self.reply.lock().unwrap() = (StatusCode::from_u16(status).unwrap(), body.into());
+        *self.reply.lock().unwrap() = (StatusCode::from_u16(status).unwrap(), body.into(), None);
+    }
+
+    fn redirect_to(&self, location: impl Into<String>) {
+        *self.reply.lock().unwrap() = (StatusCode::FOUND, String::new(), Some(location.into()));
     }
 
     fn seen(&self) -> Vec<Seen> {
@@ -43,7 +47,7 @@ async fn series(
     State(mock): State<Mock>,
     uri: Uri,
     headers: HeaderMap,
-) -> (StatusCode, [(header::HeaderName, &'static str); 1], String) {
+) -> (StatusCode, HeaderMap, String) {
     let text = |name: &str| {
         headers
             .get(name)
@@ -56,17 +60,21 @@ async fn series(
         token: token.clone(),
         accept: text("accept"),
     });
-    let json = [(header::CONTENT_TYPE, "application/json")];
+    let mut reply_headers = HeaderMap::new();
+    reply_headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
     if token.as_deref() != Some(TOKEN) {
-        return (StatusCode::UNAUTHORIZED, json, "{}".to_owned());
+        return (StatusCode::UNAUTHORIZED, reply_headers, "{}".to_owned());
     }
-    let (status, body) = mock.reply.lock().unwrap().clone();
-    (status, json, body)
+    let (status, body, location) = mock.reply.lock().unwrap().clone();
+    if let Some(location) = location {
+        reply_headers.insert(header::LOCATION, location.parse().unwrap());
+    }
+    (status, reply_headers, body)
 }
 
 async fn spawn_mock(status: u16, body: impl Into<String>) -> (String, Mock) {
     let mock = Mock {
-        reply: Arc::new(Mutex::new((StatusCode::OK, String::new()))),
+        reply: Arc::new(Mutex::new((StatusCode::OK, String::new(), None))),
         seen: Arc::new(Mutex::new(Vec::new())),
     };
     mock.respond(status, body);
@@ -183,6 +191,7 @@ async fn disabled_source_is_409() {
 #[tokio::test]
 async fn upstream_500_is_502() {
     let (url, mock) = spawn_mock(500, UPSTREAM_DETAIL).await;
+    let (other_url, other) = spawn_mock(200, january_fix()).await;
     for app in engines_with_fx(source(url)).await {
         let token = app.owner_token().await;
         let response = suggested(&app, &token, SATURDAY).await;
@@ -192,11 +201,14 @@ async fn upstream_500_is_502() {
             !text.contains(UPSTREAM_DETAIL) && !text.contains(TOKEN),
             "{text}"
         );
-        mock.respond(302, UPSTREAM_DETAIL);
+        mock.redirect_to(format!(
+            "{other_url}/series/SF43718/datos/2027-01-06/2027-01-16"
+        ));
         let response = suggested(&app, &token, SATURDAY).await;
         assert_error(&app, response, 502, "fx_source_error");
         mock.respond(500, UPSTREAM_DETAIL);
     }
+    assert!(other.seen().is_empty());
 }
 
 #[tokio::test]
@@ -301,10 +313,14 @@ async fn any_signed_in_role_can_ask_and_anonymous_cannot() {
 
 #[test]
 fn banxico_fix_debug_redacts_the_token() {
-    let source = BanxicoFix::new("https://example.test/v1", TOKEN).unwrap();
+    let source = BanxicoFix::new("https://user:hunter2@example.test/v1", TOKEN).unwrap();
     let debug = format!("{source:?} {source:#?}");
     assert!(!debug.contains(TOKEN), "{debug}");
-    assert!(debug.contains("https://example.test/v1"));
+    assert!(!debug.contains("hunter2"), "{debug}");
+    assert!(
+        debug.contains("https://user:***@example.test/v1"),
+        "{debug}"
+    );
 }
 
 #[test]

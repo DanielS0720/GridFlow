@@ -12,6 +12,7 @@ use reqwest::redirect::Policy;
 use serde::Deserialize;
 
 use super::{FxError, FxSource};
+use crate::config::redact_url_password;
 
 /// Where the SIE REST API lives.
 pub const DEFAULT_BANXICO_URL: &str = "https://www.banxico.org.mx/SieAPIRest/service/v1";
@@ -24,7 +25,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The USD `FIX` rate from Banxico's SIE API, which needs a free token (`Bmx-Token`).
 ///
-/// `Debug` hides the token.
+/// `Debug` hides the token and any password inside the URL.
 pub struct BanxicoFix {
     client: reqwest::Client,
     base_url: String,
@@ -34,7 +35,7 @@ pub struct BanxicoFix {
 impl fmt::Debug for BanxicoFix {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BanxicoFix")
-            .field("base_url", &self.base_url)
+            .field("base_url", &redact_url_password(&self.base_url))
             .field("token", &"***")
             .finish()
     }

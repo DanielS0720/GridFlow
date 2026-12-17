@@ -18,7 +18,7 @@ Then open <http://127.0.0.1:8080/docs> for the interactive API documentation. By
 
 To turn it on you need a free Banxico SIE API token:
 
-1. Request one at <https://www.banxico.org.mx/SieAPIRest/service/v1/token> (you only enter an email address; the token is shown on the page).
+1. Request one at <https://www.banxico.org.mx/SieAPIRest/service/v1/token> (the page asks you to type a security code, then gives you the token).
 2. Set it in the environment of the API: `GRIDFLOW_BANXICO_TOKEN=<your token>`.
 3. Optionally set `GRIDFLOW_BANXICO_URL` to use another server (it defaults to `https://www.banxico.org.mx/SieAPIRest/service/v1`).
 

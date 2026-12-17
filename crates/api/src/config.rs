@@ -61,7 +61,7 @@ const REDACTED: &str = "***";
 /// userinfo of such a URL, the whole string is hidden instead. A string that is not a URL with a
 /// scheme but still contains an `@` is hidden entirely too. `sqlite` URLs have no userinfo and
 /// may contain `@` in their file path, so they are exempt.
-fn redact_url_password(url: &str) -> String {
+pub(crate) fn redact_url_password(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://") else {
         return if url.contains('@') {
             REDACTED.to_owned()

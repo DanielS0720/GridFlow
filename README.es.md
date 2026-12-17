@@ -18,7 +18,7 @@ Después abre <http://127.0.0.1:8080/docs> para ver la documentación interactiv
 
 Para activarla necesitas un token gratuito de la API del SIE de Banxico:
 
-1. Solicítalo en <https://www.banxico.org.mx/SieAPIRest/service/v1/token> (solo pide un correo electrónico; el token aparece en la página).
+1. Solicítalo en <https://www.banxico.org.mx/SieAPIRest/service/v1/token> (la página te pide escribir un código de seguridad y luego te entrega el token).
 2. Defínelo en el entorno de la API: `GRIDFLOW_BANXICO_TOKEN=<tu token>`.
 3. Opcionalmente define `GRIDFLOW_BANXICO_URL` para usar otro servidor (por defecto es `https://www.banxico.org.mx/SieAPIRest/service/v1`).
 
