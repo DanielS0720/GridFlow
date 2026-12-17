@@ -25,7 +25,7 @@
 - License: dual MIT + Apache-2.0 on every crate (`license = "MIT OR Apache-2.0"`) (§13).
 - Every store behaviour is tested by the shared contract suite against **both** SQLite and PostgreSQL (§9).
 - **Branching (§17):** each task is done on `feature/p1-tNN-<slug>` branched from `develop`, merged back by PR. Never commit to `main`. The commit steps below happen on the feature branch. Merge to `develop` only when CI (or the local Docker CI, see Task 13) is green and a reviewer agent approved.
-- **Agent loop (§17):** follow `AGENTS.md`. Stop and ask the owner instead of guessing on any architecture decision not settled in the spec or this plan.
+- **Agent loop (§17):** follow `AGENTS.md` (repo root). Stop and ask the owner instead of guessing on any architecture decision not settled in the spec or this plan.
 - **E2E/integration tests (§17):** no comments in E2E test files; the full test run must stay under 15 minutes.
 
 ## Review Focus
@@ -87,22 +87,8 @@ crates/api/                     # package gridflow-api (lib + bin "gridflow-api"
 **Prerequisites (one-time, on the developer machine, done by the user):** install Rust via rustup (`winget install Rustlang.Rustup` on Windows, then `rustup default stable`); `cargo install sqlx-cli --no-default-features --features sqlite,postgres,rustls`; Docker running (for the PostgreSQL tests).
 
 **Files:**
-- Create: `Cargo.toml`, `rust-toolchain.toml`, `.gitignore`, `.gitattributes` (`* text=auto eol=lf`), `LICENSE-MIT`, `LICENSE-APACHE`, `README.md`, `README.es.md`, `AGENTS.md`, `CLAUDE.md` (one line: `@AGENTS.md`), `.github/workflows/ci.yml`, `crates/core/Cargo.toml`, `crates/core/src/lib.rs`
-
-`AGENTS.md` content (English, concise). Rules for any agent working the loop:
-1. Read the spec and the current phase plan in `docs/superpowers/plans/`.
-2. Next task = the first task with unchecked steps.
-3. Branch `feature/<phase>-t<NN>-<slug>` from an up-to-date `develop`.
-4. TDD exactly as the task's steps say; tick the checkboxes in the plan as part of the task's PR.
-5. Verify with `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`. If GitHub Actions is unavailable, use `docker compose -f docker-compose.ci.yml run --rm ci` instead.
-6. Open a PR to `develop`, get an independent reviewer agent's approval, and merge only when CI/local CI is green and the review is approved.
-7. Never push to or merge into `main`, never tag releases: those need the owner.
-8. Stop and ask the owner when: an architecture decision is not settled in the spec or plan; the same failure persists after 3 fix attempts; a phase is complete.
-9. Conventional commits in English; E2E test files have no comments; the test suite must stay under 15 minutes.
-10. Money is never a float (spec §7.1).
-11. Working with the owner: talk to the owner in **Spanish**. **Every software-architecture decision belongs to the owner:** present 2–3 options with trade-offs (✅/❌) and a recommendation, explain any concept they may not know, and research (e.g. NIF/LISR accounting rules) before domain decisions. Low-level/security best practices may be decided by the agent but must be stated so the owner can veto them.
-12. CI quota: the owner will not pay for extra GitHub Actions quota; when Actions is unavailable, the local Docker CI is the merge gate (rule 5).
-13. Plans are written one phase at a time, after the previous phase is merged, and need the owner's approval before the loop runs them.
+- Create: `Cargo.toml`, `rust-toolchain.toml`, `.gitignore`, `LICENSE-MIT`, `LICENSE-APACHE`, `README.md`, `README.es.md`, `.github/workflows/ci.yml`, `crates/core/Cargo.toml`, `crates/core/src/lib.rs`
+- Already in the repo (do not recreate): `AGENTS.md` (loop rules) and `.gitattributes`.
 
 **Interfaces:**
 - Produces: workspace with member `crates/core`; `[workspace.package]` sets `edition = "2024"`, `license = "MIT OR Apache-2.0"`, `repository = "https://github.com/DanielS0720/GridFlow"`; `[workspace.lints.rust] unsafe_code = "forbid"`; `[workspace.dependencies]` is where every later task adds shared deps.
