@@ -14,3 +14,7 @@ cargo sqlx prepare --database-url "sqlite:$(pwd -W)/dev.db"
 ```
 
 `dev.db` is gitignored. `prepare` needs an absolute `--database-url` because the CLI connects from this directory while rustc runs from the workspace root. The `.env` file holds the workspace-root-relative URL that the query macros use when `SQLX_OFFLINE=false`. Commit the updated `.sqlx/` files together with the change.
+
+## Backup before migrating
+
+`SqliteStore::connect` copies an existing database file to `<file>.backup-v<version>-<YYYYMMDDTHHMMSSZ>.db` (next to it, made with `VACUUM INTO`) before it applies pending migrations, where `<version>` is the schema version being left behind. New files and files that are already up to date are not backed up, and neither are in-memory databases. If the backup fails, the migrations are not applied.

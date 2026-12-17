@@ -672,6 +672,7 @@ dependencies = [
  "gridflow-store",
  "sqlx",
  "tokio",
+ "tracing",
  "uuid",
 ]
 

@@ -1,10 +1,13 @@
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use chrono::NaiveDate;
 use gridflow_core::{AccountRef, Currency, JournalEntry, JournalLine, SystemAccount};
 use gridflow_store::{BusinessSettings, NewUser, Role, Store, StoreError};
 use gridflow_store_sqlite::SqliteStore;
+use sqlx::migrate::Migrator;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use sqlx::{Connection, SqliteConnection};
 use uuid::Uuid;
 
@@ -16,6 +19,50 @@ fn scratch_dir() -> PathBuf {
 
 fn url(path: &Path) -> String {
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+async fn phase_1_database(path: &Path, currency: &str) {
+    let migrations = path.with_extension("v1-migrations");
+    std::fs::create_dir_all(&migrations).unwrap();
+    std::fs::write(
+        migrations.join("0001_init.sql"),
+        include_str!("../migrations/0001_init.sql"),
+    )
+    .unwrap();
+    let migrator = Migrator::new(migrations.as_path()).await.unwrap();
+    let options = SqliteConnectOptions::from_str(&url(path))
+        .unwrap()
+        .create_if_missing(true)
+        .foreign_keys(true)
+        .journal_mode(SqliteJournalMode::Wal);
+    let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+    migrator.run(&mut conn).await.unwrap();
+    sqlx::query("INSERT INTO settings (id, business_name, base_currency) VALUES (1, 'Acme', ?)")
+        .bind(currency)
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    conn.close().await.unwrap();
+    std::fs::remove_dir_all(&migrations).unwrap();
+}
+
+async fn open_read_only(path: &Path) -> SqliteConnection {
+    let options = SqliteConnectOptions::new().filename(path).read_only(true);
+    SqliteConnection::connect_with(&options).await.unwrap()
+}
+
+fn backups_in(dir: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.contains(".backup-"))
+        })
+        .collect();
+    found.sort();
+    found
 }
 
 #[tokio::test]
@@ -52,7 +99,7 @@ async fn file_backed_data_survives_reconnect() {
 
     let second = SqliteStore::connect(&url(&path)).await.unwrap();
     assert_eq!(second.is_initialized().await, Ok(true));
-    assert_eq!(second.schema_version().await, Ok(1));
+    assert_eq!(second.schema_version().await, Ok(2));
     assert_eq!(second.settings().await, Ok(settings));
     assert_eq!(second.user_by_id(created.id).await.unwrap(), created);
     drop(second);
@@ -112,5 +159,130 @@ async fn a_failure_after_the_header_rolls_the_whole_post_back() {
     );
     admin.close().await.unwrap();
     drop(store);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn backs_up_before_a_pending_migration() {
+    let dir = scratch_dir();
+    let path = dir.join("books.db");
+    phase_1_database(&path, "MXN").await;
+
+    let store = SqliteStore::connect(&url(&path)).await.unwrap();
+
+    let backups = backups_in(&dir);
+    assert_eq!(backups.len(), 1, "one backup is taken: {backups:?}");
+    let name = backups[0].file_name().unwrap().to_str().unwrap();
+    let stamp = name
+        .strip_prefix("books.db.backup-v1-")
+        .and_then(|rest| rest.strip_suffix(".db"))
+        .unwrap_or_else(|| panic!("unexpected backup name {name}"));
+    assert_eq!(stamp.len(), 16, "stamp is YYYYMMDDTHHMMSSZ: {stamp}");
+    assert!(stamp.ends_with('Z') && stamp.as_bytes()[8] == b'T');
+    assert!(
+        stamp
+            .chars()
+            .filter(|c| !matches!(c, 'T' | 'Z'))
+            .all(|c| c.is_ascii_digit())
+    );
+
+    let mut backup = open_read_only(&backups[0]).await;
+    let version: i64 = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
+        .fetch_one(&mut backup)
+        .await
+        .unwrap();
+    assert_eq!(version, 1);
+    let business: String = sqlx::query_scalar("SELECT business_name FROM settings WHERE id = 1")
+        .fetch_one(&mut backup)
+        .await
+        .unwrap();
+    assert_eq!(business, "Acme");
+    let phase_2_tables: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'operations'",
+    )
+    .fetch_one(&mut backup)
+    .await
+    .unwrap();
+    assert_eq!(phase_2_tables, 0, "the backup predates migration 2");
+    backup.close().await.unwrap();
+
+    assert_eq!(store.schema_version().await, Ok(2));
+    assert_eq!(
+        store.settings().await.unwrap().business_name,
+        "Acme",
+        "the migrated file keeps its data"
+    );
+    drop(store);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn backs_up_a_database_whose_path_has_a_quote() {
+    let dir = scratch_dir().join("owner's books");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("it's.db");
+    phase_1_database(&path, "MXN").await;
+
+    let store = SqliteStore::connect(&url(&path)).await.unwrap();
+
+    let backups = backups_in(&dir);
+    assert_eq!(backups.len(), 1, "one backup is taken: {backups:?}");
+    let mut backup = open_read_only(&backups[0]).await;
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM settings")
+        .fetch_one(&mut backup)
+        .await
+        .unwrap();
+    assert_eq!(rows, 1);
+    backup.close().await.unwrap();
+    drop(store);
+    std::fs::remove_dir_all(dir.parent().unwrap()).ok();
+}
+
+#[tokio::test]
+async fn no_backup_for_a_new_file_or_an_up_to_date_file() {
+    let dir = scratch_dir();
+    let path = dir.join("books.db");
+
+    let first = SqliteStore::connect(&url(&path)).await.unwrap();
+    assert_eq!(backups_in(&dir), Vec::<PathBuf>::new(), "new file");
+    drop(first);
+
+    let second = SqliteStore::connect(&url(&path)).await.unwrap();
+    assert_eq!(second.schema_version().await, Ok(2));
+    assert_eq!(backups_in(&dir), Vec::<PathBuf>::new(), "up-to-date file");
+    drop(second);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn migration_2_keeps_phase_1_data() {
+    let dir = scratch_dir();
+    let mxn = dir.join("mxn.db");
+    let usd = dir.join("usd.db");
+    phase_1_database(&mxn, "MXN").await;
+    phase_1_database(&usd, "USD").await;
+
+    let mut thresholds = Vec::new();
+    for path in [&mxn, &usd] {
+        let store = SqliteStore::connect(&url(path)).await.unwrap();
+        assert_eq!(store.settings().await.unwrap().business_name, "Acme");
+        drop(store);
+        let mut conn = open_read_only(path).await;
+        let threshold: Option<i64> =
+            sqlx::query_scalar("SELECT serial_threshold FROM settings WHERE id = 1")
+                .fetch_one(&mut conn)
+                .await
+                .unwrap();
+        let closed: Option<String> =
+            sqlx::query_scalar("SELECT closed_through FROM settings WHERE id = 1")
+                .fetch_one(&mut conn)
+                .await
+                .unwrap();
+        assert_eq!(closed, None, "no period is closed yet");
+        thresholds.push(threshold);
+        conn.close().await.unwrap();
+    }
+
+    assert_eq!(thresholds, vec![Some(5_000_000), None]);
     std::fs::remove_dir_all(&dir).ok();
 }

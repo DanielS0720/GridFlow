@@ -1,5 +1,7 @@
 #![doc = "SQLite implementation of the GridFlow storage contract."]
 
+pub mod backup;
+
 use std::fmt::Display;
 use std::str::FromStr;
 use std::time::Duration;
@@ -11,10 +13,13 @@ use gridflow_store::{
     BusinessSettings, NewUser, Role, Session, Store, StoreError, User, normalize_username,
 };
 use sqlx::error::ErrorKind;
+use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{Executor, Sqlite, SqliteConnection, SqlitePool, Transaction};
 use uuid::Uuid;
 use uuid::fmt::Hyphenated;
+
+static MIGRATOR: Migrator = sqlx::migrate!();
 
 /// Timestamps are stored as fixed-width UTC text, so text order is chronological order and SQL
 /// can compare them directly.
@@ -31,7 +36,8 @@ pub struct SqliteStore {
 
 impl SqliteStore {
     /// Opens (creating it if missing) the database file at `url`, enables foreign keys and WAL,
-    /// and applies the embedded migrations.
+    /// and applies the embedded migrations. An existing file with pending migrations is copied to
+    /// a `.backup-v<version>-<timestamp>.db` file next to it first (see [`backup`]).
     pub async fn connect(url: &str) -> Result<SqliteStore, StoreError> {
         let options = SqliteConnectOptions::from_str(url)
             .map_err(backend)?
@@ -39,10 +45,12 @@ impl SqliteStore {
             .foreign_keys(true)
             .journal_mode(SqliteJournalMode::Wal)
             .busy_timeout(Duration::from_secs(5));
+        let filename = options.get_filename().to_owned();
         let pool = SqlitePoolOptions::new()
             .connect_with(options)
             .await
             .map_err(backend)?;
+        backup::backup_before_migrating(&pool, &filename).await?;
         SqliteStore::migrated(pool).await
     }
 
@@ -64,7 +72,7 @@ impl SqliteStore {
     }
 
     async fn migrated(pool: SqlitePool) -> Result<SqliteStore, StoreError> {
-        sqlx::migrate!()
+        MIGRATOR
             .run(&pool)
             .await
             .map_err(|error| StoreError::Backend(error.to_string()))?;

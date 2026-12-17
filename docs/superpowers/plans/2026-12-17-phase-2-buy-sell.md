@@ -303,15 +303,15 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
 
   - `backup::backup_before_migrating(pool, path) -> Result<Option<PathBuf>, StoreError>`: when the database file already existed and has at least one applied migration, and the embedded migrator has versions not yet applied, runs `VACUUM INTO '<file>.backup-v<current>-<YYYYMMDDTHHMMSSZ>.db'` before `migrate!().run`. Returns the backup path (logged at INFO). In-memory databases and fresh files are never backed up. Spec §12.1. PostgreSQL: no automatic backup; the crate README documents `pg_dump` before upgrading.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - contract `fresh_store_is_empty`: `schema_version()` is now `2`.
   - `crates/store-sqlite/tests/file_backed.rs::backs_up_before_a_pending_migration`: create a file DB, apply only migration 1 (`Migrator` with `0001` only, built from `sqlx::migrate::Migrator::new` over a temp dir that holds a copy of `0001_init.sql`), insert settings, then `SqliteStore::connect` → a `*.backup-v1-*.db` file exists next to it, opening it shows schema version 1 and the settings row; the main file is at version 2.
   - `no_backup_for_a_new_file_or_an_up_to_date_file`: connect to a new path → no backup file; connect again → still none.
   - `migration_2_keeps_phase_1_data`: a v1 file with an MXN settings row → after migrating, `serial_threshold` is 5 000 000; a USD row → `NULL`.
-- [ ] **Step 2:** `cargo test -p gridflow-store-sqlite` → fail.
-- [ ] **Step 3:** Write both migrations and the backup. Regenerate `.sqlx` for both crates (crate READMEs).
-- [ ] **Step 4:** `cargo test --workspace` with `GRIDFLOW_TEST_PG_URL` set → pass; `bash scripts/sqlx-check.sh` → pass.
-- [ ] **Step 5:** Commit `feat(store): phase 2 schema and sqlite backup before migrating`.
+- [x] **Step 2:** `cargo test -p gridflow-store-sqlite` → fail.
+- [x] **Step 3:** Write both migrations and the backup. Regenerate `.sqlx` for both crates (crate READMEs).
+- [x] **Step 4:** `cargo test --workspace` with `GRIDFLOW_TEST_PG_URL` set → pass; `bash scripts/sqlx-check.sh` → pass.
+- [x] **Step 5:** Commit `feat(store): phase 2 schema and sqlite backup before migrating`.
 
 ---
 
