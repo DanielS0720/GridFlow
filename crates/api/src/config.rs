@@ -1,5 +1,6 @@
 //! Runtime configuration and the choice of storage backend.
 
+use std::fmt;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -19,10 +20,66 @@ pub enum ConfigError {
 }
 
 /// What the server needs to start.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// `Debug` hides the password inside `database_url`, so a configuration can be logged safely.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Config {
     pub database_url: String,
     pub bind: SocketAddr,
+}
+
+impl fmt::Debug for Config {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Config")
+            .field("database_url", &redact_url_password(&self.database_url))
+            .field("bind", &self.bind)
+            .finish()
+    }
+}
+
+const REDACTED: &str = "***";
+
+/// Replaces the password of a database URL with `***`: the `:password` part of the userinfo
+/// (`postgres://user:secret@host/db`) and the value of a `password` query parameter. A string
+/// that is not a URL with a scheme but still contains an `@` is hidden entirely.
+fn redact_url_password(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return if url.contains('@') {
+            REDACTED.to_owned()
+        } else {
+            url.to_owned()
+        };
+    };
+    let (location, query) = match rest.split_once('?') {
+        Some((location, query)) => (location, Some(query)),
+        None => (rest, None),
+    };
+    let (authority, path) = match location.find('/') {
+        Some(slash) => location.split_at(slash),
+        None => (location, ""),
+    };
+    let authority = match authority.rsplit_once('@') {
+        Some((userinfo, host)) => match userinfo.split_once(':') {
+            Some((user, _)) => format!("{user}:{REDACTED}@{host}"),
+            None => authority.to_owned(),
+        },
+        None => authority.to_owned(),
+    };
+    let mut redacted = format!("{scheme}://{authority}{path}");
+    if let Some(query) = query {
+        let pairs: Vec<String> = query
+            .split('&')
+            .map(|pair| match pair.split_once('=') {
+                Some((key, _)) if key.eq_ignore_ascii_case("password") => {
+                    format!("{key}={REDACTED}")
+                }
+                _ => pair.to_owned(),
+            })
+            .collect();
+        redacted.push('?');
+        redacted.push_str(&pairs.join("&"));
+    }
+    redacted
 }
 
 impl Config {
@@ -94,6 +151,60 @@ mod tests {
             Config::from_lookup(lookup(&[("GRIDFLOW_BIND", "not-an-address")])).unwrap_err();
         assert!(matches!(&error, ConfigError::InvalidBind { value } if value == "not-an-address"));
         assert!(error.to_string().contains("not-an-address"));
+    }
+
+    #[test]
+    fn debug_output_hides_the_database_password() {
+        let config = Config::from_lookup(lookup(&[(
+            "GRIDFLOW_DATABASE_URL",
+            "postgres://gridflow:hunter2@db.internal:5432/gridflow",
+        )]))
+        .unwrap();
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("hunter2"), "{debug}");
+        assert!(debug.contains("postgres://gridflow:***@db.internal:5432/gridflow"));
+        assert!(debug.contains("127.0.0.1:8080"));
+        assert!(!format!("{config:#?}").contains("hunter2"));
+    }
+
+    #[test]
+    fn redaction_covers_every_place_a_password_can_hide() {
+        let cases = [
+            ("postgres://u:p@host/db", "postgres://u:***@host/db"),
+            (
+                "postgresql://u:p@host:5432/db",
+                "postgresql://u:***@host:5432/db",
+            ),
+            ("postgres://u:p%40ss@host/db", "postgres://u:***@host/db"),
+            ("postgres://u:p@ss:w@host/db", "postgres://u:***@host/db"),
+            ("postgres://u:@host/db", "postgres://u:***@host/db"),
+            ("postgres://:p@host/db", "postgres://:***@host/db"),
+            ("postgres://u:p@host", "postgres://u:***@host"),
+            (
+                "postgres://u:p@host/db?sslmode=require",
+                "postgres://u:***@host/db?sslmode=require",
+            ),
+            (
+                "postgres://host/db?user=u&password=p&x=1",
+                "postgres://host/db?user=u&password=***&x=1",
+            ),
+            (
+                "postgres://host/db?PASSWORD=p",
+                "postgres://host/db?PASSWORD=***",
+            ),
+            ("postgres://host:5432/db", "postgres://host:5432/db"),
+            ("postgres://u@host/db", "postgres://u@host/db"),
+            ("sqlite://gridflow.db", "sqlite://gridflow.db"),
+            (
+                "sqlite:///home/u@x/gridflow.db",
+                "sqlite:///home/u@x/gridflow.db",
+            ),
+            ("sqlite:gridflow.db", "sqlite:gridflow.db"),
+            ("user:secret@host/db", "***"),
+        ];
+        for (url, expected) in cases {
+            assert_eq!(redact_url_password(url), expected, "{url}");
+        }
     }
 
     #[tokio::test]

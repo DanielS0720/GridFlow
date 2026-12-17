@@ -16,7 +16,10 @@ use crate::AppState;
         title = "GridFlow API",
         description = "REST API of GridFlow, an open-source accounting tool for small businesses."
     ),
-    tags((name = "health", description = "Server liveness and compatibility"))
+    tags(
+        (name = "health", description = "Server liveness and compatibility"),
+        (name = "setup", description = "First-run setup of the business and its owner"),
+    )
 )]
 pub struct ApiDoc;
 

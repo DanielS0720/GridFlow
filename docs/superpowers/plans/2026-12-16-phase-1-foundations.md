@@ -379,11 +379,11 @@ Schema: same tables as Task 7, with native types: `UUID`, `DATE`, `TIMESTAMPTZ`,
   - Password policy: 10–128 characters; otherwise 422.
   - `POST /api/v1/setup` with body `{ business_name, base_currency, username, display_name, password }` → 201 `{ user }`. Validates the currency with `Currency::parse` (422 on failure) and calls `Store::initialize` with role `Owner`.
 
-- [ ] **Step 1: Write failing tests:** setup succeeds once (201), then `health.initialized == true`; a second setup → 409 `already_initialized`; two concurrent setups → exactly one 201; `base_currency: "XXX"` → 422; a 9-character password → 422; a stored hash starts with `$argon2id$`.
-- [ ] **Step 2:** Run `cargo test -p gridflow-api setup`. Expected: FAIL.
-- [ ] **Step 3:** Implement. Hashing runs in `tokio::task::spawn_blocking`.
-- [ ] **Step 4:** Rerun. Expected: PASS.
-- [ ] **Step 5:** Commit `feat(api): first-run setup endpoint`.
+- [x] **Step 1: Write failing tests:** setup succeeds once (201), then `health.initialized == true`; a second setup → 409 `already_initialized`; two concurrent setups → exactly one 201; `base_currency: "XXX"` → 422; a 9-character password → 422; a stored hash starts with `$argon2id$`.
+- [x] **Step 2:** Run `cargo test -p gridflow-api setup`. Expected: FAIL.
+- [x] **Step 3:** Implement. Hashing runs in `tokio::task::spawn_blocking`.
+- [x] **Step 4:** Rerun. Expected: PASS.
+- [x] **Step 5:** Commit `feat(api): first-run setup endpoint`.
 
 ---
 
