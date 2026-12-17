@@ -23,7 +23,9 @@ use uuid::Uuid;
 
 use crate::error::ApiError;
 
+pub mod document;
 pub mod purchase;
+pub mod sale;
 pub mod settlement;
 
 /// How a document is settled: left owing, or paid at once from a money account.

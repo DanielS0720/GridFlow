@@ -261,3 +261,87 @@ pub async fn engines() -> Vec<TestApp> {
     }
     apps
 }
+
+pub async fn get(app: &TestApp, path: &str, token: &str) -> (u16, Value) {
+    let response = app
+        .client
+        .get(app.url(&format!("/api/v1{path}")))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap())
+}
+
+pub async fn post(app: &TestApp, path: &str, token: &str, body: &Value) -> (u16, Value) {
+    let response = app
+        .client
+        .post(app.url(&format!("/api/v1{path}")))
+        .bearer_auth(token)
+        .json(body)
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap())
+}
+
+pub async fn created(app: &TestApp, path: &str, token: &str, key: &str, body: &Value) -> Value {
+    let (status, mut body) = post(app, path, token, body).await;
+    assert_eq!(status, 201, "{} {path}: {body}", app.engine);
+    body[key].take()
+}
+
+pub fn assert_error(app: &TestApp, (status, body): (u16, Value), expected: u16, code: &str) {
+    assert_eq!(status, expected, "{}: {body}", app.engine);
+    assert_eq!(body["code"], code, "{}: {body}", app.engine);
+}
+
+pub async fn product(app: &TestApp, token: &str, name: &str, serial_tracked: bool) -> String {
+    let body =
+        json!({ "name": name, "kind": "resale", "unit": "pza", "serial_tracked": serial_tracked });
+    let product = created(app, "/products", token, "product", &body).await;
+    product["id"].as_str().unwrap().to_owned()
+}
+
+pub async fn account(app: &TestApp, token: &str, name: &str, currency: &str) -> String {
+    let body = json!({ "name": name, "kind": "bank", "currency": currency });
+    let account = created(app, "/money-accounts", token, "money_account", &body).await;
+    account["id"].as_str().unwrap().to_owned()
+}
+
+pub fn vat16() -> Value {
+    json!({ "rate": { "basis_points": 1600 } })
+}
+
+pub fn net(operation: &Value, account: &str) -> i64 {
+    operation["entry"]["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|line| line["account"] == account)
+        .map(|line| line["debit"].as_i64().unwrap() - line["credit"].as_i64().unwrap())
+        .sum()
+}
+
+pub async fn stock(app: &TestApp, token: &str, id: &str) -> (String, i64) {
+    let (_, body) = get(app, "/products", token).await;
+    let product = body["products"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == id)
+        .unwrap()
+        .clone();
+    (
+        product["on_hand"].as_str().unwrap().to_owned(),
+        product["stock_value_base"].as_i64().unwrap(),
+    )
+}
+
+pub async fn operations(app: &TestApp, token: &str) -> Vec<Value> {
+    let (status, body) = get(app, "/operations", token).await;
+    assert_eq!(status, 200, "{}: {body}", app.engine);
+    body["operations"].as_array().unwrap().clone()
+}

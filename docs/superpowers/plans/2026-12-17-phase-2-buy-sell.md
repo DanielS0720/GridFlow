@@ -473,17 +473,17 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
 - Consumes: Task 9 (`PostingContext`, `plan_settlement`), `take_fifo`.
 - Produces: `POST /sales`, body like purchases (`payment` cash → a full collection). Rules: product active; `service` products have no inventory effect (`cost_base` 0); serial-tracked lines need exactly `quantity` distinct serials that are `in_stock` (else `409 serial_unavailable`); non-serial lines consume FIFO via `lock_products` → `open_layers` → `take_fifo` (not enough → `409 insufficient_stock` with message `"insufficient stock for <product name>: <available> available"`). Line `cost_base` = consumed cost; consumptions and `out` serial movements recorded; serial status → `sold`. Revenue line category = product's `revenue_category_id`. Receivable open item for `total`.
 
-- [ ] **Step 1: Write the failing tests** (both engines):
+- [x] **Step 1: Write the failing tests** (both engines):
   - `credit_sale_posts_revenue_vat_cost_and_receivable`: 2 units bought for a subtotal of 100 000; sell 1 at 150 000 + 16 % → +AR 174 000, −Revenue 150 000 (with category), −VatOutputPending 24 000, +CostOfSales 50 000, −Inventory 50 000.
   - `sale_consumes_fifo_across_layers` (purchases of 5 units at 500 and 10 units at 1 200; sell 8 → cost 2 500 + 3 600).
   - `concurrent_sales_of_last_unit`: one unit in stock, two sales fired with `tokio::join!` → one 201, one 409 `insufficient_stock`; `on_hand` = 0 (Review Focus 1).
   - `serial_sale_rules`: missing / repeated serial → 422; unknown or already sold → 409 `serial_unavailable`; nothing written (Review Focus 5).
   - `cash_sale_in_usd_into_usd_account`: rate given; collection posted; receivable outstanding 0; `GET /money-accounts` balance in USD = total.
   - `service_sale_has_no_cost`.
-- [ ] **Step 2:** `cargo test -p gridflow-api --test sales` → fail.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** `cargo test --workspace` → pass.
-- [ ] **Step 5:** Commit `feat(api): sales with fifo and serial costing`.
+- [x] **Step 2:** `cargo test -p gridflow-api --test sales` → fail.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** `cargo test --workspace` → pass.
+- [x] **Step 5:** Commit `feat(api): sales with fifo and serial costing`.
 
 ---
 

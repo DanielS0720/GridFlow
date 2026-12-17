@@ -1,11 +1,11 @@
 //! Purchases of goods for stock, on credit or for cash.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use chrono::NaiveDate;
 use gridflow_core::{
-    AccountRef, Currency, EntryBuilder, Money, Quantity, SystemAccount, TaxTreatment, split_paid,
+    AccountRef, EntryBuilder, Money, Quantity, SystemAccount, TaxTreatment, split_paid,
 };
 use gridflow_store::{
     Direction, InventoryLayer, OpenItem, OpenItemKind, OperationDetail, OperationKind,
@@ -16,12 +16,12 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::error::ApiError;
-use crate::ops::settlement::{plan_settlement, write_settlement};
-use crate::ops::{LineMoney, PaymentTerms, PostingContext, checked_sum, referenced};
-use crate::validate;
-
-const MAX_LINES: usize = 200;
-const UNIT_MILLI: i64 = 1_000;
+use crate::ops::document::{
+    CheckedLine, LineInput, Totals, UNIT_MILLI, cash_account, check_active, check_contact,
+    check_document, check_serials, due_date, invalid, parse_currency, plan_full_settlement,
+};
+use crate::ops::settlement::write_settlement;
+use crate::ops::{LineMoney, PaymentTerms, PostingContext, referenced};
 
 /// A purchase of goods for stock.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -75,79 +75,24 @@ pub struct Warning {
     pub product_id: Uuid,
 }
 
-/// A request line after the checks that need no stored data.
-struct CheckedLine {
-    product_id: Uuid,
-    quantity: Quantity,
-    unit_price: i64,
-    tax: TaxTreatment,
-    serials: Vec<String>,
-}
-
-fn invalid<T>(message: &str) -> Result<T, ApiError> {
-    Err(ApiError::Validation(message.to_owned()))
-}
-
-fn check_request(request: &PurchaseRequest) -> Result<(String, Vec<CheckedLine>), ApiError> {
-    let memo = validate::memo(request.memo.as_deref())?;
-    if request.lines.is_empty() || request.lines.len() > MAX_LINES {
-        return invalid("a purchase needs 1 to 200 lines");
-    }
-    if let PaymentTerms::Credit {
-        due_date: Some(due),
-    } = request.payment
-        && due < request.date
-    {
-        return invalid("payment.due_date must not be before the date");
-    }
-    let mut seen = HashSet::new();
-    let mut lines = Vec::with_capacity(request.lines.len());
-    for line in &request.lines {
-        if !line.quantity.is_positive() {
-            return invalid("each line's quantity must be positive");
-        }
-        if line.unit_price < 0 {
-            return invalid("unit_price must not be negative");
-        }
-        let mut serials = Vec::new();
-        for raw in line.serials.iter().flatten() {
-            let serial = validate::serial(raw)?;
-            if !seen.insert((line.product_id, serial.clone())) {
-                return invalid("a serial number is repeated");
-            }
-            serials.push(serial);
-        }
-        lines.push(CheckedLine {
+impl<'a> From<&'a PurchaseLine> for LineInput<'a> {
+    fn from(line: &'a PurchaseLine) -> Self {
+        LineInput {
             product_id: line.product_id,
             quantity: line.quantity,
             unit_price: line.unit_price,
             tax: line.tax,
-            serials,
-        });
+            serials: line.serials.as_deref(),
+        }
     }
-    Ok((memo, lines))
 }
 
 fn check_product(product: &Product, line: &CheckedLine) -> Result<(), ApiError> {
-    if !product.active {
-        return invalid("each product must be active");
-    }
+    check_active(product)?;
     if product.kind == ProductKind::Service {
         return invalid("services cannot be purchased for stock");
     }
-    if !product.serial_tracked {
-        if !line.serials.is_empty() {
-            return invalid("serials are only accepted for serial-tracked products");
-        }
-        return Ok(());
-    }
-    if !line.quantity.is_whole() {
-        return invalid("serial-tracked products take whole quantities");
-    }
-    if line.serials.len() as i64 != line.quantity.milli() / UNIT_MILLI {
-        return invalid("a serial-tracked line needs one serial number per unit");
-    }
-    Ok(())
+    check_serials(product, line)
 }
 
 /// Whether the unit cost `subtotal_base / quantity` is above `threshold`, compared exactly.
@@ -163,18 +108,20 @@ pub async fn purchase(
     user_id: Uuid,
     request: PurchaseRequest,
 ) -> Result<(OperationDetail, Vec<Warning>), ApiError> {
-    let (memo, lines) = check_request(&request)?;
-    let currency = Currency::parse(request.currency.trim())
-        .map_err(|_| ApiError::Validation("currency must be a known ISO 4217 code".into()))?;
+    let inputs: Vec<LineInput<'_>> = request.lines.iter().map(LineInput::from).collect();
+    let (memo, lines) = check_document(
+        "purchase",
+        request.memo.as_deref(),
+        request.date,
+        &request.payment,
+        &inputs,
+    )?;
+    let currency = parse_currency(&request.currency)?;
 
     let mut ctx = PostingContext::begin(store, user_id).await?;
     ctx.check_date(request.date)?;
     let rate = ctx.doc_currency(currency, request.rate.as_deref())?;
-    if let Some(id) = request.contact_id
-        && !referenced(ctx.tx.contact(id).await, "contact_id")?.active
-    {
-        return invalid("contact_id must be an active contact");
-    }
+    check_contact(&mut ctx, request.contact_id).await?;
     let ids: Vec<Uuid> = lines.iter().map(|line| line.product_id).collect();
     let products: HashMap<Uuid, Product> =
         referenced(ctx.tx.lock_products(&ids).await, "product_id")?
@@ -194,15 +141,7 @@ pub async fn purchase(
             return Err(ApiError::Conflict("serial_taken"));
         }
     }
-    let cash_account = match &request.payment {
-        PaymentTerms::Cash {
-            money_account_id, ..
-        } => Some(referenced(
-            ctx.tx.money_account(*money_account_id).await,
-            "payment.money_account_id",
-        )?),
-        PaymentTerms::Credit { .. } => None,
-    };
+    let cash_account = cash_account(&mut ctx, &request.payment).await?;
 
     let mut op = ctx.new_operation(
         OperationKind::Purchase,
@@ -259,14 +198,11 @@ pub async fn purchase(
         });
         money.push(amounts);
     }
-    let total = checked_sum(money.iter().map(|m| m.total))?;
-    let tax_base = checked_sum(money.iter().map(|m| m.tax_base))?;
-    let total_base = checked_sum(
-        money
-            .iter()
-            .map(LineMoney::total_base)
-            .collect::<Result<Vec<_>, _>>()?,
-    )?;
+    let Totals {
+        total,
+        tax_base,
+        total_base,
+    } = Totals::of(&money)?;
     entry
         .add(
             AccountRef::System(SystemAccount::VatInputPending),
@@ -285,44 +221,22 @@ pub async fn purchase(
         kind: OpenItemKind::Payable,
         contact_id: request.contact_id,
         currency,
-        due_date: match request.payment {
-            PaymentTerms::Credit { due_date } => due_date,
-            PaymentTerms::Cash { .. } => None,
-        },
+        due_date: due_date(&request.payment),
         original: total,
         outstanding: total,
         outstanding_base: total_base,
         vat_pending_base: tax_base,
         active: true,
     };
-    let payment = match (&request.payment, &cash_account) {
-        (PaymentTerms::Cash { amount, .. }, Some(account)) => {
-            let amount = match amount {
-                Some(amount) => *amount,
-                None if account.currency == currency => total,
-                None => {
-                    return invalid(
-                        "payment.amount is required when the money account is not in the document currency",
-                    );
-                }
-            };
-            let settle_rate = if account.currency == currency {
-                rate
-            } else {
-                None
-            };
-            Some(plan_settlement(
-                &mut entry,
-                ctx.base(),
-                OpenItemKind::Payable,
-                account,
-                amount,
-                settle_rate,
-                &[(payable.clone(), total)],
-            )?)
-        }
-        _ => None,
-    };
+    let payment = plan_full_settlement(
+        &mut entry,
+        ctx.base(),
+        OpenItemKind::Payable,
+        &request.payment,
+        cash_account.as_ref(),
+        rate,
+        &payable,
+    )?;
 
     ctx.record(&mut op, &op_lines, entry).await?;
     let mut movements = Vec::new();

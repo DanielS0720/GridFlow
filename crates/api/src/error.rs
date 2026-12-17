@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use gridflow_core::CoreError;
+use gridflow_core::{CoreError, Quantity};
 use gridflow_store::StoreError;
 use serde::Serialize;
 use thiserror::Error;
@@ -43,6 +43,13 @@ pub enum ApiError {
     /// it), `already_cancelled`, `not_cancellable` and `opening_exists`.
     #[error("the request conflicts with existing data ({0})")]
     Conflict(&'static str),
+    /// `409 insufficient_stock`: a sale asked for more than the product has. It names the
+    /// product, which is the owner's own data, and the quantity that is available.
+    #[error("insufficient stock for {product}: {available} available")]
+    InsufficientStock {
+        product: String,
+        available: Quantity,
+    },
     #[error("{0}")]
     Validation(String),
     #[error("the business has not been initialized yet")]
@@ -105,6 +112,7 @@ impl ApiError {
             ApiError::AlreadyInitialized => (StatusCode::CONFLICT, "already_initialized"),
             ApiError::LastOwner => (StatusCode::CONFLICT, "last_owner"),
             ApiError::Conflict(code) => (StatusCode::CONFLICT, code),
+            ApiError::InsufficientStock { .. } => (StatusCode::CONFLICT, "insufficient_stock"),
             ApiError::Validation(_) => (StatusCode::UNPROCESSABLE_ENTITY, "validation_error"),
             ApiError::NotInitialized => (StatusCode::CONFLICT, "not_initialized"),
             ApiError::Backend(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
@@ -186,6 +194,21 @@ mod tests {
             assert!(body["message"].as_str().is_some_and(|m| !m.is_empty()));
             assert_eq!(body.as_object().unwrap().len(), 2);
         }
+    }
+
+    #[tokio::test]
+    async fn insufficient_stock_names_the_product_and_the_quantity() {
+        let error = ApiError::InsufficientStock {
+            product: "USB cable".into(),
+            available: Quantity::from_milli(1500),
+        };
+        let (status, body) = render(error).await;
+        assert_eq!(status.as_u16(), 409);
+        assert_eq!(body["code"], "insufficient_stock");
+        assert_eq!(
+            body["message"],
+            "insufficient stock for USB cable: 1.5 available"
+        );
     }
 
     #[tokio::test]
