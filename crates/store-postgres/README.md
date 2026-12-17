@@ -10,7 +10,7 @@ From the repository root:
 docker compose -f docker-compose.dev.yml up -d --wait
 ```
 
-This starts PostgreSQL 17 on `localhost:5432` (user, password and database `gridflow`). Create the development database once; the `.env` file in this crate points the query macros and `sqlx` at it:
+This starts PostgreSQL 17 on `127.0.0.1:5432` (user, password and database `gridflow`). Create the development database once; the `.env` file in this crate points the query macros and `sqlx` at it:
 
 ```sh
 cd crates/store-postgres
@@ -23,8 +23,10 @@ sqlx migrate run
 The contract test needs a server where it may create databases. It makes one throwaway database named `gridflow_test_<uuid>` per check and drops them all at the end:
 
 ```sh
-GRIDFLOW_TEST_PG_URL=postgres://gridflow:gridflow@localhost:5432/postgres cargo test -p gridflow-store-postgres
+GRIDFLOW_TEST_PG_URL=postgres://gridflow:gridflow@127.0.0.1:5432/postgres cargo test -p gridflow-store-postgres
 ```
+
+Use `127.0.0.1` rather than `localhost` in these URLs. On Windows `localhost` tries `::1` first, and the closed port there costs about two seconds per connection.
 
 Without `GRIDFLOW_TEST_PG_URL` the test prints `skipping: GRIDFLOW_TEST_PG_URL not set` and passes, except when `CI=true`, where it fails so CI can never skip it silently.
 

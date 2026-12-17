@@ -6,10 +6,7 @@ services:
       POSTGRES_PASSWORD: gridflow
       POSTGRES_DB: gridflow
     ports:
-      # Both loopback addresses: on Windows, `localhost` tries ::1 first and a closed port there
-      # costs about two seconds per connection.
       - "127.0.0.1:5432:5432"
-      - "[::1]:5432:5432"
     volumes:
       - gridflow-postgres-data:/var/lib/postgresql/data
     healthcheck:
