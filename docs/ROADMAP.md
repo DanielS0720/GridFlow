@@ -57,7 +57,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T4 | Esquema de la Fase 2 + respaldo SQLite antes de migrar | [#23](https://github.com/DanielS0720/GridFlow/pull/23) | ✅ |
 | T5 | Objeto de transacción (decisión 1B) | [#24](https://github.com/DanielS0720/GridFlow/pull/24) | ✅ |
 | T6 | Catálogos: categorías, contactos, cuentas de dinero, productos; configuración | [#25](https://github.com/DanielS0720/GridFlow/pull/25) | ✅ |
-| T7 | Operaciones, saldos pendientes y movimientos de dinero (almacenamiento) | — | ✅ |
+| T7 | Operaciones, saldos pendientes y movimientos de dinero (almacenamiento) | [#26](https://github.com/DanielS0720/GridFlow/pull/26) | ✅ |
 | T8 | Inventario en el almacenamiento (capas, números de serie) | — | 📝 |
 | T9 | Contexto de registro + compras | — | 📝 |
 | T10 | Ventas (PEPS y número de serie) | — | 📝 |
