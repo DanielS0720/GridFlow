@@ -207,18 +207,18 @@ CREATE INDEX sessions_user ON sessions (user_id);
 
 CREATE TABLE categories (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL,
   level TEXT NOT NULL CHECK (level IN ('revenue','cost_of_sales','operating_expenses','other_income','other_expenses','income_tax')),
-  active INTEGER NOT NULL, created_at TEXT NOT NULL, UNIQUE (level, name));
+  active INTEGER NOT NULL CHECK (active IN (0,1)), created_at TEXT NOT NULL, UNIQUE (level, name));
 CREATE TABLE contacts (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('customer','supplier','both')), tax_id TEXT,
-  active INTEGER NOT NULL, created_at TEXT NOT NULL);
+  active INTEGER NOT NULL CHECK (active IN (0,1)), created_at TEXT NOT NULL);
 CREATE TABLE money_accounts (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL UNIQUE,
   kind TEXT NOT NULL CHECK (kind IN ('cash','bank','card','other')), currency TEXT NOT NULL,
-  active INTEGER NOT NULL, created_at TEXT NOT NULL);
+  active INTEGER NOT NULL CHECK (active IN (0,1)), created_at TEXT NOT NULL);
 CREATE TABLE products (id TEXT PRIMARY KEY NOT NULL, sku TEXT UNIQUE, name TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('resale','raw_material','finished_good','service')),
-  serial_tracked INTEGER NOT NULL, unit TEXT NOT NULL,
+  serial_tracked INTEGER NOT NULL CHECK (serial_tracked IN (0,1)), unit TEXT NOT NULL,
   revenue_category_id TEXT REFERENCES categories (id),
-  active INTEGER NOT NULL, created_at TEXT NOT NULL,
+  active INTEGER NOT NULL CHECK (active IN (0,1)), created_at TEXT NOT NULL,
   CHECK (NOT (kind = 'service' AND serial_tracked = 1)));
 
 CREATE TABLE operations (id TEXT PRIMARY KEY NOT NULL,
@@ -245,6 +245,7 @@ CREATE TABLE operation_lines (operation_id TEXT NOT NULL REFERENCES operations (
   tax_base INTEGER NOT NULL, cost_base INTEGER NOT NULL DEFAULT 0,
   source_operation_id TEXT, source_line_no INTEGER,
   PRIMARY KEY (operation_id, line_no),
+  CHECK ((source_operation_id IS NULL) = (source_line_no IS NULL)),
   FOREIGN KEY (source_operation_id, source_line_no) REFERENCES operation_lines (operation_id, line_no));
 
 CREATE TABLE inventory_layers (id TEXT PRIMARY KEY NOT NULL,
@@ -254,7 +255,7 @@ CREATE TABLE inventory_layers (id TEXT PRIMARY KEY NOT NULL,
   cost_in INTEGER NOT NULL CHECK (cost_in >= 0),
   qty_remaining INTEGER NOT NULL CHECK (qty_remaining >= 0 AND qty_remaining <= qty_in),
   cost_remaining INTEGER NOT NULL CHECK (cost_remaining >= 0),
-  active INTEGER NOT NULL);
+  active INTEGER NOT NULL CHECK (active IN (0,1)));
 CREATE INDEX inventory_layers_fifo ON inventory_layers (product_id, layer_date, id);
 CREATE TABLE inventory_consumptions (operation_id TEXT NOT NULL REFERENCES operations (id),
   line_no INTEGER NOT NULL, layer_id TEXT NOT NULL REFERENCES inventory_layers (id),
@@ -271,13 +272,15 @@ CREATE TABLE serial_movements (serial_item_id TEXT NOT NULL REFERENCES serial_it
   PRIMARY KEY (serial_item_id, operation_id));
 
 CREATE TABLE open_items (id TEXT PRIMARY KEY NOT NULL,
-  operation_id TEXT NOT NULL UNIQUE REFERENCES operations (id),
+  operation_id TEXT NOT NULL REFERENCES operations (id),
   kind TEXT NOT NULL CHECK (kind IN ('receivable','payable')),
   contact_id TEXT REFERENCES contacts (id), currency TEXT NOT NULL, due_date TEXT,
   original INTEGER NOT NULL CHECK (original > 0),
   outstanding INTEGER NOT NULL CHECK (outstanding >= 0 AND outstanding <= original),
-  outstanding_base INTEGER NOT NULL, vat_pending_base INTEGER NOT NULL, active INTEGER NOT NULL);
+  outstanding_base INTEGER NOT NULL, vat_pending_base INTEGER NOT NULL,
+  active INTEGER NOT NULL CHECK (active IN (0,1)));
 CREATE INDEX open_items_kind ON open_items (kind, active, outstanding);
+CREATE INDEX open_items_operation ON open_items (operation_id);
 CREATE TABLE settlements (id TEXT PRIMARY KEY NOT NULL,
   operation_id TEXT NOT NULL REFERENCES operations (id),
   open_item_id TEXT NOT NULL REFERENCES open_items (id),
@@ -301,17 +304,17 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
   disposal_operation_id TEXT REFERENCES operations (id));
 ```
 
-  - `backup::backup_before_migrating(pool, path) -> Result<Option<PathBuf>, StoreError>`: when the database file already existed and has at least one applied migration, and the embedded migrator has versions not yet applied, runs `VACUUM INTO '<file>.backup-v<current>-<YYYYMMDDTHHMMSSZ>.db'` before `migrate!().run`. Returns the backup path (logged at INFO). In-memory databases and fresh files are never backed up. Spec §12.1. PostgreSQL: no automatic backup; the crate README documents `pg_dump` before upgrading.
+  - `backup::backup_before_migrating(pool, path) -> Result<Option<PathBuf>, StoreError>`: when the database file already existed and has at least one applied migration, and the embedded migrator has versions not yet applied, runs `VACUUM INTO '<file>.backup-v<current>-<YYYYMMDDTHHMMSSZ>.db'` before `migrate!().run`. Returns the backup path (logged at INFO); if the copy fails, the partial target is removed and the error is returned, so the migrations do not run. In-memory databases and fresh files are never backed up. Spec §12.1. PostgreSQL: no automatic backup; the crate README documents `pg_dump` before upgrading.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - contract `fresh_store_is_empty`: `schema_version()` is now `2`.
   - `crates/store-sqlite/tests/file_backed.rs::backs_up_before_a_pending_migration`: create a file DB, apply only migration 1 (`Migrator` with `0001` only, built from `sqlx::migrate::Migrator::new` over a temp dir that holds a copy of `0001_init.sql`), insert settings, then `SqliteStore::connect` → a `*.backup-v1-*.db` file exists next to it, opening it shows schema version 1 and the settings row; the main file is at version 2.
   - `no_backup_for_a_new_file_or_an_up_to_date_file`: connect to a new path → no backup file; connect again → still none.
   - `migration_2_keeps_phase_1_data`: a v1 file with an MXN settings row → after migrating, `serial_threshold` is 5 000 000; a USD row → `NULL`.
-- [ ] **Step 2:** `cargo test -p gridflow-store-sqlite` → fail.
-- [ ] **Step 3:** Write both migrations and the backup. Regenerate `.sqlx` for both crates (crate READMEs).
-- [ ] **Step 4:** `cargo test --workspace` with `GRIDFLOW_TEST_PG_URL` set → pass; `bash scripts/sqlx-check.sh` → pass.
-- [ ] **Step 5:** Commit `feat(store): phase 2 schema and sqlite backup before migrating`.
+- [x] **Step 2:** `cargo test -p gridflow-store-sqlite` → fail.
+- [x] **Step 3:** Write both migrations and the backup. Regenerate `.sqlx` for both crates (crate READMEs).
+- [x] **Step 4:** `cargo test --workspace` with `GRIDFLOW_TEST_PG_URL` set → pass; `bash scripts/sqlx-check.sh` → pass.
+- [x] **Step 5:** Commit `feat(store): phase 2 schema and sqlite backup before migrating`.
 
 ---
 
@@ -393,7 +396,7 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
 **Interfaces:**
 - Produces:
   - Rows: `Operation { id, kind: OperationKind, date, contact_id, currency, rate: Option<ExchangeRate>, memo, status: OperationStatus, related_id, cancels_id, journal_entry_id, created_by, created_at }`, `OperationLine { operation_id, line_no, product_id, category_id, fixed_asset_id, description, quantity: Option<Quantity>, unit_price: Option<i64>, subtotal, treatment: TaxTreatment, tax, total, subtotal_base, tax_base, cost_base, source: Option<(Uuid, i32)> }`, `OpenItem { id, operation_id, kind: OpenItemKind, contact_id, currency, due_date, original, outstanding, outstanding_base, vat_pending_base, active }`, `SettlementRow { id, operation_id, open_item_id, amount, carrying_base, paid_base, vat_base }`, `MoneyMovement { id, operation_id, account_id, amount, amount_base }`.
-  - `StoreTx`: `insert_operation(&Operation)`, `insert_lines(&[OperationLine])`, `lock_operation(id) -> Operation`, `operation_lines(id) -> Vec<OperationLine>`, `set_operation_status(id, OperationStatus)`, `active_operations_exist(excluding: &[OperationKind]) -> bool`, `active_opening() -> Option<Operation>`, `insert_open_item(&OpenItem)`, `lock_open_items(ids) -> Vec<OpenItem>` (PG ordered `FOR UPDATE`), `open_item_for_operation(op_id) -> Option<OpenItem>`, `update_open_item(id, outstanding, outstanding_base, vat_pending_base, active)`, `insert_settlements(&[SettlementRow])`, `settlements_for_operation(op_id)`, `settlements_for_open_item(id)`, `insert_money_movements(&[MoneyMovement])`, `money_movements_for_operation(op_id)`, `dependents(op_id) -> Vec<Operation>` (active operations whose `related_id` is `op_id` or that settled its open item).
+  - `StoreTx`: `insert_operation(&Operation)`, `insert_lines(&[OperationLine])`, `lock_operation(id) -> Operation`, `operation_lines(id) -> Vec<OperationLine>`, `set_operation_status(id, OperationStatus)`, `active_operations_exist(excluding: &[OperationKind]) -> bool`, `active_opening() -> Option<Operation>`, `insert_open_item(&OpenItem)`, `lock_open_items(ids) -> Vec<OpenItem>` (PG ordered `FOR UPDATE`), `open_items_for_operation(op_id) -> Vec<OpenItem>`, `update_open_item(id, outstanding, outstanding_base, vat_pending_base, active)`, `insert_settlements(&[SettlementRow])`, `settlements_for_operation(op_id)`, `settlements_for_open_item(id)`, `insert_money_movements(&[MoneyMovement])`, `money_movements_for_operation(op_id)`, `dependents(op_id) -> Vec<Operation>` (active operations whose `related_id` is `op_id` or that settled one of its open items).
   - `Store` reads: `operation_detail(id) -> OperationDetail { operation, lines, settlements, movements, entry: JournalEntry }`, `list_operations(filter: OperationFilter { kind, from, to, status, contact_id }) -> Vec<Operation>` (date desc, id desc, max 500), `list_open_items(kind, only_open: bool)`, `money_account_balances() -> Vec<(Uuid, i64, i64)>` (sum of `amount` and `amount_base`).
   - The `operations.journal_entry_id` foreign key means the entry is posted before `insert_operation` within the transaction.
 
@@ -608,11 +611,11 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
 **Interfaces:**
 - Produces: `POST /operations/{id}/cancel { date, memo? }` (Writer). Creates a `cancellation` operation with `cancels_id = id` whose entry is `JournalEntry::reverse(original)`, dated on the original's date when that date is still open, otherwise on `date` (which must be open) (§7.7). The original's status becomes `cancelled`. Rules (409 unless noted):
   - already cancelled → `already_cancelled`; `cancellation` and `depreciation` operations → `not_cancellable`;
-  - any active dependent (`dependents`: returns, discounts, settlements of its open item by other operations) → `has_dependents` (the client cancels those first);
+  - any active dependent (`dependents`: returns, discounts, settlements of its open items by other operations) → `has_dependents` (the client cancels those first);
   - documents that created layers or serial items (purchase, count-in adjustment, customer return, opening): every such layer untouched and every serial item `in_stock`, else `layer_consumed`; effects: layers inactive, serial items `cancelled`;
   - documents that consumed stock (sale, out adjustment): consumptions are put back on their layers (`qty_remaining`/`cost_remaining` += taken), serial items back to `in_stock`;
   - customer return: its layers untouched (else `layer_consumed`), serial items back to `sold`; supplier return: its taken quantity back on the purchase layer, serial items back to `in_stock`;
-  - its own open item becomes inactive with `outstanding = 0`; its settlements of other items are undone (outstanding, base and pending VAT add back the settled amounts);
+  - its own open items become inactive with `outstanding = 0`; its settlements of other items are undone (outstanding, base and pending VAT add back the settled amounts);
   - asset purchase: only while no depreciation was posted and not disposed, asset `cancelled`; asset disposal: asset back to `active`;
   - money movements are reversed by the journal; the movement rows get negated copies under the cancellation operation so balances stay sums.
 
