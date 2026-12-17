@@ -489,6 +489,9 @@ impl Store for PgStore {
     }
 
     async fn post_journal_entry(&self, entry: &JournalEntry) -> Result<(), StoreError> {
+        entry
+            .validate()
+            .map_err(|error| StoreError::Invalid(error.to_string()))?;
         let mut tx = self.begin().await?;
         sqlx::query!(
             "INSERT INTO journal_entries (id, entry_date, memo, reverses_id, created_at)

@@ -543,6 +543,9 @@ impl Store for SqliteStore {
     }
 
     async fn post_journal_entry(&self, entry: &JournalEntry) -> Result<(), StoreError> {
+        entry
+            .validate()
+            .map_err(|error| StoreError::Invalid(error.to_string()))?;
         let entry_date = encode_date(entry.date)?;
         let created_at = encode_timestamp(now())?;
         let mut tx = self.begin_write().await?;

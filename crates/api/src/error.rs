@@ -52,6 +52,7 @@ impl From<StoreError> for ApiError {
             StoreError::Conflict(code) => ApiError::Conflict(code),
             StoreError::AlreadyInitialized => ApiError::AlreadyInitialized,
             StoreError::LastOwner => ApiError::LastOwner,
+            StoreError::Invalid(message) => ApiError::Validation(message),
             StoreError::Backend(detail) => ApiError::Backend(detail),
         }
     }
@@ -191,6 +192,11 @@ mod tests {
             ),
             (StoreError::AlreadyInitialized, 409, "already_initialized"),
             (StoreError::LastOwner, 409, "last_owner"),
+            (
+                StoreError::Invalid("unbalanced".into()),
+                422,
+                "validation_error",
+            ),
             (StoreError::Backend("x".into()), 500, "internal_error"),
         ];
         for (error, status, code) in cases {
@@ -198,5 +204,14 @@ mod tests {
             assert_eq!(actual_status.as_u16(), status);
             assert_eq!(body["code"], code);
         }
+    }
+
+    #[tokio::test]
+    async fn an_invalid_store_input_returns_its_message() {
+        let (_, body) = render(ApiError::from(StoreError::Invalid(
+            "a journal entry needs at least two lines".into(),
+        )))
+        .await;
+        assert_eq!(body["message"], "a journal entry needs at least two lines");
     }
 }

@@ -124,21 +124,37 @@ pub struct JournalEntry {
 }
 
 impl JournalEntry {
-    /// Builds an entry with a fresh time-ordered id after validating it.
-    ///
-    /// Checks run in this order: at least two lines ([`CoreError::TooFewLines`]); every line has
-    /// exactly one positive side and no negative side ([`CoreError::InvalidLine`] with the
-    /// 0-based line position); the sums fit in `i64` ([`CoreError::Overflow`]); total debit
-    /// equals total credit ([`CoreError::UnbalancedEntry`]).
+    /// Builds an entry with a fresh time-ordered id after validating it with
+    /// [`JournalEntry::validate`].
     pub fn new(
         date: NaiveDate,
         memo: String,
         lines: Vec<JournalLine>,
     ) -> Result<JournalEntry, CoreError> {
-        if lines.len() < 2 {
+        let entry = JournalEntry {
+            id: Uuid::now_v7(),
+            date,
+            memo,
+            reverses: None,
+            lines,
+        };
+        entry.validate()?;
+        Ok(entry)
+    }
+
+    /// Checks the double-entry rules. The fields are public and the type is deserializable, so
+    /// an entry can exist without going through [`JournalEntry::new`]; stores call this before
+    /// they write.
+    ///
+    /// Checks run in this order: at least two lines ([`CoreError::TooFewLines`]); every line has
+    /// exactly one positive side and no negative side ([`CoreError::InvalidLine`] with the
+    /// 0-based line position); the sums fit in `i64` ([`CoreError::Overflow`]); total debit
+    /// equals total credit ([`CoreError::UnbalancedEntry`]).
+    pub fn validate(&self) -> Result<(), CoreError> {
+        if self.lines.len() < 2 {
             return Err(CoreError::TooFewLines);
         }
-        for (index, line) in lines.iter().enumerate() {
+        for (index, line) in self.lines.iter().enumerate() {
             let one_sided =
                 line.debit >= 0 && line.credit >= 0 && (line.debit > 0) != (line.credit > 0);
             if !one_sided {
@@ -147,20 +163,14 @@ impl JournalEntry {
         }
         let mut debit = 0_i64;
         let mut credit = 0_i64;
-        for line in &lines {
+        for line in &self.lines {
             debit = debit.checked_add(line.debit).ok_or(CoreError::Overflow)?;
             credit = credit.checked_add(line.credit).ok_or(CoreError::Overflow)?;
         }
         if debit != credit {
             return Err(CoreError::UnbalancedEntry { debit, credit });
         }
-        Ok(JournalEntry {
-            id: Uuid::now_v7(),
-            date,
-            memo,
-            reverses: None,
-            lines,
-        })
+        Ok(())
     }
 
     /// The entry that cancels this one: same lines in the same order with debit and credit
@@ -535,6 +545,68 @@ mod tests {
         assert_eq!(SystemAccount::from_key("nope"), None);
         assert_eq!(SystemAccount::from_key(""), None);
         assert_eq!(SystemAccount::from_key("Revenue"), None);
+    }
+
+    #[test]
+    fn validate_accepts_a_balanced_entry_built_without_new() {
+        let entry = JournalEntry {
+            id: Uuid::from_u128(1),
+            date: d(),
+            memo: String::new(),
+            reverses: None,
+            lines: vec![dr(CASH, 100), cr(REV, 100)],
+        };
+        assert_eq!(entry.validate(), Ok(()));
+    }
+
+    #[test]
+    fn validate_rejects_entries_that_skip_new() {
+        let entry = |lines| JournalEntry {
+            id: Uuid::from_u128(1),
+            date: d(),
+            memo: String::new(),
+            reverses: None,
+            lines,
+        };
+        assert_eq!(
+            entry(vec![dr(CASH, 100), cr(REV, 99)]).validate(),
+            Err(CoreError::UnbalancedEntry {
+                debit: 100,
+                credit: 99
+            })
+        );
+        assert_eq!(
+            entry(vec![dr(CASH, 100)]).validate(),
+            Err(CoreError::TooFewLines)
+        );
+        assert_eq!(
+            entry(vec![dr(CASH, 0), cr(REV, 0)]).validate(),
+            Err(CoreError::InvalidLine(0))
+        );
+        assert_eq!(
+            entry(vec![dr(CASH, -5), cr(REV, -5)]).validate(),
+            Err(CoreError::InvalidLine(0))
+        );
+    }
+
+    #[test]
+    fn a_deserialized_unbalanced_entry_fails_validation() {
+        let json = format!(
+            r#"{{"id":"{}","date":"2026-12-16","memo":"","reverses":null,"lines":[
+                {{"account":{{"money":"{}"}},"debit":100,"credit":0,"category_id":null}},
+                {{"account":{{"system":"revenue"}},"debit":0,"credit":99,"category_id":null}}
+            ]}}"#,
+            Uuid::from_u128(1),
+            Uuid::from_u128(2)
+        );
+        let entry: JournalEntry = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            entry.validate(),
+            Err(CoreError::UnbalancedEntry {
+                debit: 100,
+                credit: 99
+            })
+        );
     }
 
     #[test]

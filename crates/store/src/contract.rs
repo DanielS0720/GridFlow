@@ -47,6 +47,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(unknown_ids_are_not_found);
     run_check!(journal_round_trip);
     run_check!(journal_atomic);
+    run_check!(unbalanced_entry_rejected);
 
     assert!(
         failures.is_empty(),
@@ -888,22 +889,100 @@ async fn journal_atomic<S: Store>(store: &S) {
         "the stored entry is untouched"
     );
 
-    let broken = JournalEntry {
+    let orphan = JournalEntry {
         id: Uuid::now_v7(),
         date: date(2026, 12, 12),
-        memo: "second line is invalid".to_owned(),
-        reverses: None,
-        lines: vec![line(&cash, 100, 0, None), line(&revenue, 0, -100, None)],
+        memo: "reverses an entry that does not exist".to_owned(),
+        reverses: Some(Uuid::now_v7()),
+        lines: vec![line(&cash, 100, 0, None), line(&revenue, 0, 100, None)],
     };
     assert!(
-        store.post_journal_entry(&broken).await.is_err(),
-        "an entry with a negative amount must be rejected"
+        matches!(
+            store.post_journal_entry(&orphan).await,
+            Err(StoreError::Backend(_))
+        ),
+        "a valid entry that the database refuses must fail as a backend error"
     );
     assert_eq!(
-        store.journal_entry(broken.id).await,
+        store.journal_entry(orphan.id).await,
         Err(StoreError::NotFound),
         "a failed post leaves no header behind"
     );
     assert_eq!(balance(store, &cash, year_end).await, 100);
     assert_eq!(balance(store, &revenue, year_end).await, -100);
+}
+
+async fn unbalanced_entry_rejected<S: Store>(store: &S) {
+    let cash = AccountRef::Money(Uuid::from_u128(0xC0FFEE));
+    let revenue = AccountRef::System(SystemAccount::Revenue);
+    let vat = AccountRef::System(SystemAccount::VatOutputPending);
+    let year_end = date(2026, 12, 31);
+
+    let original = entry(
+        date(2026, 12, 10),
+        "original",
+        vec![line(&cash, 100, 0, None), line(&revenue, 0, 100, None)],
+    );
+    post(store, &original).await;
+
+    let cases = [
+        (
+            "unbalanced",
+            vec![line(&cash, 100, 0, None), line(&revenue, 0, 99, None)],
+        ),
+        ("single line", vec![line(&cash, 100, 0, None)]),
+        ("no lines", Vec::new()),
+        (
+            "zero line",
+            vec![
+                line(&cash, 100, 0, None),
+                line(&revenue, 0, 100, None),
+                line(&vat, 0, 0, None),
+            ],
+        ),
+        (
+            "line with both sides",
+            vec![line(&cash, 5, 5, None), line(&revenue, 0, 5, None)],
+        ),
+        (
+            "negative line",
+            vec![line(&cash, 100, 0, None), line(&revenue, 0, -100, None)],
+        ),
+        (
+            "sums that overflow",
+            vec![
+                line(&cash, i64::MAX, 0, None),
+                line(&cash, 1, 0, None),
+                line(&revenue, 0, i64::MAX, None),
+            ],
+        ),
+    ];
+    for (name, lines) in cases {
+        let rejected = JournalEntry {
+            id: Uuid::now_v7(),
+            date: date(2026, 12, 11),
+            memo: name.to_owned(),
+            reverses: None,
+            lines,
+        };
+        let result = store.post_journal_entry(&rejected).await;
+        assert!(
+            matches!(result, Err(StoreError::Invalid(_))),
+            "{name}: expected Invalid, got {result:?}"
+        );
+        assert_eq!(
+            store.journal_entry(rejected.id).await,
+            Err(StoreError::NotFound),
+            "{name}: a rejected entry leaves nothing behind"
+        );
+    }
+
+    assert_eq!(balance(store, &cash, year_end).await, 100);
+    assert_eq!(balance(store, &revenue, year_end).await, -100);
+    assert_eq!(balance(store, &vat, year_end).await, 0);
+    assert_eq!(
+        read(store, original.id).await,
+        original,
+        "the stored entry is untouched"
+    );
 }
