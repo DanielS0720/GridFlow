@@ -266,6 +266,31 @@ pub(crate) async fn fetch_lines<'e>(
     .collect()
 }
 
+pub(crate) async fn fetch_lines_sourced_from<'e>(
+    executor: impl Executor<'e, Database = Postgres>,
+    operation_id: Uuid,
+    kind: OperationKind,
+) -> Result<Vec<OperationLine>, StoreError> {
+    sqlx::query_as!(
+        LineRow,
+        "SELECT l.operation_id, l.line_no, l.product_id, l.category_id, l.fixed_asset_id,
+                l.description, l.quantity, l.unit_price, l.subtotal, l.tax_kind, l.tax_bp, l.tax,
+                l.total, l.subtotal_base, l.tax_base, l.cost_base, l.source_operation_id,
+                l.source_line_no
+         FROM operation_lines l JOIN operations o ON o.id = l.operation_id
+         WHERE l.source_operation_id = $1 AND o.kind = $2 AND o.status = 'active'
+         ORDER BY l.operation_id, l.line_no",
+        operation_id,
+        kind.key()
+    )
+    .fetch_all(executor)
+    .await
+    .map_err(backend)?
+    .into_iter()
+    .map(LineRow::into_line)
+    .collect()
+}
+
 pub(crate) async fn fetch_open_items_for_operation<'e>(
     executor: impl Executor<'e, Database = Postgres>,
     operation_id: Uuid,

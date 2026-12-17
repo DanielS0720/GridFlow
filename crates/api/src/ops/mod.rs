@@ -28,6 +28,7 @@ pub mod document;
 pub mod expense;
 pub mod money;
 pub mod purchase;
+pub mod returns;
 pub mod sale;
 pub mod settlement;
 pub mod stock;

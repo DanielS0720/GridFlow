@@ -18,6 +18,7 @@ pub mod open_items;
 pub mod operations;
 pub mod products;
 pub mod purchases;
+pub mod returns;
 pub mod sales;
 pub mod settings;
 pub mod settlements;
@@ -54,6 +55,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(products::list_serials))
         .routes(routes!(purchases::create_purchase))
         .routes(routes!(sales::create_sale))
+        .routes(routes!(returns::create_customer_return))
+        .routes(routes!(returns::create_supplier_return))
         .routes(routes!(expenses::create_expense))
         .routes(routes!(inventory_adjustments::create_inventory_adjustment))
         .routes(routes!(settlements::create_collection))

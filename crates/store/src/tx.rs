@@ -93,6 +93,15 @@ pub trait StoreTx: Send {
     /// exist.
     async fn operation_lines(&mut self, id: Uuid) -> Result<Vec<OperationLine>, StoreError>;
 
+    /// The lines of the active operations of `kind` whose `source` is a line of `operation_id`,
+    /// such as the active customer returns of a sale, by operation id and then line number.
+    /// Empty if there are none or `operation_id` does not exist.
+    async fn lines_sourced_from(
+        &mut self,
+        operation_id: Uuid,
+        kind: OperationKind,
+    ) -> Result<Vec<OperationLine>, StoreError>;
+
     /// Changes an operation's status. [`StoreError::NotFound`] if there is no such operation.
     async fn set_operation_status(
         &mut self,

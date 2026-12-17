@@ -29,6 +29,8 @@ use crate::AppState;
         (name = "products", description = "Products and services: any signed-in user reads, owners and bookkeepers write"),
         (name = "purchases", description = "Purchases of goods for stock, on credit or for cash: owners and bookkeepers"),
         (name = "sales", description = "Sales of goods and services, on credit or for cash, costed by FIFO or serial number: owners and bookkeepers"),
+        (name = "customer-returns", description = "Goods customers return from sales, reducing the receivable or refunding: owners and bookkeepers"),
+        (name = "supplier-returns", description = "Goods sent back to suppliers from purchases, reducing the payable or refunded: owners and bookkeepers"),
         (name = "expenses", description = "Costs, fees and taxes posted to expense categories, on credit or for cash: owners and bookkeepers"),
         (name = "inventory-adjustments", description = "Shrinkage and physical-count shortages and surpluses, in the base currency: owners and bookkeepers"),
         (name = "collections", description = "Collections of receivables with realized exchange differences and cash-basis VAT: owners and bookkeepers"),

@@ -187,8 +187,9 @@ pub struct PendingAllocation {
 pub struct PendingSettlement {
     pub allocations: Vec<PendingAllocation>,
     /// The money account, the signed amount in its currency (positive in, negative out) and the
-    /// same amount in the base currency.
-    pub movement: (Uuid, i64, i64),
+    /// same amount in the base currency. `None` when no money moves, as in a return that only
+    /// reduces what is owed ([`plan_reduction`]).
+    pub movement: Option<(Uuid, i64, i64)>,
     /// The open items as they stand after the allocations.
     pub items: Vec<OpenItem>,
 }
@@ -340,10 +341,155 @@ pub fn plan_settlement(
         OpenItemKind::Receivable => (account.id, account_amount, paid_base),
         OpenItemKind::Payable => (account.id, -account_amount, negate(paid_base)?),
     };
+    let movement = Some(movement);
     Ok(PendingSettlement {
         allocations,
         movement,
         items: updated,
+    })
+}
+
+/// Plans a return or a discount against a document: `amount_doc` (in the document currency) worth
+/// `amount_base`, of which `vat_base` is VAT, comes off `item`, the document's own open item read
+/// with [`StoreTx::lock_open_items`](gridflow_store::StoreTx::lock_open_items), and adds the
+/// lines of the posting rules to `entry`. The caller posts the other side (revenue, inventory,
+/// cost) and writes the result with [`write_settlement`].
+///
+/// First the item is reduced by up to what it still owes ([`settle`] with `paid_base =
+/// carrying_base`, so there is no exchange difference): Accounts receivable is credited (payable:
+/// debited) with the carrying value and the reduced part's VAT comes off the pending VAT account.
+/// Whatever exceeds what is outstanding is refunded to the customer (receivable: money out) or by
+/// the supplier (payable: money in) through `refund`, a money account that must be active and in
+/// the document currency, with the document's rate: `422` if it is needed and missing, or given
+/// and inactive or in another currency, even when nothing is refunded. The
+/// refund's base value is what is left of `amount_base` after the carrying value, so the entry
+/// balances to the cent: the per-line base values the caller summed are at the document's rate,
+/// and no total is converted on its own. When nothing is refunded, the cents by which
+/// `amount_base` and the carrying value differ in a foreign currency (rounding only) are an
+/// exchange gain or loss. The refund's VAT, `vat_base` minus the reduced part's, comes off
+/// the collected (receivable) or paid (payable) VAT account, with its sign.
+pub fn plan_reduction(
+    entry: &mut EntryBuilder,
+    item: &OpenItem,
+    amount_doc: i64,
+    amount_base: i64,
+    vat_base: i64,
+    refund: Option<(&MoneyAccount, Option<ExchangeRate>)>,
+) -> Result<PendingSettlement, ApiError> {
+    if amount_doc <= 0 || amount_base < 0 {
+        return Err(ApiError::Backend(
+            "plan_reduction: the amount must be positive".into(),
+        ));
+    }
+    if !item.active {
+        return Err(ApiError::Backend(
+            "plan_reduction: the open item does not count".into(),
+        ));
+    }
+    if let Some((account, _)) = refund {
+        if !account.active {
+            return invalid("the refund account is inactive");
+        }
+        if account.currency != item.currency {
+            return invalid("the refund account must be in the document currency");
+        }
+    }
+    let reduced = amount_doc.min(item.outstanding);
+    let mut allocations = Vec::new();
+    let mut items = Vec::new();
+    let (carrying, vat_reduced) = if reduced > 0 {
+        let settled = settle(
+            OpenBalance {
+                outstanding: item.outstanding,
+                outstanding_base: item.outstanding_base,
+                vat_pending_base: item.vat_pending_base,
+            },
+            reduced,
+        )?;
+        allocations.push(PendingAllocation {
+            open_item_id: item.id,
+            amount: reduced,
+            carrying_base: settled.carrying_base,
+            paid_base: settled.carrying_base,
+            vat_base: settled.vat_base,
+        });
+        items.push(OpenItem {
+            outstanding: settled.after.outstanding,
+            outstanding_base: settled.after.outstanding_base,
+            vat_pending_base: settled.after.vat_pending_base,
+            ..item.clone()
+        });
+        (settled.carrying_base, settled.vat_base)
+    } else {
+        (0, 0)
+    };
+    let refund_doc = amount_doc - reduced;
+    let refund_base = amount_base
+        .checked_sub(carrying)
+        .ok_or(gridflow_core::CoreError::Overflow)?;
+    let vat_refund = vat_base
+        .checked_sub(vat_reduced)
+        .ok_or(gridflow_core::CoreError::Overflow)?;
+    let movement = if refund_doc > 0 {
+        let Some((account, rate)) = refund else {
+            return invalid(
+                "refund_account_id is required when the amount exceeds what is still owed",
+            );
+        };
+        if rate.is_none() && refund_base != refund_doc {
+            return Err(ApiError::Backend(
+                "plan_reduction: a base-currency refund whose base value differs".into(),
+            ));
+        }
+        Some(match item.kind {
+            OpenItemKind::Receivable => (account.id, negate(refund_doc)?, negate(refund_base)?),
+            OpenItemKind::Payable => (account.id, refund_doc, refund_base),
+        })
+    } else {
+        None
+    };
+    let refund_money = movement.map(|(account_id, _, base)| (account_id, base));
+    match item.kind {
+        OpenItemKind::Receivable => {
+            entry
+                .add(
+                    system(SystemAccount::AccountsReceivable),
+                    None,
+                    negate(carrying)?,
+                )
+                .add(system(SystemAccount::VatOutputPending), None, vat_reduced)
+                .add(system(SystemAccount::VatOutputCollected), None, vat_refund);
+        }
+        OpenItemKind::Payable => {
+            entry
+                .add(system(SystemAccount::AccountsPayable), None, carrying)
+                .add(
+                    system(SystemAccount::VatInputPending),
+                    None,
+                    negate(vat_reduced)?,
+                )
+                .add(
+                    system(SystemAccount::VatInputPaid),
+                    None,
+                    negate(vat_refund)?,
+                );
+        }
+    }
+    match refund_money {
+        Some((account_id, base)) => {
+            entry.add(AccountRef::Money(account_id), None, base);
+        }
+        // Nothing is refunded, so `refund_base` is only the rounding between the lines' base
+        // values and the carrying value taken off the item: an exchange difference.
+        None => match item.kind {
+            OpenItemKind::Receivable => add_fx(entry, refund_base)?,
+            OpenItemKind::Payable => add_fx(entry, negate(refund_base)?)?,
+        },
+    }
+    Ok(PendingSettlement {
+        allocations,
+        movement,
+        items,
     })
 }
 
@@ -378,17 +524,20 @@ pub async fn write_settlement(
             vat_base: allocation.vat_base,
         })
         .collect();
-    ctx.tx.insert_settlements(&rows).await?;
-    let (account_id, amount, amount_base) = pending.movement;
-    ctx.tx
-        .insert_money_movements(&[MoneyMovement {
-            id: Uuid::now_v7(),
-            operation_id: op_id,
-            account_id,
-            amount,
-            amount_base,
-        }])
-        .await?;
+    if !rows.is_empty() {
+        ctx.tx.insert_settlements(&rows).await?;
+    }
+    if let Some((account_id, amount, amount_base)) = pending.movement {
+        ctx.tx
+            .insert_money_movements(&[MoneyMovement {
+                id: Uuid::now_v7(),
+                operation_id: op_id,
+                account_id,
+                amount,
+                amount_base,
+            }])
+            .await?;
+    }
     Ok(())
 }
 
@@ -477,8 +626,10 @@ mod tests {
             &[(item, 11_600)],
         )
         .unwrap();
-        assert_eq!(pending.movement.1, -205_000);
-        assert_eq!(pending.movement.2, -205_000);
+        assert_eq!(
+            pending.movement,
+            Some((Uuid::from_u128(9), -205_000, -205_000))
+        );
         assert_eq!(pending.items[0].outstanding, 0);
         assert_eq!(pending.items[0].outstanding_base, 0);
         assert_eq!(pending.allocations[0].paid_base, 205_000);
@@ -574,6 +725,87 @@ mod tests {
             &[(receivable, 100)],
         );
         assert!(matches!(result, Err(ApiError::Validation(_))));
+    }
+
+    fn receivable(outstanding: i64, base: i64, vat: i64) -> OpenItem {
+        OpenItem {
+            kind: OpenItemKind::Receivable,
+            ..payable(2, "USD", outstanding, base, vat)
+        }
+    }
+
+    #[test]
+    fn a_reduction_beyond_what_is_owed_refunds_the_rest() {
+        let mut builder = entry();
+        let rate = ExchangeRate::parse("17").unwrap();
+        let usd = account("USD");
+        let pending = plan_reduction(
+            &mut builder,
+            &receivable(1_160, 19_720, 2_720),
+            2_320,
+            39_440,
+            5_440,
+            Some((&usd, Some(rate))),
+        )
+        .unwrap();
+        builder.add(system(SystemAccount::Revenue), None, 34_000);
+        assert_eq!(pending.allocations[0].amount, 1_160);
+        assert_eq!(pending.allocations[0].carrying_base, 19_720);
+        assert_eq!(pending.allocations[0].paid_base, 19_720);
+        assert_eq!(pending.items[0].outstanding, 0);
+        assert_eq!(pending.items[0].vat_pending_base, 0);
+        assert_eq!(pending.movement, Some((usd.id, -1_160, -19_720)));
+        assert_eq!(
+            net(builder.clone(), SystemAccount::AccountsReceivable),
+            -19_720
+        );
+        assert_eq!(net(builder.clone(), SystemAccount::VatOutputPending), 2_720);
+        assert_eq!(net(builder, SystemAccount::VatOutputCollected), 2_720);
+    }
+
+    #[test]
+    fn a_reduction_books_the_rounding_against_the_carrying_value_as_exchange() {
+        let mut builder = entry();
+        let pending = plan_reduction(
+            &mut builder,
+            &receivable(300, 5_000, 0),
+            100,
+            1_667,
+            0,
+            None,
+        )
+        .unwrap();
+        assert_eq!(pending.allocations[0].carrying_base, 1_667);
+        assert_eq!(pending.movement, None);
+        let mut builder = entry();
+        plan_reduction(
+            &mut builder,
+            &receivable(300, 5_000, 0),
+            100,
+            1_666,
+            0,
+            None,
+        )
+        .unwrap();
+        builder.add(system(SystemAccount::Revenue), None, 1_666);
+        assert_eq!(net(builder.clone(), SystemAccount::FxLoss), 1);
+        assert_eq!(net(builder, SystemAccount::AccountsReceivable), -1_667);
+    }
+
+    #[test]
+    fn a_refund_needs_an_account_in_the_document_currency() {
+        let item = receivable(0, 0, 0);
+        let mxn = account("MXN");
+        for refund in [None, Some((&mxn, None))] {
+            let result = plan_reduction(&mut entry(), &item, 100, 1_700, 0, refund);
+            assert!(matches!(result, Err(ApiError::Validation(_))));
+        }
+        let owing = receivable(1_000, 17_000, 0);
+        let result = plan_reduction(&mut entry(), &owing, 100, 1_700, 0, Some((&mxn, None)));
+        assert!(
+            matches!(result, Err(ApiError::Validation(_))),
+            "checked even when nothing is refunded"
+        );
     }
 
     #[test]

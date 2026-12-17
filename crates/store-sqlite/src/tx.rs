@@ -93,6 +93,14 @@ impl StoreTx for SqliteTx {
         operations::fetch_lines(&mut *self.tx, id).await
     }
 
+    async fn lines_sourced_from(
+        &mut self,
+        operation_id: Uuid,
+        kind: OperationKind,
+    ) -> Result<Vec<OperationLine>, StoreError> {
+        operations::fetch_lines_sourced_from(&mut *self.tx, operation_id, kind).await
+    }
+
     async fn set_operation_status(
         &mut self,
         id: Uuid,
