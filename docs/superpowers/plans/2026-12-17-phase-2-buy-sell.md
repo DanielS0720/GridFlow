@@ -449,7 +449,7 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
   - `GET /operations?kind&from&to&status&contact_id`, `GET /operations/{id}`, `GET /open-items?kind=receivable|payable&open=true`.
   - New 409 codes in `error.rs` docs: `period_closed`, `insufficient_stock`, `serial_taken`, `serial_unavailable`, `layer_consumed`, `has_dependents`, `already_cancelled`, `not_cancellable`, `opening_exists`.
 
-- [ ] **Step 1: Write the failing tests** (`purchases.rs`, each over `engines()`):
+- [x] **Step 1: Write the failing tests** (`purchases.rs`, each over `engines()`):
   - `credit_purchase_in_mxn_posts_inventory_vat_and_payable`: 2 units at 50 000, 16 % → entry +Inventory 100 000, +VatInputPending 16 000, −AP 116 000; one layer (2, 100 000); open payable 116 000.
   - `usd_cash_purchase_from_mxn_account`: 10 units at 1 000 USD-cents, 16 %, rate `"17.500000"`, paid from an MXN account with `amount: 205000` → layer cost 175 000; VatInputPaid 28 000; Money −205 000; AP net 0; FX loss 2 000; open item outstanding 0.
   - `serial_purchase_creates_items_with_split_cost`: 3 serials for a subtotal of 100 → costs 33, 34, 33 (sum 100).
@@ -457,10 +457,10 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
   - `foreign_currency_needs_a_rate_and_base_currency_rejects_one` (422 both ways).
   - `viewer_cannot_purchase` (403).
   - `serial_threshold_warning`: unit cost 6 000 000 MXN-cents on a non-serial product → `warnings` has `serial_suggested`.
-- [ ] **Step 2:** `cargo test -p gridflow-api` → fail.
-- [ ] **Step 3:** Implement; set `GRIDFLOW_REQUIRE_PG=1` in the `test-linux` job and the compose `ci` service.
-- [ ] **Step 4:** `cargo test --workspace` (PG URL set) → pass; Docker CI → pass.
-- [ ] **Step 5:** Commit `feat(api): posting context and purchases`.
+- [x] **Step 2:** `cargo test -p gridflow-api` → fail.
+- [x] **Step 3:** Implement; set `GRIDFLOW_REQUIRE_PG=1` in the `test-linux` job and the compose `ci` service.
+- [x] **Step 4:** `cargo test --workspace` (PG URL set) → pass; Docker CI → pass.
+- [x] **Step 5:** Commit `feat(api): posting context and purchases`.
 
 ---
 

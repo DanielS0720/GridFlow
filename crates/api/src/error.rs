@@ -35,6 +35,12 @@ pub enum ApiError {
     AlreadyInitialized,
     #[error("the change would leave no active owner")]
     LastOwner,
+    /// `409` with a stable code. Besides the uniqueness codes of master data (`username_taken`,
+    /// `name_taken`, `sku_taken`), operations use: `period_closed` (dated in a closed period),
+    /// `insufficient_stock`, `serial_taken` (the serial number exists for the product),
+    /// `serial_unavailable` (unknown, sold or otherwise not in stock), `layer_consumed` (stock
+    /// it brought in was already used), `has_dependents` (other active operations depend on
+    /// it), `already_cancelled`, `not_cancellable` and `opening_exists`.
     #[error("the request conflicts with existing data ({0})")]
     Conflict(&'static str),
     #[error("{0}")]
