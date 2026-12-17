@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT entry_date AS \"entry_date!\", memo AS \"memo!\",\n                      reverses_id AS \"reverses_id?: Hyphenated\"\n               FROM journal_entries WHERE id = ?",
+  "query": "SELECT entry_date AS \"entry_date!\", memo AS \"memo!\",\n                  reverses_id AS \"reverses_id?: Hyphenated\"\n           FROM journal_entries WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -46,5 +46,5 @@
       true
     ]
   },
-  "hash": "6362a4496eb726857ebb2c3e019a7af9ce93cf49bd87f46d449cf196266e06a0"
+  "hash": "f35a48e96da42ce0b1e342f25f4db0930308a2186dde1877d2e19467ca58233b"
 }

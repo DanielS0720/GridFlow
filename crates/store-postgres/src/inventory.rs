@@ -16,8 +16,8 @@ use std::collections::HashMap;
 use chrono::NaiveDate;
 use gridflow_core::Quantity;
 use gridflow_store::{
-    Consumption, Direction, InventoryLayer, SerialItem, SerialMovement, SerialStatus, StockRow,
-    StoreError,
+    Consumption, CostAdjustment, CostTarget, Direction, InventoryLayer, SerialItem, SerialMovement,
+    SerialStatus, StockRow, StoreError,
 };
 use sqlx::error::ErrorKind;
 use sqlx::{Executor, PgConnection, PgPool, Postgres};
@@ -33,6 +33,7 @@ const LAYER_RANGE: &str = "a layer needs a positive quantity in, a quantity rema
 const CONSUMPTION_RANGE: &str =
     "a consumption needs a positive quantity and a cost that is not negative";
 const SERIAL_COST: &str = "a serial item's cost cannot be negative";
+const ADJUSTMENT_AMOUNT: &str = "a cost adjustment needs a positive amount";
 
 /// A write to a table with range checks fails with `Invalid(message)` when one is broken.
 fn range_write_error(message: &'static str) -> impl Fn(sqlx::Error) -> StoreError {
@@ -134,6 +135,32 @@ pub(crate) async fn layers_for_operation<'e>(
     .into_iter()
     .map(LayerRow::into_layer)
     .collect())
+}
+
+pub(crate) async fn layers_by_id(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> Result<Vec<InventoryLayer>, StoreError> {
+    let mut ids = ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    let layers: Vec<InventoryLayer> = sqlx::query_as!(
+        LayerRow,
+        "SELECT id, product_id, operation_id, line_no, layer_date, qty_in, cost_in, qty_remaining,
+                cost_remaining, active
+         FROM inventory_layers WHERE id = ANY($1) ORDER BY id",
+        &ids[..]
+    )
+    .fetch_all(conn)
+    .await
+    .map_err(backend)?
+    .into_iter()
+    .map(LayerRow::into_layer)
+    .collect();
+    if layers.len() != ids.len() {
+        return Err(StoreError::NotFound);
+    }
+    Ok(layers)
 }
 
 pub(crate) async fn insert_layer(
@@ -395,6 +422,65 @@ pub(crate) async fn serial_movements_for_operation<'e>(
             direction: Direction::from_key(&row.direction)
                 .ok_or_else(|| corrupt("direction", &row.direction, "unknown direction"))?,
             cost: row.cost,
+        })
+    })
+    .collect()
+}
+
+pub(crate) async fn insert_cost_adjustments(
+    conn: &mut PgConnection,
+    rows: &[CostAdjustment],
+) -> Result<(), StoreError> {
+    for row in rows {
+        let (layer_id, serial_item_id) = match row.target {
+            CostTarget::Layer(id) => (Some(id), None),
+            CostTarget::SerialItem(id) => (None, Some(id)),
+        };
+        sqlx::query!(
+            "INSERT INTO cost_adjustments (operation_id, layer_id, serial_item_id, amount)
+             VALUES ($1, $2, $3, $4)",
+            row.operation_id,
+            layer_id,
+            serial_item_id,
+            row.amount
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(range_write_error(ADJUSTMENT_AMOUNT))?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn cost_adjustments_for_operation<'e>(
+    executor: impl Executor<'e, Database = Postgres>,
+    operation_id: Uuid,
+) -> Result<Vec<CostAdjustment>, StoreError> {
+    sqlx::query!(
+        "SELECT operation_id, layer_id, serial_item_id, amount
+         FROM cost_adjustments WHERE operation_id = $1
+         ORDER BY layer_id IS NULL, layer_id, serial_item_id",
+        operation_id
+    )
+    .fetch_all(executor)
+    .await
+    .map_err(backend)?
+    .into_iter()
+    .map(|row| {
+        let target = match (row.layer_id, row.serial_item_id) {
+            (Some(id), None) => CostTarget::Layer(id),
+            (None, Some(id)) => CostTarget::SerialItem(id),
+            _ => {
+                return Err(corrupt(
+                    "cost adjustment",
+                    &row.operation_id.to_string(),
+                    "needs exactly one of a layer and a serial item",
+                ));
+            }
+        };
+        Ok(CostAdjustment {
+            operation_id: row.operation_id,
+            target,
+            amount: row.amount,
         })
     })
     .collect()

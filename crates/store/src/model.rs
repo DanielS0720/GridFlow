@@ -473,6 +473,23 @@ pub struct SerialMovement {
     pub cost: i64,
 }
 
+/// What an operation lowered the cost of: a layer or a serial-tracked unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum CostTarget {
+    Layer(Uuid),
+    SerialItem(Uuid),
+}
+
+/// How much an operation, such as a purchase discount on goods still in stock, lowered the cost
+/// of a layer or a serial item, so that cancelling it can add exactly that back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CostAdjustment {
+    pub operation_id: Uuid,
+    pub target: CostTarget,
+    /// What came off the cost, in minor units of the base currency. Positive.
+    pub amount: i64,
+}
+
 /// What a product has in stock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StockRow {

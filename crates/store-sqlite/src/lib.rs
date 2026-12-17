@@ -403,6 +403,49 @@ impl ProductRow {
     }
 }
 
+pub(crate) async fn fetch_journal_entry(
+    conn: &mut SqliteConnection,
+    id: Uuid,
+) -> Result<JournalEntry, StoreError> {
+    let header = sqlx::query!(
+        r#"SELECT entry_date AS "entry_date!", memo AS "memo!",
+                  reverses_id AS "reverses_id?: Hyphenated"
+           FROM journal_entries WHERE id = ?"#,
+        id.hyphenated()
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(backend)?
+    .ok_or(StoreError::NotFound)?;
+    let lines = sqlx::query!(
+        r#"SELECT account_kind AS "account_kind!", account_key AS "account_key!",
+                  debit AS "debit!: i64", credit AS "credit!: i64",
+                  category_id AS "category_id?: Hyphenated"
+           FROM journal_lines WHERE entry_id = ? ORDER BY line_no"#,
+        id.hyphenated()
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(backend)?
+    .into_iter()
+    .map(|row| {
+        Ok(JournalLine {
+            account: decode_account(&row.account_kind, &row.account_key)?,
+            debit: row.debit,
+            credit: row.credit,
+            category_id: row.category_id.map(Hyphenated::into_uuid),
+        })
+    })
+    .collect::<Result<Vec<_>, StoreError>>()?;
+    Ok(JournalEntry {
+        id,
+        date: decode_date(&header.entry_date)?,
+        memo: header.memo,
+        reverses: header.reverses_id.map(Hyphenated::into_uuid),
+        lines,
+    })
+}
+
 pub(crate) async fn fetch_category<'e>(
     executor: impl Executor<'e, Database = Sqlite>,
     id: Uuid,
@@ -1094,43 +1137,8 @@ impl Store for SqliteStore {
     }
 
     async fn journal_entry(&self, id: Uuid) -> Result<JournalEntry, StoreError> {
-        let header = sqlx::query!(
-            r#"SELECT entry_date AS "entry_date!", memo AS "memo!",
-                      reverses_id AS "reverses_id?: Hyphenated"
-               FROM journal_entries WHERE id = ?"#,
-            id.hyphenated()
-        )
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(backend)?
-        .ok_or(StoreError::NotFound)?;
-        let lines = sqlx::query!(
-            r#"SELECT account_kind AS "account_kind!", account_key AS "account_key!",
-                      debit AS "debit!: i64", credit AS "credit!: i64",
-                      category_id AS "category_id?: Hyphenated"
-               FROM journal_lines WHERE entry_id = ? ORDER BY line_no"#,
-            id.hyphenated()
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(backend)?
-        .into_iter()
-        .map(|row| {
-            Ok(JournalLine {
-                account: decode_account(&row.account_kind, &row.account_key)?,
-                debit: row.debit,
-                credit: row.credit,
-                category_id: row.category_id.map(Hyphenated::into_uuid),
-            })
-        })
-        .collect::<Result<Vec<_>, StoreError>>()?;
-        Ok(JournalEntry {
-            id,
-            date: decode_date(&header.entry_date)?,
-            memo: header.memo,
-            reverses: header.reverses_id.map(Hyphenated::into_uuid),
-            lines,
-        })
+        let mut conn = self.pool.acquire().await.map_err(backend)?;
+        fetch_journal_entry(&mut conn, id).await
     }
 
     async fn operation_detail(&self, id: Uuid) -> Result<OperationDetail, StoreError> {

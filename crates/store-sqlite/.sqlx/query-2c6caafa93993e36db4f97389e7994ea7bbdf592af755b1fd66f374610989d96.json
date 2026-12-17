@@ -1,0 +1,134 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: Hyphenated\", product_id AS \"product_id!: Hyphenated\",\n                      operation_id AS \"operation_id!: Hyphenated\", line_no AS \"line_no!\",\n                      layer_date AS \"layer_date!\", qty_in AS \"qty_in!: i64\",\n                      cost_in AS \"cost_in!: i64\", qty_remaining AS \"qty_remaining!: i64\",\n                      cost_remaining AS \"cost_remaining!: i64\", active AS \"active!: bool\"\n               FROM inventory_layers WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "product_id!: Hyphenated",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "product_id"
+          }
+        }
+      },
+      {
+        "name": "operation_id!: Hyphenated",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "operation_id"
+          }
+        }
+      },
+      {
+        "name": "line_no!",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "line_no"
+          }
+        }
+      },
+      {
+        "name": "layer_date!",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "layer_date"
+          }
+        }
+      },
+      {
+        "name": "qty_in!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "qty_in"
+          }
+        }
+      },
+      {
+        "name": "cost_in!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "cost_in"
+          }
+        }
+      },
+      {
+        "name": "qty_remaining!: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "qty_remaining"
+          }
+        }
+      },
+      {
+        "name": "cost_remaining!: i64",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "cost_remaining"
+          }
+        }
+      },
+      {
+        "name": "active!: bool",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "active"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "2c6caafa93993e36db4f97389e7994ea7bbdf592af755b1fd66f374610989d96"
+}

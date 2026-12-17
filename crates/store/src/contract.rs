@@ -19,12 +19,13 @@ use gridflow_core::{
 use uuid::Uuid;
 
 use crate::{
-    BusinessSettings, Category, Consumption, Contact, ContactKind, DEFAULT_MXN_SERIAL_THRESHOLD,
-    Direction, InventoryLayer, MoneyAccount, MoneyAccountKind, MoneyMovement, NewCategory,
-    NewContact, NewMoneyAccount, NewProduct, NewUser, OpenItem, OpenItemKind, Operation,
-    OperationDetail, OperationFilter, OperationKind, OperationLine, OperationStatus, Product,
-    ProductKind, REVERSED_ENTRY_NOT_FOUND, Role, SerialItem, SerialMovement, SerialStatus, Session,
-    SettlementRow, StockRow, Store, StoreError, StoreTx, User,
+    BusinessSettings, Category, Consumption, Contact, ContactKind, CostAdjustment, CostTarget,
+    DEFAULT_MXN_SERIAL_THRESHOLD, Direction, InventoryLayer, MoneyAccount, MoneyAccountKind,
+    MoneyMovement, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser, OpenItem,
+    OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind, OperationLine,
+    OperationStatus, Product, ProductKind, REVERSED_ENTRY_NOT_FOUND, Role, SerialItem,
+    SerialMovement, SerialStatus, Session, SettlementRow, StockRow, Store, StoreError, StoreTx,
+    User,
 };
 
 /// Runs every contract check, each against a fresh empty store from `make`.
@@ -62,6 +63,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(tx_settings_reads_and_closes);
     run_check!(tx_writers_serialize);
     run_check!(tx_unknown_reversal_is_invalid);
+    run_check!(tx_reads_journal_entries);
     run_check!(initialize_seeds_categories);
     run_check!(initialize_with_duplicate_seeds_writes_nothing);
     run_check!(master_data_round_trip);
@@ -82,6 +84,8 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(consumption_updates_layer);
     run_check!(layer_writes_are_checked);
     run_check!(layer_costs_can_be_lowered);
+    run_check!(layers_read_by_id);
+    run_check!(cost_adjustments_round_trip);
     run_check!(serial_items_unique_per_product);
     run_check!(serial_items_lookup_and_status);
     run_check!(serial_movements_round_trip);
@@ -241,7 +245,7 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
         Ok(Vec::new()),
         "fresh store users"
     );
-    assert_eq!(store.schema_version().await, Ok(2), "schema_version");
+    assert_eq!(store.schema_version().await, Ok(3), "schema_version");
     assert_eq!(
         store
             .account_balance(
@@ -275,7 +279,7 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
     assert_eq!(store.settings().await, Ok(settings), "stored settings");
     assert_eq!(
         store.schema_version().await,
-        Ok(2),
+        Ok(3),
         "schema_version after use"
     );
 
@@ -1250,6 +1254,41 @@ async fn tx_unknown_reversal_is_invalid<S: Store>(store: &S) {
     tx.commit().await.expect("commit");
     assert_eq!(read(store, reversal.id).await, reversal);
     assert_eq!(balance(store, &cash, year_end).await, 0);
+}
+
+async fn tx_reads_journal_entries<S: Store>(store: &S) {
+    let cash = AccountRef::Money(Uuid::from_u128(0xC0FFEE));
+    let revenue = AccountRef::System(SystemAccount::Revenue);
+    let category = Some(Uuid::from_u128(0xCA7));
+    let committed = entry(
+        date(2026, 12, 10),
+        "committed",
+        vec![
+            line(&cash, 300, 0, None),
+            line(&revenue, 0, 100, category),
+            line(&revenue, 0, 200, None),
+        ],
+    );
+    post(store, &committed).await;
+
+    let mut tx = begin(store).await;
+    assert_eq!(tx.journal_entry(committed.id).await, Ok(committed.clone()));
+    assert_eq!(
+        tx.journal_entry(Uuid::from_u128(0x6057)).await,
+        Err(StoreError::NotFound)
+    );
+    let reversal = committed.reversal(date(2026, 12, 11));
+    tx.post_journal_entry(&reversal).await.expect("reversal");
+    assert_eq!(
+        tx.journal_entry(reversal.id).await,
+        Ok(reversal.clone()),
+        "an entry posted earlier in the same transaction"
+    );
+    drop(tx);
+    assert_eq!(
+        store.journal_entry(reversal.id).await,
+        Err(StoreError::NotFound)
+    );
 }
 
 fn new_category(name: &str, level: CategoryLevel) -> NewCategory {
@@ -3435,6 +3474,133 @@ async fn layer_costs_can_be_lowered<S: Store>(store: &S) {
         "only the costs change"
     );
     assert_eq!(tx.open_layers(bolts.id).await, Ok(vec![repriced]));
+}
+
+async fn layers_read_by_id<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let bolts = stocked_product(store, "BOLT", false).await;
+    let nuts = stocked_product(store, "NUT", false).await;
+    let purchase = drafted(&owner, 1, OperationKind::Purchase, date(2026, 12, 1));
+    write_operation(store, &purchase, &[]).await;
+    let first = layer(
+        0x20,
+        bolts.id,
+        purchase.1.id,
+        0,
+        date(2026, 12, 1),
+        10_000,
+        5_000,
+    );
+    let second = InventoryLayer {
+        qty_remaining: milli(0),
+        cost_remaining: 0,
+        active: false,
+        ..layer(
+            0x10,
+            nuts.id,
+            purchase.1.id,
+            1,
+            date(2026, 12, 1),
+            2_000,
+            800,
+        )
+    };
+    commit_layers(store, &[first.clone(), second.clone()]).await;
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.layers_by_id(&[first.id, second.id, first.id]).await,
+        Ok(vec![second.clone(), first.clone()]),
+        "each once, by ascending id, used up and inactive ones included"
+    );
+    assert_eq!(tx.layers_by_id(&[]).await, Ok(Vec::new()));
+    assert_eq!(
+        tx.layers_by_id(&[first.id, Uuid::from_u128(0x6057)]).await,
+        Err(StoreError::NotFound)
+    );
+}
+
+async fn cost_adjustments_round_trip<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let bolts = stocked_product(store, "BOLT", false).await;
+    let phones = stocked_product(store, "PHONE", true).await;
+    let purchase = drafted(&owner, 1, OperationKind::Purchase, date(2026, 12, 1));
+    let discount = drafted(
+        &owner,
+        2,
+        OperationKind::PurchaseDiscount,
+        date(2026, 12, 5),
+    );
+    write_operation(store, &purchase, &[]).await;
+    write_operation(store, &discount, &[]).await;
+    let bolt_layer = layer(
+        0x10,
+        bolts.id,
+        purchase.1.id,
+        0,
+        date(2026, 12, 1),
+        10_000,
+        5_000,
+    );
+    commit_layers(store, std::slice::from_ref(&bolt_layer)).await;
+    let items = [
+        serial_item(0x30, phones.id, "SN-1", 100, SerialStatus::InStock),
+        serial_item(0x20, phones.id, "SN-2", 200, SerialStatus::InStock),
+    ];
+    commit_serial_items(store, &items).await;
+    let adjusted = |target, amount| CostAdjustment {
+        operation_id: discount.1.id,
+        target,
+        amount,
+    };
+    let rows = [
+        adjusted(CostTarget::SerialItem(items[0].id), 10),
+        adjusted(CostTarget::Layer(bolt_layer.id), 500),
+        adjusted(CostTarget::SerialItem(items[1].id), 20),
+    ];
+
+    for amount in [0, -1] {
+        let mut tx = begin(store).await;
+        assert!(
+            matches!(
+                tx.insert_cost_adjustments(&[adjusted(CostTarget::Layer(bolt_layer.id), amount)])
+                    .await,
+                Err(StoreError::Invalid(_))
+            ),
+            "amount {amount}"
+        );
+    }
+    let mut tx = begin(store).await;
+    tx.insert_cost_adjustments(&rows)
+        .await
+        .expect("insert_cost_adjustments");
+    drop(tx);
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.cost_adjustments_for_operation(discount.1.id).await,
+        Ok(Vec::new()),
+        "a dropped transaction writes nothing"
+    );
+    tx.insert_cost_adjustments(&rows)
+        .await
+        .expect("insert_cost_adjustments");
+    tx.commit().await.expect("commit");
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.cost_adjustments_for_operation(discount.1.id).await,
+        Ok(vec![rows[1].clone(), rows[2].clone(), rows[0].clone()]),
+        "layers first, then serial items, each by ascending id"
+    );
+    assert_eq!(
+        tx.cost_adjustments_for_operation(purchase.1.id).await,
+        Ok(Vec::new())
+    );
+    assert!(matches!(
+        tx.insert_cost_adjustments(&[adjusted(CostTarget::Layer(Uuid::from_u128(0x6057)), 1)])
+            .await,
+        Err(StoreError::Backend(_))
+    ));
 }
 
 async fn layer_writes_are_checked<S: Store>(store: &S) {
