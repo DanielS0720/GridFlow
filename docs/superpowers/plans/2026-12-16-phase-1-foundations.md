@@ -100,6 +100,9 @@ crates/api/                     # package gridflow-api (lib + bin "gridflow-api"
 8. Stop and ask the owner when: an architecture decision is not settled in the spec or plan; the same failure persists after 3 fix attempts; a phase is complete.
 9. Conventional commits in English; E2E test files have no comments; the test suite must stay under 15 minutes.
 10. Money is never a float (spec §7.1).
+11. Working with the owner: talk to the owner in **Spanish**. **Every software-architecture decision belongs to the owner:** present 2–3 options with trade-offs (✅/❌) and a recommendation, explain any concept they may not know, and research (e.g. NIF/LISR accounting rules) before domain decisions. Low-level/security best practices may be decided by the agent but must be stated so the owner can veto them.
+12. CI quota: the owner will not pay for extra GitHub Actions quota; when Actions is unavailable, the local Docker CI is the merge gate (rule 5).
+13. Plans are written one phase at a time, after the previous phase is merged, and need the owner's approval before the loop runs them.
 
 **Interfaces:**
 - Produces: workspace with member `crates/core`; `[workspace.package]` sets `edition = "2024"`, `license = "MIT OR Apache-2.0"`, `repository = "https://github.com/DanielS0720/GridFlow"`; `[workspace.lints.rust] unsafe_code = "forbid"`; `[workspace.dependencies]` is where every later task adds shared deps.
