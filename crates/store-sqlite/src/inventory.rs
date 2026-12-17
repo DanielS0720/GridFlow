@@ -285,6 +285,31 @@ pub(crate) async fn serial_items(
     Ok(items)
 }
 
+pub(crate) async fn lock_serial_items(
+    conn: &mut SqliteConnection,
+    ids: &[Uuid],
+) -> Result<Vec<SerialItem>, StoreError> {
+    let mut ids = ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut items = Vec::with_capacity(ids.len());
+    for id in ids {
+        let row = sqlx::query_as!(
+            SerialItemRow,
+            r#"SELECT id AS "id!: Hyphenated", product_id AS "product_id!: Hyphenated",
+                      serial AS "serial!", cost AS "cost!: i64", status AS "status!"
+               FROM serial_items WHERE id = ?"#,
+            id.hyphenated()
+        )
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(backend)?
+        .ok_or(StoreError::NotFound)?;
+        items.push(row.into_item()?);
+    }
+    Ok(items)
+}
+
 pub(crate) async fn insert_serial_item(
     conn: &mut SqliteConnection,
     item: &SerialItem,

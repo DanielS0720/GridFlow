@@ -3710,6 +3710,18 @@ async fn serial_items_lookup_and_status<S: Store>(store: &S) {
         Ok(Vec::new()),
         "serials match exactly"
     );
+    assert_eq!(
+        tx.lock_serial_items(&[on_laptop.id, sn3.id, sn1.id, sn3.id])
+            .await,
+        Ok(vec![sn1.clone(), sn3.clone(), on_laptop.clone()]),
+        "by id, ascending, each once, of any product and status"
+    );
+    assert_eq!(tx.lock_serial_items(&[]).await, Ok(Vec::new()));
+    assert_eq!(
+        tx.lock_serial_items(&[sn1.id, Uuid::from_u128(0x6057)])
+            .await,
+        Err(StoreError::NotFound)
+    );
 
     tx.set_serial_status(sn1.id, SerialStatus::Sold, None)
         .await

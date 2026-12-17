@@ -284,6 +284,28 @@ pub(crate) async fn serial_items(
         .collect())
 }
 
+pub(crate) async fn lock_serial_items(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> Result<Vec<SerialItem>, StoreError> {
+    let mut ids = ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    let rows = sqlx::query_as!(
+        SerialItemRow,
+        "SELECT id, product_id, serial, cost, status
+         FROM serial_items WHERE id = ANY($1) ORDER BY id FOR UPDATE",
+        &ids[..]
+    )
+    .fetch_all(conn)
+    .await
+    .map_err(backend)?;
+    if rows.len() != ids.len() {
+        return Err(StoreError::NotFound);
+    }
+    rows.into_iter().map(SerialItemRow::into_item).collect()
+}
+
 pub(crate) async fn insert_serial_item(
     conn: &mut PgConnection,
     item: &SerialItem,

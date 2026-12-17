@@ -255,6 +255,14 @@ pub trait StoreTx: Send {
         serials: &[String],
     ) -> Result<Vec<SerialItem>, StoreError>;
 
+    /// Reads serial items by id and locks them for the rest of the transaction, as
+    /// [`StoreTx::serial_items`] does; the caller holds their products' locks first.
+    ///
+    /// The result holds each distinct id once, in ascending id order, whatever the order of
+    /// `ids`. If any id is unknown the whole call fails with [`StoreError::NotFound`]. On
+    /// PostgreSQL the rows are taken `FOR UPDATE` in that order; on SQLite this is a plain read.
+    async fn lock_serial_items(&mut self, ids: &[Uuid]) -> Result<Vec<SerialItem>, StoreError>;
+
     /// Writes a serial item of a product locked with [`StoreTx::lock_products`].
     ///
     /// A serial the product already has fails with `Conflict("serial_taken")` and leaves the

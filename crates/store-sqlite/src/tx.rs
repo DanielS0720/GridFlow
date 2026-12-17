@@ -240,6 +240,10 @@ impl StoreTx for SqliteTx {
         inventory::serial_items(&mut self.tx, product_id, serials).await
     }
 
+    async fn lock_serial_items(&mut self, ids: &[Uuid]) -> Result<Vec<SerialItem>, StoreError> {
+        inventory::lock_serial_items(&mut self.tx, ids).await
+    }
+
     async fn insert_serial_item(&mut self, item: &SerialItem) -> Result<(), StoreError> {
         inventory::insert_serial_item(&mut self.tx, item).await
     }
