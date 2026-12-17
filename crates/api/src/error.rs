@@ -3,6 +3,7 @@
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use gridflow_core::CoreError;
 use gridflow_store::StoreError;
 use serde::Serialize;
 use thiserror::Error;
@@ -52,8 +53,31 @@ impl From<StoreError> for ApiError {
             StoreError::Conflict(code) => ApiError::Conflict(code),
             StoreError::AlreadyInitialized => ApiError::AlreadyInitialized,
             StoreError::LastOwner => ApiError::LastOwner,
+            StoreError::Invalid(message) => ApiError::Validation(message),
             StoreError::Backend(detail) => ApiError::Backend(detail),
         }
+    }
+}
+
+/// Every core error is a rule the request broke, so it is a validation error. The messages are
+/// fixed text: nothing a client sent is echoed back, not even in `UnknownCurrency`.
+impl From<CoreError> for ApiError {
+    fn from(error: CoreError) -> Self {
+        let message = match error {
+            CoreError::UnknownCurrency(_) => "unknown currency code".to_owned(),
+            CoreError::CurrencyMismatch { .. } => "currencies do not match".to_owned(),
+            CoreError::Overflow => "amount out of range".to_owned(),
+            CoreError::InvalidRate => "invalid exchange rate".to_owned(),
+            CoreError::InvalidTaxRate => "invalid tax rate".to_owned(),
+            CoreError::UnbalancedEntry { .. } => {
+                "total debit must equal total credit in a journal entry".to_owned()
+            }
+            CoreError::InvalidLine(index) => format!(
+                "journal line {index} must have exactly one positive amount, either debit or credit"
+            ),
+            CoreError::TooFewLines => "a journal entry needs at least two lines".to_owned(),
+        };
+        ApiError::Validation(message)
     }
 }
 
@@ -110,6 +134,7 @@ pub async fn method_not_allowed() -> ApiError {
 mod tests {
     use super::*;
     use axum::body::to_bytes;
+    use gridflow_core::Currency;
 
     async fn render(error: ApiError) -> (StatusCode, serde_json::Value) {
         let (status, _, body) = render_with_headers(error).await;
@@ -191,6 +216,11 @@ mod tests {
             ),
             (StoreError::AlreadyInitialized, 409, "already_initialized"),
             (StoreError::LastOwner, 409, "last_owner"),
+            (
+                StoreError::Invalid("unbalanced".into()),
+                422,
+                "validation_error",
+            ),
             (StoreError::Backend("x".into()), 500, "internal_error"),
         ];
         for (error, status, code) in cases {
@@ -198,5 +228,81 @@ mod tests {
             assert_eq!(actual_status.as_u16(), status);
             assert_eq!(body["code"], code);
         }
+    }
+
+    fn core_error_position(error: &CoreError) -> usize {
+        match error {
+            CoreError::UnknownCurrency(_) => 0,
+            CoreError::CurrencyMismatch { .. } => 1,
+            CoreError::Overflow => 2,
+            CoreError::InvalidRate => 3,
+            CoreError::InvalidTaxRate => 4,
+            CoreError::UnbalancedEntry { .. } => 5,
+            CoreError::InvalidLine(_) => 6,
+            CoreError::TooFewLines => 7,
+        }
+    }
+
+    #[tokio::test]
+    async fn every_core_error_is_a_validation_error_with_a_fixed_message() {
+        let mxn = Currency::parse("MXN").unwrap();
+        let usd = Currency::parse("USD").unwrap();
+        let cases = [
+            (
+                CoreError::UnknownCurrency("<b>hunter2</b>".into()),
+                "unknown currency code",
+            ),
+            (
+                CoreError::CurrencyMismatch {
+                    left: mxn,
+                    right: usd,
+                },
+                "currencies do not match",
+            ),
+            (CoreError::Overflow, "amount out of range"),
+            (CoreError::InvalidRate, "invalid exchange rate"),
+            (CoreError::InvalidTaxRate, "invalid tax rate"),
+            (
+                CoreError::UnbalancedEntry {
+                    debit: 100,
+                    credit: 99,
+                },
+                "total debit must equal total credit in a journal entry",
+            ),
+            (
+                CoreError::InvalidLine(2),
+                "journal line 2 must have exactly one positive amount, either debit or credit",
+            ),
+            (
+                CoreError::TooFewLines,
+                "a journal entry needs at least two lines",
+            ),
+        ];
+        let mut positions: Vec<usize> = cases
+            .iter()
+            .map(|(error, _)| core_error_position(error))
+            .collect();
+        positions.sort_unstable();
+        assert_eq!(
+            positions,
+            (0..cases.len()).collect::<Vec<_>>(),
+            "every CoreError variant needs exactly one case"
+        );
+        for (error, message) in cases {
+            let (status, body) = render(ApiError::from(error)).await;
+            assert_eq!(status.as_u16(), 422, "{message}");
+            assert_eq!(body["code"], "validation_error");
+            assert_eq!(body["message"], message);
+            assert!(!body.to_string().contains("hunter2"));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_invalid_store_input_returns_its_message() {
+        let (_, body) = render(ApiError::from(StoreError::Invalid(
+            "a journal entry needs at least two lines".into(),
+        )))
+        .await;
+        assert_eq!(body["message"], "a journal entry needs at least two lines");
     }
 }

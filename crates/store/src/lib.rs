@@ -102,6 +102,10 @@ pub enum StoreError {
     /// The change would leave the business without an active owner.
     #[error("the change would leave no active owner")]
     LastOwner,
+    /// The input is domain-invalid, for example an unbalanced journal entry. The message names
+    /// the broken rule and carries no stored data.
+    #[error("invalid input: {0}")]
+    Invalid(String),
     #[error("storage backend error: {0}")]
     Backend(String),
 }
@@ -191,7 +195,11 @@ pub trait Store: Send + Sync {
     async fn revoke_session(&self, user_id: Uuid, session_id: Uuid) -> Result<(), StoreError>;
 
     /// Writes the entry header and all its lines in one transaction, keeping the line order.
-    /// An id that already exists is an error and leaves the store unchanged.
+    ///
+    /// The entry is checked with [`JournalEntry::validate`] first, because its fields are public
+    /// and it can be built without `JournalEntry::new`; a broken entry fails with
+    /// [`StoreError::Invalid`] before anything is written. An id that already exists is an error
+    /// and leaves the store unchanged.
     async fn post_journal_entry(&self, entry: &JournalEntry) -> Result<(), StoreError>;
 
     /// [`StoreError::NotFound`] if there is no such entry.
@@ -299,5 +307,21 @@ mod tests {
             StoreError::Conflict("username_taken")
         );
         assert_ne!(StoreError::NotFound, StoreError::LastOwner);
+        assert_eq!(
+            StoreError::Invalid("x".to_owned()),
+            StoreError::Invalid("x".to_owned())
+        );
+        assert_ne!(
+            StoreError::Invalid("x".to_owned()),
+            StoreError::Backend("x".to_owned())
+        );
+    }
+
+    #[test]
+    fn invalid_names_the_rule_it_broke() {
+        assert_eq!(
+            StoreError::Invalid("a journal entry needs at least two lines".to_owned()).to_string(),
+            "invalid input: a journal entry needs at least two lines"
+        );
     }
 }

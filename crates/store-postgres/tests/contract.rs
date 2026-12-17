@@ -1,7 +1,10 @@
 use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::sync::{Arc, Mutex};
 
+use chrono::NaiveDate;
 use futures::FutureExt;
+use gridflow_core::{AccountRef, JournalEntry, JournalLine, SystemAccount};
+use gridflow_store::{Store, StoreError};
 use gridflow_store_postgres::PgStore;
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use url::Url;
@@ -15,7 +18,7 @@ async fn admin_connection(admin_url: &str) -> PgConnection {
         .expect("connect to GRIDFLOW_TEST_PG_URL")
 }
 
-async fn fresh_store(admin_url: &str, created: &Mutex<Vec<String>>) -> PgStore {
+async fn fresh_database(admin_url: &str, created: &Mutex<Vec<String>>) -> String {
     let name = format!("gridflow_test_{}", Uuid::now_v7().simple());
     let mut admin = admin_connection(admin_url).await;
     sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
@@ -27,7 +30,12 @@ async fn fresh_store(admin_url: &str, created: &Mutex<Vec<String>>) -> PgStore {
 
     let mut url = Url::parse(admin_url).expect("GRIDFLOW_TEST_PG_URL is a URL");
     url.set_path(&name);
-    PgStore::connect(url.as_str())
+    url.to_string()
+}
+
+async fn fresh_store(admin_url: &str, created: &Mutex<Vec<String>>) -> PgStore {
+    let url = fresh_database(admin_url, created).await;
+    PgStore::connect(&url)
         .await
         .expect("connect to the test database")
 }
@@ -69,4 +77,78 @@ async fn postgres_satisfies_contract() {
     if let Err(payload) = outcome {
         resume_unwind(payload);
     }
+}
+
+#[tokio::test]
+async fn a_failure_after_the_header_rolls_the_whole_post_back() {
+    let Ok(admin_url) = std::env::var(URL_VAR) else {
+        assert!(
+            std::env::var("CI").as_deref() != Ok("true"),
+            "{URL_VAR} must be set when CI=true"
+        );
+        println!("skipping: {URL_VAR} not set");
+        return;
+    };
+    let created = Mutex::new(Vec::new());
+    let url = fresh_database(&admin_url, &created).await;
+    let outcome = AssertUnwindSafe(rolled_back_post(&url))
+        .catch_unwind()
+        .await;
+    drop_databases(&admin_url, &created).await;
+    if let Err(payload) = outcome {
+        resume_unwind(payload);
+    }
+}
+
+async fn rolled_back_post(url: &str) {
+    let store = PgStore::connect(url)
+        .await
+        .expect("connect to the test database");
+    let mut admin = PgConnection::connect(url)
+        .await
+        .expect("connect to the test database");
+    sqlx::raw_sql(
+        "ALTER TABLE journal_lines ADD CONSTRAINT refuse_second_line CHECK (line_no < 1)",
+    )
+    .execute(&mut admin)
+    .await
+    .expect("add the failing constraint");
+
+    let cash = AccountRef::Money(Uuid::from_u128(1));
+    let revenue = AccountRef::System(SystemAccount::Revenue);
+    let line = |account: &AccountRef, debit, credit| JournalLine {
+        account: account.clone(),
+        debit,
+        credit,
+        category_id: None,
+    };
+    let entry = JournalEntry::new(
+        NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(),
+        "refused on its second line".to_owned(),
+        vec![line(&cash, 100, 0), line(&revenue, 0, 100)],
+    )
+    .unwrap();
+
+    assert!(matches!(
+        store.post_journal_entry(&entry).await,
+        Err(StoreError::Backend(_))
+    ));
+    assert_eq!(
+        store.journal_entry(entry.id).await,
+        Err(StoreError::NotFound)
+    );
+    let headers: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM journal_entries")
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    let lines: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM journal_lines")
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    assert_eq!(
+        (headers, lines),
+        (0, 0),
+        "nothing is left after the rollback"
+    );
+    admin.close().await.expect("close the connection");
 }
