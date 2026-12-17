@@ -1,7 +1,7 @@
 //! The API error type and its JSON representation.
 
 use axum::Json;
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use gridflow_store::StoreError;
 use serde::Serialize;
@@ -81,11 +81,18 @@ impl IntoResponse for ApiError {
             tracing::error!(%detail, "storage backend error");
         }
         let (status, code) = self.status_and_code();
+        let challenge = matches!(self, ApiError::Unauthenticated);
         let body = ErrorBody {
             code: code.to_owned(),
             message: self.to_string(),
         };
-        (status, Json(body)).into_response()
+        let mut response = (status, Json(body)).into_response();
+        if challenge {
+            response
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        }
+        response
     }
 }
 
@@ -105,10 +112,18 @@ mod tests {
     use axum::body::to_bytes;
 
     async fn render(error: ApiError) -> (StatusCode, serde_json::Value) {
+        let (status, _, body) = render_with_headers(error).await;
+        (status, body)
+    }
+
+    async fn render_with_headers(
+        error: ApiError,
+    ) -> (StatusCode, axum::http::HeaderMap, serde_json::Value) {
         let response = error.into_response();
         let status = response.status();
+        let headers = response.headers().clone();
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        (status, serde_json::from_slice(&bytes).unwrap())
+        (status, headers, serde_json::from_slice(&bytes).unwrap())
     }
 
     #[tokio::test]
@@ -132,6 +147,23 @@ mod tests {
             assert_eq!(body["code"], code);
             assert!(body["message"].as_str().is_some_and(|m| !m.is_empty()));
             assert_eq!(body.as_object().unwrap().len(), 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn only_unauthenticated_carries_a_bearer_challenge() {
+        let (_, headers, _) = render_with_headers(ApiError::Unauthenticated).await;
+        assert_eq!(headers[header::WWW_AUTHENTICATE], "Bearer");
+        let others = [
+            ApiError::InvalidCredentials,
+            ApiError::Forbidden,
+            ApiError::NotFound,
+            ApiError::NotInitialized,
+            ApiError::Backend("x".into()),
+        ];
+        for error in others {
+            let (_, headers, _) = render_with_headers(error).await;
+            assert!(headers.get(header::WWW_AUTHENTICATE).is_none());
         }
     }
 

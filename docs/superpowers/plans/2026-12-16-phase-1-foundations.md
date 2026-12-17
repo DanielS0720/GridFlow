@@ -406,11 +406,11 @@ Schema: same tables as Task 7, with native types: `UUID`, `DATE`, `TIMESTAMPTZ`,
     - `DELETE /api/v1/auth/sessions/{id}` → 204.
   - Every protected route returns 409 `not_initialized` before setup.
 
-- [ ] **Step 1: Write failing tests:** login OK → token works on `/auth/me`; `"  DANIEL "` logs in as `daniel`; unknown user and wrong password give **byte-identical** response bodies and both 401; a garbage token → 401; after logout the token → 401; revoking session B from session A → B's token 401, A still works; `/auth/me` before setup → 409 `not_initialized`; the stored `token_hash` differs from the raw token (assert through a store lookup with `hash_token`).
-- [ ] **Step 2:** Run `cargo test -p gridflow-api auth`. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Rerun. Expected: PASS.
-- [ ] **Step 5:** Commit `feat(api): login, sessions and bearer authentication`.
+- [x] **Step 1: Write failing tests:** login OK → token works on `/auth/me`; `"  DANIEL "` logs in as `daniel`; unknown user and wrong password give **byte-identical** response bodies and both 401; a garbage token → 401; after logout the token → 401; revoking session B from session A → B's token 401, A still works; `/auth/me` before setup → 409 `not_initialized`; the stored `token_hash` differs from the raw token (assert through a store lookup with `hash_token`).
+- [x] **Step 2:** Run `cargo test -p gridflow-api auth`. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Rerun. Expected: PASS.
+- [x] **Step 5:** Commit `feat(api): login, sessions and bearer authentication`.
 
 ---
 

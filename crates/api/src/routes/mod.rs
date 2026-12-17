@@ -5,6 +5,7 @@ use utoipa_axum::routes;
 
 use crate::AppState;
 
+pub mod auth;
 pub mod health;
 pub mod setup;
 
@@ -13,4 +14,9 @@ pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(health::health))
         .routes(routes!(setup::setup))
+        .routes(routes!(auth::login))
+        .routes(routes!(auth::logout))
+        .routes(routes!(auth::me))
+        .routes(routes!(auth::list_sessions))
+        .routes(routes!(auth::revoke_session))
 }

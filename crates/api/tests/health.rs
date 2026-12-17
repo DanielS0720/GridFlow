@@ -69,3 +69,24 @@ async fn unknown_api_route_is_a_json_not_found() {
     assert_eq!(body["code"], "not_found");
     assert!(body["message"].is_string());
 }
+
+#[tokio::test]
+async fn the_wrong_method_on_the_openapi_document_is_a_json_method_not_allowed() {
+    let app = spawn_app().await;
+    let response = app
+        .client
+        .post(app.url("/api/v1/openapi.json"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 405);
+    assert!(
+        response.headers()["allow"]
+            .to_str()
+            .unwrap()
+            .contains("GET")
+    );
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["code"], "method_not_allowed");
+    assert!(body["message"].is_string());
+}

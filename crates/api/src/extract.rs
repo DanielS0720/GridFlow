@@ -1,7 +1,10 @@
 //! Request extractors whose rejections are the API's own JSON errors.
 
 use axum::Json;
-use axum::extract::{FromRequest, Request};
+use axum::extract::rejection::PathRejection;
+use axum::extract::{FromRequest, FromRequestParts, Path, Request};
+use axum::http::StatusCode;
+use axum::http::request::Parts;
 use serde::de::DeserializeOwned;
 
 use crate::error::ApiError;
@@ -26,6 +29,36 @@ where
             Ok(Json(value)) => Ok(ApiJson(value)),
             Err(rejection) => Err(ApiError::Validation(rejection.body_text())),
         }
+    }
+}
+
+/// Path parameters that are rejected with an [`ApiError`] instead of axum's plain-text rejection.
+///
+/// A value that does not parse, such as `not-a-uuid` for a `Uuid`, becomes
+/// `422 validation_error`. A route that asks for a parameter it does not declare is a bug of the
+/// server, not of the client, and becomes `500 internal_error`.
+pub struct ApiPath<T>(pub T);
+
+impl<S, T> FromRequestParts<S> for ApiPath<T>
+where
+    S: Send + Sync,
+    T: DeserializeOwned + Send,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        match Path::<T>::from_request_parts(parts, state).await {
+            Ok(Path(value)) => Ok(ApiPath(value)),
+            Err(rejection) => Err(path_rejection_to_error(&rejection)),
+        }
+    }
+}
+
+fn path_rejection_to_error(rejection: &PathRejection) -> ApiError {
+    if rejection.status() == StatusCode::INTERNAL_SERVER_ERROR {
+        ApiError::Backend(rejection.body_text())
+    } else {
+        ApiError::Validation(rejection.body_text())
     }
 }
 
@@ -79,5 +112,15 @@ mod tests {
                 "{content_type:?} {body:?}: {error:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_route_without_the_declared_parameter_is_a_server_error() {
+        let (mut parts, _) = request(None, "").into_parts();
+        let error = match ApiPath::<uuid::Uuid>::from_request_parts(&mut parts, &()).await {
+            Ok(_) => panic!("a request without path parameters was accepted"),
+            Err(error) => error,
+        };
+        assert!(matches!(error, ApiError::Backend(_)), "{error:?}");
     }
 }
