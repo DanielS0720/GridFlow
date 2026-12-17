@@ -1,0 +1,232 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT operation_id, line_no, product_id, category_id, fixed_asset_id, description,\n                quantity, unit_price, subtotal, tax_kind, tax_bp, tax, total, subtotal_base,\n                tax_base, cost_base, source_operation_id, source_line_no\n         FROM operation_lines WHERE operation_id = $1 ORDER BY line_no",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "operation_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "operation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "line_no",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "line_no"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "product_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "product_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "category_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "category_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "fixed_asset_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "fixed_asset_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "quantity",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "quantity"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "unit_price",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "unit_price"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "subtotal",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "subtotal"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "tax_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "tax_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "tax_bp",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "tax_bp"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "tax",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "tax"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "total",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "total"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "subtotal_base",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "subtotal_base"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "tax_base",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "tax_base"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "cost_base",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "cost_base"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "source_operation_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "source_operation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "source_line_no",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "source_line_no"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "6d3fe8b0c1997c49245833331971ab5923c3f6b317f364165961f5c6b23a2a32"
+}

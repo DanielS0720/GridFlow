@@ -15,8 +15,10 @@ mod tx;
 
 pub use model::{
     BusinessSettings, Category, Contact, ContactKind, DEFAULT_MXN_SERIAL_THRESHOLD, MoneyAccount,
-    MoneyAccountKind, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser, Product,
-    ProductKind, Role, Session, User, normalize_username,
+    MoneyAccountKind, MoneyMovement, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser,
+    OpenItem, OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind,
+    OperationLine, OperationStatus, Product, ProductKind, Role, Session, SettlementRow, User,
+    normalize_username,
 };
 pub use tx::{REVERSED_ENTRY_NOT_FOUND, StoreTx, validate_entry};
 
@@ -236,6 +238,27 @@ pub trait Store: Send + Sync {
 
     /// [`StoreError::NotFound`] if there is no such entry.
     async fn journal_entry(&self, id: Uuid) -> Result<JournalEntry, StoreError>;
+
+    /// An operation with its lines, settlements, money movements and journal entry.
+    /// [`StoreError::NotFound`] if there is no such operation.
+    async fn operation_detail(&self, id: Uuid) -> Result<OperationDetail, StoreError>;
+
+    /// The operations that match `filter`, newest first: by date descending, then id
+    /// descending. At most 500 are returned.
+    async fn list_operations(&self, filter: OperationFilter) -> Result<Vec<Operation>, StoreError>;
+
+    /// The open items of `kind`, by due date (those without one last) and then id. With
+    /// `only_open` set, only active items with something outstanding are returned.
+    async fn list_open_items(
+        &self,
+        kind: OpenItemKind,
+        only_open: bool,
+    ) -> Result<Vec<OpenItem>, StoreError>;
+
+    /// For every money account, inactive ones included, the sum of its movements' `amount` and
+    /// of their `amount_base`, as `(account id, amount, amount_base)`. An account without
+    /// movements is `(id, 0, 0)`. Oldest account first.
+    async fn money_account_balances(&self) -> Result<Vec<(Uuid, i64, i64)>, StoreError>;
 
     /// Total debit minus total credit of `account` over entries dated `<= up_to`.
     async fn account_balance(

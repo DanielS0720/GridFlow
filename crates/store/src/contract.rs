@@ -13,14 +13,17 @@ use chrono::{DateTime, Duration, Months, NaiveDate, Utc};
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use gridflow_core::{
-    AccountRef, CategoryLevel, Currency, JournalEntry, JournalLine, SystemAccount,
+    AccountRef, CategoryLevel, Currency, ExchangeRate, JournalEntry, JournalLine, Quantity,
+    SystemAccount, TaxTreatment,
 };
 use uuid::Uuid;
 
 use crate::{
     BusinessSettings, Category, Contact, ContactKind, DEFAULT_MXN_SERIAL_THRESHOLD, MoneyAccount,
-    MoneyAccountKind, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser, Product,
-    ProductKind, REVERSED_ENTRY_NOT_FOUND, Role, Session, Store, StoreError, StoreTx, User,
+    MoneyAccountKind, MoneyMovement, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser,
+    OpenItem, OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind,
+    OperationLine, OperationStatus, Product, ProductKind, REVERSED_ENTRY_NOT_FOUND, Role, Session,
+    SettlementRow, Store, StoreError, StoreTx, User,
 };
 
 /// Runs every contract check, each against a fresh empty store from `make`.
@@ -64,6 +67,15 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(tx_master_data_reads);
     run_check!(tx_product_locks_serialize);
     run_check!(settings_can_be_updated);
+    run_check!(operations_round_trip);
+    run_check!(open_item_settlement_round_trip);
+    run_check!(money_balances_sum_movements);
+    run_check!(uncommitted_operation_leaves_nothing);
+    run_check!(list_operations_filters);
+    run_check!(list_operations_is_capped);
+    run_check!(active_operation_queries);
+    run_check!(dependents_follow_related_and_settlements);
+    run_check!(tx_operation_locks_serialize);
 
     assert!(
         failures.is_empty(),
@@ -1901,5 +1913,1010 @@ async fn settings_can_be_updated<S: Store>(store: &S) {
         store.settings().await,
         Ok(both),
         "what is returned is stored"
+    );
+}
+
+fn currency(code: &str) -> Currency {
+    Currency::parse(code).expect("built-in currency")
+}
+
+fn tax_rate(basis_points: u32) -> TaxTreatment {
+    TaxTreatment::Rate { basis_points }
+}
+
+fn op_id(n: u128) -> Uuid {
+    Uuid::from_u128(0x0A00_0000_0000_0000_0000_0000_0000_0000 + n)
+}
+
+/// A balanced entry and an operation over it, not yet written. Operations in these checks are
+/// in MXN with no contact, which tests change as needed.
+fn drafted(owner: &User, n: u128, kind: OperationKind, on: NaiveDate) -> (JournalEntry, Operation) {
+    let cash = AccountRef::Money(Uuid::from_u128(0xC0FFEE));
+    let revenue = AccountRef::System(SystemAccount::Revenue);
+    let posted = entry(
+        on,
+        &format!("{} {n}", kind.key()),
+        vec![line(&cash, 100, 0, None), line(&revenue, 0, 100, None)],
+    );
+    let operation = Operation {
+        id: op_id(n),
+        kind,
+        date: on,
+        contact_id: None,
+        currency: currency("MXN"),
+        rate: None,
+        memo: format!("{} {n}", kind.key()),
+        status: OperationStatus::Active,
+        related_id: None,
+        cancels_id: None,
+        journal_entry_id: posted.id,
+        created_by: owner.id,
+        created_at: now(),
+    };
+    (posted, operation)
+}
+
+/// A line with no product, category or tax that tests fill in.
+fn plain_line(operation_id: Uuid, line_no: i32, subtotal: i64) -> OperationLine {
+    OperationLine {
+        operation_id,
+        line_no,
+        product_id: None,
+        category_id: None,
+        fixed_asset_id: None,
+        description: format!("line {line_no}"),
+        quantity: None,
+        unit_price: None,
+        subtotal,
+        treatment: TaxTreatment::Exempt,
+        tax: 0,
+        total: subtotal,
+        subtotal_base: subtotal,
+        tax_base: 0,
+        cost_base: 0,
+        source: None,
+    }
+}
+
+async fn write_operation<S: Store>(
+    store: &S,
+    drafted: &(JournalEntry, Operation),
+    lines: &[OperationLine],
+) {
+    let mut tx = begin(store).await;
+    tx.post_journal_entry(&drafted.0)
+        .await
+        .expect("post_journal_entry");
+    tx.insert_operation(&drafted.1)
+        .await
+        .expect("insert_operation");
+    tx.insert_lines(lines).await.expect("insert_lines");
+    tx.commit().await.expect("commit");
+}
+
+fn open_item(id: u128, operation_id: Uuid, kind: OpenItemKind, original: i64) -> OpenItem {
+    OpenItem {
+        id: Uuid::from_u128(id),
+        operation_id,
+        kind,
+        contact_id: None,
+        currency: currency("MXN"),
+        due_date: None,
+        original,
+        outstanding: original,
+        outstanding_base: original,
+        vat_pending_base: 0,
+        active: true,
+    }
+}
+
+fn settlement(id: u128, operation_id: Uuid, open_item_id: Uuid, amount: i64) -> SettlementRow {
+    SettlementRow {
+        id: Uuid::from_u128(id),
+        operation_id,
+        open_item_id,
+        amount,
+        carrying_base: amount,
+        paid_base: amount,
+        vat_base: 0,
+    }
+}
+
+fn movement(
+    id: u128,
+    operation_id: Uuid,
+    account_id: Uuid,
+    amount: i64,
+    base: i64,
+) -> MoneyMovement {
+    MoneyMovement {
+        id: Uuid::from_u128(id),
+        operation_id,
+        account_id,
+        amount,
+        amount_base: base,
+    }
+}
+
+async fn money_account<S: Store>(store: &S, name: &str, code: &str) -> MoneyAccount {
+    store
+        .create_money_account(NewMoneyAccount {
+            name: name.to_owned(),
+            kind: MoneyAccountKind::Bank,
+            currency: currency(code),
+        })
+        .await
+        .expect("create_money_account")
+}
+
+async fn contact_named<S: Store>(store: &S, name: &str, kind: ContactKind) -> Contact {
+    store
+        .create_contact(NewContact {
+            name: name.to_owned(),
+            kind,
+            tax_id: None,
+        })
+        .await
+        .expect("create_contact")
+}
+
+async fn operations_round_trip<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let customer = contact_named(store, "Ana", ContactKind::Customer).await;
+    let revenue = store
+        .create_category(new_category("Sales", CategoryLevel::Revenue))
+        .await
+        .expect("create_category");
+    let freight = store
+        .create_category(new_category("Freight", CategoryLevel::OperatingExpenses))
+        .await
+        .expect("create_category");
+    let product = store
+        .create_product(new_product(Some("BOLT"), "Bolt", ProductKind::Resale))
+        .await
+        .expect("create_product");
+
+    let (sale_entry, mut sale) = drafted(&owner, 1, OperationKind::Sale, date(2026, 12, 10));
+    sale.contact_id = Some(customer.id);
+    sale.currency = currency("USD");
+    sale.rate = Some(ExchangeRate::from_micro(17_854_200).expect("a positive rate"));
+    let sale_lines = vec![
+        OperationLine {
+            product_id: Some(product.id),
+            category_id: Some(revenue.id),
+            description: "Bolts".to_owned(),
+            quantity: Some(Quantity::from_milli(1_500)),
+            unit_price: Some(10_000),
+            treatment: tax_rate(1_600),
+            tax: 2_400,
+            total: 17_400,
+            subtotal_base: 267_813,
+            tax_base: 42_850,
+            cost_base: 5_000,
+            ..plain_line(sale.id, 0, 15_000)
+        },
+        OperationLine {
+            category_id: Some(freight.id),
+            fixed_asset_id: Some(Uuid::from_u128(0xA55E7)),
+            description: "Delivery".to_owned(),
+            subtotal_base: 17_854,
+            ..plain_line(sale.id, 1, 1_000)
+        },
+    ];
+    write_operation(store, &(sale_entry.clone(), sale.clone()), &sale_lines).await;
+
+    let (return_entry, mut returned) =
+        drafted(&owner, 2, OperationKind::CustomerReturn, date(2026, 12, 12));
+    returned.contact_id = Some(customer.id);
+    returned.related_id = Some(sale.id);
+    let return_lines = vec![OperationLine {
+        product_id: Some(product.id),
+        quantity: Some(Quantity::from_milli(500)),
+        treatment: tax_rate(0),
+        source: Some((sale.id, 0)),
+        ..plain_line(returned.id, 0, 5_000)
+    }];
+    write_operation(
+        store,
+        &(return_entry.clone(), returned.clone()),
+        &return_lines,
+    )
+    .await;
+
+    let detail = store
+        .operation_detail(sale.id)
+        .await
+        .expect("operation_detail");
+    assert_eq!(
+        detail,
+        OperationDetail {
+            operation: sale.clone(),
+            lines: sale_lines.clone(),
+            settlements: Vec::new(),
+            movements: Vec::new(),
+            entry: sale_entry.clone(),
+        }
+    );
+    assert_eq!(
+        detail.lines[0].treatment,
+        tax_rate(1_600),
+        "a rate keeps its basis points"
+    );
+    assert_eq!(detail.lines[1].treatment, TaxTreatment::Exempt);
+    let detail = store
+        .operation_detail(returned.id)
+        .await
+        .expect("operation_detail");
+    assert_eq!(detail.operation, returned);
+    assert_eq!(detail.lines, return_lines);
+    assert_eq!(
+        detail.lines[0].treatment,
+        tax_rate(0),
+        "a zero rate is not exempt"
+    );
+    assert_eq!(detail.entry, return_entry);
+
+    let ghost = op_id(99);
+    assert_eq!(
+        store.operation_detail(ghost).await,
+        Err(StoreError::NotFound)
+    );
+    let mut tx = begin(store).await;
+    assert_eq!(tx.lock_operation(sale.id).await, Ok(sale.clone()));
+    assert_eq!(tx.operation_lines(sale.id).await, Ok(sale_lines.clone()));
+    assert_eq!(tx.operation_lines(ghost).await, Ok(Vec::new()));
+    assert_eq!(tx.lock_operation(ghost).await, Err(StoreError::NotFound));
+    assert_eq!(
+        tx.set_operation_status(ghost, OperationStatus::Cancelled)
+            .await,
+        Err(StoreError::NotFound)
+    );
+    tx.set_operation_status(sale.id, OperationStatus::Cancelled)
+        .await
+        .expect("set_operation_status");
+    assert_eq!(
+        tx.lock_operation(sale.id).await.map(|op| op.status),
+        Ok(OperationStatus::Cancelled),
+        "the change is visible inside the transaction"
+    );
+    tx.commit().await.expect("commit");
+    let cancelled = Operation {
+        status: OperationStatus::Cancelled,
+        ..sale
+    };
+    assert_eq!(
+        store
+            .operation_detail(cancelled.id)
+            .await
+            .map(|detail| detail.operation),
+        Ok(cancelled),
+        "only the status changed"
+    );
+}
+
+async fn open_item_settlement_round_trip<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let supplier = contact_named(store, "Supplies SA", ContactKind::Supplier).await;
+    let account = money_account(store, "Dollars", "USD").await;
+
+    let (purchase_entry, mut purchase) =
+        drafted(&owner, 1, OperationKind::Purchase, date(2026, 12, 10));
+    purchase.contact_id = Some(supplier.id);
+    purchase.currency = currency("USD");
+    purchase.rate = Some(ExchangeRate::from_micro(17_500_000).expect("a positive rate"));
+    let main = OpenItem {
+        contact_id: Some(supplier.id),
+        currency: currency("USD"),
+        due_date: Some(date(2027, 1, 15)),
+        outstanding_base: 2_030_000,
+        vat_pending_base: 280_000,
+        ..open_item(0x10, purchase.id, OpenItemKind::Payable, 116_000)
+    };
+    let extra = OpenItem {
+        contact_id: Some(supplier.id),
+        currency: currency("USD"),
+        outstanding_base: 875_000,
+        ..open_item(0x20, purchase.id, OpenItemKind::Payable, 50_000)
+    };
+    let mut tx = begin(store).await;
+    tx.post_journal_entry(&purchase_entry)
+        .await
+        .expect("post_journal_entry");
+    tx.insert_operation(&purchase)
+        .await
+        .expect("insert_operation");
+    tx.insert_open_item(&extra).await.expect("insert_open_item");
+    tx.insert_open_item(&main).await.expect("insert_open_item");
+    tx.commit().await.expect("commit");
+
+    let (payment_entry, mut payment) =
+        drafted(&owner, 2, OperationKind::Payment, date(2027, 1, 10));
+    payment.contact_id = Some(supplier.id);
+    payment.currency = currency("USD");
+    payment.rate = Some(ExchangeRate::from_micro(18_000_000).expect("a positive rate"));
+    let first = SettlementRow {
+        carrying_base: 700_000,
+        paid_base: 720_000,
+        vat_base: 96_552,
+        ..settlement(0x31, payment.id, main.id, 40_000)
+    };
+    let paid_out = movement(0x41, payment.id, account.id, -40_000, -720_000);
+    let mut tx = begin(store).await;
+    tx.post_journal_entry(&payment_entry)
+        .await
+        .expect("post_journal_entry");
+    tx.insert_operation(&payment)
+        .await
+        .expect("insert_operation");
+    let locked = tx
+        .lock_open_items(&[extra.id, main.id, extra.id])
+        .await
+        .expect("lock_open_items");
+    assert_eq!(
+        locked,
+        vec![main.clone(), extra.clone()],
+        "lock_open_items returns each item once, in ascending id order"
+    );
+    assert_eq!(
+        tx.lock_open_items(&[main.id, Uuid::from_u128(0x99)]).await,
+        Err(StoreError::NotFound),
+        "one unknown id fails the whole call"
+    );
+    assert_eq!(tx.lock_open_items(&[]).await, Ok(Vec::new()));
+    tx.update_open_item(main.id, 76_000, 1_330_000, 183_448, true)
+        .await
+        .expect("update_open_item");
+    tx.insert_settlements(std::slice::from_ref(&first))
+        .await
+        .expect("insert_settlements");
+    tx.insert_money_movements(std::slice::from_ref(&paid_out))
+        .await
+        .expect("insert_money_movements");
+    tx.commit().await.expect("commit");
+
+    let after_first = OpenItem {
+        outstanding: 76_000,
+        outstanding_base: 1_330_000,
+        vat_pending_base: 183_448,
+        ..main.clone()
+    };
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.open_items_for_operation(purchase.id).await,
+        Ok(vec![after_first.clone(), extra.clone()]),
+        "several open items per operation, by id"
+    );
+    assert_eq!(
+        tx.open_items_for_operation(payment.id).await,
+        Ok(Vec::new())
+    );
+    assert_eq!(
+        tx.settlements_for_open_item(main.id).await,
+        Ok(vec![first.clone()])
+    );
+    assert_eq!(tx.settlements_for_open_item(extra.id).await, Ok(Vec::new()));
+    assert_eq!(
+        tx.settlements_for_operation(payment.id).await,
+        Ok(vec![first.clone()])
+    );
+    assert_eq!(
+        tx.settlements_for_operation(purchase.id).await,
+        Ok(Vec::new())
+    );
+    assert_eq!(
+        tx.money_movements_for_operation(payment.id).await,
+        Ok(vec![paid_out.clone()])
+    );
+    assert_eq!(
+        tx.money_movements_for_operation(purchase.id).await,
+        Ok(Vec::new())
+    );
+    assert_eq!(
+        tx.update_open_item(Uuid::from_u128(0x99), 0, 0, 0, true)
+            .await,
+        Err(StoreError::NotFound)
+    );
+    tx.commit().await.expect("commit a read-only transaction");
+
+    let detail = store
+        .operation_detail(payment.id)
+        .await
+        .expect("operation_detail");
+    assert_eq!(detail.settlements, vec![first.clone()]);
+    assert_eq!(detail.movements, vec![paid_out.clone()]);
+    assert_eq!(detail.entry, payment_entry);
+
+    assert_eq!(
+        store.list_open_items(OpenItemKind::Payable, true).await,
+        Ok(vec![after_first.clone(), extra.clone()]),
+        "by due date, items without one last"
+    );
+    assert_eq!(
+        store.list_open_items(OpenItemKind::Receivable, false).await,
+        Ok(Vec::new())
+    );
+
+    let second = settlement(0x32, payment.id, main.id, 76_000);
+    let mut tx = begin(store).await;
+    tx.insert_settlements(std::slice::from_ref(&second))
+        .await
+        .expect("insert_settlements");
+    tx.update_open_item(main.id, 0, 0, 0, true)
+        .await
+        .expect("update_open_item");
+    tx.update_open_item(extra.id, 50_000, 875_000, 0, false)
+        .await
+        .expect("update_open_item");
+    tx.commit().await.expect("commit");
+    let settled = OpenItem {
+        outstanding: 0,
+        outstanding_base: 0,
+        vat_pending_base: 0,
+        ..main.clone()
+    };
+    let deactivated = OpenItem {
+        active: false,
+        ..extra.clone()
+    };
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.settlements_for_open_item(main.id).await,
+        Ok(vec![first.clone(), second.clone()]),
+        "settlements by id"
+    );
+    assert_eq!(
+        tx.settlements_for_operation(payment.id).await,
+        Ok(vec![first, second])
+    );
+    drop(tx);
+    assert_eq!(
+        store.list_open_items(OpenItemKind::Payable, true).await,
+        Ok(Vec::new()),
+        "a settled item and an inactive one are not open"
+    );
+    assert_eq!(
+        store.list_open_items(OpenItemKind::Payable, false).await,
+        Ok(vec![settled, deactivated])
+    );
+
+    let mut tx = begin(store).await;
+    assert!(
+        matches!(
+            tx.update_open_item(main.id, 116_001, 0, 0, true).await,
+            Err(StoreError::Invalid(_))
+        ),
+        "outstanding above the original amount"
+    );
+    drop(tx);
+    let mut tx = begin(store).await;
+    let broken = open_item(0x50, purchase.id, OpenItemKind::Payable, 0);
+    assert!(
+        matches!(
+            tx.insert_open_item(&broken).await,
+            Err(StoreError::Invalid(_))
+        ),
+        "an original amount that is not positive"
+    );
+    drop(tx);
+    let mut tx = begin(store).await;
+    let empty = settlement(0x60, payment.id, main.id, 0);
+    assert!(
+        matches!(
+            tx.insert_settlements(&[empty]).await,
+            Err(StoreError::Invalid(_))
+        ),
+        "a settlement that pays nothing"
+    );
+}
+
+async fn money_balances_sum_movements<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    assert_eq!(
+        store.money_account_balances().await,
+        Ok(Vec::new()),
+        "no accounts, no balances"
+    );
+    let dollars = money_account(store, "Dollars", "USD").await;
+    let pesos = money_account(store, "Pesos", "MXN").await;
+    let idle = money_account(store, "Idle", "MXN").await;
+    assert_eq!(
+        store.money_account_balances().await,
+        Ok(vec![(dollars.id, 0, 0), (pesos.id, 0, 0), (idle.id, 0, 0)]),
+        "accounts without movements are zero"
+    );
+
+    let contribution = drafted(
+        &owner,
+        1,
+        OperationKind::OwnerContribution,
+        date(2026, 12, 1),
+    );
+    let transfer = drafted(&owner, 2, OperationKind::Transfer, date(2026, 12, 2));
+    write_operation(store, &contribution, &[]).await;
+    write_operation(store, &transfer, &[]).await;
+    let mut tx = begin(store).await;
+    tx.insert_money_movements(&[
+        movement(1, contribution.1.id, dollars.id, 100_000, 1_750_000),
+        movement(2, transfer.1.id, dollars.id, -25_000, -437_500),
+        movement(3, transfer.1.id, pesos.id, 437_500, 437_500),
+    ])
+    .await
+    .expect("insert_money_movements");
+    tx.commit().await.expect("commit");
+
+    assert_eq!(
+        store.money_account_balances().await,
+        Ok(vec![
+            (dollars.id, 75_000, 1_312_500),
+            (pesos.id, 437_500, 437_500),
+            (idle.id, 0, 0),
+        ]),
+        "the sums of amount and amount_base, oldest account first"
+    );
+    let mut tx = begin(store).await;
+    tx.insert_money_movements(&[movement(4, transfer.1.id, idle.id, -900, -900)])
+        .await
+        .expect("insert_money_movements");
+    tx.commit().await.expect("commit");
+    assert_eq!(
+        store
+            .money_account_balances()
+            .await
+            .map(|balances| balances[2]),
+        Ok((idle.id, -900, -900)),
+        "a balance can be negative"
+    );
+}
+
+async fn uncommitted_operation_leaves_nothing<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let account = money_account(store, "Cash", "MXN").await;
+    let (posted, operation) = drafted(&owner, 1, OperationKind::Purchase, date(2026, 12, 10));
+    let item = open_item(0x10, operation.id, OpenItemKind::Payable, 5_000);
+
+    let mut tx = begin(store).await;
+    tx.post_journal_entry(&posted)
+        .await
+        .expect("post_journal_entry");
+    tx.insert_operation(&operation)
+        .await
+        .expect("insert_operation");
+    tx.insert_lines(&[plain_line(operation.id, 0, 5_000)])
+        .await
+        .expect("insert_lines");
+    tx.insert_open_item(&item).await.expect("insert_open_item");
+    tx.insert_settlements(&[settlement(0x20, operation.id, item.id, 5_000)])
+        .await
+        .expect("insert_settlements");
+    tx.insert_money_movements(&[movement(0x30, operation.id, account.id, -5_000, -5_000)])
+        .await
+        .expect("insert_money_movements");
+    assert_eq!(
+        tx.lock_operation(operation.id).await,
+        Ok(operation.clone()),
+        "the transaction sees its own writes"
+    );
+    drop(tx);
+
+    assert_eq!(
+        store.operation_detail(operation.id).await,
+        Err(StoreError::NotFound)
+    );
+    assert_eq!(
+        store.journal_entry(posted.id).await,
+        Err(StoreError::NotFound),
+        "the entry is rolled back with the operation"
+    );
+    assert_eq!(
+        store.list_operations(OperationFilter::default()).await,
+        Ok(Vec::new())
+    );
+    assert_eq!(
+        store.list_open_items(OpenItemKind::Payable, false).await,
+        Ok(Vec::new())
+    );
+    assert_eq!(
+        store.money_account_balances().await,
+        Ok(vec![(account.id, 0, 0)])
+    );
+    let mut tx = begin(store).await;
+    assert_eq!(tx.active_operations_exist(&[]).await, Ok(false));
+    assert_eq!(tx.operation_lines(operation.id).await, Ok(Vec::new()));
+    assert_eq!(
+        tx.open_items_for_operation(operation.id).await,
+        Ok(Vec::new())
+    );
+    assert_eq!(
+        tx.settlements_for_operation(operation.id).await,
+        Ok(Vec::new())
+    );
+    assert_eq!(
+        tx.money_movements_for_operation(operation.id).await,
+        Ok(Vec::new())
+    );
+    drop(tx);
+
+    write_operation(store, &(posted, operation.clone()), &[]).await;
+    assert_eq!(
+        store
+            .operation_detail(operation.id)
+            .await
+            .map(|detail| detail.operation),
+        Ok(operation),
+        "the rolled-back ids are free again"
+    );
+}
+
+async fn list_operations_filters<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let ana = contact_named(store, "Ana", ContactKind::Both).await;
+    let beto = contact_named(store, "Beto", ContactKind::Both).await;
+    let rows = [
+        (1, OperationKind::Purchase, date(2026, 12, 1), Some(ana.id)),
+        (2, OperationKind::Sale, date(2026, 12, 5), Some(ana.id)),
+        (3, OperationKind::Sale, date(2026, 12, 5), Some(beto.id)),
+        (4, OperationKind::Sale, date(2026, 12, 20), Some(beto.id)),
+        (5, OperationKind::Expense, date(2026, 12, 20), None),
+    ];
+    let mut operations = Vec::new();
+    for (n, kind, on, contact_id) in rows {
+        let mut draft = drafted(&owner, n, kind, on);
+        draft.1.contact_id = contact_id;
+        write_operation(store, &draft, &[]).await;
+        operations.push(draft.1);
+    }
+    let mut tx = begin(store).await;
+    tx.set_operation_status(operations[2].id, OperationStatus::Cancelled)
+        .await
+        .expect("set_operation_status");
+    tx.commit().await.expect("commit");
+    operations[2].status = OperationStatus::Cancelled;
+    let [o1, o2, o3, o4, o5] = [0, 1, 2, 3, 4].map(|index| operations[index].clone());
+
+    let listed = |filter: OperationFilter| async move {
+        store
+            .list_operations(filter.clone())
+            .await
+            .unwrap_or_else(|error| panic!("list_operations({filter:?}) failed: {error}"))
+    };
+    assert_eq!(
+        listed(OperationFilter::default()).await,
+        vec![o5.clone(), o4.clone(), o3.clone(), o2.clone(), o1.clone()],
+        "date descending, then id descending"
+    );
+    assert_eq!(
+        listed(OperationFilter {
+            kind: Some(OperationKind::Sale),
+            ..Default::default()
+        })
+        .await,
+        vec![o4.clone(), o3.clone(), o2.clone()]
+    );
+    assert_eq!(
+        listed(OperationFilter {
+            kind: Some(OperationKind::Sale),
+            status: Some(OperationStatus::Active),
+            ..Default::default()
+        })
+        .await,
+        vec![o4.clone(), o2.clone()]
+    );
+    assert_eq!(
+        listed(OperationFilter {
+            status: Some(OperationStatus::Cancelled),
+            ..Default::default()
+        })
+        .await,
+        vec![o3.clone()]
+    );
+    assert_eq!(
+        listed(OperationFilter {
+            from: Some(date(2026, 12, 5)),
+            to: Some(date(2026, 12, 20)),
+            ..Default::default()
+        })
+        .await,
+        vec![o5.clone(), o4.clone(), o3.clone(), o2.clone()],
+        "both ends of the date range are inclusive"
+    );
+    assert_eq!(
+        listed(OperationFilter {
+            from: Some(date(2026, 12, 6)),
+            ..Default::default()
+        })
+        .await,
+        vec![o5.clone(), o4.clone()]
+    );
+    assert_eq!(
+        listed(OperationFilter {
+            to: Some(date(2026, 12, 4)),
+            ..Default::default()
+        })
+        .await,
+        vec![o1.clone()]
+    );
+    assert_eq!(
+        listed(OperationFilter {
+            from: Some(date(2026, 12, 21)),
+            ..Default::default()
+        })
+        .await,
+        Vec::new()
+    );
+    assert_eq!(
+        listed(OperationFilter {
+            contact_id: Some(ana.id),
+            ..Default::default()
+        })
+        .await,
+        vec![o2.clone(), o1.clone()]
+    );
+    assert_eq!(
+        listed(OperationFilter {
+            kind: Some(OperationKind::Sale),
+            from: Some(date(2026, 12, 2)),
+            to: Some(date(2026, 12, 31)),
+            status: Some(OperationStatus::Active),
+            contact_id: Some(beto.id),
+        })
+        .await,
+        vec![o4]
+    );
+    assert_eq!(
+        listed(OperationFilter {
+            contact_id: Some(Uuid::from_u128(0x6057)),
+            ..Default::default()
+        })
+        .await,
+        Vec::new(),
+        "a contact with no operations"
+    );
+}
+
+async fn list_operations_is_capped<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let mut tx = begin(store).await;
+    for n in 1..=501_u128 {
+        let on = if n <= 250 {
+            date(2026, 12, 1)
+        } else {
+            date(2026, 12, 2)
+        };
+        let (posted, operation) = drafted(&owner, n, OperationKind::Sale, on);
+        tx.post_journal_entry(&posted)
+            .await
+            .expect("post_journal_entry");
+        tx.insert_operation(&operation)
+            .await
+            .expect("insert_operation");
+    }
+    tx.commit().await.expect("commit");
+
+    let listed = store
+        .list_operations(OperationFilter::default())
+        .await
+        .expect("list_operations");
+    assert_eq!(listed.len(), 500, "at most 500 operations");
+    assert_eq!(listed[0].id, op_id(501), "the newest first");
+    assert_eq!(listed[250].id, op_id(251), "the last of the newer date");
+    assert_eq!(listed[251].id, op_id(250), "the older date follows");
+    assert_eq!(listed[499].id, op_id(2), "the oldest operation is cut off");
+}
+
+async fn active_operation_queries<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let mut tx = begin(store).await;
+    assert_eq!(tx.active_operations_exist(&[]).await, Ok(false));
+    assert_eq!(tx.active_opening().await, Ok(None));
+    tx.commit().await.expect("commit");
+
+    let old_opening = drafted(&owner, 1, OperationKind::Opening, date(2026, 1, 1));
+    let opening = drafted(&owner, 2, OperationKind::Opening, date(2026, 1, 2));
+    let sale = drafted(&owner, 3, OperationKind::Sale, date(2026, 1, 3));
+    for draft in [&old_opening, &opening, &sale] {
+        write_operation(store, draft, &[]).await;
+    }
+    let mut tx = begin(store).await;
+    tx.set_operation_status(old_opening.1.id, OperationStatus::Cancelled)
+        .await
+        .expect("set_operation_status");
+    assert_eq!(
+        tx.active_opening().await,
+        Ok(Some(opening.1.clone())),
+        "a cancelled opening does not count"
+    );
+    assert_eq!(tx.active_operations_exist(&[]).await, Ok(true));
+    assert_eq!(
+        tx.active_operations_exist(&[OperationKind::Opening]).await,
+        Ok(true),
+        "the sale is not an opening"
+    );
+    assert_eq!(
+        tx.active_operations_exist(&[OperationKind::Opening, OperationKind::Sale])
+            .await,
+        Ok(false)
+    );
+    assert_eq!(
+        tx.active_operations_exist(&[OperationKind::Sale]).await,
+        Ok(true)
+    );
+    tx.set_operation_status(sale.1.id, OperationStatus::Cancelled)
+        .await
+        .expect("set_operation_status");
+    assert_eq!(
+        tx.active_operations_exist(&[OperationKind::Opening]).await,
+        Ok(false),
+        "a cancelled sale does not count"
+    );
+    tx.set_operation_status(opening.1.id, OperationStatus::Cancelled)
+        .await
+        .expect("set_operation_status");
+    assert_eq!(tx.active_operations_exist(&[]).await, Ok(false));
+    assert_eq!(tx.active_opening().await, Ok(None));
+}
+
+async fn dependents_follow_related_and_settlements<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let account = money_account(store, "Cash", "MXN").await;
+    let purchase = drafted(&owner, 1, OperationKind::Purchase, date(2026, 12, 1));
+    let item = open_item(0x10, purchase.1.id, OpenItemKind::Payable, 10_000);
+    let mut paying = drafted(&owner, 2, OperationKind::Payment, date(2027, 1, 10));
+    paying.1.related_id = Some(purchase.1.id);
+    let late = drafted(&owner, 3, OperationKind::Payment, date(2027, 1, 20));
+    let cancelled_payment = drafted(&owner, 4, OperationKind::Payment, date(2027, 1, 11));
+    let mut credit_note = drafted(&owner, 5, OperationKind::SaleDiscount, date(2027, 1, 5));
+    credit_note.1.related_id = Some(purchase.1.id);
+    let mut cancelled_note = drafted(&owner, 6, OperationKind::SaleDiscount, date(2027, 1, 6));
+    cancelled_note.1.related_id = Some(purchase.1.id);
+    let unrelated = drafted(&owner, 7, OperationKind::Expense, date(2027, 1, 7));
+
+    let mut tx = begin(store).await;
+    for draft in [
+        &purchase,
+        &paying,
+        &late,
+        &cancelled_payment,
+        &credit_note,
+        &cancelled_note,
+        &unrelated,
+    ] {
+        tx.post_journal_entry(&draft.0)
+            .await
+            .expect("post_journal_entry");
+        tx.insert_operation(&draft.1)
+            .await
+            .expect("insert_operation");
+    }
+    tx.insert_open_item(&item).await.expect("insert_open_item");
+    tx.insert_settlements(&[
+        settlement(0x21, purchase.1.id, item.id, 1_000),
+        settlement(0x22, paying.1.id, item.id, 2_000),
+        settlement(0x23, late.1.id, item.id, 3_000),
+        settlement(0x24, cancelled_payment.1.id, item.id, 4_000),
+    ])
+    .await
+    .expect("insert_settlements");
+    tx.insert_money_movements(&[movement(0x31, late.1.id, account.id, -3_000, -3_000)])
+        .await
+        .expect("insert_money_movements");
+    tx.set_operation_status(cancelled_payment.1.id, OperationStatus::Cancelled)
+        .await
+        .expect("set_operation_status");
+    tx.set_operation_status(cancelled_note.1.id, OperationStatus::Cancelled)
+        .await
+        .expect("set_operation_status");
+    tx.commit().await.expect("commit");
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.dependents(purchase.1.id).await,
+        Ok(vec![
+            credit_note.1.clone(),
+            paying.1.clone(),
+            late.1.clone()
+        ]),
+        "related or settling, active only, once each, by date then id; not the purchase itself"
+    );
+    assert_eq!(tx.dependents(paying.1.id).await, Ok(Vec::new()));
+    assert_eq!(tx.dependents(unrelated.1.id).await, Ok(Vec::new()));
+    assert_eq!(tx.dependents(op_id(99)).await, Ok(Vec::new()));
+}
+
+async fn tx_operation_locks_serialize<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let purchase = drafted(&owner, 1, OperationKind::Purchase, date(2026, 12, 1));
+    let item = open_item(0x10, purchase.1.id, OpenItemKind::Payable, 10_000);
+    write_operation(store, &purchase, &[]).await;
+    let mut tx = begin(store).await;
+    tx.insert_open_item(&item).await.expect("insert_open_item");
+    tx.commit().await.expect("commit");
+    let (locked_tx, locked_rx) = futures::channel::oneshot::channel::<()>();
+
+    // The holder locks the operation, signals, and holds the lock while it reads the operation
+    // again. The changer starts only after the signal, so it must wait for the holder to commit:
+    // without the row lock it would change the operation in the middle of the holder's
+    // transaction.
+    let holder = async {
+        let mut tx = begin(store).await;
+        let first = tx
+            .lock_operation(purchase.1.id)
+            .await
+            .expect("lock_operation");
+        assert_eq!(first.status, OperationStatus::Active);
+        locked_tx.send(()).expect("the changer is waiting");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let second = tx
+            .lock_operation(purchase.1.id)
+            .await
+            .expect("lock_operation again");
+        assert_eq!(
+            second.status,
+            OperationStatus::Active,
+            "a locked operation cannot change under the transaction that locked it"
+        );
+        tx.commit().await.expect("commit");
+    };
+    let changer = async {
+        locked_rx
+            .await
+            .expect("the holder signals once it holds the lock");
+        let mut tx = begin(store).await;
+        tx.lock_operation(purchase.1.id)
+            .await
+            .expect("lock_operation");
+        tx.set_operation_status(purchase.1.id, OperationStatus::Cancelled)
+            .await
+            .expect("set_operation_status");
+        tx.commit().await.expect("commit");
+    };
+    tokio::join!(holder, changer);
+
+    // The same for an open item, which the changer reaches without touching the operation.
+    let (locked_tx, locked_rx) = futures::channel::oneshot::channel::<()>();
+    let holder = async {
+        let mut tx = begin(store).await;
+        let first = tx
+            .lock_open_items(&[item.id])
+            .await
+            .expect("lock_open_items");
+        assert_eq!(first[0].outstanding, 10_000);
+        locked_tx.send(()).expect("the changer is waiting");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let second = tx
+            .lock_open_items(&[item.id])
+            .await
+            .expect("lock_open_items again");
+        assert_eq!(
+            second[0].outstanding, 10_000,
+            "a locked open item cannot change under the transaction that locked it"
+        );
+        tx.commit().await.expect("commit");
+    };
+    let changer = async {
+        locked_rx
+            .await
+            .expect("the holder signals once it holds the lock");
+        let mut tx = begin(store).await;
+        tx.lock_open_items(&[item.id])
+            .await
+            .expect("lock_open_items");
+        tx.update_open_item(item.id, 0, 0, 0, false)
+            .await
+            .expect("update_open_item");
+        tx.commit().await.expect("commit");
+    };
+    tokio::join!(holder, changer);
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.lock_operation(purchase.1.id).await.map(|op| op.status),
+        Ok(OperationStatus::Cancelled),
+        "the change is kept"
+    );
+    assert_eq!(
+        tx.lock_open_items(&[item.id])
+            .await
+            .map(|items| (items[0].outstanding, items[0].active)),
+        Ok((0, false))
     );
 }

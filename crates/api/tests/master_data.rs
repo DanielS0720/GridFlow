@@ -1,8 +1,12 @@
 mod common;
 
+use chrono::{NaiveDate, Utc};
 use common::{TestApp, engines};
+use gridflow_core::{AccountRef, Currency, JournalEntry, JournalLine, SystemAccount};
+use gridflow_store::{MoneyMovement, Operation, OperationKind, OperationStatus, Role};
 use reqwest::{Method, Response};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 async fn call(app: &TestApp, method: Method, path: &str, token: &str, body: &Value) -> Response {
     app.client
@@ -747,6 +751,132 @@ async fn money_accounts_have_unique_names_and_a_fixed_currency() {
                 .len(),
             2
         );
+    }
+}
+
+async fn record_movements(app: &TestApp, movements: &[(&str, i64, i64)]) {
+    let owner = app
+        .store()
+        .list_users()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|user| user.role == Role::Owner)
+        .unwrap();
+    let on = NaiveDate::from_ymd_opt(2026, 12, 17).unwrap();
+    let line = |account: AccountRef, debit: i64, credit: i64| JournalLine {
+        account,
+        debit,
+        credit,
+        category_id: None,
+    };
+    let entry = JournalEntry::new(
+        on,
+        "contribution".to_owned(),
+        vec![
+            line(AccountRef::Money(Uuid::now_v7()), 100, 0),
+            line(AccountRef::System(SystemAccount::Revenue), 0, 100),
+        ],
+    )
+    .unwrap();
+    let operation = Operation {
+        id: Uuid::now_v7(),
+        kind: OperationKind::OwnerContribution,
+        date: on,
+        contact_id: None,
+        currency: Currency::parse("MXN").unwrap(),
+        rate: None,
+        memo: "contribution".to_owned(),
+        status: OperationStatus::Active,
+        related_id: None,
+        cancels_id: None,
+        journal_entry_id: entry.id,
+        created_by: owner.id,
+        created_at: Utc::now(),
+    };
+    let rows: Vec<MoneyMovement> = movements
+        .iter()
+        .map(|(account, amount, amount_base)| MoneyMovement {
+            id: Uuid::now_v7(),
+            operation_id: operation.id,
+            account_id: Uuid::parse_str(account).unwrap(),
+            amount: *amount,
+            amount_base: *amount_base,
+        })
+        .collect();
+    let mut tx = app.store().begin().await.unwrap();
+    tx.post_journal_entry(&entry).await.unwrap();
+    tx.insert_operation(&operation).await.unwrap();
+    tx.insert_money_movements(&rows).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn money_account_balances_sum_their_movements() {
+    for app in engines().await {
+        let token = app.bookkeeper_token().await;
+        let mut ids = Vec::new();
+        for (name, currency) in [("Dolares", "USD"), ("Caja", "MXN"), ("Reserva", "MXN")] {
+            let account = created(
+                &app,
+                "/money-accounts",
+                &token,
+                "money_account",
+                &json!({ "name": name, "kind": "bank", "currency": currency }),
+            )
+            .await;
+            assert_eq!(account["balance"], 0);
+            assert_eq!(account["balance_base"], 0);
+            ids.push(id_of(&account));
+        }
+        record_movements(
+            &app,
+            &[
+                (ids[0].as_str(), 100_000, 1_750_000),
+                (ids[1].as_str(), 50_000, 50_000),
+            ],
+        )
+        .await;
+        record_movements(
+            &app,
+            &[
+                (ids[0].as_str(), -25_000, -437_500),
+                (ids[1].as_str(), 437_500, 437_500),
+            ],
+        )
+        .await;
+
+        let balances = |accounts: Vec<Value>| -> Vec<(i64, i64)> {
+            accounts
+                .iter()
+                .map(|a| {
+                    (
+                        a["balance"].as_i64().unwrap(),
+                        a["balance_base"].as_i64().unwrap(),
+                    )
+                })
+                .collect()
+        };
+        let expected = [(75_000, 1_312_500), (487_500, 487_500), (0, 0)];
+        let listed = list(&app, "/money-accounts", &token, "money_accounts").await;
+        assert_eq!(balances(listed), expected, "{}", app.engine);
+
+        let renamed: Value = patch(
+            &app,
+            &format!("/money-accounts/{}", ids[0]),
+            &token,
+            &json!({ "name": "Dolares banco" }),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(renamed["money_account"]["balance"], 75_000);
+        assert_eq!(renamed["money_account"]["balance_base"], 1_312_500);
+
+        let viewer = app.viewer_token().await;
+        let listed = list(&app, "/money-accounts", &viewer, "money_accounts").await;
+        assert_eq!(balances(listed), expected, "{}", app.engine);
     }
 }
 

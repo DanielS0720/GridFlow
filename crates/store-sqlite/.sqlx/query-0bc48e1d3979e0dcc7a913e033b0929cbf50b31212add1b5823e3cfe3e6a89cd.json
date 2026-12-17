@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: Hyphenated\", operation_id AS \"operation_id!: Hyphenated\",\n                  open_item_id AS \"open_item_id!: Hyphenated\", amount AS \"amount!: i64\",\n                  carrying_base AS \"carrying_base!: i64\", paid_base AS \"paid_base!: i64\",\n                  vat_base AS \"vat_base!: i64\"\n           FROM settlements WHERE open_item_id = ? ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "settlements",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "operation_id!: Hyphenated",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "settlements",
+            "name": "operation_id"
+          }
+        }
+      },
+      {
+        "name": "open_item_id!: Hyphenated",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "settlements",
+            "name": "open_item_id"
+          }
+        }
+      },
+      {
+        "name": "amount!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "settlements",
+            "name": "amount"
+          }
+        }
+      },
+      {
+        "name": "carrying_base!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "settlements",
+            "name": "carrying_base"
+          }
+        }
+      },
+      {
+        "name": "paid_base!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "settlements",
+            "name": "paid_base"
+          }
+        }
+      },
+      {
+        "name": "vat_base!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "settlements",
+            "name": "vat_base"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "0bc48e1d3979e0dcc7a913e033b0929cbf50b31212add1b5823e3cfe3e6a89cd"
+}

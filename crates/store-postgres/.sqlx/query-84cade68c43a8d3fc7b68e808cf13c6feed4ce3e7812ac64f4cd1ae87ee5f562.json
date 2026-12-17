@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.id AS \"id!\", COALESCE(SUM(m.amount), 0)::BIGINT AS \"amount!\",\n                  COALESCE(SUM(m.amount_base), 0)::BIGINT AS \"amount_base!\"\n           FROM money_accounts a LEFT JOIN money_movements m ON m.account_id = a.id\n           GROUP BY a.id ORDER BY a.created_at, a.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "money_accounts",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "amount!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "amount_base!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "84cade68c43a8d3fc7b68e808cf13c6feed4ce3e7812ac64f4cd1ae87ee5f562"
+}

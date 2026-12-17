@@ -1,7 +1,7 @@
 //! The rows a [`Store`](crate::Store) reads and writes.
 
 use chrono::{DateTime, NaiveDate, Utc};
-use gridflow_core::{CategoryLevel, Currency};
+use gridflow_core::{CategoryLevel, Currency, ExchangeRate, JournalEntry, Quantity, TaxTreatment};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -248,6 +248,171 @@ pub struct NewProduct {
     pub revenue_category_id: Option<Uuid>,
 }
 
+keyed_enum! {
+    /// What an operation is. Every operation posts one journal entry (spec §7).
+    OperationKind {
+        Opening => "opening",
+        Purchase => "purchase",
+        Sale => "sale",
+        Expense => "expense",
+        Collection => "collection",
+        Payment => "payment",
+        Transfer => "transfer",
+        OwnerContribution => "owner_contribution",
+        OwnerWithdrawal => "owner_withdrawal",
+        InventoryAdjustment => "inventory_adjustment",
+        CustomerReturn => "customer_return",
+        SupplierReturn => "supplier_return",
+        SaleDiscount => "sale_discount",
+        PurchaseDiscount => "purchase_discount",
+        AssetPurchase => "asset_purchase",
+        AssetDisposal => "asset_disposal",
+        Depreciation => "depreciation",
+        Cancellation => "cancellation",
+    }
+}
+
+keyed_enum! {
+    /// Whether an operation still counts. A cancelled operation keeps its rows and its entry,
+    /// and the cancellation operation holds the reversing entry.
+    OperationStatus {
+        Active => "active",
+        Cancelled => "cancelled",
+    }
+}
+
+keyed_enum! {
+    /// Which way an open item runs: money owed to the business or by it.
+    OpenItemKind {
+        Receivable => "receivable",
+        Payable => "payable",
+    }
+}
+
+/// The header of an operation: one business event and its one journal entry.
+///
+/// All amounts of its lines are in `currency`, converted to the base currency at `rate` (`None`
+/// when `currency` is the base currency).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Operation {
+    pub id: Uuid,
+    pub kind: OperationKind,
+    pub date: NaiveDate,
+    pub contact_id: Option<Uuid>,
+    pub currency: Currency,
+    pub rate: Option<ExchangeRate>,
+    pub memo: String,
+    pub status: OperationStatus,
+    /// The operation this one belongs to, such as the sale a return is about.
+    pub related_id: Option<Uuid>,
+    /// The operation this one cancels. At most one cancellation exists per operation.
+    pub cancels_id: Option<Uuid>,
+    /// The entry the operation posted. It must exist before the operation is inserted.
+    pub journal_entry_id: Uuid,
+    pub created_by: Uuid,
+    pub created_at: DateTime<Utc>,
+}
+
+/// One line of an operation. Money is in minor units of the operation's currency except the
+/// `*_base` fields, which are in the base currency.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperationLine {
+    pub operation_id: Uuid,
+    /// Starts at 0 and is unique within the operation.
+    pub line_no: i32,
+    pub product_id: Option<Uuid>,
+    pub category_id: Option<Uuid>,
+    pub fixed_asset_id: Option<Uuid>,
+    pub description: String,
+    pub quantity: Option<Quantity>,
+    pub unit_price: Option<i64>,
+    pub subtotal: i64,
+    pub treatment: TaxTreatment,
+    pub tax: i64,
+    pub total: i64,
+    pub subtotal_base: i64,
+    pub tax_base: i64,
+    /// The inventory cost taken by the line, in the base currency.
+    pub cost_base: i64,
+    /// The operation and line number this line reduces or reverses, such as the sale line a
+    /// return is about.
+    pub source: Option<(Uuid, i32)>,
+}
+
+/// An amount owed to the business (receivable) or by it (payable) that settlements pay down.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenItem {
+    pub id: Uuid,
+    pub operation_id: Uuid,
+    pub kind: OpenItemKind,
+    pub contact_id: Option<Uuid>,
+    pub currency: Currency,
+    pub due_date: Option<NaiveDate>,
+    /// What was owed at the start, in minor units of `currency`. Positive.
+    pub original: i64,
+    /// What is still owed, between 0 and `original`.
+    pub outstanding: i64,
+    /// The base-currency value `outstanding` is carried at.
+    pub outstanding_base: i64,
+    /// The VAT, in the base currency, that has not yet moved from pending to collected or paid.
+    pub vat_pending_base: i64,
+    /// `false` once the item no longer counts, for example after its operation is cancelled.
+    pub active: bool,
+}
+
+/// One payment or collection applied to an open item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettlementRow {
+    pub id: Uuid,
+    /// The collection or payment operation that made it.
+    pub operation_id: Uuid,
+    pub open_item_id: Uuid,
+    /// How much of the open item it paid, in minor units of the item's currency. Positive.
+    pub amount: i64,
+    /// The base-currency value the paid part was carried at.
+    pub carrying_base: i64,
+    /// The base-currency value actually paid.
+    pub paid_base: i64,
+    /// The VAT moved from pending to collected or paid, in the base currency.
+    pub vat_base: i64,
+}
+
+/// Money entering (positive) or leaving (negative) a money account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoneyMovement {
+    pub id: Uuid,
+    pub operation_id: Uuid,
+    pub account_id: Uuid,
+    /// In minor units of the account's currency.
+    pub amount: i64,
+    /// The same movement in the base currency.
+    pub amount_base: i64,
+}
+
+/// An operation with everything it wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperationDetail {
+    pub operation: Operation,
+    /// By line number.
+    pub lines: Vec<OperationLine>,
+    /// By id.
+    pub settlements: Vec<SettlementRow>,
+    /// By id.
+    pub movements: Vec<MoneyMovement>,
+    pub entry: JournalEntry,
+}
+
+/// Narrows [`Store::list_operations`](crate::Store::list_operations). Every field left as
+/// `None` matches everything; `from` and `to` are inclusive.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OperationFilter {
+    pub kind: Option<OperationKind>,
+    pub from: Option<NaiveDate>,
+    pub to: Option<NaiveDate>,
+    pub status: Option<OperationStatus>,
+    pub contact_id: Option<Uuid>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,6 +453,48 @@ mod tests {
     }
 
     #[test]
+    fn operation_kinds_have_stable_keys() {
+        assert_keys_match_serde(OperationKind::ALL, OperationKind::key);
+        let keys: Vec<_> = OperationKind::ALL.iter().map(OperationKind::key).collect();
+        assert_eq!(
+            keys,
+            [
+                "opening",
+                "purchase",
+                "sale",
+                "expense",
+                "collection",
+                "payment",
+                "transfer",
+                "owner_contribution",
+                "owner_withdrawal",
+                "inventory_adjustment",
+                "customer_return",
+                "supplier_return",
+                "sale_discount",
+                "purchase_discount",
+                "asset_purchase",
+                "asset_disposal",
+                "depreciation",
+                "cancellation",
+            ]
+        );
+    }
+
+    #[test]
+    fn operation_statuses_and_open_item_kinds_have_stable_keys() {
+        assert_keys_match_serde(OperationStatus::ALL, OperationStatus::key);
+        let keys: Vec<_> = OperationStatus::ALL
+            .iter()
+            .map(OperationStatus::key)
+            .collect();
+        assert_eq!(keys, ["active", "cancelled"]);
+        assert_keys_match_serde(OpenItemKind::ALL, OpenItemKind::key);
+        let keys: Vec<_> = OpenItemKind::ALL.iter().map(OpenItemKind::key).collect();
+        assert_eq!(keys, ["receivable", "payable"]);
+    }
+
+    #[test]
     fn keys_round_trip_and_unknown_keys_are_refused() {
         for kind in ContactKind::ALL {
             assert_eq!(ContactKind::from_key(kind.key()), Some(*kind));
@@ -303,5 +510,32 @@ mod tests {
             assert_eq!(ProductKind::from_key(bad), None, "{bad:?}");
         }
         assert_eq!(MoneyAccountKind::from_key("Cash"), None);
+        for kind in OperationKind::ALL {
+            assert_eq!(OperationKind::from_key(kind.key()), Some(*kind));
+        }
+        for kind in OperationStatus::ALL {
+            assert_eq!(OperationStatus::from_key(kind.key()), Some(*kind));
+        }
+        for kind in OpenItemKind::ALL {
+            assert_eq!(OpenItemKind::from_key(kind.key()), Some(*kind));
+        }
+        assert_eq!(OperationKind::from_key("Sale"), None);
+        assert_eq!(OperationStatus::from_key("canceled"), None);
+        assert_eq!(OpenItemKind::from_key("payables"), None);
+    }
+
+    #[test]
+    fn the_default_filter_matches_everything() {
+        let filter = OperationFilter::default();
+        assert_eq!(
+            (
+                filter.kind,
+                filter.from,
+                filter.to,
+                filter.status,
+                filter.contact_id
+            ),
+            (None, None, None, None, None)
+        );
     }
 }
