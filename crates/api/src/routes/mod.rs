@@ -11,6 +11,7 @@ pub mod contacts;
 pub mod discounts;
 pub mod exchange_rates;
 pub mod expenses;
+pub mod fixed_assets;
 pub mod health;
 pub mod inventory_adjustments;
 pub mod money_accounts;
@@ -62,6 +63,11 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(discounts::create_purchase_discount))
         .routes(routes!(expenses::create_expense))
         .routes(routes!(inventory_adjustments::create_inventory_adjustment))
+        .routes(routes!(
+            fixed_assets::list_fixed_assets,
+            fixed_assets::create_fixed_asset
+        ))
+        .routes(routes!(fixed_assets::dispose_fixed_asset))
         .routes(routes!(settlements::create_collection))
         .routes(routes!(settlements::create_payment))
         .routes(routes!(money_movements::create_transfer))

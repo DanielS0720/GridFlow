@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE fixed_assets\n         SET depreciated_through = ?, accumulated_base = ?, status = ?, disposal_operation_id = ?\n         WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "025cfdfa678fd6f49e8b23cc86ff46822adc6487f1c12ec2878ceb77e3d927a2"
+}

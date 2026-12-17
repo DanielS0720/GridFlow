@@ -19,9 +19,9 @@ use gridflow_core::{JournalEntry, Quantity};
 use uuid::Uuid;
 
 use crate::{
-    BusinessSettings, Category, Consumption, Contact, CostAdjustment, InventoryLayer, MoneyAccount,
-    MoneyMovement, OpenItem, Operation, OperationKind, OperationLine, OperationStatus, Product,
-    SerialItem, SerialMovement, SerialStatus, SettlementRow, StoreError,
+    AssetStatus, BusinessSettings, Category, Consumption, Contact, CostAdjustment, FixedAsset,
+    InventoryLayer, MoneyAccount, MoneyMovement, OpenItem, Operation, OperationKind, OperationLine,
+    OperationStatus, Product, SerialItem, SerialMovement, SerialStatus, SettlementRow, StoreError,
 };
 
 /// An open write transaction, from [`Store::begin`](crate::Store::begin).
@@ -307,6 +307,47 @@ pub trait StoreTx: Send {
         &mut self,
         operation_id: Uuid,
     ) -> Result<Vec<CostAdjustment>, StoreError>;
+
+    /// Writes a fixed asset of an operation already inserted.
+    ///
+    /// A `cost_base` that is not positive, an `annual_rate_bp` outside `1..=10_000` or an
+    /// `accumulated_base` outside `0..=cost_base` fails with [`StoreError::Invalid`]. Other
+    /// constraint failures, such as an unknown operation or an id that already exists, are
+    /// [`StoreError::Backend`].
+    async fn insert_fixed_asset(&mut self, asset: &FixedAsset) -> Result<(), StoreError>;
+
+    /// Reads a fixed asset as it stands, without locking it: enough to learn which purchase
+    /// bought it before locking that operation, which comes first in the lock order. Read it
+    /// again with [`StoreTx::lock_fixed_assets`] before deciding anything on its state.
+    /// [`StoreError::NotFound`] if there is no such asset.
+    async fn fixed_asset(&mut self, id: Uuid) -> Result<FixedAsset, StoreError>;
+
+    /// Reads fixed assets and locks them for the rest of the transaction.
+    ///
+    /// The result holds each distinct id once, in ascending id order, whatever the order of
+    /// `ids`. If any id is unknown the whole call fails with [`StoreError::NotFound`]. On
+    /// PostgreSQL the rows are taken `FOR UPDATE` in that order; on SQLite this is a plain read.
+    /// Fixed assets come last in the lock order.
+    async fn lock_fixed_assets(&mut self, ids: &[Uuid]) -> Result<Vec<FixedAsset>, StoreError>;
+
+    /// Every `active` fixed asset, by ascending id, locked for the rest of the transaction as
+    /// [`StoreTx::lock_fixed_assets`] does.
+    async fn active_fixed_assets_for_update(&mut self) -> Result<Vec<FixedAsset>, StoreError>;
+
+    /// Stores how far a fixed asset is depreciated, where it stands and the operation that
+    /// disposed of it (`None` clears it). The caller holds the asset's lock.
+    ///
+    /// [`StoreError::NotFound`] for an unknown id; an `accumulated_base` outside
+    /// `0..=cost_base` fails with [`StoreError::Invalid`]. An unknown disposal operation is
+    /// [`StoreError::Backend`].
+    async fn update_fixed_asset(
+        &mut self,
+        id: Uuid,
+        depreciated_through: Option<NaiveDate>,
+        accumulated_base: i64,
+        status: AssetStatus,
+        disposal_operation_id: Option<Uuid>,
+    ) -> Result<(), StoreError>;
 
     /// Reads a journal entry with its lines in order, as [`Store::journal_entry`](crate::Store::journal_entry)
     /// does, inside the transaction. [`StoreError::NotFound`] if there is no such entry.

@@ -10,7 +10,12 @@
 //!   untouched or in stock;
 //! - its own open items become inactive with nothing outstanding; what it settled of other open
 //!   items (collections, payments, returns, discounts) is added back as stored;
-//! - its money movements get negated copies under the cancellation, so balances stay sums.
+//! - its money movements get negated copies under the cancellation, so balances stay sums;
+//! - an asset purchase needs its asset active and never depreciated, and the asset becomes
+//!   `cancelled`; an asset disposal makes its asset `active` again, keeping the depreciation
+//!   posted before it (those `depreciation` operations stay: they cannot be cancelled). The
+//!   depreciation and the disposal of an asset have the purchase as `related_id`, so while any
+//!   of them is active the purchase has dependents.
 //!
 //! Every check runs before anything is written, so an error leaves the store unchanged.
 
@@ -18,10 +23,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use chrono::NaiveDate;
-use gridflow_core::CoreError;
+use gridflow_core::{CoreError, depreciation_for, months_due};
 use gridflow_store::{
-    CostTarget, Direction, InventoryLayer, MoneyMovement, OpenItem, Operation, OperationDetail,
-    OperationKind, OperationStatus, SerialItem, SerialStatus, Store,
+    AssetStatus, CostTarget, Direction, InventoryLayer, MoneyMovement, OpenItem, Operation,
+    OperationDetail, OperationKind, OperationStatus, SerialItem, SerialStatus, Store,
 };
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -60,17 +65,17 @@ fn untouched(layer: &InventoryLayer) -> bool {
     layer.active && layer.qty_remaining == layer.qty_in && layer.cost_remaining == layer.cost_in
 }
 
-/// The kinds that cannot be cancelled: a cancellation itself, depreciation (§7.7), and fixed
-/// assets, whose rules come with them.
+/// The kinds that cannot be cancelled: a cancellation itself and depreciation, which follows
+/// from the asset and the calendar rather than from a document.
 fn cancellable(kind: OperationKind) -> bool {
     !matches!(
         kind,
-        OperationKind::Cancellation
-            | OperationKind::Depreciation
-            | OperationKind::AssetPurchase
-            | OperationKind::AssetDisposal
+        OperationKind::Cancellation | OperationKind::Depreciation
     )
 }
+
+/// A fixed asset's stored state: depreciated through, accumulated, status, disposal.
+type AssetState = (Option<NaiveDate>, i64, AssetStatus, Option<Uuid>);
 
 /// The status a serial unit that `kind` took out of stock has while that operation counts.
 fn status_after_out(kind: OperationKind) -> Result<SerialStatus, ApiError> {
@@ -102,9 +107,9 @@ fn posting_date(
 }
 
 /// Cancels operation `id`: validate → begin → lock the operation and the document it reduces →
-/// check its status, kind and dependents → lock its products, serial units and open items → check
-/// every rule → post the reversal and record the cancellation → undo the rows → mark the
-/// original `cancelled` → commit.
+/// check its status, kind and dependents → lock its products, serial units, open items and fixed
+/// assets → check every rule → post the reversal and record the cancellation → undo the rows →
+/// mark the original `cancelled` → commit.
 pub async fn cancel(
     store: &Arc<dyn Store>,
     user_id: Uuid,
@@ -191,8 +196,70 @@ pub async fn cancel(
     if !ctx.tx.dependents(id).await?.is_empty() {
         return Err(ApiError::Conflict("has_dependents"));
     }
+    let asset_ids: Vec<Uuid> = match target.kind {
+        OperationKind::AssetPurchase | OperationKind::AssetDisposal => lines
+            .iter()
+            .filter_map(|line| line.fixed_asset_id)
+            .collect(),
+        _ => Vec::new(),
+    };
+    let assets = if asset_ids.is_empty() {
+        Vec::new()
+    } else {
+        ctx.tx.lock_fixed_assets(&asset_ids).await?
+    };
     let money = ctx.tx.money_movements_for_operation(id).await?;
     let original = ctx.tx.journal_entry(target.journal_entry_id).await?;
+
+    if matches!(
+        target.kind,
+        OperationKind::AssetPurchase | OperationKind::AssetDisposal
+    ) && assets.is_empty()
+    {
+        return Err(ApiError::Backend(format!(
+            "an {} without a fixed asset",
+            target.kind.key()
+        )));
+    }
+    let mut asset_states: BTreeMap<Uuid, AssetState> = BTreeMap::new();
+    for asset in &assets {
+        let state = if target.kind == OperationKind::AssetPurchase {
+            // Its depreciation and disposal are dependents, refused above; this guards the
+            // asset's own state as well.
+            if asset.status != AssetStatus::Active
+                || asset.accumulated_base != 0
+                || asset.depreciated_through.is_some()
+            {
+                return Err(ApiError::Conflict("has_dependents"));
+            }
+            (None, 0, AssetStatus::Cancelled, None)
+        } else {
+            if asset.status != AssetStatus::Disposed || asset.disposal_operation_id != Some(id) {
+                return Err(ApiError::Backend(
+                    "the asset of a disposal is not disposed by it".into(),
+                ));
+            }
+            // Back in use, the asset would owe depreciation for months already closed, which no
+            // later operation could post.
+            if let Some(closed) = ctx.settings.closed_through
+                && !months_due(asset.in_service_date, asset.depreciated_through, closed).is_empty()
+                && depreciation_for(
+                    asset.cost_base,
+                    asset.accumulated_base,
+                    asset.annual_rate_bp,
+                )? > 0
+            {
+                return Err(ApiError::Conflict("period_closed"));
+            }
+            (
+                asset.depreciated_through,
+                asset.accumulated_base,
+                AssetStatus::Active,
+                None,
+            )
+        };
+        asset_states.insert(asset.id, state);
+    }
 
     for layer in &created {
         if !untouched(layer) {
@@ -371,6 +438,11 @@ pub async fn cancel(
     if !negated.is_empty() {
         ctx.tx.insert_money_movements(&negated).await?;
     }
+    for (asset_id, (through, accumulated, status, disposal)) in &asset_states {
+        ctx.tx
+            .update_fixed_asset(*asset_id, *through, *accumulated, *status, *disposal)
+            .await?;
+    }
     ctx.tx
         .set_operation_status(id, OperationStatus::Cancelled)
         .await?;
@@ -388,15 +460,7 @@ mod tests {
             .filter(|kind| !cancellable(**kind))
             .map(OperationKind::key)
             .collect();
-        assert_eq!(
-            refused,
-            [
-                "asset_purchase",
-                "asset_disposal",
-                "depreciation",
-                "cancellation"
-            ]
-        );
+        assert_eq!(refused, ["depreciation", "cancellation"]);
     }
 
     #[test]

@@ -640,9 +640,9 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
   - `POST /fixed-assets/{id}/disposal { date, memo?, proceeds?: { money_account_id, subtotal, tax } }`: the account must be in base currency (422); first posts the depreciation still due through the last month end before `date` (each month must be open, else 409 `period_closed`), then the disposal entry per the table; asset `disposed`.
   - `GET /fixed-assets` → cost, accumulated depreciation and book value (§7.9 report data).
 
-- [ ] **Step 1: Write the failing tests:** contract `fixed_asset_round_trip`; API `buy_laptop_uses_lisr_rate` (computer → 3000 bp, cost 2 000 000 → monthly 50 000); `disposal_posts_pending_depreciation_then_gain` (bought 2027-01-10, sold 2027-04-15 for 1 900 000 + 16 % → depreciation Feb and Mar = 100 000, book 1 900 000, gain 0; second case sold for 2 000 000 → OtherIncome 100 000); `write_off_without_proceeds_is_a_loss`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): fixed assets with depreciation and disposal`.
+- [x] **Step 1: Write the failing tests:** contract `fixed_asset_round_trip`; API `buy_laptop_uses_lisr_rate` (computer → 3000 bp, cost 2 000 000 → monthly 50 000); `disposal_posts_pending_depreciation_then_gain` (bought 2027-01-10, sold 2027-04-15 for 1 900 000 + 16 % → depreciation Feb and Mar = 100 000, book 1 900 000, gain 0; second case sold for 2 000 000 → OtherIncome 100 000); `write_off_without_proceeds_is_a_loss`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): fixed assets with depreciation and disposal`.
 
 ---
 

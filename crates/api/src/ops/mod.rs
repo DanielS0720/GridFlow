@@ -12,7 +12,9 @@
 use std::sync::Arc;
 
 use chrono::{NaiveDate, Utc};
-use gridflow_core::{Currency, EntryBuilder, ExchangeRate, Money, TaxLine, TaxTreatment, convert};
+use gridflow_core::{
+    Currency, EntryBuilder, ExchangeRate, JournalEntry, Money, TaxLine, TaxTreatment, convert,
+};
 use gridflow_store::{
     BusinessSettings, Operation, OperationDetail, OperationKind, OperationLine, OperationStatus,
     Store, StoreTx,
@@ -24,6 +26,7 @@ use uuid::Uuid;
 use crate::error::ApiError;
 
 pub mod adjustment;
+pub mod asset;
 pub mod cancel;
 pub mod discount;
 pub mod document;
@@ -218,13 +221,14 @@ impl PostingContext {
     }
 
     /// Builds and posts the entry, sets `op.journal_entry_id`, and writes the operation and its
-    /// lines. Rows that reference the operation are written after this.
+    /// lines. Rows that reference the operation are written after this. Returns the posted
+    /// entry, for callers that report an operation before the transaction commits.
     pub async fn record(
         &mut self,
         op: &mut Operation,
         lines: &[OperationLine],
         entry: EntryBuilder,
-    ) -> Result<(), ApiError> {
+    ) -> Result<JournalEntry, ApiError> {
         let entry = entry.build()?;
         self.tx.post_journal_entry(&entry).await?;
         op.journal_entry_id = entry.id;
@@ -232,7 +236,7 @@ impl PostingContext {
         if !lines.is_empty() {
             self.tx.insert_lines(lines).await?;
         }
-        Ok(())
+        Ok(entry)
     }
 
     /// Commits and reads the operation back with everything it wrote.

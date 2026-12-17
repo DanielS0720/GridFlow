@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO fixed_assets\n             (id, operation_id, name, category, cost_base, annual_rate_bp, in_service_date,\n              depreciated_through, accumulated_base, status, disposal_operation_id)\n         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 11
+    },
+    "nullable": []
+  },
+  "hash": "fa5b9443e2d8d20876c27e2ffb2d7b3ab323b78ef253d16787db5971d20bf8ee"
+}

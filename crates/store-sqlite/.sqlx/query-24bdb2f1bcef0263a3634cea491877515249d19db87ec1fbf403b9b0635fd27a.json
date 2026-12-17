@@ -1,0 +1,146 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: Hyphenated\", operation_id AS \"operation_id!: Hyphenated\",\n                  name AS \"name!\", category AS \"category!\", cost_base AS \"cost_base!: i64\",\n                  annual_rate_bp AS \"annual_rate_bp!: i64\",\n                  in_service_date AS \"in_service_date!\",\n                  depreciated_through AS \"depreciated_through?\",\n                  accumulated_base AS \"accumulated_base!: i64\", status AS \"status!\",\n                  disposal_operation_id AS \"disposal_operation_id?: Hyphenated\"\n           FROM fixed_assets ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "operation_id!: Hyphenated",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "operation_id"
+          }
+        }
+      },
+      {
+        "name": "name!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "category!",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "category"
+          }
+        }
+      },
+      {
+        "name": "cost_base!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "cost_base"
+          }
+        }
+      },
+      {
+        "name": "annual_rate_bp!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "annual_rate_bp"
+          }
+        }
+      },
+      {
+        "name": "in_service_date!",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "in_service_date"
+          }
+        }
+      },
+      {
+        "name": "depreciated_through?",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "depreciated_through"
+          }
+        }
+      },
+      {
+        "name": "accumulated_base!: i64",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "accumulated_base"
+          }
+        }
+      },
+      {
+        "name": "status!",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "disposal_operation_id?: Hyphenated",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "disposal_operation_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "24bdb2f1bcef0263a3634cea491877515249d19db87ec1fbf403b9b0635fd27a"
+}

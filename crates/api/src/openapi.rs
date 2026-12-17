@@ -15,7 +15,7 @@ use crate::AppState;
 #[openapi(
     info(
         title = "GridFlow API",
-        description = "REST API of GridFlow, an open-source accounting tool for small businesses.\n\nEvery error is a JSON `{\"code\", \"message\"}`. The `409` codes of operations are `period_closed`, `insufficient_stock`, `serial_taken`, `serial_unavailable`, `layer_consumed`, `has_dependents`, `already_cancelled`, `not_cancellable` and `opening_exists`. Exchange-rate suggestions add `409 fx_source_disabled` (no source is configured) and `502 fx_source_error` (the source failed)."
+        description = "REST API of GridFlow, an open-source accounting tool for small businesses.\n\nEvery error is a JSON `{\"code\", \"message\"}`. The `409` codes of operations are `period_closed`, `insufficient_stock`, `serial_taken`, `serial_unavailable`, `layer_consumed`, `has_dependents`, `already_cancelled`, `not_cancellable`, `asset_not_active` and `opening_exists`. Exchange-rate suggestions add `409 fx_source_disabled` (no source is configured) and `502 fx_source_error` (the source failed)."
     ),
     tags(
         (name = "health", description = "Server liveness and compatibility"),
@@ -34,6 +34,7 @@ use crate::AppState;
         (name = "sale-discounts", description = "Discounts (credit notes) on sales without goods moving, reducing the receivable or refunding: owners and bookkeepers"),
         (name = "purchase-discounts", description = "Discounts (credit notes) on purchases without goods moving, lowering stock cost or cost of sales: owners and bookkeepers"),
         (name = "expenses", description = "Costs, fees and taxes posted to expense categories, on credit or for cash: owners and bookkeepers"),
+        (name = "fixed-assets", description = "Fixed assets with monthly straight-line depreciation, sold or written off: any signed-in user reads, owners and bookkeepers write"),
         (name = "inventory-adjustments", description = "Shrinkage and physical-count shortages and surpluses, in the base currency: owners and bookkeepers"),
         (name = "collections", description = "Collections of receivables with realized exchange differences and cash-basis VAT: owners and bookkeepers"),
         (name = "payments", description = "Payments of payables with realized exchange differences and cash-basis VAT: owners and bookkeepers"),
