@@ -40,8 +40,13 @@ impl fmt::Debug for Config {
 const REDACTED: &str = "***";
 
 /// Replaces the password of a database URL with `***`: the `:password` part of the userinfo
-/// (`postgres://user:secret@host/db`) and the value of a `password` query parameter. A string
-/// that is not a URL with a scheme but still contains an `@` is hidden entirely.
+/// (`postgres://user:secret@host/db`) and the value of a `password` query parameter.
+///
+/// A URL whose password contains an unencoded `/` or `?` cannot be split reliably, because the
+/// rest of the password then looks like a path or a query. Whenever an `@` is left outside the
+/// userinfo of such a URL, the whole string is hidden instead. A string that is not a URL with a
+/// scheme but still contains an `@` is hidden entirely too. `sqlite` URLs have no userinfo and
+/// may contain `@` in their file path, so they are exempt.
 fn redact_url_password(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://") else {
         return if url.contains('@') {
@@ -58,6 +63,10 @@ fn redact_url_password(url: &str) -> String {
         Some(slash) => location.split_at(slash),
         None => (location, ""),
     };
+    let at_outside_userinfo = path.contains('@') || query.is_some_and(|query| query.contains('@'));
+    if at_outside_userinfo && !scheme.eq_ignore_ascii_case("sqlite") {
+        return REDACTED.to_owned();
+    }
     let authority = match authority.rsplit_once('@') {
         Some((userinfo, host)) => match userinfo.split_once(':') {
             Some((user, _)) => format!("{user}:{REDACTED}@{host}"),
@@ -201,6 +210,11 @@ mod tests {
             ),
             ("sqlite:gridflow.db", "sqlite:gridflow.db"),
             ("user:secret@host/db", "***"),
+            ("postgres://u:pa/ss@host/db", "***"),
+            ("postgres://u:pa?ss@host/db", "***"),
+            ("postgres://u:p@/ss@host/db", "***"),
+            ("postgres://u:pa?ss#x@host/db?sslmode=require", "***"),
+            ("postgres://host/db?options=a@b", "***"),
         ];
         for (url, expected) in cases {
             assert_eq!(redact_url_password(url), expected, "{url}");

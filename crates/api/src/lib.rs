@@ -11,6 +11,7 @@ use utoipa_axum::router::OpenApiRouter;
 
 pub mod auth;
 pub mod config;
+pub mod dto;
 pub mod error;
 pub mod extract;
 pub mod openapi;
@@ -37,8 +38,8 @@ pub fn build_router(state: AppState) -> Router {
         .nest(API_PREFIX, v1)
         .split_for_parts();
     router
-        .method_not_allowed_fallback(error::method_not_allowed)
         .merge(openapi::docs_router(document))
+        .method_not_allowed_fallback(error::method_not_allowed)
         .with_state(state)
 }
 

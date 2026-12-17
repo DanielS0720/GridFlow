@@ -3,8 +3,9 @@
 use axum::Json;
 use axum::Router;
 use axum::routing::get;
-use utoipa::OpenApi;
 use utoipa::openapi::OpenApi as OpenApiDocument;
+use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
+use utoipa::{Modify, OpenApi};
 use utoipa_scalar::{Scalar, Servable};
 
 use crate::AppState;
@@ -19,9 +20,35 @@ use crate::AppState;
     tags(
         (name = "health", description = "Server liveness and compatibility"),
         (name = "setup", description = "First-run setup of the business and its owner"),
-    )
+        (name = "auth", description = "Login, logout and the caller's sessions"),
+    ),
+    modifiers(&BearerAuth)
 )]
 pub struct ApiDoc;
+
+/// The name of the security scheme that protected routes list under `security`.
+pub const BEARER_SCHEME: &str = "bearer";
+
+/// Registers the `bearer` HTTP security scheme: the opaque token `POST /auth/login` returns.
+struct BearerAuth;
+
+impl Modify for BearerAuth {
+    fn modify(&self, openapi: &mut OpenApiDocument) {
+        let components = openapi.components.get_or_insert_with(Default::default);
+        components.add_security_scheme(
+            BEARER_SCHEME,
+            SecurityScheme::Http(
+                HttpBuilder::new()
+                    .scheme(HttpAuthScheme::Bearer)
+                    .bearer_format("opaque")
+                    .description(Some(
+                        "The `token` returned by `POST /api/v1/auth/login`, sent as `Authorization: Bearer <token>`.",
+                    ))
+                    .build(),
+            ),
+        );
+    }
+}
 
 /// Where the OpenAPI document is served.
 pub const OPENAPI_PATH: &str = "/api/v1/openapi.json";

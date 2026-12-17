@@ -3,51 +3,21 @@
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use chrono::{DateTime, Utc};
 use gridflow_core::Currency;
-use gridflow_store::{BusinessSettings, NewUser, Role, User, normalize_username};
+use gridflow_store::{BusinessSettings, NewUser, Role, normalize_username};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-use uuid::Uuid;
 
 use crate::AppState;
-use crate::auth::password::{hash_password, validate_password};
+use crate::auth::password::{hash_password_blocking, validate_password};
+use crate::dto::UserDto;
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::ApiJson;
 
 const MAX_BUSINESS_NAME_CHARS: usize = 200;
 const MAX_DISPLAY_NAME_CHARS: usize = 100;
 const MIN_USERNAME_CHARS: usize = 3;
-const MAX_USERNAME_CHARS: usize = 32;
-
-/// A user as the API shows it. It never carries a password hash.
-#[derive(Debug, Serialize, ToSchema)]
-pub struct UserDto {
-    pub id: Uuid,
-    /// Lower-case login name.
-    #[schema(example = "daniel")]
-    pub username: String,
-    #[schema(example = "Daniel Suarez")]
-    pub display_name: String,
-    /// One of `owner`, `bookkeeper` or `viewer`.
-    #[schema(value_type = String, example = "owner")]
-    pub role: Role,
-    pub active: bool,
-    pub created_at: DateTime<Utc>,
-}
-
-impl From<User> for UserDto {
-    fn from(user: User) -> Self {
-        UserDto {
-            id: user.id,
-            username: user.username,
-            display_name: user.display_name,
-            role: user.role,
-            active: user.active,
-            created_at: user.created_at,
-        }
-    }
-}
+pub(crate) const MAX_USERNAME_CHARS: usize = 32;
 
 /// What the first-run setup needs: the business and its owner.
 #[derive(Deserialize, ToSchema)]
@@ -97,10 +67,7 @@ impl SetupRequest {
             MAX_BUSINESS_NAME_CHARS,
         )?;
         let base_currency = Currency::parse(self.base_currency.trim()).map_err(|_| {
-            ApiError::Validation(format!(
-                "base_currency is not a supported currency: {}",
-                self.base_currency
-            ))
+            ApiError::Validation("base_currency is not a supported ISO 4217 currency code".into())
         })?;
         let username = normalize_username(&self.username);
         validate_username(&username)?;
@@ -169,9 +136,7 @@ pub async fn setup(
     if state.store.is_initialized().await? {
         return Err(ApiError::AlreadyInitialized);
     }
-    let password_hash = tokio::task::spawn_blocking(move || hash_password(&password))
-        .await
-        .map_err(|error| ApiError::Backend(format!("the hashing task failed: {error}")))??;
+    let password_hash = hash_password_blocking(password).await?;
     let owner = NewUser {
         username,
         display_name,
