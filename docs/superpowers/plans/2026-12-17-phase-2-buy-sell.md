@@ -113,17 +113,17 @@ crates/api/tests/  common/mod.rs (engines()), one file per task's flow tests
   - `pub fn share_amount(total: i64, part: i64, whole: i64) -> Result<i64, CoreError>`: the same rule over money amounts (`part == whole` returns `total`; `0 < part <= whole` else `CoreError::InvalidAmount`).
   - `pub enum CategoryLevel { Revenue, CostOfSales, OperatingExpenses, OtherIncome, OtherExpenses, IncomeTax }` (serde snake_case, `key()`/`from_key()` like `SystemAccount`), `fn account(self) -> SystemAccount`, `fn is_expense(self) -> bool` (all but `Revenue` and `OtherIncome`).
 
-- [ ] **Step 1: Write the failing tests** in each module:
+- [x] **Step 1: Write the failing tests** in each module:
   - `quantity_parses_up_to_three_decimals`: `"2"`→2000, `"1.5"`→1500, `"0.125"`→125, `"007"`→7000; rejects `"1.0001"`, `"-1"`, `"+1"`, `"1e3"`, `""`, `"."`, `"1."`, `" 1"`.
   - `quantity_displays_shortest`: 2000→`"2"`, 1500→`"1.5"`, 125→`"0.125"`; serde round-trips as a JSON string.
   - `share_rounds_half_away_and_gives_exact_total_on_last_part`: `share(100, 1, 3)` = 33; `share(200, 1, 3)` = 67; `share(5, 1, 2)` = 3; `share(-5, 1, 2)` = -3; `share(100, 3, 3)` = 100.
   - `share_remaining_never_leaks_cents`: three takes of 1 out of 3 from 100 → 33, 33, 34 (sum 100).
   - `share_amount_matches_share`: `share_amount(100, 1, 3)` = 33, `share_amount(100, 3, 3)` = 100, `share_amount(100, 0, 3)` and `share_amount(100, 4, 3)` → `InvalidAmount`.
   - `category_level_maps_to_accounts`: the six mappings in "Posting rules"; keys stable (`"operating_expenses"` …); `is_expense` true for CostOfSales, OperatingExpenses, OtherExpenses, IncomeTax.
-- [ ] **Step 2:** `cargo test -p gridflow-core` → the new tests fail to compile.
-- [ ] **Step 3:** Implement. Use `rust_decimal` and `round_to_minor` for `share`; `i64` overflow → `CoreError::Overflow`.
-- [ ] **Step 4:** `cargo test -p gridflow-core` → all pass.
-- [ ] **Step 5:** Commit `feat(core): quantities, proration and category levels`.
+- [x] **Step 2:** `cargo test -p gridflow-core` → the new tests fail to compile.
+- [x] **Step 3:** Implement. Use `rust_decimal` and `round_to_minor` for `share`; `i64` overflow → `CoreError::Overflow`.
+- [x] **Step 4:** `cargo test -p gridflow-core` → all pass.
+- [x] **Step 5:** Commit `feat(core): quantities, proration and category levels`.
 
 ---
 

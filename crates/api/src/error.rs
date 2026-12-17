@@ -76,6 +76,8 @@ impl From<CoreError> for ApiError {
                 "journal line {index} must have exactly one positive amount, either debit or credit"
             ),
             CoreError::TooFewLines => "a journal entry needs at least two lines".to_owned(),
+            CoreError::InvalidQuantity => "invalid quantity".to_owned(),
+            CoreError::InvalidAmount => "invalid amount".to_owned(),
         };
         ApiError::Validation(message)
     }
@@ -240,6 +242,8 @@ mod tests {
             CoreError::UnbalancedEntry { .. } => 5,
             CoreError::InvalidLine(_) => 6,
             CoreError::TooFewLines => 7,
+            CoreError::InvalidQuantity => 8,
+            CoreError::InvalidAmount => 9,
         }
     }
 
@@ -277,6 +281,8 @@ mod tests {
                 CoreError::TooFewLines,
                 "a journal entry needs at least two lines",
             ),
+            (CoreError::InvalidQuantity, "invalid quantity"),
+            (CoreError::InvalidAmount, "invalid amount"),
         ];
         let mut positions: Vec<usize> = cases
             .iter()

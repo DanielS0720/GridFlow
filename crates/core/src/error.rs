@@ -19,6 +19,10 @@ pub enum CoreError {
     InvalidLine(usize),
     #[error("a journal entry needs at least two lines")]
     TooFewLines,
+    #[error("invalid quantity")]
+    InvalidQuantity,
+    #[error("invalid amount")]
+    InvalidAmount,
 }
 
 #[cfg(test)]
@@ -55,5 +59,7 @@ mod tests {
             CoreError::TooFewLines.to_string(),
             "a journal entry needs at least two lines"
         );
+        assert_eq!(CoreError::InvalidQuantity.to_string(), "invalid quantity");
+        assert_eq!(CoreError::InvalidAmount.to_string(), "invalid amount");
     }
 }
