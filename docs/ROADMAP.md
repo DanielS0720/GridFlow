@@ -68,7 +68,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T15 | Ajustes de inventario | [#34](https://github.com/DanielS0720/GridFlow/pull/34) | ✅ |
 | T16 | Devoluciones de clientes y a proveedores | [#35](https://github.com/DanielS0720/GridFlow/pull/35) | ✅ |
 | T17 | Descuentos de venta y de compra | [#36](https://github.com/DanielS0720/GridFlow/pull/36) | ✅ |
-| T18 | Cancelaciones | — | ✅ |
+| T18 | Cancelaciones | [#37](https://github.com/DanielS0720/GridFlow/pull/37) | ✅ |
 | T19 | Activos fijos, depreciación y baja | — | 📝 |
 | T20 | Cierre de periodo | — | 📝 |
 | T21 | Saldos de apertura | — | 📝 |
