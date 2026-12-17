@@ -24,6 +24,9 @@
 - Default bind address `127.0.0.1:8080` (§5.1: local mode listens only on loopback).
 - License: dual MIT + Apache-2.0 on every crate (`license = "MIT OR Apache-2.0"`) (§13).
 - Every store behaviour is tested by the shared contract suite against **both** SQLite and PostgreSQL (§9).
+- **Branching (§17):** each task is done on `feature/p1-tNN-<slug>` branched from `develop`, merged back by PR. Never commit to `main`. The commit steps below happen on the feature branch. Merge to `develop` only when CI (or the local Docker CI, see Task 13) is green and a reviewer agent approved.
+- **Agent loop (§17):** follow `AGENTS.md`. Stop and ask the owner instead of guessing on any architecture decision not settled in the spec or this plan.
+- **E2E/integration tests (§17):** no comments in E2E test files; the full test run must stay under 15 minutes.
 
 ## Review Focus
 
@@ -84,7 +87,19 @@ crates/api/                     # package gridflow-api (lib + bin "gridflow-api"
 **Prerequisites (one-time, on the developer machine, done by the user):** install Rust via rustup (`winget install Rustlang.Rustup` on Windows, then `rustup default stable`); `cargo install sqlx-cli --no-default-features --features sqlite,postgres,rustls`; Docker running (for the PostgreSQL tests).
 
 **Files:**
-- Create: `Cargo.toml`, `rust-toolchain.toml`, `.gitignore`, `.gitattributes` (`* text=auto eol=lf`), `LICENSE-MIT`, `LICENSE-APACHE`, `README.md`, `README.es.md`, `.github/workflows/ci.yml`, `crates/core/Cargo.toml`, `crates/core/src/lib.rs`
+- Create: `Cargo.toml`, `rust-toolchain.toml`, `.gitignore`, `.gitattributes` (`* text=auto eol=lf`), `LICENSE-MIT`, `LICENSE-APACHE`, `README.md`, `README.es.md`, `AGENTS.md`, `CLAUDE.md` (one line: `@AGENTS.md`), `.github/workflows/ci.yml`, `crates/core/Cargo.toml`, `crates/core/src/lib.rs`
+
+`AGENTS.md` content (English, concise). Rules for any agent working the loop:
+1. Read the spec and the current phase plan in `docs/superpowers/plans/`.
+2. Next task = the first task with unchecked steps.
+3. Branch `feature/<phase>-t<NN>-<slug>` from an up-to-date `develop`.
+4. TDD exactly as the task's steps say; tick the checkboxes in the plan as part of the task's PR.
+5. Verify with `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`. If GitHub Actions is unavailable, use `docker compose -f docker-compose.ci.yml run --rm ci` instead.
+6. Open a PR to `develop`, get an independent reviewer agent's approval, and merge only when CI/local CI is green and the review is approved.
+7. Never push to or merge into `main`, never tag releases: those need the owner.
+8. Stop and ask the owner when: an architecture decision is not settled in the spec or plan; the same failure persists after 3 fix attempts; a phase is complete.
+9. Conventional commits in English; E2E test files have no comments; the test suite must stay under 15 minutes.
+10. Money is never a float (spec §7.1).
 
 **Interfaces:**
 - Produces: workspace with member `crates/core`; `[workspace.package]` sets `edition = "2024"`, `license = "MIT OR Apache-2.0"`, `repository = "https://github.com/DanielS0720/GridFlow"`; `[workspace.lints.rust] unsafe_code = "forbid"`; `[workspace.dependencies]` is where every later task adds shared deps.
@@ -264,6 +279,7 @@ crates/api/                     # package gridflow-api (lib + bin "gridflow-api"
   - `#[async_trait] trait Store: Send + Sync`:
     - `async fn initialize(&self, settings: BusinessSettings, owner: NewUser) -> Result<User, StoreError>`: in **one transaction**, fails with `AlreadyInitialized` if any user exists, else writes settings and the owner.
     - `async fn is_initialized(&self) -> Result<bool, StoreError>`
+    - `async fn schema_version(&self) -> Result<i64, StoreError>`: highest applied migration number (contract check: equals `1` after Phase 1's single migration).
     - `async fn settings(&self) -> Result<BusinessSettings, StoreError>`
     - `async fn create_user(&self, u: NewUser) -> Result<User, StoreError>` (`Conflict("username_taken")`)
     - `async fn user_by_id(&self, id: Uuid) -> Result<User, StoreError>`
@@ -352,7 +368,7 @@ Schema: same tables as Task 7, with native types: `UUID`, `DATE`, `TIMESTAMPTZ`,
   - `pub struct Config { pub database_url: String, pub bind: SocketAddr }`; `Config::from_env()` reads `GRIDFLOW_DATABASE_URL` (default `sqlite://gridflow.db`) and `GRIDFLOW_BIND` (default `127.0.0.1:8080`).
   - `pub async fn open_store(url: &str) -> Result<Arc<dyn Store>, StoreError>`: `sqlite:` prefix → `SqliteStore`, `postgres:`/`postgresql:` → `PgStore`, anything else → `Backend("unsupported database url scheme")`.
   - `pub enum ApiError` + `IntoResponse` with this mapping: `Unauthorized` → 401 `invalid_credentials` / `unauthenticated`; `Forbidden` → 403 `forbidden`; `NotFound` → 404 `not_found`; `AlreadyInitialized` → 409 `already_initialized`; `LastOwner` → 409 `last_owner`; `Conflict(code)` → 409 with that code; `Validation(msg)` → 422 `validation_error`; `NotInitialized` → 409 `not_initialized`; `Backend` → 500 `internal_error` (logs the detail with `tracing::error!`, never returns it). `impl From<StoreError> for ApiError`.
-  - `GET /api/v1/health` → 200 `{"status":"ok","initialized":bool}`.
+  - `GET /api/v1/health` → 200 `{"status":"ok","initialized":bool,"version":"<CARGO_PKG_VERSION>","schema_version":<latest applied migration number>}` (spec §12.1: lets the app detect app/server incompatibility). Uses `Store::schema_version` (Task 6).
   - `tests/common/mod.rs`: `async fn spawn_app() -> TestApp { base_url, client }`, using `SqliteStore` on a temp file and binding to `127.0.0.1:0`.
 
 - [ ] **Step 1: Write failing tests** (`tests/health.rs`): health returns 200 with `initialized: false` on a fresh store; `GET /docs` returns 200 HTML; `GET /api/v1/openapi.json` parses and contains path `/api/v1/health`; an unknown route under `/api/v1` returns 404 JSON with `code == "not_found"`. Unit test in `config.rs`: `open_store("mysql://x")` → error.
@@ -434,6 +450,7 @@ Schema: same tables as Task 7, with native types: `UUID`, `DATE`, `TIMESTAMPTZ`,
 
 **Files:**
 - Modify: `.github/workflows/ci.yml`, `README.md`, `README.es.md` (add "run the API locally": `cargo run -p gridflow-api`, then open `http://127.0.0.1:8080/docs`)
+- Create: `docker-compose.ci.yml` with services `postgres` (`postgres:17`, healthcheck) and `ci` (image `rust:<stable>-bookworm`, mounts the repo, named volumes for the cargo registry and `target/`, `depends_on` postgres healthy, sets `CI=true`, `SQLX_OFFLINE=true`, `GRIDFLOW_TEST_PG_URL`), and runs `scripts/ci.sh`. Create `scripts/ci.sh`: the exact same fmt, clippy and test commands as the `test-linux` job, so local CI and GitHub CI never drift.
 
 **Interfaces:** none.
 
@@ -442,8 +459,11 @@ Schema: same tables as Task 7, with native types: `UUID`, `DATE`, `TIMESTAMPTZ`,
   - `test-linux` (ubuntu): `postgres:17` service; `GRIDFLOW_TEST_PG_URL` set; `cargo test --workspace` with `SQLX_OFFLINE=true`.
   - `test-desktop-os` (matrix `windows-latest`, `macos-latest`): `cargo test --workspace --exclude gridflow-store-postgres` with `SQLX_OFFLINE=true`.
   - Cache with `Swatinem/rust-cache`.
-- [ ] **Step 2:** Push to a branch, open a draft PR, and confirm all jobs are green (`gh pr checks --watch`). Expected: all pass.
-- [ ] **Step 3:** Commit `ci: full matrix with PostgreSQL service and offline SQLx checks`.
+  - Every job has `timeout-minutes: 15` (§17 limit). `test-linux` calls `scripts/ci.sh`.
+  - Triggers: pull requests to `develop` and `main`, and pushes to `develop`.
+- [ ] **Step 2:** Run `docker compose -f docker-compose.ci.yml run --rm ci`. Expected: exit 0.
+- [ ] **Step 3:** Push the feature branch, open the PR to `develop`, and confirm all jobs are green (`gh pr checks --watch`). Expected: all pass, each job under 15 minutes.
+- [ ] **Step 4:** Commit `ci: full matrix, local Docker CI mirror and 15-minute limits`.
 
 ---
 

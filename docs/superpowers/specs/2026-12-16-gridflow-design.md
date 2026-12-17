@@ -288,6 +288,32 @@ La apertura **no aparece** en el estado de resultados ni en el reporte de IVA. E
 - **GitHub Actions** compila y publica los instaladores automáticamente en *Releases* al crear una etiqueta de versión.
 - **Sin firma de código.** El README explica cómo abrir la app ante los avisos de Windows SmartScreen y macOS Gatekeeper.
 
+### 12.1 Actualizaciones [Decisión del dueño: opción B]
+
+- **Actualización automática con Velopack.** Al abrir, la app consulta GitHub Releases. Si hay una versión nueva, muestra las notas del cambio y ofrece "Actualizar": descarga (solo lo que cambió), instala y reinicia.
+- **Firma propia de las actualizaciones (minisign, gratuita):** la llave privada vive en un secreto de GitHub Actions y la llave pública va dentro de la app. La app rechaza cualquier paquete sin una firma válida. No sustituye la firma de código de Microsoft o Apple.
+- **Pendiente de verificar al planear la fase de distribución:** el comportamiento de Velopack en Linux. Si no sirve, en Linux se actualiza por AUR, `.deb` o AppImage.
+- **Datos:** la API aplica las migraciones al arrancar y, **antes de migrar**, crea un respaldo automático del archivo SQLite (para PostgreSQL, el procedimiento de respaldo se documenta).
+- **Compatibilidad app ↔ servidor:** `GET /api/v1/health` informa la versión de la API y la versión de esquema. En modo remoto, si la app y la API son incompatibles, la app indica cuál de las dos hay que actualizar. El servidor se actualiza con `docker pull` + reinicio (documentado).
+- Cada instalación (por ejemplo, la de la hermana) se actualiza de forma independiente.
+
+## 17. Flujo de trabajo del repositorio [Decisión del dueño]
+
+- **Ramas:**
+  - `feature/<tarea>` sale de `develop` y vuelve por pull request.
+  - `develop` integra el trabajo.
+  - **Release:** pull request `develop → main`, etiqueta `vX.Y.Z` (que dispara los instaladores) y después merge `main → develop`.
+  - `hotfix/<x>` sale de `main` y vuelve a `main` y a `develop`. [Propuesta]
+- **Loop de agentes:** los planes se escriben para que los agentes iteren solos tarea por tarea, siguiendo las reglas en `AGENTS.md` en la raíz del repo.
+  - **Autonomía (opción B):** un agente implementa la tarea en su rama, abre un PR a `develop`, y otro agente lo revisa. Si **CI pasa y el revisor aprueba, el PR se integra solo a `develop`**.
+  - **`main` y los releases siempre requieren la aprobación del dueño.**
+  - El loop **se detiene y avisa** si falla algo que no puede resolver, si una tarea requiere una decisión de arquitectura (son del dueño) o si termina una fase.
+- **CI sin costo:** GitHub Actions (gratis para repos públicos en runners estándar). Si la cuota no está disponible, la misma suite corre en local con `docker compose -f docker-compose.ci.yml run --rm ci`, y ese resultado sirve como requisito para integrar a `develop`. En ese modo solo se prueba Linux; las pruebas de Windows y macOS quedan pendientes hasta que haya cuota o hasta el release.
+- **Pruebas E2E:**
+  - archivos **sin comentarios** y optimizados;
+  - la suite completa debe durar **15 minutos como máximo** (objetivo 10): paralelismo, datos de prueba compartidos donde sea seguro y nada de esperas fijas;
+  - CI falla si la suite excede el límite.
+
 ## 13. Idioma y licencia [Decisión del dueño]
 
 - Interfaz, ayuda y reportes en **español e inglés**. Ningún otro idioma.
