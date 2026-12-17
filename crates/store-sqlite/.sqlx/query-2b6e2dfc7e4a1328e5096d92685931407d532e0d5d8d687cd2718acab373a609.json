@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT account_kind AS \"account_kind!\", account_key AS \"account_key!\",\n                      debit AS \"debit!: i64\", credit AS \"credit!: i64\",\n                      category_id AS \"category_id?: Hyphenated\"\n               FROM journal_lines WHERE entry_id = ? ORDER BY line_no",
+  "describe": {
+    "columns": [
+      {
+        "name": "account_kind!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "journal_lines",
+            "name": "account_kind"
+          }
+        }
+      },
+      {
+        "name": "account_key!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "journal_lines",
+            "name": "account_key"
+          }
+        }
+      },
+      {
+        "name": "debit!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "journal_lines",
+            "name": "debit"
+          }
+        }
+      },
+      {
+        "name": "credit!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "journal_lines",
+            "name": "credit"
+          }
+        }
+      },
+      {
+        "name": "category_id?: Hyphenated",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "journal_lines",
+            "name": "category_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "2b6e2dfc7e4a1328e5096d92685931407d532e0d5d8d687cd2718acab373a609"
+}

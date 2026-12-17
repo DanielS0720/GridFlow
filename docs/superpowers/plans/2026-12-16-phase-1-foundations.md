@@ -315,12 +315,12 @@ Schema (same logical shape in both engines; SQLite uses `TEXT` for UUIDs and ISO
 `journal_lines(entry_id FK, line_no, account_kind CHECK IN ('system','money'), account_key TEXT, debit INTEGER CHECK (debit >= 0), credit INTEGER CHECK (credit >= 0), category_id NULL, PRIMARY KEY (entry_id, line_no))`;
 plus an index on `journal_lines(account_kind, account_key)`. `account_key` holds `SystemAccount::key()` or the money-account UUID.
 
-- [ ] **Step 1:** Write `tests/contract.rs`: `#[tokio::test] async fn sqlite_satisfies_contract() { gridflow_store::contract::run_all(|| Box::pin(async { SqliteStore::in_memory().await.unwrap() })).await }`.
-- [ ] **Step 2:** Run `cargo test -p gridflow-store-sqlite`. Expected: compile FAIL (`SqliteStore` missing).
-- [ ] **Step 3:** Write the migration, `sqlx database create && sqlx migrate run` in the crate dir, implement `Store for SqliteStore` using `sqlx::query!`/`query_as!` only (no unchecked `sqlx::query`).
-- [ ] **Step 4:** Run `cargo test -p gridflow-store-sqlite`. Expected: PASS (all contract checks).
-- [ ] **Step 5:** Run `cargo sqlx prepare` in `crates/store-sqlite`, then `SQLX_OFFLINE=true cargo build -p gridflow-store-sqlite`. Expected: builds without a database.
-- [ ] **Step 6:** Commit `feat(store-sqlite): SQLite implementation of the store contract`.
+- [x] **Step 1:** Write `tests/contract.rs`: `#[tokio::test] async fn sqlite_satisfies_contract() { gridflow_store::contract::run_all(|| Box::pin(async { SqliteStore::in_memory().await.unwrap() })).await }`.
+- [x] **Step 2:** Run `cargo test -p gridflow-store-sqlite`. Expected: compile FAIL (`SqliteStore` missing).
+- [x] **Step 3:** Write the migration, `sqlx database create && sqlx migrate run` in the crate dir, implement `Store for SqliteStore` using `sqlx::query!`/`query_as!` only (no unchecked `sqlx::query`).
+- [x] **Step 4:** Run `cargo test -p gridflow-store-sqlite`. Expected: PASS (all contract checks).
+- [x] **Step 5:** Run `cargo sqlx prepare` in `crates/store-sqlite`, then `SQLX_OFFLINE=true cargo build -p gridflow-store-sqlite`. Expected: builds without a database.
+- [x] **Step 6:** Commit `feat(store-sqlite): SQLite implementation of the store contract`.
 
 ---
 

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*) AS \"other_owners!: i64\"\n                   FROM users WHERE role = 'owner' AND active = 1 AND id <> ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "other_owners!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e5d5eb240df222ba3dcec32df74af9900a1dc3b3fe1a50c89f54dc399cf974bc"
+}

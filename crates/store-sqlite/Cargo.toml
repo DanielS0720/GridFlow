@@ -1,0 +1,22 @@
+[package]
+name = "gridflow-store-sqlite"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "SQLite implementation of the GridFlow storage contract."
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+chrono = { workspace = true, features = ["clock"] }
+gridflow-core = { path = "../core" }
+gridflow-store = { path = "../store" }
+sqlx = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+gridflow-store = { path = "../store", features = ["contract"] }
+tokio = { workspace = true, features = ["macros", "rt"] }
