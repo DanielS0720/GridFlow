@@ -9,8 +9,8 @@ use std::sync::Arc;
 use chrono::NaiveDate;
 use gridflow_core::{AccountRef, EntryBuilder, Money, SystemAccount, split_paid};
 use gridflow_store::{
-    InventoryLayer, MoneyAccount, OperationDetail, OperationLine, OperationStatus, Product,
-    SerialItem, SerialStatus, Store,
+    CostAdjustment, InventoryLayer, MoneyAccount, OperationDetail, OperationLine, OperationStatus,
+    Product, SerialItem, SerialStatus, Store,
 };
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -79,8 +79,9 @@ pub async fn purchase_discount(
 enum CostTarget {
     /// The untouched layer of the line, by purchase line number: Inventory.
     Layer(i32),
-    /// Each serial item of the line, with the part of the discount it takes: Inventory.
-    Serials(Vec<(Uuid, i64)>),
+    /// Each serial item of the line, with its new cost and the part of the discount it takes:
+    /// Inventory.
+    Serials(Vec<(Uuid, i64, i64)>),
     /// The goods were partly or wholly sold, returned or are services: Cost of sales.
     CostOfSales,
 }
@@ -231,7 +232,8 @@ async fn record_discount(
     let mut entry = EntryBuilder::new(request.date, memo);
     let mut op_lines = Vec::with_capacity(matched.len());
     let mut repriced: Vec<i32> = Vec::new();
-    let mut serial_costs: Vec<(Uuid, i64)> = Vec::new();
+    let mut layer_amounts: Vec<(i32, i64)> = Vec::new();
+    let mut serial_costs: Vec<(Uuid, i64, i64)> = Vec::new();
     for (line_no, (src, subtotal, returned, discounted)) in matched.iter().enumerate() {
         let line_no = i32::try_from(line_no).expect("at most 200 lines");
         let computed = ctx.money_line(
@@ -290,6 +292,7 @@ async fn record_discount(
                         layer.cost_in -= subtotal_base;
                         layer.cost_remaining -= subtotal_base;
                         repriced.push(source_line);
+                        layer_amounts.push((source_line, subtotal_base));
                         SystemAccount::Inventory
                     }
                     CostTarget::Serials(costs) => {
@@ -348,11 +351,35 @@ async fn record_discount(
             .reprice_layer(layer.id, layer.cost_in, layer.cost_remaining)
             .await?;
     }
-    serial_costs.sort_by_key(|(id, _)| *id);
-    for (id, cost) in serial_costs {
+    serial_costs.sort_by_key(|(id, ..)| *id);
+    for (id, cost, _) in &serial_costs {
         ctx.tx
-            .set_serial_status(id, SerialStatus::InStock, Some(cost))
+            .set_serial_status(*id, SerialStatus::InStock, Some(*cost))
             .await?;
+    }
+    let mut adjustments: Vec<CostAdjustment> = Vec::new();
+    for (line_no, amount) in layer_amounts {
+        if let Some(layer) = layers.get(&line_no)
+            && amount > 0
+        {
+            adjustments.push(CostAdjustment {
+                operation_id: op.id,
+                target: gridflow_store::CostTarget::Layer(layer.id),
+                amount,
+            });
+        }
+    }
+    for (id, _, part) in serial_costs {
+        if part > 0 {
+            adjustments.push(CostAdjustment {
+                operation_id: op.id,
+                target: gridflow_store::CostTarget::SerialItem(id),
+                amount: part,
+            });
+        }
+    }
+    if !adjustments.is_empty() {
+        ctx.tx.insert_cost_adjustments(&adjustments).await?;
     }
     write_settlement(&mut ctx, op.id, pending).await?;
     ctx.commit(op.id).await
@@ -395,7 +422,7 @@ fn cost_target(
             units
                 .iter()
                 .zip(parts)
-                .map(|(unit, part)| (unit.id, unit.cost - part))
+                .map(|(unit, part)| (unit.id, unit.cost - part, part))
                 .collect(),
         ));
     }

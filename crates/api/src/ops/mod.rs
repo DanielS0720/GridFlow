@@ -24,6 +24,7 @@ use uuid::Uuid;
 use crate::error::ApiError;
 
 pub mod adjustment;
+pub mod cancel;
 pub mod discount;
 pub mod document;
 pub mod expense;
