@@ -58,6 +58,10 @@ pub fn plan_settlement(
         return invalid("at least one open item must be settled");
     };
     let document = first.currency;
+    let mut seen = std::collections::HashSet::with_capacity(items.len());
+    if !items.iter().all(|(item, _)| seen.insert(item.id)) {
+        return invalid("each open item may be allocated once");
+    }
     if !account.active {
         return invalid("the money account is inactive");
     }
@@ -410,5 +414,27 @@ mod tests {
             &[(receivable, 100)],
         );
         assert!(matches!(result, Err(ApiError::Validation(_))));
+    }
+
+    #[test]
+    fn an_open_item_cannot_be_allocated_twice() {
+        let item = payable(2, "MXN", 1_000, 1_000, 0);
+        let mut builder = entry();
+        let result = plan_settlement(
+            &mut builder,
+            currency("MXN"),
+            OpenItemKind::Payable,
+            &account("MXN"),
+            1_000,
+            None,
+            &[(item.clone(), 500), (item, 500)],
+        );
+        match result {
+            Err(ApiError::Validation(message)) => {
+                assert_eq!(message, "each open item may be allocated once");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(builder.build().is_err(), "nothing was added to the entry");
     }
 }

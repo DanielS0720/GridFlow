@@ -173,6 +173,82 @@ async fn usd_cash_purchase_from_mxn_account() {
 }
 
 #[tokio::test]
+async fn mxn_cash_purchase_from_mxn_account_has_no_fx() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cable = product(&app, &token, "Cable", false).await;
+        let cash = account(&app, &token, "Caja", "MXN").await;
+        let body = json!({
+            "date": "2027-01-10",
+            "currency": "MXN",
+            "payment": { "type": "cash", "money_account_id": cash },
+            "lines": [{ "product_id": cable, "quantity": "2", "unit_price": 50000, "tax": vat16() }],
+        });
+        let operation = created(&app, "/purchases", &token, "operation", &body).await;
+        assert_eq!(net(&operation, "money"), -116_000, "{}", app.engine);
+        assert_eq!(net(&operation, "accounts_payable"), 0);
+        assert_eq!(net(&operation, "vat_input_pending"), 0);
+        assert_eq!(net(&operation, "vat_input_paid"), 16_000);
+        let lines = operation["entry"]["lines"].as_array().unwrap();
+        assert!(
+            lines
+                .iter()
+                .all(|l| l["account"] != "fx_gain" && l["account"] != "fx_loss")
+        );
+        assert_eq!(operation["movements"][0]["amount"], -116_000);
+        assert_eq!(operation["movements"][0]["amount_base"], -116_000);
+        let items = payables(&app, &token).await;
+        assert_eq!(
+            (
+                items[0]["outstanding"].as_i64(),
+                items[0]["outstanding_base"].as_i64()
+            ),
+            (Some(0), Some(0))
+        );
+    }
+}
+
+#[tokio::test]
+async fn usd_cash_purchase_from_usd_account() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cable = product(&app, &token, "Cable", false).await;
+        let bank = account(&app, &token, "Bank USD", "USD").await;
+        let body = json!({
+            "date": "2027-01-10",
+            "currency": "USD",
+            "rate": "17.5",
+            "payment": { "type": "cash", "money_account_id": bank },
+            "lines": [{ "product_id": cable, "quantity": "10", "unit_price": 1000, "tax": vat16() }],
+        });
+        let operation = created(&app, "/purchases", &token, "operation", &body).await;
+        let lines = operation["entry"]["lines"].as_array().unwrap();
+        let debit: i64 = lines.iter().map(|l| l["debit"].as_i64().unwrap()).sum();
+        let credit: i64 = lines.iter().map(|l| l["credit"].as_i64().unwrap()).sum();
+        assert_eq!(debit, credit, "{}", app.engine);
+        assert_eq!(net(&operation, "inventory"), 175_000);
+        assert_eq!(net(&operation, "money"), -203_000);
+        assert_eq!(net(&operation, "accounts_payable"), 0);
+        assert_eq!(net(&operation, "vat_input_paid"), 28_000);
+        assert!(
+            lines
+                .iter()
+                .all(|l| l["account"] != "fx_gain" && l["account"] != "fx_loss")
+        );
+        assert_eq!(operation["movements"][0]["amount"], -11_600);
+        assert_eq!(operation["movements"][0]["amount_base"], -203_000);
+        let items = payables(&app, &token).await;
+        assert_eq!(
+            (
+                items[0]["outstanding"].as_i64(),
+                items[0]["outstanding_base"].as_i64()
+            ),
+            (Some(0), Some(0))
+        );
+    }
+}
+
+#[tokio::test]
 async fn serial_purchase_creates_items_with_split_cost() {
     for app in engines().await {
         let token = app.owner_token().await;

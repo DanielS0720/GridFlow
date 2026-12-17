@@ -21,7 +21,7 @@ Phase 1's Global Constraints all still apply (English code and messages; money n
 - **Proration** always goes through `gridflow_core::share` (Task 1). When the last part of a whole is taken, the taker gets exactly what is left, so repeated partial takes always add up to the original amount.
 - **Records are never edited or deleted (§7.7).** Corrections are cancellations (Task 18) plus new operations. Master data (categories, contacts, accounts, products) is deactivated, never deleted.
 - **One operation = one `StoreTx` = one journal entry.** Any error before `commit` leaves the store unchanged (dropping a `StoreTx` rolls back).
-- **Lock order (PostgreSQL)**, to avoid deadlocks: settings row → operations → products → open items → fixed assets; within each kind, ascending id. SQLite takes the database write lock at `begin` (`BEGIN IMMEDIATE`), so its lock methods are plain reads.
+- **Lock order (PostgreSQL)**, to avoid deadlocks: settings row → operations → products → serial items → open items → fixed assets; within each kind, ascending id. SQLite takes the database write lock at `begin` (`BEGIN IMMEDIATE`), so its lock methods are plain reads.
 - **Posting dates:** an operation's date must be after `settings.closed_through` (409 `period_closed`) and not before the active opening's date (422).
 - **Roles:** reads need any signed-in user; operations and master-data writes need owner or bookkeeper (the new `Writer` extractor, 403 for viewers); settings, period close and password resets need owner.
 - **Every operation records `created_by`** (the signed-in user).

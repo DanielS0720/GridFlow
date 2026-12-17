@@ -157,17 +157,23 @@ impl PostingContext {
         rate: Option<ExchangeRate>,
     ) -> Result<LineMoney, ApiError> {
         let line = TaxLine::from_subtotal(subtotal, treatment)?;
-        let (subtotal_base, tax_base) = match rate {
-            None if subtotal.currency == self.base() => (line.subtotal.minor, line.tax.minor),
-            None => {
+        let in_base = subtotal.currency == self.base();
+        let (subtotal_base, tax_base) = match (in_base, rate) {
+            (true, None) => (line.subtotal.minor, line.tax.minor),
+            (false, Some(rate)) => (
+                convert(line.subtotal, rate, self.base())?.minor,
+                convert(line.tax, rate, self.base())?.minor,
+            ),
+            (true, Some(_)) => {
+                return Err(ApiError::Backend(
+                    "money_line: a base-currency amount with a rate".into(),
+                ));
+            }
+            (false, None) => {
                 return Err(ApiError::Backend(
                     "money_line: a foreign amount without a rate".into(),
                 ));
             }
-            Some(rate) => (
-                convert(line.subtotal, rate, self.base())?.minor,
-                convert(line.tax, rate, self.base())?.minor,
-            ),
         };
         Ok(LineMoney {
             subtotal: line.subtotal.minor,
@@ -225,6 +231,9 @@ impl PostingContext {
     }
 
     /// Commits and reads the operation back with everything it wrote.
+    ///
+    /// If the commit succeeds but reading the detail back fails, the caller gets a `500` although
+    /// the operation was recorded; a client that retries should list operations first.
     pub async fn commit(self, op_id: Uuid) -> Result<OperationDetail, ApiError> {
         self.tx.commit().await?;
         Ok(self.store.operation_detail(op_id).await?)
