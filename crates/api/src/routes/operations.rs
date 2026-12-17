@@ -31,11 +31,15 @@ pub struct OperationDto {
     pub kind: OperationKind,
     pub date: NaiveDate,
     pub contact_id: Option<Uuid>,
-    /// The document currency every amount of its lines is in.
+    /// The document currency every amount of its lines is in. For a transfer, which has no
+    /// lines, it is the sending money account's currency and informational only.
     #[schema(value_type = String, example = "MXN")]
     pub currency: String,
     /// The exchange rate to the base currency, as a decimal string, or `null` in the base
-    /// currency.
+    /// currency. For a transfer, which has no lines, it is informational: it is what the request
+    /// stated, and `null` when either money account is in the base currency (a transfer from a
+    /// foreign account into a base-currency account has `rate: null`). The base values of a
+    /// transfer come from `movements` and `entry`, never from `amount × rate`.
     #[schema(example = "17.500000")]
     pub rate: Option<String>,
     pub memo: String,

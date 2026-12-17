@@ -51,7 +51,7 @@ Every operation's journal entry is built with `EntryBuilder` (Task 3): `add(acco
 | Collection, per allocation | +Money `paid` · −AccountsReceivable `carrying` · −FxGain (`paid − carrying`) when positive, else +FxLoss · +VatOutputPending `vat` · −VatOutputCollected `vat` |
 | Payment, per allocation | −Money `paid` · +AccountsPayable `carrying` · −FxGain (`carrying − paid`) when positive, else +FxLoss · −VatInputPending `vat` · +VatInputPaid `vat` |
 | Cash purchase / sale / expense / asset | the document's own entry **plus** one full payment or collection of its own open item, in the same entry |
-| Transfer | +Money(to) `B` · −Money(from) `B` (`B` = base value of the amount sent) |
+| Transfer | +Money(to) `B` · −Money(from) `B` (`B` = `amount_sent` if the from-account is in base currency; else `amount_received` if the to-account is in base currency (rate refused); else `amount_sent` converted with the rate) |
 | Owner contribution / withdrawal | ±Money `B` · ∓OwnerEquity `B` |
 | Inventory adjustment | `shrinkage`: +Shrinkage `C` · −Inventory `C`. `count` out: +OtherExpenses `C` · −Inventory `C`. `count` in: +Inventory `V` · −OtherIncome `V` |
 | Customer return | +Revenue `S_r` (category) · +Inventory `C_r` · −CostOfSales `C_r` · VAT and receivable/refund side per `plan_reduction` (Task 16) |
@@ -526,7 +526,7 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
 - Create: `crates/api/src/ops/money.rs`, `crates/api/src/routes/money_movements.rs`, `crates/api/tests/money.rs`
 
 **Interfaces:**
-- Produces: `POST /transfers { date, from_account_id, to_account_id, amount_sent, amount_received?, rate?, memo? }` (same currency → `amount_received` absent and equal; different → `amount_received` required; base value `B` = `amount_sent` if the from-account is in base currency, else `amount_sent` converted with `rate` (required)); `POST /owner-contributions` and `POST /owner-withdrawals { date, money_account_id, amount, rate?, memo? }`. Same account on both sides → 422. These operations do not touch the income statement (§7.8).
+- Produces: `POST /transfers { date, from_account_id, to_account_id, amount_sent, amount_received?, rate?, memo? }` (same currency → `amount_received` absent and equal; different → `amount_received` required; base value `B` = `amount_sent` if the from-account is in base currency; else `amount_received` if the to-account is in base currency (`rate` refused); else `amount_sent` converted with `rate` (required)); `POST /owner-contributions` and `POST /owner-withdrawals { date, money_account_id, amount, rate?, memo? }`. Same account on both sides → 422. These operations do not touch the income statement (§7.8).
 
 - [x] **Step 1: Write the failing tests:** `mxn_transfer_moves_balance`; `usd_to_mxn_transfer_records_both_amounts`; `owner_contribution_and_withdrawal_hit_equity`; `same_account_rejected`.
 - [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
