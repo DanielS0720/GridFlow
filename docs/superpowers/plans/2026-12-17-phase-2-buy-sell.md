@@ -174,17 +174,17 @@ crates/api/tests/  common/mod.rs (engines()), one file per task's flow tests
   - `pub fn months_due(in_service: NaiveDate, depreciated_through: Option<NaiveDate>, through: NaiveDate) -> Vec<NaiveDate>`: the month-end dates to post, starting the month after `in_service` (§7.9), after `depreciated_through`, up to the month end on or before `through`.
   - `pub fn depreciation_for(cost: i64, accumulated: i64, rate_bp: u32) -> Result<i64, CoreError>`: `min(monthly_amount, cost − accumulated)`, never negative.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `builder_puts_signs_on_sides_and_skips_zeros`: add(+Inventory 100), add(VatInputPending 0), add(−AP 100) → two lines, debit 100 / credit 100.
   - `builder_rejects_unbalanced`: +100, −99 → `UnbalancedEntry`.
   - `default_rates_follow_lisr_34`: the five values above.
   - `monthly_amount_rounds_half_away`: cost 1_000_000, 3000 bp → 25_000; cost 100_001, 1000 bp → 833.
   - `months_due_starts_the_month_after_service`: in service 2027-01-15, none through, up to 2027-04-10 → [2027-02-28, 2027-03-31]; depreciated through 2027-02-28 → [2027-03-31].
   - `last_month_takes_only_the_rest`: cost 1000, accumulated 990, monthly 25 → 10; accumulated 1000 → 0.
-- [ ] **Step 2:** `cargo test -p gridflow-core` → fail.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** `cargo test -p gridflow-core` → pass.
-- [ ] **Step 5:** Commit `feat(core): journal builder and straight-line depreciation`.
+- [x] **Step 2:** `cargo test -p gridflow-core` → fail.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** `cargo test -p gridflow-core` → pass.
+- [x] **Step 5:** Commit `feat(core): journal builder and straight-line depreciation`.
 
 ---
 

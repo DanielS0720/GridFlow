@@ -23,6 +23,8 @@ pub enum CoreError {
     InvalidQuantity,
     #[error("invalid amount")]
     InvalidAmount,
+    #[error("invalid depreciation rate")]
+    InvalidDepreciationRate,
     #[error("insufficient stock: {available} available")]
     InsufficientStock { available: Quantity },
 }
@@ -63,6 +65,10 @@ mod tests {
         );
         assert_eq!(CoreError::InvalidQuantity.to_string(), "invalid quantity");
         assert_eq!(CoreError::InvalidAmount.to_string(), "invalid amount");
+        assert_eq!(
+            CoreError::InvalidDepreciationRate.to_string(),
+            "invalid depreciation rate"
+        );
         assert_eq!(
             CoreError::InsufficientStock {
                 available: Quantity::from_milli(4500)

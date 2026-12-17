@@ -79,6 +79,7 @@ impl From<CoreError> for ApiError {
             CoreError::TooFewLines => "a journal entry needs at least two lines".to_owned(),
             CoreError::InvalidQuantity => "invalid quantity".to_owned(),
             CoreError::InvalidAmount => "invalid amount".to_owned(),
+            CoreError::InvalidDepreciationRate => "invalid depreciation rate".to_owned(),
             CoreError::InsufficientStock { .. } => {
                 return ApiError::Conflict("insufficient_stock");
             }
@@ -248,7 +249,8 @@ mod tests {
             CoreError::TooFewLines => 7,
             CoreError::InvalidQuantity => 8,
             CoreError::InvalidAmount => 9,
-            CoreError::InsufficientStock { .. } => 10,
+            CoreError::InvalidDepreciationRate => 10,
+            CoreError::InsufficientStock { .. } => 11,
         }
     }
 
@@ -288,6 +290,10 @@ mod tests {
             ),
             (CoreError::InvalidQuantity, "invalid quantity"),
             (CoreError::InvalidAmount, "invalid amount"),
+            (
+                CoreError::InvalidDepreciationRate,
+                "invalid depreciation rate",
+            ),
         ];
         let out_of_stock = CoreError::InsufficientStock {
             available: Quantity::from_milli(4500),
