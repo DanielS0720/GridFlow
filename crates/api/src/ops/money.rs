@@ -3,7 +3,9 @@
 //!
 //! None of them has lines, open items or settlements: the entry and the money movements are the
 //! whole record. A transfer moves one base-currency value `B` from one money account to the other,
-//! so it never posts an exchange gain or loss.
+//! so it never posts an exchange gain or loss. A base-currency account always holds the same
+//! amount in its own currency and in the base currency, so `B` is what the base-currency side of a
+//! transfer says it is: `amount_sent` from a base-currency account, `amount_received` into one.
 
 use std::sync::Arc;
 
@@ -40,9 +42,10 @@ pub struct TransferRequest {
     #[schema(example = 1_750_000)]
     pub amount_received: Option<i64>,
     /// The exchange rate of `from_account_id`'s currency to the base currency, a decimal string
-    /// with up to 6 decimals. Required when that account is in a foreign currency, refused when
-    /// it is in the base currency. The base value of the transfer is `amount_sent` converted
-    /// with it.
+    /// with up to 6 decimals. Required only when both accounts are in foreign currencies, where
+    /// the base value of the transfer is `amount_sent` converted with it. Refused when either
+    /// account is in the base currency: the base value is then `amount_sent` (sending account in
+    /// the base currency) or `amount_received` (receiving account in the base currency).
     #[schema(example = "17.500000")]
     pub rate: Option<String>,
     /// Up to 500 characters.
@@ -72,10 +75,12 @@ pub struct OwnerMovementRequest {
 /// Transfers between two money accounts: validate → begin → read both accounts → compute the
 /// base value → record → money movements → commit.
 ///
-/// The operation's currency is the sending account's and its rate is the request's. The entry
-/// debits the receiving account and credits the sending one for the same base value `B`; the
-/// receiving account's movement records `amount_received` in its own currency with base value
-/// `B`.
+/// The base value `B` is `amount_sent` when the sending account is in the base currency,
+/// `amount_received` when only the receiving account is, and `amount_sent` converted with the
+/// required `rate` when neither is. The operation's currency is the sending account's and its
+/// rate is the request's, so it has none when either account is in the base currency. The entry
+/// debits the receiving account and credits the sending one for `B`; the receiving account's
+/// movement records `amount_received` in its own currency with base value `B`.
 pub async fn transfer(
     store: &Arc<dyn Store>,
     user_id: Uuid,
@@ -107,7 +112,12 @@ pub async fn transfer(
             )
         })?
     };
-    let value = base_value(ctx.base(), from.currency, request.amount_sent, rate)?;
+    let value = transfer_value(
+        ctx.base(),
+        (from.currency, request.amount_sent),
+        (to.currency, received),
+        rate,
+    )?;
 
     let mut entry = EntryBuilder::new(request.date, memo.clone());
     entry
@@ -220,6 +230,26 @@ fn movement(operation_id: Uuid, account_id: Uuid, amount: i64, amount_base: i64)
     }
 }
 
+/// The base value `B` of a transfer, from `(currency, amount)` of each side. Into a base-currency
+/// account from a foreign one it is what that account receives, and `rate` is refused; anywhere
+/// else it is [`base_value`] of what is sent.
+fn transfer_value(
+    base: Currency,
+    (from, sent): (Currency, i64),
+    (to, received): (Currency, i64),
+    rate: Option<ExchangeRate>,
+) -> Result<i64, ApiError> {
+    if from != base && to == base {
+        if rate.is_some() {
+            return invalid(
+                "rate must be left out when the receiving account is in the base currency",
+            );
+        }
+        return Ok(received);
+    }
+    base_value(base, from, sent, rate)
+}
+
 /// What `amount` of `currency` is worth in the base currency: itself in the base currency, where
 /// `rate` must be left out, and converted with `rate`, which is then required, in any other
 /// currency. It must come to at least one minor unit.
@@ -276,6 +306,29 @@ mod tests {
         );
         assert_eq!(
             message(base_value(mxn, usd, 1_234, None)),
+            "rate is required when the money account is not in the base currency"
+        );
+    }
+
+    #[test]
+    fn a_transfer_is_worth_what_its_base_currency_side_says() {
+        let (mxn, usd, eur) = (currency("MXN"), currency("USD"), currency("EUR"));
+        let rate = ExchangeRate::parse("17").unwrap();
+        let value = |from, to, rate| transfer_value(mxn, from, to, rate);
+        assert_eq!(value((mxn, 500), (mxn, 500), None).unwrap(), 500);
+        assert_eq!(value((mxn, 500), (usd, 30), None).unwrap(), 500);
+        assert_eq!(value((usd, 30), (mxn, 497), None).unwrap(), 497);
+        assert_eq!(value((usd, 30), (eur, 25), Some(rate)).unwrap(), 510);
+        assert_eq!(
+            message(value((usd, 30), (mxn, 497), Some(rate))),
+            "rate must be left out when the receiving account is in the base currency"
+        );
+        assert_eq!(
+            message(value((mxn, 500), (usd, 30), Some(rate))),
+            "rate must be left out when the money account is in the base currency"
+        );
+        assert_eq!(
+            message(value((usd, 30), (eur, 25), None)),
             "rate is required when the money account is not in the base currency"
         );
     }

@@ -18,13 +18,15 @@ use crate::routes::purchases::PostedOperationResponse;
 ///
 /// Both accounts must be active and different. When they are in the same currency
 /// `amount_received` is left out and the account receives `amount_sent`; otherwise it is required.
-/// The base value of the transfer is `amount_sent` when the sending account is in the base
-/// currency (`rate` is refused) and `amount_sent` converted at `rate` otherwise (`rate` is
-/// required). The entry debits the receiving account and credits the sending one for that same
-/// base value, so a transfer never posts an exchange gain or loss and does not touch the income
-/// statement; the receiving account's movement records `amount_received` in its own currency
-/// with that base value. The operation's currency is the sending account's. `warnings` is
-/// always empty.
+/// The base value `B` of the transfer is `amount_sent` when the sending account is in the base
+/// currency, `amount_received` when only the receiving account is (so a base-currency account
+/// always holds the same amount in its own currency and in the base currency), and `amount_sent`
+/// converted at `rate` when neither is. `rate` is required only in that last case and refused
+/// otherwise. The entry debits the receiving account and credits the sending one for `B`, so a
+/// transfer never posts an exchange gain or loss and does not touch the income statement; the
+/// receiving account's movement records `amount_received` in its own currency with base value
+/// `B`. The operation's currency is the sending account's, and it has a rate only when `rate`
+/// was given. `warnings` is always empty.
 #[utoipa::path(
     post,
     path = "/transfers",
@@ -36,7 +38,7 @@ use crate::routes::purchases::PostedOperationResponse;
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
         (status = 409, description = "The date is in a closed period (`period_closed`), or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
-        (status = 422, description = "A field is invalid: the same account on both sides, an unknown or inactive money account, the amounts, the received amount (required between currencies, refused within one), the rate, the memo, a date before the opening balance, or a body that is not the expected JSON (`validation_error`)", body = ErrorBody),
+        (status = 422, description = "A field is invalid: the same account on both sides, an unknown or inactive money account, the amounts, the received amount (required between currencies, refused within one), the rate (required only when neither account is in the base currency), the memo, a date before the opening balance, or a body that is not the expected JSON (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )
 )]

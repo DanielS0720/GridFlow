@@ -161,13 +161,13 @@ async fn usd_to_mxn_transfer_records_both_amounts() {
         let token = app.owner_token().await;
         let dollars = account(&app, &token, "Banco USD", "USD").await;
         let pesos = account(&app, &token, "Banco MXN", "MXN").await;
-        let body = transfer(&dollars, &pesos, 100_000, Some(1_750_000), Some("17.5"));
+        let body = transfer(&dollars, &pesos, 100_000, Some(1_750_000), None);
         let (status, response) = post(&app, "/transfers", &token, &body).await;
         assert_eq!(status, 201, "{}: {response}", app.engine);
         let operation = &response["operation"];
         assert_eq!(operation["kind"], "transfer");
         assert_eq!(operation["currency"], "USD");
-        assert_eq!(operation["rate"], "17.500000");
+        assert_eq!(operation["rate"], Value::Null);
         assert_eq!(leg(operation, &pesos), (1_750_000, 0), "{}", app.engine);
         assert_eq!(leg(operation, &dollars), (0, 1_750_000));
         assert_eq!(system_legs(operation), vec![]);
@@ -178,6 +178,35 @@ async fn usd_to_mxn_transfer_records_both_amounts() {
             (-100_000, -1_750_000)
         );
         assert_eq!(balance(&app, &token, &pesos).await, (1_750_000, 1_750_000));
+    }
+}
+
+#[tokio::test]
+async fn usd_to_mxn_transfer_is_worth_what_the_peso_account_receives() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let dollars = account(&app, &token, "Banco USD", "USD").await;
+        let pesos = account(&app, &token, "Banco MXN", "MXN").await;
+        let body = transfer(&dollars, &pesos, 40_000, Some(695_200), None);
+        let operation = created(&app, "/transfers", &token, "operation", &body).await;
+        assert_eq!(operation["rate"], Value::Null);
+        assert_eq!(leg(&operation, &pesos), (695_200, 0), "{}", app.engine);
+        assert_eq!(leg(&operation, &dollars), (0, 695_200));
+        assert_eq!(system_legs(&operation), vec![]);
+        assert_eq!(movement(&operation, &dollars), (-40_000, -695_200));
+        assert_eq!(movement(&operation, &pesos), (695_200, 695_200));
+        assert_eq!(balance(&app, &token, &pesos).await, (695_200, 695_200));
+        assert_eq!(balance(&app, &token, &dollars).await, (-40_000, -695_200));
+
+        let body = transfer(&dollars, &pesos, 60_000, Some(1_050_000), None);
+        created(&app, "/transfers", &token, "operation", &body).await;
+        let (peso_balance, peso_base) = balance(&app, &token, &pesos).await;
+        assert_eq!(peso_balance, 1_745_200, "{}", app.engine);
+        assert_eq!(peso_balance, peso_base);
+        assert_eq!(
+            balance(&app, &token, &dollars).await,
+            (-100_000, -1_745_200)
+        );
     }
 }
 
@@ -319,6 +348,7 @@ async fn invalid_requests_write_nothing() {
         let cash = account(&app, &token, "Caja", "MXN").await;
         let bank = account(&app, &token, "Banco", "MXN").await;
         let dollars = account(&app, &token, "Banco USD", "USD").await;
+        let euros = account(&app, &token, "Banco EUR", "EUR").await;
         let retired = account(&app, &token, "Vieja", "MXN").await;
         let (status, _) = patch(
             &app,
@@ -365,8 +395,16 @@ async fn invalid_requests_write_nothing() {
                 "rate must be left out when the money account is in the base currency",
             ),
             (
-                transfer(&dollars, &cash, 1_000, Some(17_000), None),
+                transfer(&dollars, &euros, 1_000, Some(900), None),
                 "rate is required when the money account is not in the base currency",
+            ),
+            (
+                transfer(&dollars, &cash, 1_000, Some(17_000), Some("17")),
+                "rate must be left out when the receiving account is in the base currency",
+            ),
+            (
+                transfer(&cash, &dollars, 17_000, Some(1_000), Some("17")),
+                "rate must be left out when the money account is in the base currency",
             ),
             (
                 with(peso_transfer(), "from_account_id", json!(GHOST)),
@@ -393,11 +431,11 @@ async fn invalid_requests_write_nothing() {
                 "amount_received must be left out when both accounts share a currency",
             ),
             (
-                transfer(&dollars, &cash, 1, Some(1), Some("0.000001")),
+                transfer(&dollars, &euros, 1, Some(1), Some("0.000001")),
                 "the amount is worth less than one minor unit of the base currency",
             ),
             (
-                transfer(&dollars, &cash, i64::MAX, Some(1), Some("17")),
+                transfer(&dollars, &euros, i64::MAX, Some(1), Some("17")),
                 "amount out of range",
             ),
         ];
