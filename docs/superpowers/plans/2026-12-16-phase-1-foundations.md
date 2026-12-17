@@ -227,7 +227,7 @@ crates/api/                     # package gridflow-api (lib + bin "gridflow-api"
   - `JournalEntry::new(date, memo, lines) -> Result<JournalEntry, CoreError>` assigns `Uuid::now_v7()` and validates: at least 2 lines; each line has exactly one of debit/credit > 0 and the other 0, no negatives; sums fit in `i64`; total debit == total credit. New `CoreError` variants: `UnbalancedEntry { debit: i64, credit: i64 }`, `InvalidLine(usize)`, `TooFewLines`.
   - `JournalEntry::reversal(&self, date: NaiveDate) -> JournalEntry`: new id, `reverses = Some(self.id)`, debit and credit swapped on every line, memo `"Reversal of {id}"`.
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
 
 ```rust
 #[test] fn accepts_balanced_entry() { assert!(JournalEntry::new(d(), "sale".into(), vec![dr(CASH, 116_000), cr(REV, 100_000), cr(VAT_OUT, 16_000)]).is_ok()); }
@@ -242,10 +242,10 @@ crates/api/                     # package gridflow-api (lib + bin "gridflow-api"
 ```
 (`SystemAccount::ALL: &[SystemAccount]` is part of the interface.)
 
-- [ ] **Step 2:** Run `cargo test -p gridflow-core ledger`. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run again. Expected: PASS.
-- [ ] **Step 5:** Commit `feat(core): double-entry journal entries and reversals`.
+- [x] **Step 2:** Run `cargo test -p gridflow-core ledger`. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run again. Expected: PASS.
+- [x] **Step 5:** Commit `feat(core): double-entry journal entries and reversals`.
 
 ---
 

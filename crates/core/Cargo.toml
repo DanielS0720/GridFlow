@@ -10,9 +10,11 @@ description = "GridFlow accounting core."
 workspace = true
 
 [dependencies]
+chrono = { workspace = true }
 rust_decimal = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
 rust_decimal_macros = { workspace = true }

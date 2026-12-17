@@ -13,6 +13,12 @@ pub enum CoreError {
     InvalidRate,
     #[error("invalid tax rate")]
     InvalidTaxRate,
+    #[error("unbalanced journal entry: debit {debit} != credit {credit}")]
+    UnbalancedEntry { debit: i64, credit: i64 },
+    #[error("invalid journal line at index {0}")]
+    InvalidLine(usize),
+    #[error("a journal entry needs at least two lines")]
+    TooFewLines,
 }
 
 #[cfg(test)]
@@ -33,5 +39,21 @@ mod tests {
         );
         assert_eq!(CoreError::InvalidRate.to_string(), "invalid exchange rate");
         assert_eq!(CoreError::InvalidTaxRate.to_string(), "invalid tax rate");
+        assert_eq!(
+            CoreError::UnbalancedEntry {
+                debit: 100,
+                credit: 99
+            }
+            .to_string(),
+            "unbalanced journal entry: debit 100 != credit 99"
+        );
+        assert_eq!(
+            CoreError::InvalidLine(2).to_string(),
+            "invalid journal line at index 2"
+        );
+        assert_eq!(
+            CoreError::TooFewLines.to_string(),
+            "a journal entry needs at least two lines"
+        );
     }
 }
