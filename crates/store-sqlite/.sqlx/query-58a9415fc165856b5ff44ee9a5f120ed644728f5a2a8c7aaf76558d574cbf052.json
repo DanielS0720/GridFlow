@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO inventory_layers\n             (id, product_id, operation_id, line_no, layer_date, qty_in, cost_in, qty_remaining,\n              cost_remaining, active)\n         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "58a9415fc165856b5ff44ee9a5f120ed644728f5a2a8c7aaf76558d574cbf052"
+}

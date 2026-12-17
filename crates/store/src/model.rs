@@ -389,6 +389,94 @@ pub struct MoneyMovement {
     pub amount_base: i64,
 }
 
+keyed_enum! {
+    /// Where one serial-tracked unit stands. Only `in_stock` units count as stock.
+    SerialStatus {
+        InStock => "in_stock",
+        Sold => "sold",
+        Returned => "returned",
+        WrittenOff => "written_off",
+        Cancelled => "cancelled",
+    }
+}
+
+keyed_enum! {
+    /// Which way a serial-tracked unit moved in an operation.
+    Direction {
+        In => "in",
+        Out => "out",
+    }
+}
+
+/// One batch of a product that came into stock together, at one cost. Sales take goods from the
+/// oldest batch first (FIFO): by `date`, then by `id`.
+///
+/// Money is in minor units of the base currency.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InventoryLayer {
+    pub id: Uuid,
+    pub product_id: Uuid,
+    /// The operation that created the layer.
+    pub operation_id: Uuid,
+    /// The line of that operation the layer came from.
+    pub line_no: i32,
+    /// When the goods came in. Layers are consumed in ascending `date`.
+    pub date: NaiveDate,
+    /// What came in. Positive.
+    pub qty_in: Quantity,
+    /// What it cost, in total. Not negative.
+    pub cost_in: i64,
+    /// What has not been taken yet, between 0 and `qty_in`.
+    pub qty_remaining: Quantity,
+    /// The cost that goes with `qty_remaining`. Not negative.
+    pub cost_remaining: i64,
+    /// `false` once the layer no longer counts, for example after its operation is cancelled.
+    pub active: bool,
+}
+
+/// Goods one operation line took from one layer, and the cost they carried.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Consumption {
+    pub operation_id: Uuid,
+    pub line_no: i32,
+    pub layer_id: Uuid,
+    /// Positive.
+    pub quantity: Quantity,
+    /// In the base currency. Not negative.
+    pub cost: i64,
+}
+
+/// One unit of a serial-tracked product. A serial is unique within its product.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SerialItem {
+    pub id: Uuid,
+    pub product_id: Uuid,
+    pub serial: String,
+    /// What the unit cost, in the base currency. Not negative.
+    pub cost: i64,
+    pub status: SerialStatus,
+}
+
+/// A serial-tracked unit coming in or going out in an operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SerialMovement {
+    pub serial_item_id: Uuid,
+    pub operation_id: Uuid,
+    pub line_no: i32,
+    pub direction: Direction,
+    /// The unit's cost at the time, in the base currency.
+    pub cost: i64,
+}
+
+/// What a product has in stock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StockRow {
+    pub product_id: Uuid,
+    pub on_hand: Quantity,
+    /// The cost of `on_hand`, in minor units of the base currency.
+    pub value_base: i64,
+}
+
 /// An operation with everything it wrote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OperationDetail {
@@ -522,6 +610,28 @@ mod tests {
         assert_eq!(OperationKind::from_key("Sale"), None);
         assert_eq!(OperationStatus::from_key("canceled"), None);
         assert_eq!(OpenItemKind::from_key("payables"), None);
+    }
+
+    #[test]
+    fn serial_statuses_and_directions_have_stable_keys() {
+        assert_keys_match_serde(SerialStatus::ALL, SerialStatus::key);
+        let keys: Vec<_> = SerialStatus::ALL.iter().map(SerialStatus::key).collect();
+        assert_eq!(
+            keys,
+            ["in_stock", "sold", "returned", "written_off", "cancelled"]
+        );
+        assert_keys_match_serde(Direction::ALL, Direction::key);
+        let keys: Vec<_> = Direction::ALL.iter().map(Direction::key).collect();
+        assert_eq!(keys, ["in", "out"]);
+        for status in SerialStatus::ALL {
+            assert_eq!(SerialStatus::from_key(status.key()), Some(*status));
+        }
+        for direction in Direction::ALL {
+            assert_eq!(Direction::from_key(direction.key()), Some(*direction));
+        }
+        assert_eq!(SerialStatus::from_key("In_Stock"), None);
+        assert_eq!(SerialStatus::from_key("written-off"), None);
+        assert_eq!(Direction::from_key("IN"), None);
     }
 
     #[test]

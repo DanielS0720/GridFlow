@@ -5,18 +5,19 @@
 
 use async_trait::async_trait;
 use chrono::NaiveDate;
-use gridflow_core::JournalEntry;
+use gridflow_core::{JournalEntry, Quantity};
 use gridflow_store::{
-    BusinessSettings, Category, Contact, MoneyAccount, MoneyMovement, OpenItem, Operation,
-    OperationKind, OperationLine, OperationStatus, Product, REVERSED_ENTRY_NOT_FOUND,
-    SettlementRow, StoreError, StoreTx, validate_entry,
+    BusinessSettings, Category, Consumption, Contact, InventoryLayer, MoneyAccount, MoneyMovement,
+    OpenItem, Operation, OperationKind, OperationLine, OperationStatus, Product,
+    REVERSED_ENTRY_NOT_FOUND, SerialItem, SerialMovement, SerialStatus, SettlementRow, StoreError,
+    StoreTx, validate_entry,
 };
 use sqlx::{Sqlite, Transaction};
 use uuid::Uuid;
 
 use crate::{
     backend, encode_account, encode_date, encode_timestamp, fetch_category, fetch_contact,
-    fetch_money_account, fetch_product, fetch_settings, now, operations,
+    fetch_money_account, fetch_product, fetch_settings, inventory, now, operations,
 };
 
 /// A write transaction that owns its pooled connection. Dropping it rolls back.
@@ -176,6 +177,74 @@ impl StoreTx for SqliteTx {
 
     async fn dependents(&mut self, operation_id: Uuid) -> Result<Vec<Operation>, StoreError> {
         operations::dependents(&mut self.tx, operation_id).await
+    }
+
+    async fn open_layers(&mut self, product_id: Uuid) -> Result<Vec<InventoryLayer>, StoreError> {
+        inventory::open_layers(&mut *self.tx, product_id).await
+    }
+
+    async fn insert_layer(&mut self, layer: &InventoryLayer) -> Result<(), StoreError> {
+        inventory::insert_layer(&mut self.tx, layer).await
+    }
+
+    async fn layers_for_operation(
+        &mut self,
+        operation_id: Uuid,
+    ) -> Result<Vec<InventoryLayer>, StoreError> {
+        inventory::layers_for_operation(&mut *self.tx, operation_id).await
+    }
+
+    async fn update_layer(
+        &mut self,
+        id: Uuid,
+        qty_remaining: Quantity,
+        cost_remaining: i64,
+        active: bool,
+    ) -> Result<(), StoreError> {
+        inventory::update_layer(&mut self.tx, id, qty_remaining, cost_remaining, active).await
+    }
+
+    async fn insert_consumptions(&mut self, rows: &[Consumption]) -> Result<(), StoreError> {
+        inventory::insert_consumptions(&mut self.tx, rows).await
+    }
+
+    async fn consumptions_for_operation(
+        &mut self,
+        operation_id: Uuid,
+    ) -> Result<Vec<Consumption>, StoreError> {
+        inventory::consumptions_for_operation(&mut *self.tx, operation_id).await
+    }
+
+    async fn serial_items(
+        &mut self,
+        product_id: Uuid,
+        serials: &[String],
+    ) -> Result<Vec<SerialItem>, StoreError> {
+        inventory::serial_items(&mut self.tx, product_id, serials).await
+    }
+
+    async fn insert_serial_item(&mut self, item: &SerialItem) -> Result<(), StoreError> {
+        inventory::insert_serial_item(&mut self.tx, item).await
+    }
+
+    async fn set_serial_status(
+        &mut self,
+        id: Uuid,
+        status: SerialStatus,
+        cost: Option<i64>,
+    ) -> Result<(), StoreError> {
+        inventory::set_serial_status(&mut self.tx, id, status, cost).await
+    }
+
+    async fn insert_serial_movements(&mut self, rows: &[SerialMovement]) -> Result<(), StoreError> {
+        inventory::insert_serial_movements(&mut self.tx, rows).await
+    }
+
+    async fn serial_movements_for_operation(
+        &mut self,
+        operation_id: Uuid,
+    ) -> Result<Vec<SerialMovement>, StoreError> {
+        inventory::serial_movements_for_operation(&mut *self.tx, operation_id).await
     }
 
     async fn post_journal_entry(&mut self, entry: &JournalEntry) -> Result<(), StoreError> {

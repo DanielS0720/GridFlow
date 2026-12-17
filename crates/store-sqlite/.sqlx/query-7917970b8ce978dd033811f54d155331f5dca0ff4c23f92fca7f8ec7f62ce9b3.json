@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE serial_items SET status = ?, cost = COALESCE(?, cost) WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "7917970b8ce978dd033811f54d155331f5dca0ff4c23f92fca7f8ec7f62ce9b3"
+}

@@ -42,4 +42,5 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(money_accounts::update_money_account))
         .routes(routes!(products::list_products, products::create_product))
         .routes(routes!(products::update_product))
+        .routes(routes!(products::list_serials))
 }

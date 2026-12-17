@@ -1,0 +1,443 @@
+//! FIFO layers, consumptions, serial items and serial movements, and the stock read from them.
+//!
+//! The functions here are shared by the [`StoreTx`](gridflow_store::StoreTx) methods in `tx.rs`
+//! and the plain reads of [`Store`](gridflow_store::Store). Reads take any executor; writes take
+//! the connection of the transaction they belong to.
+//!
+//! Layers are never locked: the caller holds the product's row lock
+//! ([`StoreTx::lock_products`](gridflow_store::StoreTx::lock_products)), and every transaction
+//! that reads or changes a product's layers takes that lock first, so they queue on it. Serial
+//! items are different: they are locked `FOR UPDATE` when read, so that a status change cannot
+//! race with a cancellation even when it is not made under the product lock.
+
+use std::collections::HashMap;
+
+use chrono::NaiveDate;
+use gridflow_core::Quantity;
+use gridflow_store::{
+    Consumption, Direction, InventoryLayer, SerialItem, SerialMovement, SerialStatus, StockRow,
+    StoreError,
+};
+use sqlx::error::ErrorKind;
+use sqlx::{Executor, PgConnection, PgPool, Postgres};
+use uuid::Uuid;
+
+use crate::{backend, corrupt, is_violation};
+
+/// One serial unit is this many thousandths.
+const UNIT_MILLI: i64 = 1_000;
+
+const LAYER_RANGE: &str = "a layer needs a positive quantity in, a quantity remaining from 0 to it, \
+                           and costs that are not negative";
+const CONSUMPTION_RANGE: &str =
+    "a consumption needs a positive quantity and a cost that is not negative";
+const SERIAL_COST: &str = "a serial item's cost cannot be negative";
+
+/// A write to a table with range checks fails with `Invalid(message)` when one is broken.
+fn range_write_error(message: &'static str) -> impl Fn(sqlx::Error) -> StoreError {
+    move |error| {
+        if is_violation(&error, ErrorKind::CheckViolation) {
+            StoreError::Invalid(message.to_owned())
+        } else {
+            backend(error)
+        }
+    }
+}
+
+struct LayerRow {
+    id: Uuid,
+    product_id: Uuid,
+    operation_id: Uuid,
+    line_no: i32,
+    layer_date: NaiveDate,
+    qty_in: i64,
+    cost_in: i64,
+    qty_remaining: i64,
+    cost_remaining: i64,
+    active: bool,
+}
+
+impl LayerRow {
+    fn into_layer(self) -> InventoryLayer {
+        InventoryLayer {
+            id: self.id,
+            product_id: self.product_id,
+            operation_id: self.operation_id,
+            line_no: self.line_no,
+            date: self.layer_date,
+            qty_in: Quantity::from_milli(self.qty_in),
+            cost_in: self.cost_in,
+            qty_remaining: Quantity::from_milli(self.qty_remaining),
+            cost_remaining: self.cost_remaining,
+            active: self.active,
+        }
+    }
+}
+
+struct SerialItemRow {
+    id: Uuid,
+    product_id: Uuid,
+    serial: String,
+    cost: i64,
+    status: String,
+}
+
+impl SerialItemRow {
+    fn into_item(self) -> Result<SerialItem, StoreError> {
+        Ok(SerialItem {
+            id: self.id,
+            product_id: self.product_id,
+            serial: self.serial,
+            cost: self.cost,
+            status: SerialStatus::from_key(&self.status)
+                .ok_or_else(|| corrupt("serial status", &self.status, "unknown status"))?,
+        })
+    }
+}
+
+pub(crate) async fn open_layers<'e>(
+    executor: impl Executor<'e, Database = Postgres>,
+    product_id: Uuid,
+) -> Result<Vec<InventoryLayer>, StoreError> {
+    Ok(sqlx::query_as!(
+        LayerRow,
+        "SELECT id, product_id, operation_id, line_no, layer_date, qty_in, cost_in, qty_remaining,
+                cost_remaining, active
+         FROM inventory_layers
+         WHERE product_id = $1 AND active AND qty_remaining > 0
+         ORDER BY layer_date, id",
+        product_id
+    )
+    .fetch_all(executor)
+    .await
+    .map_err(backend)?
+    .into_iter()
+    .map(LayerRow::into_layer)
+    .collect())
+}
+
+pub(crate) async fn layers_for_operation<'e>(
+    executor: impl Executor<'e, Database = Postgres>,
+    operation_id: Uuid,
+) -> Result<Vec<InventoryLayer>, StoreError> {
+    Ok(sqlx::query_as!(
+        LayerRow,
+        "SELECT id, product_id, operation_id, line_no, layer_date, qty_in, cost_in, qty_remaining,
+                cost_remaining, active
+         FROM inventory_layers WHERE operation_id = $1 ORDER BY line_no, id",
+        operation_id
+    )
+    .fetch_all(executor)
+    .await
+    .map_err(backend)?
+    .into_iter()
+    .map(LayerRow::into_layer)
+    .collect())
+}
+
+pub(crate) async fn insert_layer(
+    conn: &mut PgConnection,
+    layer: &InventoryLayer,
+) -> Result<(), StoreError> {
+    sqlx::query!(
+        "INSERT INTO inventory_layers
+             (id, product_id, operation_id, line_no, layer_date, qty_in, cost_in, qty_remaining,
+              cost_remaining, active)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+        layer.id,
+        layer.product_id,
+        layer.operation_id,
+        layer.line_no,
+        layer.date,
+        layer.qty_in.milli(),
+        layer.cost_in,
+        layer.qty_remaining.milli(),
+        layer.cost_remaining,
+        layer.active
+    )
+    .execute(conn)
+    .await
+    .map_err(range_write_error(LAYER_RANGE))?;
+    Ok(())
+}
+
+pub(crate) async fn update_layer(
+    conn: &mut PgConnection,
+    id: Uuid,
+    qty_remaining: Quantity,
+    cost_remaining: i64,
+    active: bool,
+) -> Result<(), StoreError> {
+    let result = sqlx::query!(
+        "UPDATE inventory_layers SET qty_remaining = $2, cost_remaining = $3, active = $4
+         WHERE id = $1",
+        id,
+        qty_remaining.milli(),
+        cost_remaining,
+        active
+    )
+    .execute(conn)
+    .await
+    .map_err(range_write_error(LAYER_RANGE))?;
+    if result.rows_affected() == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
+}
+
+pub(crate) async fn insert_consumptions(
+    conn: &mut PgConnection,
+    rows: &[Consumption],
+) -> Result<(), StoreError> {
+    for row in rows {
+        sqlx::query!(
+            "INSERT INTO inventory_consumptions (operation_id, line_no, layer_id, quantity, cost)
+             VALUES ($1, $2, $3, $4, $5)",
+            row.operation_id,
+            row.line_no,
+            row.layer_id,
+            row.quantity.milli(),
+            row.cost
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(range_write_error(CONSUMPTION_RANGE))?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn consumptions_for_operation<'e>(
+    executor: impl Executor<'e, Database = Postgres>,
+    operation_id: Uuid,
+) -> Result<Vec<Consumption>, StoreError> {
+    Ok(sqlx::query!(
+        "SELECT operation_id, line_no, layer_id, quantity, cost
+         FROM inventory_consumptions WHERE operation_id = $1 ORDER BY line_no, layer_id",
+        operation_id
+    )
+    .fetch_all(executor)
+    .await
+    .map_err(backend)?
+    .into_iter()
+    .map(|row| Consumption {
+        operation_id: row.operation_id,
+        line_no: row.line_no,
+        layer_id: row.layer_id,
+        quantity: Quantity::from_milli(row.quantity),
+        cost: row.cost,
+    })
+    .collect())
+}
+
+/// The items of a product whose serial is in `serials`, in that order, once each. The rows are
+/// taken `FOR UPDATE` in ascending id order.
+pub(crate) async fn serial_items(
+    conn: &mut PgConnection,
+    product_id: Uuid,
+    serials: &[String],
+) -> Result<Vec<SerialItem>, StoreError> {
+    if serials.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query_as!(
+        SerialItemRow,
+        "SELECT id, product_id, serial, cost, status
+         FROM serial_items WHERE product_id = $1 AND serial = ANY($2)
+         ORDER BY id FOR UPDATE",
+        product_id,
+        serials
+    )
+    .fetch_all(conn)
+    .await
+    .map_err(backend)?;
+    let mut found: HashMap<String, SerialItem> = HashMap::with_capacity(rows.len());
+    for row in rows {
+        let item = row.into_item()?;
+        found.insert(item.serial.clone(), item);
+    }
+    // Taking each item out of the map as it is found drops repeated serials.
+    Ok(serials
+        .iter()
+        .filter_map(|serial| found.remove(serial))
+        .collect())
+}
+
+pub(crate) async fn insert_serial_item(
+    conn: &mut PgConnection,
+    item: &SerialItem,
+) -> Result<(), StoreError> {
+    // `ON CONFLICT DO NOTHING` names only the (product, serial) rule, so an id that already
+    // exists is still an error, and a taken serial is told apart without aborting the
+    // transaction.
+    let result = sqlx::query!(
+        "INSERT INTO serial_items (id, product_id, serial, cost, status)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (product_id, serial) DO NOTHING",
+        item.id,
+        item.product_id,
+        item.serial,
+        item.cost,
+        item.status.key()
+    )
+    .execute(conn)
+    .await
+    .map_err(range_write_error(SERIAL_COST))?;
+    if result.rows_affected() == 0 {
+        return Err(StoreError::Conflict("serial_taken"));
+    }
+    Ok(())
+}
+
+pub(crate) async fn set_serial_status(
+    conn: &mut PgConnection,
+    id: Uuid,
+    status: SerialStatus,
+    cost: Option<i64>,
+) -> Result<(), StoreError> {
+    let result = sqlx::query!(
+        "UPDATE serial_items SET status = $2, cost = COALESCE($3, cost) WHERE id = $1",
+        id,
+        status.key(),
+        cost
+    )
+    .execute(conn)
+    .await
+    .map_err(range_write_error(SERIAL_COST))?;
+    if result.rows_affected() == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
+}
+
+pub(crate) async fn insert_serial_movements(
+    conn: &mut PgConnection,
+    rows: &[SerialMovement],
+) -> Result<(), StoreError> {
+    for row in rows {
+        sqlx::query!(
+            "INSERT INTO serial_movements (serial_item_id, operation_id, line_no, direction, cost)
+             VALUES ($1, $2, $3, $4, $5)",
+            row.serial_item_id,
+            row.operation_id,
+            row.line_no,
+            row.direction.key(),
+            row.cost
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(backend)?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn serial_movements_for_operation<'e>(
+    executor: impl Executor<'e, Database = Postgres>,
+    operation_id: Uuid,
+) -> Result<Vec<SerialMovement>, StoreError> {
+    sqlx::query!(
+        "SELECT serial_item_id, operation_id, line_no, direction, cost
+         FROM serial_movements WHERE operation_id = $1 ORDER BY line_no, serial_item_id",
+        operation_id
+    )
+    .fetch_all(executor)
+    .await
+    .map_err(backend)?
+    .into_iter()
+    .map(|row| {
+        Ok(SerialMovement {
+            serial_item_id: row.serial_item_id,
+            operation_id: row.operation_id,
+            line_no: row.line_no,
+            direction: Direction::from_key(&row.direction)
+                .ok_or_else(|| corrupt("direction", &row.direction, "unknown direction"))?,
+            cost: row.cost,
+        })
+    })
+    .collect()
+}
+
+pub(crate) async fn serial_items_for_product<'e>(
+    executor: impl Executor<'e, Database = Postgres>,
+    product_id: Uuid,
+    status: Option<SerialStatus>,
+) -> Result<Vec<SerialItem>, StoreError> {
+    // The "C" collation compares bytes, like SQLite does, whatever the database's locale is.
+    sqlx::query_as!(
+        SerialItemRow,
+        r#"SELECT id, product_id, serial, cost, status
+           FROM serial_items
+           WHERE product_id = $1 AND ($2::TEXT IS NULL OR status = $2)
+           ORDER BY serial COLLATE "C""#,
+        product_id,
+        status.map(|status| status.key())
+    )
+    .fetch_all(executor)
+    .await
+    .map_err(backend)?
+    .into_iter()
+    .map(SerialItemRow::into_item)
+    .collect()
+}
+
+pub(crate) async fn product_exists<'e>(
+    executor: impl Executor<'e, Database = Postgres>,
+    id: Uuid,
+) -> Result<bool, StoreError> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM products WHERE id = $1) AS "exists!""#,
+        id
+    )
+    .fetch_one(executor)
+    .await
+    .map_err(backend)
+}
+
+pub(crate) async fn stock(pool: &PgPool) -> Result<Vec<StockRow>, StoreError> {
+    // `SUM` of a BIGINT is a NUMERIC, so the totals are exact beyond 2^53. They are cast back to
+    // BIGINT, which fails loudly instead of wrapping if one does not fit.
+    let from_layers = sqlx::query!(
+        r#"SELECT l.product_id AS "product_id!",
+                  COALESCE(SUM(l.qty_remaining) FILTER (WHERE l.active), 0)::BIGINT
+                      AS "on_hand!",
+                  COALESCE(SUM(l.cost_remaining) FILTER (WHERE l.active), 0)::BIGINT
+                      AS "value_base!"
+           FROM inventory_layers l JOIN products p ON p.id = l.product_id
+           WHERE NOT p.serial_tracked
+           GROUP BY l.product_id"#
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(backend)?;
+    let from_serials = sqlx::query!(
+        r#"SELECT s.product_id AS "product_id!",
+                  COUNT(*) FILTER (WHERE s.status = 'in_stock') AS "units!",
+                  COALESCE(SUM(s.cost) FILTER (WHERE s.status = 'in_stock'), 0)::BIGINT
+                      AS "value_base!"
+           FROM serial_items s JOIN products p ON p.id = s.product_id
+           WHERE p.serial_tracked
+           GROUP BY s.product_id"#
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(backend)?;
+    let mut rows: Vec<StockRow> = from_layers
+        .into_iter()
+        .map(|row| StockRow {
+            product_id: row.product_id,
+            on_hand: Quantity::from_milli(row.on_hand),
+            value_base: row.value_base,
+        })
+        .collect();
+    for row in from_serials {
+        let milli = row.units.checked_mul(UNIT_MILLI).ok_or_else(|| {
+            StoreError::Backend("the stock of a serial product does not fit in a quantity".into())
+        })?;
+        rows.push(StockRow {
+            product_id: row.product_id,
+            on_hand: Quantity::from_milli(milli),
+            value_base: row.value_base,
+        });
+    }
+    rows.sort_by_key(|row| row.product_id);
+    Ok(rows)
+}
