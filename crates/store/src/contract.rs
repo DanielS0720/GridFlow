@@ -9,13 +9,16 @@ use std::any::Any;
 use std::collections::HashSet;
 use std::panic::AssertUnwindSafe;
 
-use chrono::{DateTime, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Duration, Months, NaiveDate, Utc};
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use gridflow_core::{AccountRef, Currency, JournalEntry, JournalLine, SystemAccount};
 use uuid::Uuid;
 
-use crate::{BusinessSettings, NewUser, Role, Session, Store, StoreError, User};
+use crate::{
+    BusinessSettings, DEFAULT_MXN_SERIAL_THRESHOLD, NewUser, REVERSED_ENTRY_NOT_FOUND, Role,
+    Session, Store, StoreError, StoreTx, User,
+};
 
 /// Runs every contract check, each against a fresh empty store from `make`.
 ///
@@ -48,6 +51,10 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(journal_round_trip);
     run_check!(journal_atomic);
     run_check!(unbalanced_entry_rejected);
+    run_check!(tx_commit_is_visible_and_drop_rolls_back);
+    run_check!(tx_settings_reads_and_closes);
+    run_check!(tx_writers_serialize);
+    run_check!(tx_unknown_reversal_is_invalid);
 
     assert!(
         failures.is_empty(),
@@ -68,10 +75,10 @@ fn panic_message(payload: &(dyn Any + Send)) -> String {
 }
 
 fn business(name: &str, currency: &str) -> BusinessSettings {
-    BusinessSettings {
-        business_name: name.to_owned(),
-        base_currency: Currency::parse(currency).expect("built-in currency"),
-    }
+    BusinessSettings::new(
+        name.to_owned(),
+        Currency::parse(currency).expect("built-in currency"),
+    )
 }
 
 fn new_user(username: &str, role: Role) -> NewUser {
@@ -210,6 +217,11 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
     );
 
     let settings = business("Acme", "MXN");
+    assert_eq!(
+        settings.serial_threshold,
+        Some(DEFAULT_MXN_SERIAL_THRESHOLD)
+    );
+    assert_eq!(settings.closed_through, None);
     let owner = store
         .initialize(settings.clone(), new_user(" Boss ", Role::Owner))
         .await
@@ -888,28 +900,6 @@ async fn journal_atomic<S: Store>(store: &S) {
         original,
         "the stored entry is untouched"
     );
-
-    let orphan = JournalEntry {
-        id: Uuid::now_v7(),
-        date: date(2026, 12, 12),
-        memo: "reverses an entry that does not exist".to_owned(),
-        reverses: Some(Uuid::now_v7()),
-        lines: vec![line(&cash, 100, 0, None), line(&revenue, 0, 100, None)],
-    };
-    assert!(
-        matches!(
-            store.post_journal_entry(&orphan).await,
-            Err(StoreError::Backend(_))
-        ),
-        "a valid entry that the database refuses must fail as a backend error"
-    );
-    assert_eq!(
-        store.journal_entry(orphan.id).await,
-        Err(StoreError::NotFound),
-        "a failed post leaves no header behind"
-    );
-    assert_eq!(balance(store, &cash, year_end).await, 100);
-    assert_eq!(balance(store, &revenue, year_end).await, -100);
 }
 
 async fn unbalanced_entry_rejected<S: Store>(store: &S) {
@@ -985,4 +975,225 @@ async fn unbalanced_entry_rejected<S: Store>(store: &S) {
         original,
         "the stored entry is untouched"
     );
+}
+
+async fn begin<S: Store>(store: &S) -> Box<dyn StoreTx> {
+    store
+        .begin()
+        .await
+        .unwrap_or_else(|error| panic!("begin failed: {error}"))
+}
+
+async fn tx_commit_is_visible_and_drop_rolls_back<S: Store>(store: &S) {
+    let cash = AccountRef::Money(Uuid::from_u128(0xC0FFEE));
+    let revenue = AccountRef::System(SystemAccount::Revenue);
+    let year_end = date(2026, 12, 31);
+
+    let kept = entry(
+        date(2026, 12, 10),
+        "committed",
+        vec![line(&cash, 100, 0, None), line(&revenue, 0, 100, None)],
+    );
+    let mut tx = begin(store).await;
+    tx.post_journal_entry(&kept)
+        .await
+        .expect("post_journal_entry in a transaction");
+    tx.commit().await.expect("commit");
+    assert_eq!(
+        read(store, kept.id).await,
+        kept,
+        "a committed entry is visible"
+    );
+
+    let dropped = entry(
+        date(2026, 12, 11),
+        "dropped",
+        vec![line(&cash, 40, 0, None), line(&revenue, 0, 40, None)],
+    );
+    let mut tx = begin(store).await;
+    tx.post_journal_entry(&dropped)
+        .await
+        .expect("post_journal_entry in a transaction");
+    drop(tx);
+    assert_eq!(
+        store.journal_entry(dropped.id).await,
+        Err(StoreError::NotFound),
+        "dropping a transaction without commit rolls it back"
+    );
+    assert_eq!(balance(store, &cash, year_end).await, 100);
+    assert_eq!(balance(store, &revenue, year_end).await, -100);
+
+    let mut tx = begin(store).await;
+    tx.post_journal_entry(&dropped)
+        .await
+        .expect("the rolled-back id is free again");
+    tx.commit().await.expect("commit");
+    assert_eq!(read(store, dropped.id).await, dropped);
+}
+
+async fn tx_settings_reads_and_closes<S: Store>(store: &S) {
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.settings_for_posting().await,
+        Err(StoreError::NotFound),
+        "settings_for_posting before initialize"
+    );
+    assert_eq!(
+        tx.lock_settings().await,
+        Err(StoreError::NotFound),
+        "lock_settings before initialize"
+    );
+    assert_eq!(
+        tx.set_closed_through(date(2027, 1, 31)).await,
+        Err(StoreError::NotFound),
+        "set_closed_through before initialize"
+    );
+    drop(tx);
+
+    init_owner(store).await;
+    let expected = business("Contract Co", "MXN");
+    let mut tx = begin(store).await;
+    let read_for_posting = tx
+        .settings_for_posting()
+        .await
+        .expect("settings_for_posting");
+    assert_eq!(read_for_posting, expected, "settings_for_posting");
+    assert_eq!(read_for_posting.closed_through, None);
+    tx.commit().await.expect("commit a read-only transaction");
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.lock_settings().await,
+        Ok(expected.clone()),
+        "lock_settings"
+    );
+    tx.set_closed_through(date(2027, 1, 31))
+        .await
+        .expect("set_closed_through");
+    assert_eq!(
+        tx.settings_for_posting().await.map(|s| s.closed_through),
+        Ok(Some(date(2027, 1, 31))),
+        "a transaction sees its own write"
+    );
+    tx.commit().await.expect("commit");
+    assert_eq!(
+        store.settings().await,
+        Ok(BusinessSettings {
+            closed_through: Some(date(2027, 1, 31)),
+            ..expected.clone()
+        }),
+        "the committed close"
+    );
+
+    let mut tx = begin(store).await;
+    tx.lock_settings().await.expect("lock_settings");
+    tx.set_closed_through(date(2027, 2, 28))
+        .await
+        .expect("set_closed_through");
+    drop(tx);
+    assert_eq!(
+        store.settings().await.map(|s| s.closed_through),
+        Ok(Some(date(2027, 1, 31))),
+        "a dropped close changes nothing"
+    );
+}
+
+/// The month end after the month end `day`.
+fn next_month_end(day: NaiveDate) -> NaiveDate {
+    let first_of_next = day.succ_opt().expect("a representable date");
+    first_of_next
+        .checked_add_months(Months::new(1))
+        .and_then(|first_after| first_after.pred_opt())
+        .expect("a representable date")
+}
+
+async fn tx_writers_serialize<S: Store>(store: &S) {
+    init_owner(store).await;
+    let mut tx = begin(store).await;
+    tx.lock_settings().await.expect("lock_settings");
+    tx.set_closed_through(date(2027, 1, 31))
+        .await
+        .expect("set_closed_through");
+    tx.commit().await.expect("commit");
+
+    // `join!` starts both writers in the same poll, so they race for the lock. Each one holds
+    // what it read for a while before writing it back: without the lock, both would read
+    // January and one advance would be lost.
+    let advance = || async {
+        let mut tx = begin(store).await;
+        let read = tx
+            .lock_settings()
+            .await
+            .expect("lock_settings")
+            .closed_through
+            .expect("a closed period");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        tx.set_closed_through(next_month_end(read))
+            .await
+            .expect("set_closed_through");
+        tx.commit().await.expect("commit");
+        read
+    };
+    let (first, second) = tokio::join!(advance(), advance());
+    let mut seen = [first, second];
+    seen.sort();
+    assert_eq!(
+        seen,
+        [date(2027, 1, 31), date(2027, 2, 28)],
+        "the second writer must read what the first one wrote"
+    );
+    assert_eq!(
+        store.settings().await.map(|s| s.closed_through),
+        Ok(Some(date(2027, 3, 31))),
+        "both advances are kept"
+    );
+}
+
+async fn tx_unknown_reversal_is_invalid<S: Store>(store: &S) {
+    let cash = AccountRef::Money(Uuid::from_u128(0xC0FFEE));
+    let revenue = AccountRef::System(SystemAccount::Revenue);
+    let year_end = date(2026, 12, 31);
+    let refused = Err(StoreError::Invalid(REVERSED_ENTRY_NOT_FOUND.to_owned()));
+
+    let orphan = JournalEntry {
+        id: Uuid::now_v7(),
+        date: date(2026, 12, 12),
+        memo: "reverses an entry that does not exist".to_owned(),
+        reverses: Some(Uuid::now_v7()),
+        lines: vec![line(&cash, 100, 0, None), line(&revenue, 0, 100, None)],
+    };
+    assert_eq!(
+        store.post_journal_entry(&orphan).await,
+        refused,
+        "Store::post_journal_entry of an orphan reversal"
+    );
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.post_journal_entry(&orphan).await,
+        refused,
+        "StoreTx::post_journal_entry of an orphan reversal"
+    );
+    drop(tx);
+    assert_eq!(
+        store.journal_entry(orphan.id).await,
+        Err(StoreError::NotFound),
+        "a refused post leaves no header behind"
+    );
+    assert_eq!(balance(store, &cash, year_end).await, 0);
+    assert_eq!(balance(store, &revenue, year_end).await, 0);
+
+    let original = entry(
+        date(2026, 12, 10),
+        "original",
+        vec![line(&cash, 100, 0, None), line(&revenue, 0, 100, None)],
+    );
+    let reversal = original.reversal(date(2026, 12, 11));
+    let mut tx = begin(store).await;
+    tx.post_journal_entry(&original).await.expect("original");
+    tx.post_journal_entry(&reversal)
+        .await
+        .expect("a reversal of an entry posted earlier in the same transaction");
+    tx.commit().await.expect("commit");
+    assert_eq!(read(store, reversal.id).await, reversal);
+    assert_eq!(balance(store, &cash, year_end).await, 0);
 }

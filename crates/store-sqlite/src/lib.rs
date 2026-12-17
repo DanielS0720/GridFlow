@@ -1,6 +1,7 @@
 #![doc = "SQLite implementation of the GridFlow storage contract."]
 
 pub mod backup;
+mod tx;
 
 use std::fmt::Display;
 use std::str::FromStr;
@@ -10,7 +11,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, SubsecRound, Utc};
 use gridflow_core::{AccountRef, Currency, JournalEntry, JournalLine, SystemAccount};
 use gridflow_store::{
-    BusinessSettings, NewUser, Role, Session, Store, StoreError, User, normalize_username,
+    BusinessSettings, NewUser, Role, Session, Store, StoreError, StoreTx, User, normalize_username,
 };
 use sqlx::error::ErrorKind;
 use sqlx::migrate::Migrator;
@@ -18,6 +19,8 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{Executor, Sqlite, SqliteConnection, SqlitePool, Transaction};
 use uuid::Uuid;
 use uuid::fmt::Hyphenated;
+
+use crate::tx::SqliteTx;
 
 static MIGRATOR: Migrator = sqlx::migrate!();
 
@@ -55,6 +58,9 @@ impl SqliteStore {
     }
 
     /// A private in-memory database on a single connection, for tests.
+    ///
+    /// With one connection an open [`StoreTx`] holds the whole database: any other call on the
+    /// same store waits until that transaction commits or is dropped.
     pub async fn in_memory() -> Result<SqliteStore, StoreError> {
         let options = SqliteConnectOptions::from_str("sqlite::memory:")
             .map_err(backend)?
@@ -218,6 +224,28 @@ async fn fetch_user<'e>(
     .into_user()
 }
 
+async fn fetch_settings<'e>(
+    executor: impl Executor<'e, Database = Sqlite>,
+) -> Result<BusinessSettings, StoreError> {
+    let row = sqlx::query!(
+        r#"SELECT business_name AS "business_name!", base_currency AS "base_currency!",
+                  closed_through AS "closed_through?", serial_threshold AS "serial_threshold?: i64"
+           FROM settings WHERE id = 1"#
+    )
+    .fetch_optional(executor)
+    .await
+    .map_err(backend)?
+    .ok_or(StoreError::NotFound)?;
+    let base_currency = Currency::parse(&row.base_currency)
+        .map_err(|error| corrupt("currency", &row.base_currency, error))?;
+    Ok(BusinessSettings {
+        business_name: row.business_name,
+        base_currency,
+        closed_through: row.closed_through.as_deref().map(decode_date).transpose()?,
+        serial_threshold: row.serial_threshold,
+    })
+}
+
 /// Inserts an active user with a normalized username. The only user-chosen unique value is the
 /// username, so a unique violation means it is taken.
 async fn insert_user(conn: &mut SqliteConnection, user: &NewUser) -> Result<User, StoreError> {
@@ -270,10 +298,14 @@ impl Store for SqliteStore {
         if has_users {
             return Err(StoreError::AlreadyInitialized);
         }
+        let closed_through = settings.closed_through.map(encode_date).transpose()?;
         sqlx::query!(
-            "INSERT INTO settings (id, business_name, base_currency) VALUES (1, ?, ?)",
+            "INSERT INTO settings (id, business_name, base_currency, closed_through, serial_threshold)
+             VALUES (1, ?, ?, ?, ?)",
             settings.business_name,
-            settings.base_currency.code()
+            settings.base_currency.code(),
+            closed_through,
+            settings.serial_threshold
         )
         .execute(&mut *tx)
         .await
@@ -281,6 +313,12 @@ impl Store for SqliteStore {
         let user = insert_user(&mut tx, &owner).await?;
         tx.commit().await.map_err(backend)?;
         Ok(user)
+    }
+
+    async fn begin(&self) -> Result<Box<dyn StoreTx>, StoreError> {
+        Ok(Box::new(SqliteTx {
+            tx: self.begin_write().await?,
+        }))
     }
 
     async fn is_initialized(&self) -> Result<bool, StoreError> {
@@ -300,20 +338,7 @@ impl Store for SqliteStore {
     }
 
     async fn settings(&self) -> Result<BusinessSettings, StoreError> {
-        let row = sqlx::query!(
-            r#"SELECT business_name AS "business_name!", base_currency AS "base_currency!"
-               FROM settings WHERE id = 1"#
-        )
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(backend)?
-        .ok_or(StoreError::NotFound)?;
-        let base_currency = Currency::parse(&row.base_currency)
-            .map_err(|error| corrupt("currency", &row.base_currency, error))?;
-        Ok(BusinessSettings {
-            business_name: row.business_name,
-            base_currency,
-        })
+        fetch_settings(&self.pool).await
     }
 
     async fn create_user(&self, user: NewUser) -> Result<User, StoreError> {
@@ -551,43 +576,9 @@ impl Store for SqliteStore {
     }
 
     async fn post_journal_entry(&self, entry: &JournalEntry) -> Result<(), StoreError> {
-        entry
-            .validate()
-            .map_err(|error| StoreError::Invalid(error.to_string()))?;
-        let entry_date = encode_date(entry.date)?;
-        let created_at = encode_timestamp(now())?;
-        let mut tx = self.begin_write().await?;
-        sqlx::query!(
-            "INSERT INTO journal_entries (id, entry_date, memo, reverses_id, created_at)
-             VALUES (?, ?, ?, ?, ?)",
-            entry.id.hyphenated(),
-            entry_date,
-            entry.memo,
-            entry.reverses.map(|id| id.hyphenated()),
-            created_at
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(backend)?;
-        for (line_no, line) in (0_i64..).zip(&entry.lines) {
-            let (account_kind, account_key) = encode_account(&line.account);
-            sqlx::query!(
-                "INSERT INTO journal_lines
-                     (entry_id, line_no, account_kind, account_key, debit, credit, category_id)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)",
-                entry.id.hyphenated(),
-                line_no,
-                account_kind,
-                account_key,
-                line.debit,
-                line.credit,
-                line.category_id.map(|id| id.hyphenated())
-            )
-            .execute(&mut *tx)
-            .await
-            .map_err(backend)?;
-        }
-        tx.commit().await.map_err(backend)
+        let mut tx = self.begin().await?;
+        tx.post_journal_entry(entry).await?;
+        tx.commit().await
     }
 
     async fn journal_entry(&self, id: Uuid) -> Result<JournalEntry, StoreError> {

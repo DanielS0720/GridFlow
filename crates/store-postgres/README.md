@@ -47,6 +47,8 @@ Commit the updated `.sqlx/` files together with the change.
 
 `initialize` takes `LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE` before it checks for users, so of two concurrent calls the second waits and then sees the first one's user. `update_user` locks the target and every active owner with one `SELECT ... ORDER BY id FOR NO KEY UPDATE`, so concurrent changes queue in the same order (no deadlocks) and the last-owner count is taken over rows nobody else can change. Both run at READ COMMITTED regardless of the server default.
 
+`Store::begin` returns a `StoreTx` that also runs at READ COMMITTED. Its lock methods take row locks in one global order (settings row, operations, products, open items, fixed assets; ascending id within each kind) so concurrent operations queue instead of deadlocking. `settings_for_posting` holds the settings row `FOR SHARE` and `lock_settings` holds it `FOR UPDATE`, so a period close waits for postings in flight and postings that start after it see the new `closed_through`.
+
 ## Upgrading
 
 The server applies pending migrations when it connects, and PostgreSQL has no automatic backup (SQLite does). Before upgrading an existing database to a new GridFlow version, take a dump:

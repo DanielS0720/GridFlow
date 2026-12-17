@@ -335,15 +335,15 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
     - `async fn post_journal_entry(&mut self, entry: &JournalEntry) -> Result<(), StoreError>` (validates like `Store::post_journal_entry`; an unknown `reverses` id → `StoreError::Invalid("reversed entry not found")`, not `Backend`).
   - `Store::post_journal_entry` becomes `begin` + tx method + `commit` (one implementation of the insert per engine).
 
-- [ ] **Step 1: Write the failing contract checks** (registered in `run_all`):
+- [x] **Step 1: Write the failing contract checks** (registered in `run_all`):
   - `tx_commit_is_visible_and_drop_rolls_back`: post an entry in a tx and commit → `journal_entry` finds it; post another and drop the tx → `NotFound`.
   - `tx_settings_reads_and_closes`: after `initialize`, `settings_for_posting().closed_through == None`; `lock_settings` + `set_closed_through(2027-01-31)` + commit → `settings().closed_through == Some(2027-01-31)`.
   - `tx_writers_serialize`: two concurrent tasks each `begin`, `lock_settings`, read `closed_through`, set it to (read + 1 month end), commit → final value advanced twice (no lost update), on both engines.
   - `tx_unknown_reversal_is_invalid`: an entry with `reverses: Some(unknown)` → `Err(StoreError::Invalid(_))`.
-- [ ] **Step 2:** `cargo test --workspace` (PG URL set) → fail.
-- [ ] **Step 3:** Implement in both engines.
-- [ ] **Step 4:** `cargo test --workspace` → pass; `bash scripts/sqlx-check.sh` → pass.
-- [ ] **Step 5:** Commit `feat(store): transaction object with settings locks`.
+- [x] **Step 2:** `cargo test --workspace` (PG URL set) → fail.
+- [x] **Step 3:** Implement in both engines.
+- [x] **Step 4:** `cargo test --workspace` → pass; `bash scripts/sqlx-check.sh` → pass.
+- [x] **Step 5:** Commit `feat(store): transaction object with settings locks`.
 
 ---
 
