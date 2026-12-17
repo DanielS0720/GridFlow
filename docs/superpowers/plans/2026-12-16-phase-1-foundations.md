@@ -150,7 +150,7 @@ crates/api/                     # package gridflow-api (lib + bin "gridflow-api"
   - `pub struct ExchangeRate { pub micro: i64 }`: units of *target* currency per 1 unit of *source* currency, scaled by 1_000_000 (17.8542 → `17_854_200`). `ExchangeRate::from_micro(i64) -> Result<Self, CoreError>` (rejects `<= 0` with `CoreError::InvalidRate`); `ExchangeRate::parse(&str) -> Result<Self, CoreError>` (accepts up to 6 decimals, rejects more).
   - `pub fn convert(amount: Money, rate: ExchangeRate, target: Currency) -> Result<Money, CoreError>`: `target_minor = amount.minor × rate / 10^6 × 10^(target.minor_units − source.minor_units)`, computed in `Decimal`, rounded once with `round_to_minor`. Converting to the same currency requires `rate.micro == 1_000_000`, otherwise `InvalidRate`.
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
 
 ```rust
 #[test] fn converts_usd_to_mxn() { // USD 500.00 at 17.85 -> MXN 8,925.00
@@ -167,10 +167,10 @@ crates/api/                     # package gridflow-api (lib + bin "gridflow-api"
     assert_eq!(convert(usd(-50_000), r, MXN).unwrap().minor, -892_500); }
 ```
 
-- [ ] **Step 2:** Run `cargo test -p gridflow-core fx`. Expected: FAIL (missing module).
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run again. Expected: PASS.
-- [ ] **Step 5:** Commit `feat(core): exchange rates and currency conversion`.
+- [x] **Step 2:** Run `cargo test -p gridflow-core fx`. Expected: FAIL (missing module).
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run again. Expected: PASS.
+- [x] **Step 5:** Commit `feat(core): exchange rates and currency conversion`.
 
 ---
 
