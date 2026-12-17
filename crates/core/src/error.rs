@@ -1,4 +1,4 @@
-use crate::Currency;
+use crate::{Currency, Quantity};
 
 /// Errors produced by the accounting core.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -23,6 +23,8 @@ pub enum CoreError {
     InvalidQuantity,
     #[error("invalid amount")]
     InvalidAmount,
+    #[error("insufficient stock: {available} available")]
+    InsufficientStock { available: Quantity },
 }
 
 #[cfg(test)]
@@ -61,5 +63,12 @@ mod tests {
         );
         assert_eq!(CoreError::InvalidQuantity.to_string(), "invalid quantity");
         assert_eq!(CoreError::InvalidAmount.to_string(), "invalid amount");
+        assert_eq!(
+            CoreError::InsufficientStock {
+                available: Quantity::from_milli(4500)
+            }
+            .to_string(),
+            "insufficient stock: 4.5 available"
+        );
     }
 }

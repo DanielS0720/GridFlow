@@ -144,19 +144,19 @@ crates/api/tests/  common/mod.rs (engines()), one file per task's flow tests
   - `pub fn settle(balance: OpenBalance, amount: i64) -> Result<Settlement, CoreError>`: `0 < amount <= outstanding` (else `CoreError::InvalidAmount`); `amount == outstanding` takes everything left; otherwise `carrying_base` and `vat_base` are `share_amount(x, amount, outstanding)`.
   - `pub fn split_paid(paid_base: i64, amounts: &[i64]) -> Result<Vec<i64>, CoreError>`: splits a base value over parts in proportion to `amounts` (all > 0) with `share_amount` over the running remainder, the last part taking what is left.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `fifo_takes_oldest_first_across_layers`: layers (qty 5, cost 2 500) and (qty 10, cost 12 000), take 8 → `[(L1, 5, 2 500), (L2, 3, 3 600)]`.
-  - `fifo_partial_take_rounds_and_last_take_clears_cost`: layer (qty 3, cost 100), take 1, then 1, then 1 (feeding each result back) → costs 33, 33, 34.
+  - `fifo_partial_take_rounds_and_last_take_clears_cost`: layer (qty 3, cost 100), take 1, then 1, then 1 (feeding each result back) → costs 33, 34, 33 (sum 100; the middle take is `share(67, 1, 2)` = 33.5, rounded half away from zero).
   - `fifo_rejects_more_than_available`: layers totalling 4.5, take 5 → `InsufficientStock { available: 4.5 }`.
   - `fifo_handles_fractional_quantities`: layer (qty 2.5, cost 1 000), take 0.75 → cost 300.
   - `settle_full_amount_clears_everything`: balance (11600, 200000, 27586) settle 11600 → carrying 200000, vat 27586, after all zero.
   - `settle_partial_prorates`: same balance, settle 5800 → carrying 100000, vat 13793; then settle the rest 5800 → carrying 100000, vat 13793; sums equal the originals.
   - `settle_rejects_zero_negative_and_over`: 0, -1, 11601 → `InvalidAmount`.
-  - `split_paid_gives_remainder_to_last`: `split_paid(1000, &[1, 1, 1])` = `[333, 333, 334]`.
-- [ ] **Step 2:** `cargo test -p gridflow-core` → fail.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** `cargo test -p gridflow-core` → pass.
-- [ ] **Step 5:** Commit `feat(core): fifo layers and settlement math`.
+  - `split_paid_gives_remainder_to_last`: `split_paid(1000, &[1, 1, 1])` = `[333, 334, 333]` (the running remainder 667 over 2 gives 333.5, rounded half away from zero; the parts sum to 1000).
+- [x] **Step 2:** `cargo test -p gridflow-core` → fail.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** `cargo test -p gridflow-core` → pass.
+- [x] **Step 5:** Commit `feat(core): fifo layers and settlement math`.
 
 ---
 

@@ -59,7 +59,8 @@ impl From<StoreError> for ApiError {
     }
 }
 
-/// Every core error is a rule the request broke, so it is a validation error. The messages are
+/// Every core error is a rule the request broke, so it is a validation error, except
+/// `InsufficientStock`, which depends on the stock on hand and is a conflict. The messages are
 /// fixed text: nothing a client sent is echoed back, not even in `UnknownCurrency`.
 impl From<CoreError> for ApiError {
     fn from(error: CoreError) -> Self {
@@ -78,6 +79,9 @@ impl From<CoreError> for ApiError {
             CoreError::TooFewLines => "a journal entry needs at least two lines".to_owned(),
             CoreError::InvalidQuantity => "invalid quantity".to_owned(),
             CoreError::InvalidAmount => "invalid amount".to_owned(),
+            CoreError::InsufficientStock { .. } => {
+                return ApiError::Conflict("insufficient_stock");
+            }
         };
         ApiError::Validation(message)
     }
@@ -136,7 +140,7 @@ pub async fn method_not_allowed() -> ApiError {
 mod tests {
     use super::*;
     use axum::body::to_bytes;
-    use gridflow_core::Currency;
+    use gridflow_core::{Currency, Quantity};
 
     async fn render(error: ApiError) -> (StatusCode, serde_json::Value) {
         let (status, _, body) = render_with_headers(error).await;
@@ -244,11 +248,12 @@ mod tests {
             CoreError::TooFewLines => 7,
             CoreError::InvalidQuantity => 8,
             CoreError::InvalidAmount => 9,
+            CoreError::InsufficientStock { .. } => 10,
         }
     }
 
     #[tokio::test]
-    async fn every_core_error_is_a_validation_error_with_a_fixed_message() {
+    async fn every_core_error_maps_to_a_status_and_a_fixed_message() {
         let mxn = Currency::parse("MXN").unwrap();
         let usd = Currency::parse("USD").unwrap();
         let cases = [
@@ -284,14 +289,18 @@ mod tests {
             (CoreError::InvalidQuantity, "invalid quantity"),
             (CoreError::InvalidAmount, "invalid amount"),
         ];
+        let out_of_stock = CoreError::InsufficientStock {
+            available: Quantity::from_milli(4500),
+        };
         let mut positions: Vec<usize> = cases
             .iter()
             .map(|(error, _)| core_error_position(error))
+            .chain([core_error_position(&out_of_stock)])
             .collect();
         positions.sort_unstable();
         assert_eq!(
             positions,
-            (0..cases.len()).collect::<Vec<_>>(),
+            (0..=cases.len()).collect::<Vec<_>>(),
             "every CoreError variant needs exactly one case"
         );
         for (error, message) in cases {
@@ -301,6 +310,13 @@ mod tests {
             assert_eq!(body["message"], message);
             assert!(!body.to_string().contains("hunter2"));
         }
+        let (status, body) = render(ApiError::from(out_of_stock)).await;
+        assert_eq!(status.as_u16(), 409);
+        assert_eq!(body["code"], "insufficient_stock");
+        assert_eq!(
+            body["message"],
+            "the request conflicts with existing data (insufficient_stock)"
+        );
     }
 
     #[tokio::test]
