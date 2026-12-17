@@ -30,6 +30,7 @@ use crate::AppState;
         (name = "purchases", description = "Purchases of goods for stock, on credit or for cash: owners and bookkeepers"),
         (name = "sales", description = "Sales of goods and services, on credit or for cash, costed by FIFO or serial number: owners and bookkeepers"),
         (name = "expenses", description = "Costs, fees and taxes posted to expense categories, on credit or for cash: owners and bookkeepers"),
+        (name = "inventory-adjustments", description = "Shrinkage and physical-count shortages and surpluses, in the base currency: owners and bookkeepers"),
         (name = "collections", description = "Collections of receivables with realized exchange differences and cash-basis VAT: owners and bookkeepers"),
         (name = "payments", description = "Payments of payables with realized exchange differences and cash-basis VAT: owners and bookkeepers"),
         (name = "transfers", description = "Transfers between money accounts, outside the income statement: owners and bookkeepers"),

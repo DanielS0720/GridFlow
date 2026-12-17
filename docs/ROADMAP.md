@@ -21,7 +21,7 @@ flowchart LR
 | # | Fase | Qué incluye | Plan | Estado |
 |---|------|-------------|------|--------|
 | 1 | **Fundaciones** | Dinero, monedas, tipo de cambio, IVA, libro de partida doble, almacenamiento SQLite + PostgreSQL, API con configuración inicial, login y usuarios, CI | [phase-1-foundations](superpowers/plans/2026-12-16-phase-1-foundations.md) | ✅ 13/13 tareas |
-| 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | [phase-2-buy-sell](superpowers/plans/2026-12-17-phase-2-buy-sell.md) | 🔄 14/23 tareas |
+| 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | [phase-2-buy-sell](superpowers/plans/2026-12-17-phase-2-buy-sell.md) | 🔄 15/23 tareas |
 | 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA | — | 📝 |
 | 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés | — | 📝 |
 | 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida | — | 📝 |
@@ -65,7 +65,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T12 | Cobros y pagos con diferencia cambiaria | [#31](https://github.com/DanielS0720/GridFlow/pull/31) | ✅ |
 | T13 | Transferencias y aportaciones/retiros del dueño | [#32](https://github.com/DanielS0720/GridFlow/pull/32) | ✅ |
 | T14 | Tipo de cambio sugerido de Banxico (FIX) | [#33](https://github.com/DanielS0720/GridFlow/pull/33) | ✅ |
-| T15 | Ajustes de inventario | — | 📝 |
+| T15 | Ajustes de inventario | — | ✅ |
 | T16 | Devoluciones de clientes y a proveedores | — | 📝 |
 | T17 | Descuentos de venta y de compra | — | 📝 |
 | T18 | Cancelaciones | — | 📝 |

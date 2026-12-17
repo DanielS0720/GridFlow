@@ -23,12 +23,14 @@ use uuid::Uuid;
 
 use crate::error::ApiError;
 
+pub mod adjustment;
 pub mod document;
 pub mod expense;
 pub mod money;
 pub mod purchase;
 pub mod sale;
 pub mod settlement;
+pub mod stock;
 
 /// How a document is settled: left owing, or paid at once from a money account.
 #[derive(Debug, Clone, Deserialize, ToSchema)]

@@ -40,6 +40,20 @@ pub struct CheckedLine {
     pub serials: Vec<String>,
 }
 
+/// Checks the memo and that there are 1 to 200 lines (`line_count`) of what the request is
+/// (`what`). Returns the trimmed memo.
+pub fn check_memo_and_lines(
+    what: &str,
+    memo: Option<&str>,
+    line_count: usize,
+) -> Result<String, ApiError> {
+    let memo = validate::memo(memo)?;
+    if line_count == 0 || line_count > MAX_LINES {
+        return invalid(&format!("each {what} needs 1 to {MAX_LINES} lines"));
+    }
+    Ok(memo)
+}
+
 /// Checks what every document (`what`) can be checked on without the store, whatever its lines
 /// hold: the memo, 1 to 200 lines (`line_count`) and the due date of a credit document. Returns
 /// the trimmed memo.
@@ -50,10 +64,7 @@ pub fn check_header(
     payment: &PaymentTerms,
     line_count: usize,
 ) -> Result<String, ApiError> {
-    let memo = validate::memo(memo)?;
-    if line_count == 0 || line_count > MAX_LINES {
-        return invalid(&format!("each {what} needs 1 to {MAX_LINES} lines"));
-    }
+    let memo = check_memo_and_lines(what, memo, line_count)?;
     if let PaymentTerms::Credit {
         due_date: Some(due),
     } = payment
@@ -85,14 +96,7 @@ pub fn check_document(
         if line.unit_price < 0 {
             return invalid("unit_price must not be negative");
         }
-        let mut serials = Vec::new();
-        for raw in line.serials.into_iter().flatten() {
-            let serial = validate::serial(raw)?;
-            if !seen.insert((line.product_id, serial.clone())) {
-                return invalid("a serial number is repeated");
-            }
-            serials.push(serial);
-        }
+        let serials = distinct_serials(&mut seen, line.product_id, line.serials)?;
         checked.push(CheckedLine {
             product_id: line.product_id,
             quantity: line.quantity,
@@ -102,6 +106,24 @@ pub fn check_document(
         });
     }
     Ok((memo, checked))
+}
+
+/// A line's serial numbers, trimmed and valid. `seen` holds the serials of the request's earlier
+/// lines, so a serial that appears twice for one product, in one line or across lines, is a `422`.
+pub fn distinct_serials(
+    seen: &mut HashSet<(Uuid, String)>,
+    product_id: Uuid,
+    raw: Option<&[String]>,
+) -> Result<Vec<String>, ApiError> {
+    let mut serials = Vec::new();
+    for raw in raw.into_iter().flatten() {
+        let serial = validate::serial(raw)?;
+        if !seen.insert((product_id, serial.clone())) {
+            return invalid("a serial number is repeated");
+        }
+        serials.push(serial);
+    }
+    Ok(serials)
 }
 
 /// The document currency: a known ISO 4217 code, surrounding whitespace ignored.
@@ -119,19 +141,24 @@ pub fn check_active(product: &Product) -> Result<(), ApiError> {
     }
 }
 
-/// The serial rules of a line: other products take no serial numbers; a serial-tracked product
-/// takes whole quantities and exactly one serial number per unit.
-pub fn check_serials(product: &Product, line: &CheckedLine) -> Result<(), ApiError> {
+/// The serial rules of a line of `quantity` with `serials`: other products take no serial
+/// numbers; a serial-tracked product takes whole quantities and exactly one serial number per
+/// unit.
+pub fn check_serials(
+    product: &Product,
+    quantity: Quantity,
+    serials: &[String],
+) -> Result<(), ApiError> {
     if !product.serial_tracked {
-        if !line.serials.is_empty() {
+        if !serials.is_empty() {
             return invalid("serials are only accepted for serial-tracked products");
         }
         return Ok(());
     }
-    if !line.quantity.is_whole() {
+    if !quantity.is_whole() {
         return invalid("serial-tracked products take whole quantities");
     }
-    if line.serials.len() as i64 != line.quantity.milli() / UNIT_MILLI {
+    if serials.len() as i64 != quantity.milli() / UNIT_MILLI {
         return invalid("a serial-tracked line needs one serial number per unit");
     }
     Ok(())

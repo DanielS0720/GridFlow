@@ -1,0 +1,54 @@
+//! `/api/v1/inventory-adjustments`: shrinkage and physical-count differences.
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+
+use crate::AppState;
+use crate::auth::extract::Writer;
+use crate::error::{ApiError, ErrorBody};
+use crate::extract::ApiJson;
+use crate::ops::adjustment::{AdjustmentRequest, adjust};
+use crate::routes::purchases::PostedOperationResponse;
+
+/// Records an adjustment of the stock on hand. Owners and bookkeepers only.
+///
+/// Every amount is in the base currency and there is no tax, contact or open item. A line with
+/// `direction` `out` takes goods out of stock like a sale does: FIFO across the product's
+/// layers, oldest first, or for a serial-tracked product the cost of each named unit, which then
+/// counts as written off. Several lines of one product take in turn from what the earlier lines
+/// left. The cost is recorded on the line as `cost_base`; `shrinkage` posts it to Shrinkage and a
+/// `count` shortage to Other expenses, against Inventory. A `count` line with `direction` `in`
+/// is a surplus found: it adds a layer, or one new unit per serial number with the value split
+/// evenly, worth `value_base`, and posts that value to Inventory against Other income; it is
+/// recorded on the line as `subtotal_base`. A `value_base` of zero is allowed, but an adjustment
+/// whose lines are all worth zero posts nothing and is refused. `warnings` is always empty.
+#[utoipa::path(
+    post,
+    path = "/inventory-adjustments",
+    tag = "inventory-adjustments",
+    security(("bearer" = [])),
+    request_body = AdjustmentRequest,
+    responses(
+        (status = 201, description = "The adjustment was recorded", body = PostedOperationResponse),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
+        (status = 409, description = "The date is in a closed period (`period_closed`), a product has less in stock than the lines take out (`insufficient_stock`, naming the product and the quantity available), a serial number going out is unknown or not in stock (`serial_unavailable`), a serial number coming in already exists (`serial_taken`), or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = "A field is invalid: lines, quantities, kinds and directions (`shrinkage` only goes out), `value_base` (required and not negative coming in, refused going out), serial numbers, an unknown, inactive or service product, an adjustment worth nothing, a date before the opening balance, or a body that is not the expected JSON (`validation_error`)", body = ErrorBody),
+        (status = 500, description = "The storage backend failed", body = ErrorBody),
+    )
+)]
+pub async fn create_inventory_adjustment(
+    State(state): State<AppState>,
+    Writer(user): Writer,
+    ApiJson(request): ApiJson<AdjustmentRequest>,
+) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
+    let detail = adjust(&state.store, user.user.id, request).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(PostedOperationResponse {
+            operation: detail.into(),
+            warnings: Vec::new(),
+        }),
+    ))
+}

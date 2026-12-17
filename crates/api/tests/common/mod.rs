@@ -389,3 +389,47 @@ pub async fn operations(app: &TestApp, token: &str) -> Vec<Value> {
     assert_eq!(status, 200, "{}: {body}", app.engine);
     body["operations"].as_array().unwrap().clone()
 }
+
+pub fn operation_id(operation: &Value) -> Uuid {
+    Uuid::parse_str(operation["id"].as_str().unwrap()).unwrap()
+}
+
+pub async fn consumptions(app: &TestApp, operation: &Value) -> Vec<(i32, String, i64)> {
+    let mut tx = app.store().begin().await.unwrap();
+    tx.consumptions_for_operation(operation_id(operation))
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| (row.line_no, row.quantity.to_string(), row.cost))
+        .collect()
+}
+
+pub async fn serial_movements(app: &TestApp, operation: &Value) -> Vec<(i32, String, i64)> {
+    let mut tx = app.store().begin().await.unwrap();
+    tx.serial_movements_for_operation(operation_id(operation))
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| (row.line_no, row.direction.key().to_owned(), row.cost))
+        .collect()
+}
+
+pub async fn serial_statuses(
+    app: &TestApp,
+    token: &str,
+    product_id: &str,
+) -> Vec<(String, String)> {
+    let (status, body) = get(app, &format!("/products/{product_id}/serials"), token).await;
+    assert_eq!(status, 200, "{}: {body}", app.engine);
+    body["serials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["serial"].as_str().unwrap().to_owned(),
+                s["status"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}

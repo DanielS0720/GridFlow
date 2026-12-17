@@ -562,11 +562,11 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
 - Create: `crates/api/src/ops/adjustment.rs`, `crates/api/src/routes/inventory_adjustments.rs`, `crates/api/tests/adjustments.rs`
 
 **Interfaces:**
-- Produces: `POST /inventory-adjustments { date, memo?, lines: [{ product_id, kind: "shrinkage" | "count", direction: "out" | "in", quantity, value_base?, serials? }] }` (§7.7). `shrinkage` only goes out. Out lines consume FIFO or serial items (status `written_off`); `in` lines (count surplus) create a layer with `cost_in = value_base` (required, ≥ 0) or, for serial products, new serial items with `value_base` split like purchases. Currency is the base currency; no tax. Posting per the table.
+- Produces: `POST /inventory-adjustments { date, memo?, lines: [{ product_id, kind: "shrinkage" | "count", direction: "out" | "in", quantity, value_base?, serials? }] }` (§7.7). `shrinkage` only goes out. Out lines consume FIFO or serial items (status `written_off`); `in` lines (count surplus) create a layer with `cost_in = value_base` (required, ≥ 0) or, for serial products, new serial items with `value_base` split like purchases. Currency is the base currency; no tax. Posting per the table. Lines carry `cost_base` (out) or `subtotal_base = value_base` (in). `value_base: 0` is allowed, but an adjustment whose lines are all worth zero would post an entry with no lines and is refused with 422.
 
-- [ ] **Step 1: Write the failing tests:** `shrinkage_goes_to_shrinkage_account`; `count_shortage_goes_to_other_expenses`; `count_surplus_creates_layer_and_other_income`; `shrinkage_in_rejected` (422); `out_more_than_stock` → 409 `insufficient_stock`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): inventory adjustments`.
+- [x] **Step 1: Write the failing tests:** `shrinkage_goes_to_shrinkage_account`; `count_shortage_goes_to_other_expenses`; `count_surplus_creates_layer_and_other_income`; `shrinkage_in_rejected` (422); `out_more_than_stock` → 409 `insufficient_stock`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): inventory adjustments`.
 
 ---
 
