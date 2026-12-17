@@ -1,0 +1,161 @@
+//! The API error type and its JSON representation.
+
+use axum::Json;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use gridflow_store::StoreError;
+use serde::Serialize;
+use thiserror::Error;
+use utoipa::ToSchema;
+
+/// The JSON body of every error response.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ErrorBody {
+    /// A stable machine-readable error code such as `not_found`.
+    pub code: String,
+    /// A human-readable description in English.
+    pub message: String,
+}
+
+/// Every way a request can fail, with a fixed HTTP status and error code.
+#[derive(Debug, Error)]
+pub enum ApiError {
+    #[error("invalid username or password")]
+    InvalidCredentials,
+    #[error("authentication is required")]
+    Unauthenticated,
+    #[error("you do not have permission to perform this action")]
+    Forbidden,
+    #[error("resource not found")]
+    NotFound,
+    #[error("the business is already initialized")]
+    AlreadyInitialized,
+    #[error("the change would leave no active owner")]
+    LastOwner,
+    #[error("the request conflicts with existing data ({0})")]
+    Conflict(&'static str),
+    #[error("{0}")]
+    Validation(String),
+    #[error("the business has not been initialized yet")]
+    NotInitialized,
+    /// The detail is logged, never returned to the client.
+    #[error("internal error")]
+    Backend(String),
+}
+
+impl From<StoreError> for ApiError {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::NotFound => ApiError::NotFound,
+            StoreError::Conflict(code) => ApiError::Conflict(code),
+            StoreError::AlreadyInitialized => ApiError::AlreadyInitialized,
+            StoreError::LastOwner => ApiError::LastOwner,
+            StoreError::Backend(detail) => ApiError::Backend(detail),
+        }
+    }
+}
+
+impl ApiError {
+    fn status_and_code(&self) -> (StatusCode, &'static str) {
+        match self {
+            ApiError::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid_credentials"),
+            ApiError::Unauthenticated => (StatusCode::UNAUTHORIZED, "unauthenticated"),
+            ApiError::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+            ApiError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
+            ApiError::AlreadyInitialized => (StatusCode::CONFLICT, "already_initialized"),
+            ApiError::LastOwner => (StatusCode::CONFLICT, "last_owner"),
+            ApiError::Conflict(code) => (StatusCode::CONFLICT, code),
+            ApiError::Validation(_) => (StatusCode::UNPROCESSABLE_ENTITY, "validation_error"),
+            ApiError::NotInitialized => (StatusCode::CONFLICT, "not_initialized"),
+            ApiError::Backend(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        if let ApiError::Backend(detail) = &self {
+            tracing::error!(%detail, "storage backend error");
+        }
+        let (status, code) = self.status_and_code();
+        let body = ErrorBody {
+            code: code.to_owned(),
+            message: self.to_string(),
+        };
+        (status, Json(body)).into_response()
+    }
+}
+
+/// The fallback for requests under `/api/v1` that match no route.
+pub async fn not_found() -> ApiError {
+    ApiError::NotFound
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::to_bytes;
+
+    async fn render(error: ApiError) -> (StatusCode, serde_json::Value) {
+        let response = error.into_response();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn every_variant_maps_to_its_status_and_code() {
+        let cases = [
+            (ApiError::InvalidCredentials, 401, "invalid_credentials"),
+            (ApiError::Unauthenticated, 401, "unauthenticated"),
+            (ApiError::Forbidden, 403, "forbidden"),
+            (ApiError::NotFound, 404, "not_found"),
+            (ApiError::AlreadyInitialized, 409, "already_initialized"),
+            (ApiError::LastOwner, 409, "last_owner"),
+            (ApiError::Conflict("username_taken"), 409, "username_taken"),
+            (ApiError::Validation("bad".into()), 422, "validation_error"),
+            (ApiError::NotInitialized, 409, "not_initialized"),
+            (ApiError::Backend("boom".into()), 500, "internal_error"),
+        ];
+        for (error, status, code) in cases {
+            let (actual_status, body) = render(error).await;
+            assert_eq!(actual_status.as_u16(), status, "{code}");
+            assert_eq!(body["code"], code);
+            assert!(body["message"].as_str().is_some_and(|m| !m.is_empty()));
+            assert_eq!(body.as_object().unwrap().len(), 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn validation_returns_its_message() {
+        let (_, body) = render(ApiError::Validation("username must not be empty".into())).await;
+        assert_eq!(body["message"], "username must not be empty");
+    }
+
+    #[tokio::test]
+    async fn backend_detail_is_never_returned() {
+        let (_, body) = render(ApiError::Backend("password=hunter2 at /var/db".into())).await;
+        assert_eq!(body["message"], "internal error");
+        assert!(!body.to_string().contains("hunter2"));
+    }
+
+    #[tokio::test]
+    async fn store_errors_map_to_api_errors() {
+        let cases = [
+            (StoreError::NotFound, 404, "not_found"),
+            (
+                StoreError::Conflict("username_taken"),
+                409,
+                "username_taken",
+            ),
+            (StoreError::AlreadyInitialized, 409, "already_initialized"),
+            (StoreError::LastOwner, 409, "last_owner"),
+            (StoreError::Backend("x".into()), 500, "internal_error"),
+        ];
+        for (error, status, code) in cases {
+            let (actual_status, body) = render(ApiError::from(error)).await;
+            assert_eq!(actual_status.as_u16(), status);
+            assert_eq!(body["code"], code);
+        }
+    }
+}
