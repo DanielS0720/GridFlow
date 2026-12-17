@@ -1,0 +1,146 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: Hyphenated\", operation_id AS \"operation_id!: Hyphenated\",\n                  kind AS \"kind!\", contact_id AS \"contact_id?: Hyphenated\",\n                  currency AS \"currency!\", due_date AS \"due_date?\",\n                  original AS \"original!: i64\", outstanding AS \"outstanding!: i64\",\n                  outstanding_base AS \"outstanding_base!: i64\",\n                  vat_pending_base AS \"vat_pending_base!: i64\", active AS \"active!: bool\"\n           FROM open_items WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "operation_id!: Hyphenated",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "operation_id"
+          }
+        }
+      },
+      {
+        "name": "kind!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "contact_id?: Hyphenated",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "contact_id"
+          }
+        }
+      },
+      {
+        "name": "currency!",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "currency"
+          }
+        }
+      },
+      {
+        "name": "due_date?",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "due_date"
+          }
+        }
+      },
+      {
+        "name": "original!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "original"
+          }
+        }
+      },
+      {
+        "name": "outstanding!: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "outstanding"
+          }
+        }
+      },
+      {
+        "name": "outstanding_base!: i64",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "outstanding_base"
+          }
+        }
+      },
+      {
+        "name": "vat_pending_base!: i64",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "vat_pending_base"
+          }
+        }
+      },
+      {
+        "name": "active!: bool",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "active"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "8c7415cc42252a589c4714ca42b73c701bf48326873b62b1b41e9344e92e2b91"
+}

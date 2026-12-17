@@ -400,11 +400,11 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
   - `Store` reads: `operation_detail(id) -> OperationDetail { operation, lines, settlements, movements, entry: JournalEntry }`, `list_operations(filter: OperationFilter { kind, from, to, status, contact_id }) -> Vec<Operation>` (date desc, id desc, max 500), `list_open_items(kind, only_open: bool)`, `money_account_balances() -> Vec<(Uuid, i64, i64)>` (sum of `amount` and `amount_base`).
   - The `operations.journal_entry_id` foreign key means the entry is posted before `insert_operation` within the transaction.
 
-- [ ] **Step 1: Write the failing contract checks:** `operations_round_trip` (insert an operation with 2 lines inside a tx with its entry, commit, read `operation_detail` back equal, including `Quantity` and `TaxTreatment` fields); `open_item_settlement_round_trip` (insert open item, settle part, `update_open_item`, read back); `money_balances_sum_movements`; `uncommitted_operation_leaves_nothing` (drop the tx → `operation_detail` `NotFound`, no entry); `list_operations_filters` (kind, date range, status).
-- [ ] **Step 2:** `cargo test --workspace` → fail.
-- [ ] **Step 3:** Implement both engines; regenerate `.sqlx`.
-- [ ] **Step 4:** `cargo test --workspace`, `bash scripts/sqlx-check.sh` → pass.
-- [ ] **Step 5:** Commit `feat(store): operations, open items and money movements`.
+- [x] **Step 1: Write the failing contract checks:** `operations_round_trip` (insert an operation with 2 lines inside a tx with its entry, commit, read `operation_detail` back equal, including `Quantity` and `TaxTreatment` fields); `open_item_settlement_round_trip` (insert open item, settle part, `update_open_item`, read back); `money_balances_sum_movements`; `uncommitted_operation_leaves_nothing` (drop the tx → `operation_detail` `NotFound`, no entry); `list_operations_filters` (kind, date range, status).
+- [x] **Step 2:** `cargo test --workspace` → fail.
+- [x] **Step 3:** Implement both engines; regenerate `.sqlx`.
+- [x] **Step 4:** `cargo test --workspace`, `bash scripts/sqlx-check.sh` → pass.
+- [x] **Step 5:** Commit `feat(store): operations, open items and money movements`.
 
 ---
 

@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO operations\n             (id, kind, op_date, contact_id, currency, rate_micro, memo, status, related_id,\n              cancels_id, journal_entry_id, created_by, created_at)\n         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Date",
+        "Uuid",
+        "Text",
+        "Int8",
+        "Text",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a75ec8f1db8a3fa5d1d427339ff47d3de1c7f40c3283d394eb0df56e0e2adc48"
+}

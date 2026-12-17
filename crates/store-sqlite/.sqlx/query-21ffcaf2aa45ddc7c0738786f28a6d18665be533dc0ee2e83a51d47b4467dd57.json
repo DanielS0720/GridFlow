@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO operations\n             (id, kind, op_date, contact_id, currency, rate_micro, memo, status, related_id,\n              cancels_id, journal_entry_id, created_by, created_at)\n         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 13
+    },
+    "nullable": []
+  },
+  "hash": "21ffcaf2aa45ddc7c0738786f28a6d18665be533dc0ee2e83a51d47b4467dd57"
+}

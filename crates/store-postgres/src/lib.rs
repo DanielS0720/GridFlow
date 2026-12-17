@@ -1,5 +1,6 @@
 #![doc = "PostgreSQL implementation of the GridFlow storage contract."]
 
+mod operations;
 mod tx;
 
 use std::fmt::Display;
@@ -11,8 +12,9 @@ use gridflow_core::{
 };
 use gridflow_store::{
     BusinessSettings, Category, Contact, ContactKind, MoneyAccount, MoneyAccountKind, NewCategory,
-    NewContact, NewMoneyAccount, NewProduct, NewUser, Product, ProductKind, Role, Session, Store,
-    StoreError, StoreTx, User, normalize_username,
+    NewContact, NewMoneyAccount, NewProduct, NewUser, OpenItem, OpenItemKind, Operation,
+    OperationDetail, OperationFilter, Product, ProductKind, Role, Session, Store, StoreError,
+    StoreTx, User, normalize_username,
 };
 use sqlx::error::ErrorKind;
 use sqlx::postgres::PgPoolOptions;
@@ -986,6 +988,44 @@ impl Store for PgStore {
             reverses: header.reverses_id,
             lines,
         })
+    }
+
+    async fn operation_detail(&self, id: Uuid) -> Result<OperationDetail, StoreError> {
+        // One read-only snapshot, so the status, settlements and movements are from one moment.
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .await
+            .map_err(backend)?;
+        let operation = operations::fetch_operation(&mut *tx, id).await?;
+        let lines = operations::fetch_lines(&mut *tx, id).await?;
+        let settlements = operations::fetch_settlements_for_operation(&mut *tx, id).await?;
+        let movements = operations::fetch_money_movements(&mut *tx, id).await?;
+        tx.commit().await.map_err(backend)?;
+        let entry = self.journal_entry(operation.journal_entry_id).await?;
+        Ok(OperationDetail {
+            operation,
+            lines,
+            settlements,
+            movements,
+            entry,
+        })
+    }
+
+    async fn list_operations(&self, filter: OperationFilter) -> Result<Vec<Operation>, StoreError> {
+        operations::list_operations(&self.pool, &filter).await
+    }
+
+    async fn list_open_items(
+        &self,
+        kind: OpenItemKind,
+        only_open: bool,
+    ) -> Result<Vec<OpenItem>, StoreError> {
+        operations::list_open_items(&self.pool, kind, only_open).await
+    }
+
+    async fn money_account_balances(&self) -> Result<Vec<(Uuid, i64, i64)>, StoreError> {
+        operations::money_account_balances(&self.pool).await
     }
 
     async fn account_balance(

@@ -14,7 +14,10 @@ use chrono::NaiveDate;
 use gridflow_core::JournalEntry;
 use uuid::Uuid;
 
-use crate::{BusinessSettings, Category, Contact, MoneyAccount, Product, StoreError};
+use crate::{
+    BusinessSettings, Category, Contact, MoneyAccount, MoneyMovement, OpenItem, Operation,
+    OperationKind, OperationLine, OperationStatus, Product, SettlementRow, StoreError,
+};
 
 /// An open write transaction, from [`Store::begin`](crate::Store::begin).
 ///
@@ -62,6 +65,107 @@ pub trait StoreTx: Send {
     /// PostgreSQL the rows are taken with `FOR UPDATE` in that order, so concurrent callers queue
     /// instead of deadlocking; on SQLite this is a plain read.
     async fn lock_products(&mut self, ids: &[Uuid]) -> Result<Vec<Product>, StoreError>;
+
+    /// Writes an operation header.
+    ///
+    /// Its `journal_entry_id` must name an entry already posted in this transaction (or
+    /// before), and the other ids it holds must exist. A row that breaks a constraint, such as
+    /// an unknown reference or an id that already exists, fails with
+    /// [`StoreError::Backend`]; checking references first is the caller's job.
+    async fn insert_operation(&mut self, operation: &Operation) -> Result<(), StoreError>;
+
+    /// Writes the lines of operations already inserted, in the given order. Constraint failures
+    /// are [`StoreError::Backend`], as for [`StoreTx::insert_operation`].
+    async fn insert_lines(&mut self, lines: &[OperationLine]) -> Result<(), StoreError>;
+
+    /// Reads an operation and locks it for the rest of the transaction.
+    ///
+    /// [`StoreError::NotFound`] if there is no such operation. On PostgreSQL the row is taken
+    /// `FOR UPDATE`, so concurrent callers queue; on SQLite this is a plain read.
+    async fn lock_operation(&mut self, id: Uuid) -> Result<Operation, StoreError>;
+
+    /// The lines of an operation by line number. Empty if the operation has none or does not
+    /// exist.
+    async fn operation_lines(&mut self, id: Uuid) -> Result<Vec<OperationLine>, StoreError>;
+
+    /// Changes an operation's status. [`StoreError::NotFound`] if there is no such operation.
+    async fn set_operation_status(
+        &mut self,
+        id: Uuid,
+        status: OperationStatus,
+    ) -> Result<(), StoreError>;
+
+    /// Whether any active operation has a kind that is not in `excluding`.
+    async fn active_operations_exist(
+        &mut self,
+        excluding: &[OperationKind],
+    ) -> Result<bool, StoreError>;
+
+    /// The active `opening` operation, if there is one.
+    async fn active_opening(&mut self) -> Result<Option<Operation>, StoreError>;
+
+    /// Writes an open item of an operation already inserted. Besides the constraint failures of
+    /// [`StoreTx::insert_operation`], an `original` that is not positive or an `outstanding`
+    /// outside `0..=original` fails with [`StoreError::Invalid`].
+    async fn insert_open_item(&mut self, item: &OpenItem) -> Result<(), StoreError>;
+
+    /// Reads open items and locks them for the rest of the transaction.
+    ///
+    /// The result holds each distinct id once, in ascending id order, whatever the order of
+    /// `ids`. If any id is unknown the whole call fails with [`StoreError::NotFound`]. On
+    /// PostgreSQL the rows are taken `FOR UPDATE` in that order; on SQLite this is a plain read.
+    async fn lock_open_items(&mut self, ids: &[Uuid]) -> Result<Vec<OpenItem>, StoreError>;
+
+    /// The open items an operation created, in ascending id order. An operation can have several.
+    async fn open_items_for_operation(
+        &mut self,
+        operation_id: Uuid,
+    ) -> Result<Vec<OpenItem>, StoreError>;
+
+    /// Stores what is left of an open item and whether it still counts.
+    ///
+    /// [`StoreError::NotFound`] for an unknown id; an `outstanding` outside `0..=original` fails
+    /// with [`StoreError::Invalid`].
+    async fn update_open_item(
+        &mut self,
+        id: Uuid,
+        outstanding: i64,
+        outstanding_base: i64,
+        vat_pending_base: i64,
+        active: bool,
+    ) -> Result<(), StoreError>;
+
+    /// Writes settlements of operations and open items already inserted. Constraint failures
+    /// are [`StoreError::Backend`], as for [`StoreTx::insert_operation`]; an `amount` that is
+    /// not positive fails with [`StoreError::Invalid`].
+    async fn insert_settlements(&mut self, rows: &[SettlementRow]) -> Result<(), StoreError>;
+
+    /// The settlements an operation made, in ascending id order.
+    async fn settlements_for_operation(
+        &mut self,
+        operation_id: Uuid,
+    ) -> Result<Vec<SettlementRow>, StoreError>;
+
+    /// The settlements applied to an open item, in ascending id order.
+    async fn settlements_for_open_item(
+        &mut self,
+        open_item_id: Uuid,
+    ) -> Result<Vec<SettlementRow>, StoreError>;
+
+    /// Writes money movements of operations and money accounts already inserted. Constraint
+    /// failures are [`StoreError::Backend`], as for [`StoreTx::insert_operation`].
+    async fn insert_money_movements(&mut self, rows: &[MoneyMovement]) -> Result<(), StoreError>;
+
+    /// The money movements an operation made, in ascending id order.
+    async fn money_movements_for_operation(
+        &mut self,
+        operation_id: Uuid,
+    ) -> Result<Vec<MoneyMovement>, StoreError>;
+
+    /// The active operations that depend on `operation_id`: those whose `related_id` is it, and
+    /// those, other than itself, with a settlement on one of its open items. Each appears once,
+    /// ordered by date and then id.
+    async fn dependents(&mut self, operation_id: Uuid) -> Result<Vec<Operation>, StoreError>;
 
     /// Writes the entry header and all its lines, keeping the line order.
     ///

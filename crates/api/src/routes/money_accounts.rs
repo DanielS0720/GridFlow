@@ -1,5 +1,7 @@
 //! `/api/v1/money-accounts`: the cash drawers, bank accounts and cards money sits in.
 
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -37,18 +39,28 @@ pub struct MoneyAccountDto {
     pub balance_base: i64,
 }
 
-impl From<MoneyAccount> for MoneyAccountDto {
-    fn from(account: MoneyAccount) -> Self {
+impl MoneyAccountDto {
+    fn new(account: MoneyAccount, balance: i64, balance_base: i64) -> Self {
         MoneyAccountDto {
             id: account.id,
             name: account.name,
             kind: account.kind,
             currency: account.currency,
             active: account.active,
-            balance: 0,
-            balance_base: 0,
+            balance,
+            balance_base,
         }
     }
+}
+
+async fn balances(state: &AppState) -> Result<HashMap<Uuid, (i64, i64)>, ApiError> {
+    Ok(state
+        .store
+        .money_account_balances()
+        .await?
+        .into_iter()
+        .map(|(id, balance, balance_base)| (id, (balance, balance_base)))
+        .collect())
 }
 
 /// Every money account.
@@ -91,7 +103,8 @@ pub struct UpdateMoneyAccountRequest {
 
 /// Lists every money account, inactive ones included, oldest first.
 ///
-/// `balance` and `balance_base` are `0` until money movements are recorded.
+/// `balance` and `balance_base` are the sums of the account's money movements, `0` for an
+/// account without any.
 #[utoipa::path(
     get,
     path = "/money-accounts",
@@ -109,8 +122,16 @@ pub async fn list_money_accounts(
     _user: AuthUser,
 ) -> Result<Json<MoneyAccountsResponse>, ApiError> {
     let accounts = state.store.list_money_accounts().await?;
+    let balances = balances(&state).await?;
     Ok(Json(MoneyAccountsResponse {
-        money_accounts: accounts.into_iter().map(MoneyAccountDto::from).collect(),
+        money_accounts: accounts
+            .into_iter()
+            .map(|account| {
+                let (balance, balance_base) =
+                    balances.get(&account.id).copied().unwrap_or_default();
+                MoneyAccountDto::new(account, balance, balance_base)
+            })
+            .collect(),
     }))
 }
 
@@ -150,7 +171,7 @@ pub async fn create_money_account(
     Ok((
         StatusCode::CREATED,
         Json(MoneyAccountResponse {
-            money_account: account.into(),
+            money_account: MoneyAccountDto::new(account, 0, 0),
         }),
     ))
 }
@@ -184,7 +205,12 @@ pub async fn update_money_account(
         .store
         .update_money_account(id, name, request.active)
         .await?;
+    let (balance, balance_base) = balances(&state)
+        .await?
+        .get(&account.id)
+        .copied()
+        .unwrap_or_default();
     Ok(Json(MoneyAccountResponse {
-        money_account: account.into(),
+        money_account: MoneyAccountDto::new(account, balance, balance_base),
     }))
 }

@@ -8,14 +8,16 @@ use async_trait::async_trait;
 use chrono::NaiveDate;
 use gridflow_core::JournalEntry;
 use gridflow_store::{
-    BusinessSettings, Category, Contact, MoneyAccount, Product, REVERSED_ENTRY_NOT_FOUND,
-    StoreError, StoreTx, validate_entry,
+    BusinessSettings, Category, Contact, MoneyAccount, MoneyMovement, OpenItem, Operation,
+    OperationKind, OperationLine, OperationStatus, Product, REVERSED_ENTRY_NOT_FOUND,
+    SettlementRow, StoreError, StoreTx, validate_entry,
 };
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
-    CategoryRow, ContactRow, MoneyAccountRow, ProductRow, SettingsRow, backend, encode_account, now,
+    CategoryRow, ContactRow, MoneyAccountRow, ProductRow, SettingsRow, backend, encode_account,
+    now, operations,
 };
 
 /// A write transaction that owns its pooled connection. Dropping it rolls back.
@@ -122,6 +124,108 @@ impl StoreTx for PgTx {
             return Err(StoreError::NotFound);
         }
         rows.into_iter().map(ProductRow::into_product).collect()
+    }
+
+    async fn insert_operation(&mut self, operation: &Operation) -> Result<(), StoreError> {
+        operations::insert_operation(&mut self.tx, operation).await
+    }
+
+    async fn insert_lines(&mut self, lines: &[OperationLine]) -> Result<(), StoreError> {
+        operations::insert_lines(&mut self.tx, lines).await
+    }
+
+    async fn lock_operation(&mut self, id: Uuid) -> Result<Operation, StoreError> {
+        operations::lock_operation(&mut self.tx, id).await
+    }
+
+    async fn operation_lines(&mut self, id: Uuid) -> Result<Vec<OperationLine>, StoreError> {
+        operations::fetch_lines(&mut *self.tx, id).await
+    }
+
+    async fn set_operation_status(
+        &mut self,
+        id: Uuid,
+        status: OperationStatus,
+    ) -> Result<(), StoreError> {
+        operations::set_operation_status(&mut self.tx, id, status).await
+    }
+
+    async fn active_operations_exist(
+        &mut self,
+        excluding: &[OperationKind],
+    ) -> Result<bool, StoreError> {
+        operations::active_operations_exist(&mut self.tx, excluding).await
+    }
+
+    async fn active_opening(&mut self) -> Result<Option<Operation>, StoreError> {
+        operations::active_opening(&mut self.tx).await
+    }
+
+    async fn insert_open_item(&mut self, item: &OpenItem) -> Result<(), StoreError> {
+        operations::insert_open_item(&mut self.tx, item).await
+    }
+
+    async fn lock_open_items(&mut self, ids: &[Uuid]) -> Result<Vec<OpenItem>, StoreError> {
+        operations::lock_open_items(&mut self.tx, ids).await
+    }
+
+    async fn open_items_for_operation(
+        &mut self,
+        operation_id: Uuid,
+    ) -> Result<Vec<OpenItem>, StoreError> {
+        operations::fetch_open_items_for_operation(&mut *self.tx, operation_id).await
+    }
+
+    async fn update_open_item(
+        &mut self,
+        id: Uuid,
+        outstanding: i64,
+        outstanding_base: i64,
+        vat_pending_base: i64,
+        active: bool,
+    ) -> Result<(), StoreError> {
+        operations::update_open_item(
+            &mut self.tx,
+            id,
+            outstanding,
+            outstanding_base,
+            vat_pending_base,
+            active,
+        )
+        .await
+    }
+
+    async fn insert_settlements(&mut self, rows: &[SettlementRow]) -> Result<(), StoreError> {
+        operations::insert_settlements(&mut self.tx, rows).await
+    }
+
+    async fn settlements_for_operation(
+        &mut self,
+        operation_id: Uuid,
+    ) -> Result<Vec<SettlementRow>, StoreError> {
+        operations::fetch_settlements_for_operation(&mut *self.tx, operation_id).await
+    }
+
+    async fn settlements_for_open_item(
+        &mut self,
+        open_item_id: Uuid,
+    ) -> Result<Vec<SettlementRow>, StoreError> {
+        operations::fetch_settlements_for_open_item(&mut *self.tx, open_item_id).await
+    }
+
+    async fn insert_money_movements(&mut self, rows: &[MoneyMovement]) -> Result<(), StoreError> {
+        operations::insert_money_movements(&mut self.tx, rows).await
+    }
+
+    async fn money_movements_for_operation(
+        &mut self,
+        operation_id: Uuid,
+    ) -> Result<Vec<MoneyMovement>, StoreError> {
+        operations::fetch_money_movements(&mut *self.tx, operation_id).await
+    }
+
+    async fn dependents(&mut self, operation_id: Uuid) -> Result<Vec<Operation>, StoreError> {
+        operations::dependents(&mut self.tx, operation_id).await
     }
 
     async fn post_journal_entry(&mut self, entry: &JournalEntry) -> Result<(), StoreError> {
