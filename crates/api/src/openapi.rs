@@ -29,6 +29,7 @@ use crate::AppState;
         (name = "products", description = "Products and services: any signed-in user reads, owners and bookkeepers write"),
         (name = "purchases", description = "Purchases of goods for stock, on credit or for cash: owners and bookkeepers"),
         (name = "sales", description = "Sales of goods and services, on credit or for cash, costed by FIFO or serial number: owners and bookkeepers"),
+        (name = "expenses", description = "Costs, fees and taxes posted to expense categories, on credit or for cash: owners and bookkeepers"),
         (name = "operations", description = "Every recorded operation with its lines, settlements, money movements and journal entry: any signed-in user reads"),
         (name = "open-items", description = "Receivables and payables: any signed-in user reads"),
     ),

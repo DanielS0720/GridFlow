@@ -495,9 +495,9 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
 **Interfaces:**
 - Produces: `POST /expenses` `{ date, contact_id?, currency, rate?, memo?, payment, lines: [{ category_id, description, subtotal, tax }] }`. Category must be active and its level `is_expense()` (else 422). Posting per the table; payable open item; cash → full payment.
 
-- [ ] **Step 1: Write the failing tests:** `credit_expense_posts_to_category_level` (Renta 1 000 000 + 16 % → +OperatingExpenses 1 000 000 with category id, +VatInputPending 160 000, −AP 1 160 000); `isr_payment_as_income_tax_expense` (category level `income_tax`, exempt); `revenue_category_rejected` (422); `cash_expense_settles_immediately`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` → pass.
-- [ ] **Step 5:** Commit `feat(api): expenses`.
+- [x] **Step 1: Write the failing tests:** `credit_expense_posts_to_category_level` (Renta 1 000 000 + 16 % → +OperatingExpenses 1 000 000 with category id, +VatInputPending 160 000, −AP 1 160 000); `isr_payment_as_income_tax_expense` (category level `income_tax`, exempt); `revenue_category_rejected` (422); `cash_expense_settles_immediately`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` → pass.
+- [x] **Step 5:** Commit `feat(api): expenses`.
 
 ---
 

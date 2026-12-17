@@ -1,6 +1,6 @@
-//! What purchases and sales share: the checks of a request that need no stored data, the serial
-//! rules of a line, the contact and money-account reads, and planning the full payment or
-//! collection of a cash document.
+//! What purchases, sales and expenses share: the checks of a request that need no stored data,
+//! the serial rules of a line, the contact and money-account reads, and planning the full payment
+//! or collection of a cash document.
 
 use std::collections::HashSet;
 
@@ -40,19 +40,18 @@ pub struct CheckedLine {
     pub serials: Vec<String>,
 }
 
-/// Checks what a purchase or a sale (`what`) can be checked on without the store: memo, 1 to 200
-/// lines, the due date of a credit document, positive quantities, unit prices that are not
-/// negative, and serial numbers that are valid and, for one product, distinct across all lines.
-/// Returns the trimmed memo and the lines.
-pub fn check_document(
+/// Checks what every document (`what`) can be checked on without the store, whatever its lines
+/// hold: the memo, 1 to 200 lines (`line_count`) and the due date of a credit document. Returns
+/// the trimmed memo.
+pub fn check_header(
     what: &str,
     memo: Option<&str>,
     date: NaiveDate,
     payment: &PaymentTerms,
-    lines: &[LineInput<'_>],
-) -> Result<(String, Vec<CheckedLine>), ApiError> {
+    line_count: usize,
+) -> Result<String, ApiError> {
     let memo = validate::memo(memo)?;
-    if lines.is_empty() || lines.len() > MAX_LINES {
+    if line_count == 0 || line_count > MAX_LINES {
         return invalid(&format!("a {what} needs 1 to {MAX_LINES} lines"));
     }
     if let PaymentTerms::Credit {
@@ -62,6 +61,21 @@ pub fn check_document(
     {
         return invalid("payment.due_date must not be before the date");
     }
+    Ok(memo)
+}
+
+/// Checks what a purchase or a sale (`what`) can be checked on without the store: the header
+/// ([`check_header`]), positive quantities, unit prices that are not negative, and serial numbers
+/// that are valid and, for one product, distinct across all lines. Returns the trimmed memo and
+/// the lines.
+pub fn check_document(
+    what: &str,
+    memo: Option<&str>,
+    date: NaiveDate,
+    payment: &PaymentTerms,
+    lines: &[LineInput<'_>],
+) -> Result<(String, Vec<CheckedLine>), ApiError> {
+    let memo = check_header(what, memo, date, payment, lines.len())?;
     let mut seen = HashSet::new();
     let mut checked = Vec::with_capacity(lines.len());
     for line in lines {

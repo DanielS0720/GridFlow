@@ -1,24 +1,11 @@
 mod common;
 
 use common::{
-    TestApp, account, assert_error, created, engines, get, net, operations, post, product, stock,
-    vat16,
+    TestApp, account, assert_error, created, engines, get, net, operations, patch, post, product,
+    stock, vat16,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
-
-async fn patch(app: &TestApp, path: &str, token: &str, body: &Value) -> (u16, Value) {
-    let response = app
-        .client
-        .patch(app.url(&format!("/api/v1{path}")))
-        .bearer_auth(token)
-        .json(body)
-        .send()
-        .await
-        .unwrap();
-    let status = response.status().as_u16();
-    (status, response.json().await.unwrap())
-}
 
 async fn receivables(app: &TestApp, token: &str) -> Vec<Value> {
     let (status, body) = get(app, "/open-items?kind=receivable", token).await;
