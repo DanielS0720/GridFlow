@@ -1,0 +1,74 @@
+# GridFlow — Hoja de ruta
+
+Vista rápida del avance. El diseño completo está en [`specs/2026-12-16-gridflow-design.md`](superpowers/specs/2026-12-16-gridflow-design.md) (§14 Fases) y cada fase tiene su plan en [`superpowers/plans/`](superpowers/plans/).
+
+**Leyenda:** ✅ terminada · 🔄 en curso · ⏳ pendiente · 📝 plan por escribir
+
+```mermaid
+flowchart LR
+    F1["1 · Fundaciones<br/>🔄"]:::doing --> F2["2 · Compra-venta<br/>📝"]:::todo
+    F2 --> F3["3 · Reportes<br/>📝"]:::todo
+    F3 --> F4["4 · App de escritorio<br/>📝"]:::todo
+    F4 --> F5["5 · Producción<br/>📝"]:::todo
+    F5 --> F6["6 · Distribución<br/>📝"]:::todo
+    classDef done fill:#1f883d,color:#fff,stroke:#1f883d
+    classDef doing fill:#bf8700,color:#fff,stroke:#bf8700
+    classDef todo fill:#6e7781,color:#fff,stroke:#6e7781
+```
+
+## Fases
+
+| # | Fase | Qué incluye | Plan | Estado |
+|---|------|-------------|------|--------|
+| 1 | **Fundaciones** | Dinero, monedas, tipo de cambio, IVA, libro de partida doble, almacenamiento SQLite + PostgreSQL, API con configuración inicial, login y usuarios, CI | [phase-1-foundations](superpowers/plans/2026-12-16-phase-1-foundations.md) | 🔄 12/13 tareas |
+| 2 | **Compra-venta** | Productos, compras, ventas, gastos, crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, Banxico, devoluciones, cancelaciones, cierre de periodo, apertura, activos fijos | — | 📝 |
+| 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA | — | 📝 |
+| 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés | — | 📝 |
+| 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida | — | 📝 |
+| 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue | — | 📝 |
+
+Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no lo ejecuta hasta que el dueño lo aprueba.
+
+## Fase 1 — detalle
+
+| Tarea | Qué hace | PR | Estado |
+|-------|----------|----|--------|
+| T1 | Workspace, licencias, CI básico | [#3](https://github.com/DanielS0720/GridFlow/pull/3) | ✅ |
+| T2 | Moneda, dinero, redondeo | [#4](https://github.com/DanielS0720/GridFlow/pull/4) | ✅ |
+| T3 | Tipo de cambio y conversión | [#5](https://github.com/DanielS0720/GridFlow/pull/5) | ✅ |
+| T4 | IVA por línea | [#6](https://github.com/DanielS0720/GridFlow/pull/6) | ✅ |
+| T5 | Libro de partida doble y reversos | [#7](https://github.com/DanielS0720/GridFlow/pull/7), [#8](https://github.com/DanielS0720/GridFlow/pull/8) | ✅ |
+| T6 | Contrato de almacenamiento + pruebas compartidas | [#9](https://github.com/DanielS0720/GridFlow/pull/9) | ✅ |
+| T7 | Almacenamiento SQLite | [#10](https://github.com/DanielS0720/GridFlow/pull/10) | ✅ |
+| T8 | Almacenamiento PostgreSQL | [#11](https://github.com/DanielS0720/GridFlow/pull/11) | ✅ |
+| T9 | Esqueleto de la API, errores, `/health`, `/docs` | [#12](https://github.com/DanielS0720/GridFlow/pull/12) | ✅ |
+| T10 | Configuración inicial (primer dueño) | [#13](https://github.com/DanielS0720/GridFlow/pull/13) | ✅ |
+| T11 | Login, sesiones, autenticación | [#14](https://github.com/DanielS0720/GridFlow/pull/14) | ✅ |
+| T12 | Gestión de usuarios y roles | [#15](https://github.com/DanielS0720/GridFlow/pull/15) | ✅ |
+| T13 | CI completo (Linux/Windows/macOS) + CI local en Docker | — | 🔄 |
+
+## Decisiones pendientes del dueño
+
+| Tema | Por qué importa | Cuándo decidir |
+|------|-----------------|----------------|
+| Límite de intentos de login o bloqueo temporal | Sin esto, alguien podría probar contraseñas sin parar si la API queda expuesta en internet | Antes de usar el modo servidor (VPS/nube) |
+| Documentación `/docs` sin internet | Hoy la pantalla de `/docs` descarga su código de un CDN; en la app de escritorio sin internet no cargaría | Fase 4 |
+| Checks obligatorios en `develop` | Que GitHub no deje unir un PR si el CI falla | Al terminar la Fase 1 |
+| Cuenta bot para los agentes | Hoy los agentes usan tu cuenta de GitHub | Opcional |
+| Régimen fiscal | Afecta el cálculo estimado de ISR (Constancia de Situación Fiscal) | Antes de la Fase 3 |
+
+## Cómo funciona el loop
+
+```mermaid
+flowchart LR
+    A[Siguiente tarea<br/>del plan] --> B[Rama<br/>feature/pN-tNN]
+    B --> C[Implementa<br/>con TDD]
+    C --> D[PR a develop]
+    D --> E{Revisor<br/>independiente}
+    E -- cambios --> C
+    E -- aprobado --> F{CI verde}
+    F -- sí --> G[Merge a develop]
+    G --> A
+```
+
+Reglas completas en [`AGENTS.md`](../AGENTS.md). Este archivo se actualiza al terminar cada tarea o fase.

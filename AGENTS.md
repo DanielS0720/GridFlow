@@ -11,6 +11,7 @@ Open-source business accounting tool: sales, purchases, expenses, inventory (FIF
 1. `docs/superpowers/specs/2026-12-16-gridflow-design.md`: the approved design (Spanish). It wins over everything else.
 2. `docs/superpowers/plans/`: one implementation plan per phase. The current phase is the newest plan with unchecked steps.
 3. This file: how to work.
+4. `docs/ROADMAP.md`: the owner's visual overview (phases, task status, pending owner decisions). Keep it current.
 
 If the spec and a plan disagree, stop and ask the owner.
 
@@ -22,7 +23,7 @@ Repeat until a stop condition (below) is hit:
 2. Open the current phase plan and find the **next task**: the first task with unchecked steps.
 3. Create the branch `feature/p<phase>-t<NN>-<slug>` from `develop` (e.g. `feature/p1-t02-money`).
 4. Do the task exactly as its steps say, test-first (TDD). Do not add features the plan does not ask for.
-5. Tick the task's checkboxes in the plan file in the same branch.
+5. Tick the task's checkboxes in the plan file in the same branch, and update the task's row (PR link, status) in `docs/ROADMAP.md`.
 6. Verify locally:
    - `cargo fmt --all --check`
    - `cargo clippy --workspace --all-targets -- -D warnings`
