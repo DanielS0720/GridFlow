@@ -287,6 +287,19 @@ pub async fn post(app: &TestApp, path: &str, token: &str, body: &Value) -> (u16,
     (status, response.json().await.unwrap())
 }
 
+pub async fn patch(app: &TestApp, path: &str, token: &str, body: &Value) -> (u16, Value) {
+    let response = app
+        .client
+        .patch(app.url(&format!("/api/v1{path}")))
+        .bearer_auth(token)
+        .json(body)
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap())
+}
+
 pub async fn created(app: &TestApp, path: &str, token: &str, key: &str, body: &Value) -> Value {
     let (status, mut body) = post(app, path, token, body).await;
     assert_eq!(status, 201, "{} {path}: {body}", app.engine);
@@ -303,6 +316,18 @@ pub async fn product(app: &TestApp, token: &str, name: &str, serial_tracked: boo
         json!({ "name": name, "kind": "resale", "unit": "pza", "serial_tracked": serial_tracked });
     let product = created(app, "/products", token, "product", &body).await;
     product["id"].as_str().unwrap().to_owned()
+}
+
+pub async fn category_id(app: &TestApp, token: &str, level: &str, name: &str) -> String {
+    let (status, body) = get(app, "/categories", token).await;
+    assert_eq!(status, 200, "{}: {body}", app.engine);
+    let found = body["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["level"] == level && c["name"] == name)
+        .unwrap();
+    found["id"].as_str().unwrap().to_owned()
 }
 
 pub async fn account(app: &TestApp, token: &str, name: &str, currency: &str) -> String {

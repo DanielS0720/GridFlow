@@ -95,6 +95,11 @@ pub(crate) fn memo(raw: Option<&str>) -> Result<String, ApiError> {
     Ok(value.to_owned())
 }
 
+/// The description of an expense line: 1 to 200 characters after trimming.
+pub(crate) fn line_description(raw: &str) -> Result<String, ApiError> {
+    trimmed("description", raw, MAX_NAME_CHARS)
+}
+
 /// A serial number: 1 to 64 characters after trimming.
 pub(crate) fn serial(raw: &str) -> Result<String, ApiError> {
     trimmed("serial", raw, MAX_SERIAL_CHARS)
@@ -206,6 +211,21 @@ mod tests {
         for bad in ["", "  ", &"x".repeat(65), "a\0b"] {
             assert!(
                 matches!(serial(bad), Err(ApiError::Validation(_))),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn line_descriptions_are_trimmed_and_bounded() {
+        assert_eq!(
+            line_description(" Renta de enero ").unwrap(),
+            "Renta de enero"
+        );
+        assert!(line_description(&"x".repeat(200)).is_ok());
+        for bad in ["", "   ", &"x".repeat(201), "a\nb", "a\0b"] {
+            assert!(
+                matches!(line_description(bad), Err(ApiError::Validation(_))),
                 "{bad:?}"
             );
         }
