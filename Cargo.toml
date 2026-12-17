@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/store", "crates/store-sqlite"]
+members = ["crates/core", "crates/store", "crates/store-sqlite", "crates/store-postgres"]
 
 [workspace.package]
 version = "0.1.0"
@@ -19,7 +19,7 @@ rust_decimal = "1.43"
 rust_decimal_macros = "1.40"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-sqlx = { version = "0.9", default-features = false, features = ["sqlite", "migrate", "macros", "uuid", "chrono", "runtime-tokio"] }
+sqlx = { version = "0.9", default-features = false, features = ["migrate", "macros", "uuid", "chrono", "runtime-tokio", "tls-rustls"] }
 thiserror = "2.0"
 tokio = { version = "1", default-features = false }
 uuid = { version = "1.29", features = ["v7", "serde"] }

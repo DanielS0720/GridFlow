@@ -14,7 +14,7 @@ async-trait = { workspace = true }
 chrono = { workspace = true, features = ["clock"] }
 gridflow-core = { path = "../core" }
 gridflow-store = { path = "../store" }
-sqlx = { workspace = true }
+sqlx = { workspace = true, features = ["sqlite"] }
 uuid = { workspace = true }
 
 [dev-dependencies]
