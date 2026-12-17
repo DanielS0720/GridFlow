@@ -218,6 +218,18 @@ pub trait StoreTx: Send {
         active: bool,
     ) -> Result<(), StoreError>;
 
+    /// Stores a layer's new `cost_in` and `cost_remaining`, as a purchase discount on goods still
+    /// in stock does. The caller must hold the product's lock.
+    ///
+    /// [`StoreError::NotFound`] for an unknown id; a negative cost fails with
+    /// [`StoreError::Invalid`].
+    async fn reprice_layer(
+        &mut self,
+        id: Uuid,
+        cost_in: i64,
+        cost_remaining: i64,
+    ) -> Result<(), StoreError>;
+
     /// Writes what operation lines took from layers. A `quantity` that is not positive or a
     /// negative `cost` fails with [`StoreError::Invalid`]; other constraint failures are
     /// [`StoreError::Backend`], as for [`StoreTx::insert_layer`].
@@ -242,6 +254,14 @@ pub trait StoreTx: Send {
         product_id: Uuid,
         serials: &[String],
     ) -> Result<Vec<SerialItem>, StoreError>;
+
+    /// Reads serial items by id and locks them for the rest of the transaction, as
+    /// [`StoreTx::serial_items`] does; the caller holds their products' locks first.
+    ///
+    /// The result holds each distinct id once, in ascending id order, whatever the order of
+    /// `ids`. If any id is unknown the whole call fails with [`StoreError::NotFound`]. On
+    /// PostgreSQL the rows are taken `FOR UPDATE` in that order; on SQLite this is a plain read.
+    async fn lock_serial_items(&mut self, ids: &[Uuid]) -> Result<Vec<SerialItem>, StoreError>;
 
     /// Writes a serial item of a product locked with [`StoreTx::lock_products`].
     ///

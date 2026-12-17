@@ -186,6 +186,27 @@ pub(crate) async fn update_layer(
     Ok(())
 }
 
+pub(crate) async fn reprice_layer(
+    conn: &mut PgConnection,
+    id: Uuid,
+    cost_in: i64,
+    cost_remaining: i64,
+) -> Result<(), StoreError> {
+    let result = sqlx::query!(
+        "UPDATE inventory_layers SET cost_in = $2, cost_remaining = $3 WHERE id = $1",
+        id,
+        cost_in,
+        cost_remaining
+    )
+    .execute(conn)
+    .await
+    .map_err(range_write_error(LAYER_RANGE))?;
+    if result.rows_affected() == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
+}
+
 pub(crate) async fn insert_consumptions(
     conn: &mut PgConnection,
     rows: &[Consumption],
@@ -261,6 +282,28 @@ pub(crate) async fn serial_items(
         .iter()
         .filter_map(|serial| found.remove(serial))
         .collect())
+}
+
+pub(crate) async fn lock_serial_items(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> Result<Vec<SerialItem>, StoreError> {
+    let mut ids = ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    let rows = sqlx::query_as!(
+        SerialItemRow,
+        "SELECT id, product_id, serial, cost, status
+         FROM serial_items WHERE id = ANY($1) ORDER BY id FOR UPDATE",
+        &ids[..]
+    )
+    .fetch_all(conn)
+    .await
+    .map_err(backend)?;
+    if rows.len() != ids.len() {
+        return Err(StoreError::NotFound);
+    }
+    rows.into_iter().map(SerialItemRow::into_item).collect()
 }
 
 pub(crate) async fn insert_serial_item(

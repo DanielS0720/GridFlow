@@ -19,8 +19,9 @@ use crate::routes::purchases::PostedOperationResponse;
 /// The return is its own operation, in the sale's currency and at the sale's rate, with
 /// `related_id` set to the sale; the sale may be in a closed period as long as the return's date
 /// is not. Each line names a sale line (`source_line_no`) and takes back its share of that line's
-/// subtotal, tax and cost; the share of earlier returns is counted, so returning a line in parts
-/// adds up exactly to the line. Revenue is debited under the line's category and the cost goes
+/// subtotal and tax left after earlier returns and discounts, and of its cost left after earlier
+/// returns, by the quantity earlier returns left; the return that takes the last unit gets exactly
+/// what is left, so returns and discounts on a line add up exactly to the line. Revenue is debited under the line's category and the cost goes
 /// from Cost of sales back to Inventory: goods without serial numbers come back as a new FIFO
 /// layer dated on the return at their original cost, serial-tracked units come back in stock at
 /// the cost they left with, and services move no stock. The sale's receivable is reduced first,
@@ -61,7 +62,8 @@ pub async fn create_customer_return(
 /// The return is its own operation, in the purchase's currency and at the purchase's rate, with
 /// `related_id` set to the purchase; the purchase may be in a closed period as long as the
 /// return's date is not. Each line names a purchase line (`source_line_no`) and takes back its
-/// share of that line's subtotal and tax. Goods without serial numbers leave the purchase line's
+/// share of that line's subtotal and tax left after earlier returns and discounts, as for
+/// customer returns. Goods without serial numbers leave the purchase line's
 /// own layer at its remaining unit cost (`409 layer_consumed` if the layer has less left);
 /// serial-tracked units must be in stock and become `returned`. Inventory is credited with that
 /// cost and any difference to the returned subtotal goes to Cost of sales. The purchase's payable

@@ -31,6 +31,8 @@ use crate::AppState;
         (name = "sales", description = "Sales of goods and services, on credit or for cash, costed by FIFO or serial number: owners and bookkeepers"),
         (name = "customer-returns", description = "Goods customers return from sales, reducing the receivable or refunding: owners and bookkeepers"),
         (name = "supplier-returns", description = "Goods sent back to suppliers from purchases, reducing the payable or refunded: owners and bookkeepers"),
+        (name = "sale-discounts", description = "Discounts (credit notes) on sales without goods moving, reducing the receivable or refunding: owners and bookkeepers"),
+        (name = "purchase-discounts", description = "Discounts (credit notes) on purchases without goods moving, lowering stock cost or cost of sales: owners and bookkeepers"),
         (name = "expenses", description = "Costs, fees and taxes posted to expense categories, on credit or for cash: owners and bookkeepers"),
         (name = "inventory-adjustments", description = "Shrinkage and physical-count shortages and surpluses, in the base currency: owners and bookkeepers"),
         (name = "collections", description = "Collections of receivables with realized exchange differences and cash-basis VAT: owners and bookkeepers"),

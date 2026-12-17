@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use chrono::NaiveDate;
-use gridflow_core::{AccountRef, EntryBuilder, Quantity, SystemAccount, share, share_remaining};
+use gridflow_core::{AccountRef, EntryBuilder, Quantity, SystemAccount, share};
 use gridflow_store::{
     Consumption, Direction, InventoryLayer, MoneyAccount, OpenItemKind, Operation, OperationDetail,
     OperationKind, OperationLine, OperationStatus, Product, SerialMovement, SerialStatus, Store,
@@ -119,24 +119,33 @@ pub async fn supplier_return(
     .await
 }
 
+/// Which side of the business a return or a discount is on: a customer's (against a sale) or a
+/// supplier's (against a purchase).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Side {
+pub(crate) enum Side {
     Customer,
     Supplier,
 }
 
 impl Side {
-    fn source_kind(self) -> OperationKind {
+    pub(crate) fn source_kind(self) -> OperationKind {
         match self {
             Side::Customer => OperationKind::Sale,
             Side::Supplier => OperationKind::Purchase,
         }
     }
 
-    fn return_kind(self) -> OperationKind {
+    pub(crate) fn return_kind(self) -> OperationKind {
         match self {
             Side::Customer => OperationKind::CustomerReturn,
             Side::Supplier => OperationKind::SupplierReturn,
+        }
+    }
+
+    pub(crate) fn discount_kind(self) -> OperationKind {
+        match self {
+            Side::Customer => OperationKind::SaleDiscount,
+            Side::Supplier => OperationKind::PurchaseDiscount,
         }
     }
 
@@ -147,14 +156,14 @@ impl Side {
         }
     }
 
-    fn document(self) -> &'static str {
+    pub(crate) fn document(self) -> &'static str {
         match self {
             Side::Customer => "sale",
             Side::Supplier => "purchase",
         }
     }
 
-    fn item_kind(self) -> OpenItemKind {
+    pub(crate) fn item_kind(self) -> OpenItemKind {
         match self {
             Side::Customer => OpenItemKind::Receivable,
             Side::Supplier => OpenItemKind::Payable,
@@ -162,7 +171,7 @@ impl Side {
     }
 
     /// Which way the source document moved a serial-tracked unit.
-    fn source_direction(self) -> Direction {
+    pub(crate) fn source_direction(self) -> Direction {
         match self {
             Side::Customer => Direction::Out,
             Side::Supplier => Direction::In,
@@ -177,15 +186,15 @@ struct Header {
     memo: Option<String>,
 }
 
-/// What earlier active returns already took back from one source line.
+/// What earlier active returns (or discounts) already took from one source line.
 #[derive(Debug, Clone, Copy)]
-struct Taken {
-    quantity: Quantity,
-    subtotal: i64,
-    tax: i64,
-    subtotal_base: i64,
-    tax_base: i64,
-    cost_base: i64,
+pub(crate) struct Taken {
+    pub(crate) quantity: Quantity,
+    pub(crate) subtotal: i64,
+    pub(crate) tax: i64,
+    pub(crate) subtotal_base: i64,
+    pub(crate) tax_base: i64,
+    pub(crate) cost_base: i64,
 }
 
 impl Default for Taken {
@@ -199,6 +208,41 @@ impl Default for Taken {
             cost_base: 0,
         }
     }
+}
+
+/// Sums `lines`, the lines of active returns or discounts of one document, by source line.
+pub(crate) fn taken_by_line(lines: &[OperationLine]) -> Result<HashMap<i32, Taken>, ApiError> {
+    let mut taken: HashMap<i32, Taken> = HashMap::new();
+    for line in lines {
+        if let Some((_, line_no)) = line.source {
+            taken.entry(line_no).or_default().add(line)?;
+        }
+    }
+    Ok(taken)
+}
+
+/// A return's part of one amount of a source line: what is left of `total` after earlier
+/// returns (`returned`) and discounts (`discounted`), shared over the quantity earlier returns
+/// left (`whole - returned_qty`). The return that takes the last of the quantity gets exactly what
+/// is left, so returns and discounts on a line always add up to the line.
+fn remaining_share(
+    total: i64,
+    returned: i64,
+    discounted: i64,
+    whole: Quantity,
+    returned_qty: Quantity,
+    part: Quantity,
+) -> Result<i64, ApiError> {
+    let overflow = || ApiError::from(gridflow_core::CoreError::Overflow);
+    let left = total
+        .checked_sub(returned)
+        .and_then(|left| left.checked_sub(discounted))
+        .ok_or_else(overflow)?;
+    let left_qty = whole.checked_sub(returned_qty)?;
+    if part == left_qty {
+        return Ok(left);
+    }
+    Ok(share(left, part, left_qty)?)
 }
 
 impl Taken {
@@ -235,6 +279,7 @@ struct Matched {
     quantity: Quantity,
     serials: Vec<String>,
     taken: Taken,
+    discounted: Taken,
 }
 
 async fn record_return(
@@ -268,16 +313,16 @@ async fn record_return(
         return Err(ApiError::Conflict("already_cancelled"));
     }
     let source_lines = ctx.tx.operation_lines(source.id).await?;
-    let mut taken: HashMap<i32, Taken> = HashMap::new();
     let previous = ctx
         .tx
         .lines_sourced_from(source.id, side.return_kind())
         .await?;
-    for line in &previous {
-        if let Some((_, line_no)) = line.source {
-            taken.entry(line_no).or_default().add(line)?;
-        }
-    }
+    let taken = taken_by_line(&previous)?;
+    let discounts = ctx
+        .tx
+        .lines_sourced_from(source.id, side.discount_kind())
+        .await?;
+    let discounted = taken_by_line(&discounts)?;
 
     let mut seen_serials = HashSet::new();
     let mut matched = Vec::with_capacity(lines.len());
@@ -311,6 +356,10 @@ async fn record_return(
             quantity: line.quantity,
             serials,
             taken,
+            discounted: discounted
+                .get(&line.source_line_no)
+                .copied()
+                .unwrap_or_default(),
         });
     }
 
@@ -380,20 +429,32 @@ async fn record_return(
         let product = product_of(&products, line.product_id)?;
         let src = &line.source;
         let whole = src.quantity.unwrap_or(Quantity::ZERO);
-        let part = |total: i64, taken: i64| {
-            share_remaining(total, whole, line.taken.quantity, taken, line.quantity)
+        let part = |total: i64, taken: i64, discounted: i64| {
+            remaining_share(
+                total,
+                taken,
+                discounted,
+                whole,
+                line.taken.quantity,
+                line.quantity,
+            )
         };
-        let subtotal = part(src.subtotal, line.taken.subtotal)?;
-        let tax = part(src.tax, line.taken.tax)?;
-        let subtotal_base = part(src.subtotal_base, line.taken.subtotal_base)?;
-        let tax_base = part(src.tax_base, line.taken.tax_base)?;
+        let (taken, discounted) = (&line.taken, &line.discounted);
+        let subtotal = part(src.subtotal, taken.subtotal, discounted.subtotal)?;
+        let tax = part(src.tax, taken.tax, discounted.tax)?;
+        let subtotal_base = part(
+            src.subtotal_base,
+            taken.subtotal_base,
+            discounted.subtotal_base,
+        )?;
+        let tax_base = part(src.tax_base, taken.tax_base, discounted.tax_base)?;
         let total = checked_sum([subtotal, tax])?;
         let cost = match side {
             Side::Customer => {
                 let cost = if product.serial_tracked {
                     goods.serials_back(&units, &source_units, op.id, line_no, product, line)?
                 } else {
-                    part(src.cost_base, line.taken.cost_base)?
+                    part(src.cost_base, taken.cost_base, 0)?
                 };
                 if moves_stock(product) && !product.serial_tracked {
                     goods

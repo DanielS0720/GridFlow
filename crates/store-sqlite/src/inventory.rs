@@ -185,6 +185,27 @@ pub(crate) async fn update_layer(
     Ok(())
 }
 
+pub(crate) async fn reprice_layer(
+    conn: &mut SqliteConnection,
+    id: Uuid,
+    cost_in: i64,
+    cost_remaining: i64,
+) -> Result<(), StoreError> {
+    let result = sqlx::query!(
+        "UPDATE inventory_layers SET cost_in = ?, cost_remaining = ? WHERE id = ?",
+        cost_in,
+        cost_remaining,
+        id.hyphenated()
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(range_write_error(LAYER_RANGE))?;
+    if result.rows_affected() == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
+}
+
 pub(crate) async fn insert_consumptions(
     conn: &mut SqliteConnection,
     rows: &[Consumption],
@@ -260,6 +281,31 @@ pub(crate) async fn serial_items(
         if let Some(row) = row {
             items.push(row.into_item()?);
         }
+    }
+    Ok(items)
+}
+
+pub(crate) async fn lock_serial_items(
+    conn: &mut SqliteConnection,
+    ids: &[Uuid],
+) -> Result<Vec<SerialItem>, StoreError> {
+    let mut ids = ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut items = Vec::with_capacity(ids.len());
+    for id in ids {
+        let row = sqlx::query_as!(
+            SerialItemRow,
+            r#"SELECT id AS "id!: Hyphenated", product_id AS "product_id!: Hyphenated",
+                      serial AS "serial!", cost AS "cost!: i64", status AS "status!"
+               FROM serial_items WHERE id = ?"#,
+            id.hyphenated()
+        )
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(backend)?
+        .ok_or(StoreError::NotFound)?;
+        items.push(row.into_item()?);
     }
     Ok(items)
 }

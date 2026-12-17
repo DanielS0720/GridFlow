@@ -81,6 +81,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(layers_fifo_order);
     run_check!(consumption_updates_layer);
     run_check!(layer_writes_are_checked);
+    run_check!(layer_costs_can_be_lowered);
     run_check!(serial_items_unique_per_product);
     run_check!(serial_items_lookup_and_status);
     run_check!(serial_movements_round_trip);
@@ -3374,6 +3375,68 @@ async fn consumption_updates_layer<S: Store>(store: &S) {
     assert_eq!(tx.open_layers(bolts.id).await, Ok(vec![big]));
 }
 
+async fn layer_costs_can_be_lowered<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let bolts = stocked_product(store, "BOLT", false).await;
+    let purchase = drafted(&owner, 1, OperationKind::Purchase, date(2026, 12, 1));
+    write_operation(store, &purchase, &[]).await;
+    let good = layer(
+        0x10,
+        bolts.id,
+        purchase.1.id,
+        0,
+        date(2026, 12, 1),
+        10_000,
+        5_000,
+    );
+    commit_layers(store, std::slice::from_ref(&good)).await;
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.reprice_layer(Uuid::from_u128(0x6057), 0, 0).await,
+        Err(StoreError::NotFound)
+    );
+    drop(tx);
+    for (cost_in, cost_remaining) in [(-1, 0), (0, -1)] {
+        let mut tx = begin(store).await;
+        assert!(
+            matches!(
+                tx.reprice_layer(good.id, cost_in, cost_remaining).await,
+                Err(StoreError::Invalid(_))
+            ),
+            "reprice_layer({cost_in}, {cost_remaining})"
+        );
+    }
+
+    let mut tx = begin(store).await;
+    tx.reprice_layer(good.id, 4_500, 4_500)
+        .await
+        .expect("reprice_layer");
+    drop(tx);
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.layers_for_operation(purchase.1.id).await,
+        Ok(vec![good.clone()]),
+        "dropping the transaction keeps the old cost"
+    );
+    tx.reprice_layer(good.id, 4_500, 4_400)
+        .await
+        .expect("reprice_layer");
+    tx.commit().await.expect("commit");
+    let repriced = InventoryLayer {
+        cost_in: 4_500,
+        cost_remaining: 4_400,
+        ..good
+    };
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.layers_for_operation(purchase.1.id).await,
+        Ok(vec![repriced.clone()]),
+        "only the costs change"
+    );
+    assert_eq!(tx.open_layers(bolts.id).await, Ok(vec![repriced]));
+}
+
 async fn layer_writes_are_checked<S: Store>(store: &S) {
     let owner = init_owner(store).await;
     let bolts = stocked_product(store, "BOLT", false).await;
@@ -3646,6 +3709,18 @@ async fn serial_items_lookup_and_status<S: Store>(store: &S) {
             .await,
         Ok(Vec::new()),
         "serials match exactly"
+    );
+    assert_eq!(
+        tx.lock_serial_items(&[on_laptop.id, sn3.id, sn1.id, sn3.id])
+            .await,
+        Ok(vec![sn1.clone(), sn3.clone(), on_laptop.clone()]),
+        "by id, ascending, each once, of any product and status"
+    );
+    assert_eq!(tx.lock_serial_items(&[]).await, Ok(Vec::new()));
+    assert_eq!(
+        tx.lock_serial_items(&[sn1.id, Uuid::from_u128(0x6057)])
+            .await,
+        Err(StoreError::NotFound)
     );
 
     tx.set_serial_status(sn1.id, SerialStatus::Sold, None)
