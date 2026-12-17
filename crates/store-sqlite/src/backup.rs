@@ -15,7 +15,8 @@ const STAMP_FORMAT: &str = "%Y%m%dT%H%M%SZ";
 ///
 /// Returns the backup path, or `None` when nothing needed backing up: an in-memory database, a
 /// file that is new (no migration applied yet) or a file that is already up to date. The caller
-/// must run the migrations only after this returns, and not at all if it fails.
+/// must run the migrations only after this returns, and not at all if it fails. A failed copy is
+/// removed, and a backup file that already exists is never overwritten or removed.
 pub async fn backup_before_migrating(
     pool: &SqlitePool,
     path: &Path,
@@ -47,11 +48,22 @@ pub async fn backup_before_migrating(
     let target_text = target
         .to_str()
         .ok_or_else(|| StoreError::Backend(format!("backup path {target:?} is not valid UTF-8")))?;
-    sqlx::query("VACUUM INTO ?")
+    // `VACUUM INTO` refuses an existing non-empty file. Checking first keeps the cleanup below
+    // from ever deleting a file this call did not create.
+    if target.exists() {
+        return Err(StoreError::Backend(format!(
+            "backup file {target:?} already exists"
+        )));
+    }
+    if let Err(error) = sqlx::query("VACUUM INTO ?")
         .bind(target_text)
         .execute(pool)
         .await
-        .map_err(backend)?;
+    {
+        // A failure can leave a partial copy behind; it must not pass for a usable backup.
+        let _ = std::fs::remove_file(&target);
+        return Err(backend(error));
+    }
     tracing::info!(
         backup = %target.display(),
         version = current,

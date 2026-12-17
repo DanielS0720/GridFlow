@@ -2,13 +2,13 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, TimeDelta, Utc};
 use gridflow_core::{AccountRef, Currency, JournalEntry, JournalLine, SystemAccount};
 use gridflow_store::{BusinessSettings, NewUser, Role, Store, StoreError};
 use gridflow_store_sqlite::SqliteStore;
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
-use sqlx::{Connection, SqliteConnection};
+use sqlx::{AssertSqlSafe, Connection, SqliteConnection};
 use uuid::Uuid;
 
 fn scratch_dir() -> PathBuf {
@@ -284,5 +284,125 @@ async fn migration_2_keeps_phase_1_data() {
     }
 
     assert_eq!(thresholds, vec![Some(5_000_000), None]);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn a_failed_backup_stops_the_migration_and_keeps_existing_backups() {
+    let dir = scratch_dir();
+    let path = dir.join("books.db");
+    phase_1_database(&path, "MXN").await;
+    let now = Utc::now();
+    let earlier: Vec<PathBuf> = (0..3)
+        .map(|seconds| {
+            let stamp = (now + TimeDelta::seconds(seconds)).format("%Y%m%dT%H%M%SZ");
+            let backup = dir.join(format!("books.db.backup-v1-{stamp}.db"));
+            std::fs::write(&backup, b"earlier backup").unwrap();
+            backup
+        })
+        .collect();
+
+    let result = SqliteStore::connect(&url(&path)).await;
+
+    assert!(
+        matches!(result, Err(StoreError::Backend(_))),
+        "connect refuses to migrate without a backup: {result:?}"
+    );
+    for backup in &earlier {
+        assert_eq!(std::fs::read(backup).unwrap(), b"earlier backup");
+    }
+    assert_eq!(backups_in(&dir).len(), earlier.len(), "no other file");
+    let mut conn = open_read_only(&path).await;
+    let version: i64 = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(version, 1, "the database was not migrated");
+    conn.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+async fn run(conn: &mut SqliteConnection, sql: String) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(AssertSqlSafe(sql))
+        .execute(&mut *conn)
+        .await
+        .map(|_| ())
+}
+
+async fn rejected(conn: &mut SqliteConnection, sql: String) -> bool {
+    run(conn, sql).await.is_err()
+}
+
+#[tokio::test]
+async fn phase_2_tables_enforce_their_checks() {
+    let dir = scratch_dir();
+    let url = url(&dir.join("books.db"));
+    let store = SqliteStore::connect(&url).await.unwrap();
+    let mut conn = SqliteConnection::connect(&url).await.unwrap();
+    sqlx::raw_sql("PRAGMA foreign_keys = OFF")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+
+    let category = |id: &str, active: i64| {
+        format!(
+            "INSERT INTO categories (id, name, level, active, created_at)
+             VALUES ('{id}', '{id}', 'revenue', {active}, 'now')"
+        )
+    };
+    assert!(rejected(&mut conn, category("c2", 2)).await, "flag is 0/1");
+    run(&mut conn, category("c1", 1)).await.unwrap();
+
+    let product = |id: &str, kind: &str, serial: i64| {
+        format!(
+            "INSERT INTO products (id, name, kind, serial_tracked, unit, active, created_at)
+             VALUES ('{id}', '{id}', '{kind}', {serial}, 'pc', 1, 'now')"
+        )
+    };
+    assert!(rejected(&mut conn, product("p2", "resale", 2)).await);
+    assert!(rejected(&mut conn, product("p3", "service", 1)).await);
+    run(&mut conn, product("p1", "resale", 1)).await.unwrap();
+
+    sqlx::raw_sql(
+        "INSERT INTO operations (id, kind, op_date, currency, memo, status, journal_entry_id,
+                                 created_by, created_at)
+         VALUES ('op1', 'opening', '2026-12-17', 'MXN', '', 'active', 'je1', 'u1', 'now')",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    let line = |no: i64, source: &str| {
+        format!(
+            "INSERT INTO operation_lines (operation_id, line_no, description, subtotal, tax_kind,
+                                          tax, total, subtotal_base, tax_base,
+                                          source_operation_id, source_line_no)
+             VALUES ('op1', {no}, 'x', 1, 'exempt', 0, 1, 1, 0, {source})"
+        )
+    };
+    run(&mut conn, line(1, "NULL, NULL")).await.unwrap();
+    assert!(rejected(&mut conn, line(2, "'op1', NULL")).await);
+    assert!(rejected(&mut conn, line(3, "NULL, 1")).await);
+    run(&mut conn, line(4, "'op1', 1")).await.unwrap();
+
+    let open_item = |id: &str, active: i64| {
+        format!(
+            "INSERT INTO open_items (id, operation_id, kind, currency, original, outstanding,
+                                    outstanding_base, vat_pending_base, active)
+             VALUES ('{id}', 'op1', 'receivable', 'MXN', 100, 100, 100, 0, {active})"
+        )
+    };
+    assert!(rejected(&mut conn, open_item("oi3", 2)).await);
+    for id in ["oi1", "oi2"] {
+        run(&mut conn, open_item(id, 1)).await.unwrap();
+    }
+    let items: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM open_items WHERE operation_id = 'op1'")
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+    assert_eq!(items, 2, "an opening holds several open items");
+
+    conn.close().await.unwrap();
+    drop(store);
     std::fs::remove_dir_all(&dir).ok();
 }

@@ -86,6 +86,7 @@ CREATE TABLE operation_lines (
     source_operation_id UUID,
     source_line_no INTEGER,
     PRIMARY KEY (operation_id, line_no),
+    CHECK ((source_operation_id IS NULL) = (source_line_no IS NULL)),
     FOREIGN KEY (source_operation_id, source_line_no) REFERENCES operation_lines (operation_id, line_no)
 );
 
@@ -133,7 +134,7 @@ CREATE TABLE serial_movements (
 
 CREATE TABLE open_items (
     id UUID PRIMARY KEY,
-    operation_id UUID NOT NULL UNIQUE REFERENCES operations (id),
+    operation_id UUID NOT NULL REFERENCES operations (id),
     kind TEXT NOT NULL CHECK (kind IN ('receivable', 'payable')),
     contact_id UUID REFERENCES contacts (id),
     currency TEXT NOT NULL,
@@ -146,6 +147,7 @@ CREATE TABLE open_items (
 );
 
 CREATE INDEX open_items_kind ON open_items (kind, active, outstanding);
+CREATE INDEX open_items_operation ON open_items (operation_id);
 
 CREATE TABLE settlements (
     id UUID PRIMARY KEY,

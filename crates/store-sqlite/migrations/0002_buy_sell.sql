@@ -9,7 +9,7 @@ CREATE TABLE categories (
     id TEXT PRIMARY KEY NOT NULL,
     name TEXT NOT NULL,
     level TEXT NOT NULL CHECK (level IN ('revenue', 'cost_of_sales', 'operating_expenses', 'other_income', 'other_expenses', 'income_tax')),
-    active INTEGER NOT NULL,
+    active INTEGER NOT NULL CHECK (active IN (0, 1)),
     created_at TEXT NOT NULL,
     UNIQUE (level, name)
 );
@@ -19,7 +19,7 @@ CREATE TABLE contacts (
     name TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('customer', 'supplier', 'both')),
     tax_id TEXT,
-    active INTEGER NOT NULL,
+    active INTEGER NOT NULL CHECK (active IN (0, 1)),
     created_at TEXT NOT NULL
 );
 
@@ -28,7 +28,7 @@ CREATE TABLE money_accounts (
     name TEXT NOT NULL UNIQUE,
     kind TEXT NOT NULL CHECK (kind IN ('cash', 'bank', 'card', 'other')),
     currency TEXT NOT NULL,
-    active INTEGER NOT NULL,
+    active INTEGER NOT NULL CHECK (active IN (0, 1)),
     created_at TEXT NOT NULL
 );
 
@@ -37,10 +37,10 @@ CREATE TABLE products (
     sku TEXT UNIQUE,
     name TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('resale', 'raw_material', 'finished_good', 'service')),
-    serial_tracked INTEGER NOT NULL,
+    serial_tracked INTEGER NOT NULL CHECK (serial_tracked IN (0, 1)),
     unit TEXT NOT NULL,
     revenue_category_id TEXT REFERENCES categories (id),
-    active INTEGER NOT NULL,
+    active INTEGER NOT NULL CHECK (active IN (0, 1)),
     created_at TEXT NOT NULL,
     CHECK (NOT (kind = 'service' AND serial_tracked = 1))
 );
@@ -87,6 +87,7 @@ CREATE TABLE operation_lines (
     source_operation_id TEXT,
     source_line_no INTEGER,
     PRIMARY KEY (operation_id, line_no),
+    CHECK ((source_operation_id IS NULL) = (source_line_no IS NULL)),
     FOREIGN KEY (source_operation_id, source_line_no) REFERENCES operation_lines (operation_id, line_no)
 );
 
@@ -100,7 +101,7 @@ CREATE TABLE inventory_layers (
     cost_in INTEGER NOT NULL CHECK (cost_in >= 0),
     qty_remaining INTEGER NOT NULL CHECK (qty_remaining >= 0 AND qty_remaining <= qty_in),
     cost_remaining INTEGER NOT NULL CHECK (cost_remaining >= 0),
-    active INTEGER NOT NULL
+    active INTEGER NOT NULL CHECK (active IN (0, 1))
 );
 
 CREATE INDEX inventory_layers_fifo ON inventory_layers (product_id, layer_date, id);
@@ -134,7 +135,7 @@ CREATE TABLE serial_movements (
 
 CREATE TABLE open_items (
     id TEXT PRIMARY KEY NOT NULL,
-    operation_id TEXT NOT NULL UNIQUE REFERENCES operations (id),
+    operation_id TEXT NOT NULL REFERENCES operations (id),
     kind TEXT NOT NULL CHECK (kind IN ('receivable', 'payable')),
     contact_id TEXT REFERENCES contacts (id),
     currency TEXT NOT NULL,
@@ -143,10 +144,11 @@ CREATE TABLE open_items (
     outstanding INTEGER NOT NULL CHECK (outstanding >= 0 AND outstanding <= original),
     outstanding_base INTEGER NOT NULL,
     vat_pending_base INTEGER NOT NULL,
-    active INTEGER NOT NULL
+    active INTEGER NOT NULL CHECK (active IN (0, 1))
 );
 
 CREATE INDEX open_items_kind ON open_items (kind, active, outstanding);
+CREATE INDEX open_items_operation ON open_items (operation_id);
 
 CREATE TABLE settlements (
     id TEXT PRIMARY KEY NOT NULL,
