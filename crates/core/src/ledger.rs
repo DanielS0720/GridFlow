@@ -8,6 +8,7 @@ use crate::CoreError;
 ///
 /// Cash and bank accounts are user-created and live in [`AccountRef::Money`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SystemAccount {
     Inventory,
     AccountsReceivable,
@@ -449,6 +450,63 @@ mod tests {
         assert_eq!(keys.len(), SystemAccount::ALL.len());
         let variants: HashSet<SystemAccount> = SystemAccount::ALL.iter().copied().collect();
         assert_eq!(variants.len(), SystemAccount::ALL.len());
+    }
+
+    fn ensure_listed(a: SystemAccount) -> usize {
+        match a {
+            SystemAccount::Inventory => 0,
+            SystemAccount::AccountsReceivable => 1,
+            SystemAccount::AccountsPayable => 2,
+            SystemAccount::VatOutputPending => 3,
+            SystemAccount::VatOutputCollected => 4,
+            SystemAccount::VatInputPending => 5,
+            SystemAccount::VatInputPaid => 6,
+            SystemAccount::FixedAssets => 7,
+            SystemAccount::AccumulatedDepreciation => 8,
+            SystemAccount::OwnerEquity => 9,
+            SystemAccount::OpeningBalanceEquity => 10,
+            SystemAccount::Revenue => 11,
+            SystemAccount::CostOfSales => 12,
+            SystemAccount::Shrinkage => 13,
+            SystemAccount::OperatingExpenses => 14,
+            SystemAccount::Depreciation => 15,
+            SystemAccount::OtherIncome => 16,
+            SystemAccount::OtherExpenses => 17,
+            SystemAccount::FxGain => 18,
+            SystemAccount::FxLoss => 19,
+            SystemAccount::IncomeTax => 20,
+        }
+    }
+
+    #[test]
+    fn all_lists_every_variant_in_chart_order() {
+        for (position, a) in SystemAccount::ALL.iter().enumerate() {
+            assert_eq!(ensure_listed(*a), position, "{} is out of order", a.key());
+        }
+        let probe = serde_json::from_str::<SystemAccount>("\"no_such_account\"").unwrap_err();
+        let message = probe.to_string();
+        let declared: HashSet<&str> = message
+            .split_once("expected one of ")
+            .expect("serde lists the declared variants")
+            .1
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .collect();
+        let listed: HashSet<&str> = SystemAccount::ALL.iter().map(|a| a.key()).collect();
+        assert_eq!(declared, listed, "SystemAccount::ALL misses a variant");
+    }
+
+    #[test]
+    fn serde_form_equals_the_database_key() {
+        for a in SystemAccount::ALL {
+            assert_eq!(
+                serde_json::to_string(a).unwrap(),
+                format!("\"{}\"", a.key())
+            );
+            let back: SystemAccount = serde_json::from_str(&format!("\"{}\"", a.key())).unwrap();
+            assert_eq!(back, *a);
+        }
     }
 
     #[test]
