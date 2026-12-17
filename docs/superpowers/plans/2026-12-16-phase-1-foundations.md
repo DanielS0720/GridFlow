@@ -188,7 +188,7 @@ crates/api/                     # package gridflow-api (lib + bin "gridflow-api"
   - `TaxLine::from_subtotal(subtotal: Money, t: TaxTreatment) -> Result<TaxLine, CoreError>`: `tax = round(subtotal × bp / 10_000)`, `total = subtotal + tax`.
   - `TaxLine::from_total(total: Money, t: TaxTreatment) -> Result<TaxLine, CoreError>`: `subtotal = round(total × 10_000 / (10_000 + bp))`, `tax = total − subtotal` (so the parts always add up exactly).
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
 
 ```rust
 #[test] fn sixteen_percent_from_subtotal() { let l = TaxLine::from_subtotal(mxn(100_000), IVA16).unwrap();
@@ -204,10 +204,10 @@ crates/api/                     # package gridflow-api (lib + bin "gridflow-api"
 #[test] fn eight_percent_border_rate() { assert_eq!(TaxLine::from_subtotal(mxn(12_345), IVA8).unwrap().tax.minor, 988); } // 987.6 -> 988
 ```
 
-- [ ] **Step 2:** Run `cargo test -p gridflow-core tax`. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run again. Expected: PASS.
-- [ ] **Step 5:** Commit `feat(core): VAT line computation`.
+- [x] **Step 2:** Run `cargo test -p gridflow-core tax`. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run again. Expected: PASS.
+- [x] **Step 5:** Commit `feat(core): VAT line computation`.
 
 ---
 
