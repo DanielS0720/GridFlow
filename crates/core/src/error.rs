@@ -11,6 +11,8 @@ pub enum CoreError {
     Overflow,
     #[error("invalid exchange rate")]
     InvalidRate,
+    #[error("invalid tax rate")]
+    InvalidTaxRate,
 }
 
 #[cfg(test)]
@@ -30,5 +32,6 @@ mod tests {
             "currency mismatch: MXN vs USD"
         );
         assert_eq!(CoreError::InvalidRate.to_string(), "invalid exchange rate");
+        assert_eq!(CoreError::InvalidTaxRate.to_string(), "invalid tax rate");
     }
 }
