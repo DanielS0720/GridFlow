@@ -9,7 +9,10 @@ const BASIS_POINTS_PER_UNIT: u32 = 10_000;
 ///
 /// `Rate { basis_points: 0 }` (zero-rated) and `Exempt` both yield no tax but are different
 /// variants because Mexican VAT reports them separately.
+///
+/// Serializes as `{"rate":{"basis_points":1600}}` or `"exempt"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TaxTreatment {
     /// A percentage in basis points: 1600 is 16 %, 800 is 8 %, 0 is zero-rated.
     Rate { basis_points: u32 },
@@ -101,6 +104,28 @@ mod tests {
 
     fn mxn(minor: i64) -> Money {
         Money::new(minor, Currency::parse("MXN").unwrap())
+    }
+
+    #[test]
+    fn tax_treatments_serialize_in_snake_case() {
+        assert_eq!(
+            serde_json::to_string(&IVA16).unwrap(),
+            r#"{"rate":{"basis_points":1600}}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&TaxTreatment::Exempt).unwrap(),
+            r#""exempt""#
+        );
+        assert_eq!(
+            serde_json::from_str::<TaxTreatment>(r#"{"rate":{"basis_points":800}}"#).unwrap(),
+            IVA8
+        );
+        assert_eq!(
+            serde_json::from_str::<TaxTreatment>(r#""exempt""#).unwrap(),
+            TaxTreatment::Exempt
+        );
+        assert!(serde_json::from_str::<TaxTreatment>(r#""Exempt""#).is_err());
+        assert!(serde_json::from_str::<TaxTreatment>(r#"{"Rate":{"basis_points":1600}}"#).is_err());
     }
 
     #[test]

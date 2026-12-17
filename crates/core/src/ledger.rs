@@ -92,8 +92,10 @@ impl SystemAccount {
     }
 }
 
-/// The account a journal line posts to.
+/// The account a journal line posts to. Serializes as `{"system":"revenue"}` or
+/// `{"money":"<uuid>"}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AccountRef {
     System(SystemAccount),
     /// A user-created cash or bank account.
@@ -533,6 +535,25 @@ mod tests {
         assert_eq!(SystemAccount::from_key("nope"), None);
         assert_eq!(SystemAccount::from_key(""), None);
         assert_eq!(SystemAccount::from_key("Revenue"), None);
+    }
+
+    #[test]
+    fn account_refs_serialize_in_snake_case() {
+        assert_eq!(
+            serde_json::to_string(&AccountRef::System(SystemAccount::Revenue)).unwrap(),
+            r#"{"system":"revenue"}"#
+        );
+        let id = Uuid::from_u128(0xC0FFEE);
+        assert_eq!(
+            serde_json::to_string(&AccountRef::Money(id)).unwrap(),
+            format!(r#"{{"money":"{id}"}}"#)
+        );
+        let system: AccountRef =
+            serde_json::from_str(r#"{"system":"vat_output_pending"}"#).unwrap();
+        assert_eq!(system, AccountRef::System(SystemAccount::VatOutputPending));
+        let money: AccountRef = serde_json::from_str(&format!(r#"{{"money":"{id}"}}"#)).unwrap();
+        assert_eq!(money, AccountRef::Money(id));
+        assert!(serde_json::from_str::<AccountRef>(r#"{"System":"revenue"}"#).is_err());
     }
 
     #[test]
