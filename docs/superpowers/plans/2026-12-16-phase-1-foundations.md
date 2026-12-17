@@ -93,10 +93,10 @@ crates/api/                     # package gridflow-api (lib + bin "gridflow-api"
 **Interfaces:**
 - Produces: workspace with member `crates/core`; `[workspace.package]` sets `edition = "2024"`, `license = "MIT OR Apache-2.0"`, `repository = "https://github.com/DanielS0720/GridFlow"`; `[workspace.lints.rust] unsafe_code = "forbid"`; `[workspace.dependencies]` is where every later task adds shared deps.
 
-- [ ] **Step 1:** Create the files. `lib.rs` contains only `#![doc = "GridFlow accounting core."]` and one test `fn workspace_builds() {}`. README files: three sentences (what GridFlow is, status "under construction", `cargo test --workspace`). CI workflow: on push/PR, ubuntu job running `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (PostgreSQL service and OS matrix come in Task 13).
-- [ ] **Step 2:** Run `cargo test --workspace`. Expected: `1 passed`.
-- [ ] **Step 3:** Run `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings`. Expected: no output, exit 0.
-- [ ] **Step 4:** Commit `chore: scaffold cargo workspace, licenses and CI`.
+- [x] **Step 1:** Create the files. `lib.rs` contains only `#![doc = "GridFlow accounting core."]` and one test `fn workspace_builds() {}`. README files: three sentences (what GridFlow is, status "under construction", `cargo test --workspace`). CI workflow: on push/PR, ubuntu job running `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (PostgreSQL service and OS matrix come in Task 13).
+- [x] **Step 2:** Run `cargo test --workspace`. Expected: `1 passed`.
+- [x] **Step 3:** Run `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings`. Expected: no output, exit 0.
+- [x] **Step 4:** Commit `chore: scaffold cargo workspace, licenses and CI`.
 
 ---
 
