@@ -9,6 +9,8 @@ pub enum CoreError {
     CurrencyMismatch { left: Currency, right: Currency },
     #[error("arithmetic overflow")]
     Overflow,
+    #[error("invalid exchange rate")]
+    InvalidRate,
 }
 
 #[cfg(test)]
@@ -27,5 +29,6 @@ mod tests {
             CoreError::CurrencyMismatch { left, right }.to_string(),
             "currency mismatch: MXN vs USD"
         );
+        assert_eq!(CoreError::InvalidRate.to_string(), "invalid exchange rate");
     }
 }
