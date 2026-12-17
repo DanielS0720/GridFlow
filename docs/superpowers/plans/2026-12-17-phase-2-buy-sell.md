@@ -595,10 +595,11 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
 
 **Interfaces:**
 - Produces: `POST /sale-discounts` and `POST /purchase-discounts { date, operation_id, refund_account_id?, memo?, lines: [{ source_line_no, subtotal }] }` (§7.7). Tax uses the source line's treatment; base amounts use the source document's rate; total discounts on a line ≤ its subtotal (422). Sale discount: +Revenue `S` (category of the line) and `plan_reduction`. Purchase discount: if the line's layer is untouched (`qty_remaining == qty_in`) lower `cost_in` and `cost_remaining` by `S` (or, for serial lines whose items are all `in_stock`, lower each item's cost by its share); otherwise −CostOfSales `S` (§7.7 allows this simplification); then `plan_reduction`.
+- Returns and discounts on one line add up exactly: a discount's subtotal plus the line's earlier active discounts and returns must not exceed the line's subtotal, and a return shares the subtotal, tax and base amounts left after active returns and discounts (its cost only after returns) over the quantity left after returns, so returning everything after a discount reverses exactly what the discount left.
 
-- [ ] **Step 1: Write the failing tests:** `sale_discount_reduces_revenue_vat_and_receivable`; `purchase_discount_on_untouched_layer_lowers_cost`; `purchase_discount_after_partial_sale_goes_to_cost_of_sales`; `discount_over_line_rejected`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): sale and purchase discounts`.
+- [x] **Step 1: Write the failing tests:** `sale_discount_reduces_revenue_vat_and_receivable`; `purchase_discount_on_untouched_layer_lowers_cost`; `purchase_discount_after_partial_sale_goes_to_cost_of_sales`; `discount_over_line_rejected`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): sale and purchase discounts`.
 
 ---
 

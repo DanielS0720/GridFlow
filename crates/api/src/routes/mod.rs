@@ -8,6 +8,7 @@ use crate::AppState;
 pub mod auth;
 pub mod categories;
 pub mod contacts;
+pub mod discounts;
 pub mod exchange_rates;
 pub mod expenses;
 pub mod health;
@@ -57,6 +58,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(sales::create_sale))
         .routes(routes!(returns::create_customer_return))
         .routes(routes!(returns::create_supplier_return))
+        .routes(routes!(discounts::create_sale_discount))
+        .routes(routes!(discounts::create_purchase_discount))
         .routes(routes!(expenses::create_expense))
         .routes(routes!(inventory_adjustments::create_inventory_adjustment))
         .routes(routes!(settlements::create_collection))
