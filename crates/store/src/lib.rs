@@ -14,12 +14,12 @@ mod model;
 mod tx;
 
 pub use model::{
-    BusinessSettings, Category, Consumption, Contact, ContactKind, CostAdjustment, CostTarget,
-    DEFAULT_MXN_SERIAL_THRESHOLD, Direction, InventoryLayer, MoneyAccount, MoneyAccountKind,
-    MoneyMovement, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser, OpenItem,
-    OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind, OperationLine,
-    OperationStatus, Product, ProductKind, Role, SerialItem, SerialMovement, SerialStatus, Session,
-    SettlementRow, StockRow, User, normalize_username,
+    AssetStatus, BusinessSettings, Category, Consumption, Contact, ContactKind, CostAdjustment,
+    CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD, Direction, FixedAsset, InventoryLayer, MoneyAccount,
+    MoneyAccountKind, MoneyMovement, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser,
+    OpenItem, OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind,
+    OperationLine, OperationStatus, Product, ProductKind, Role, SerialItem, SerialMovement,
+    SerialStatus, Session, SettlementRow, StockRow, User, normalize_username,
 };
 pub use tx::{REVERSED_ENTRY_NOT_FOUND, StoreTx, validate_entry};
 
@@ -285,6 +285,10 @@ pub trait Store: Send + Sync {
         product_id: Uuid,
         status: Option<SerialStatus>,
     ) -> Result<Vec<SerialItem>, StoreError>;
+
+    /// Every fixed asset, disposed and cancelled ones included, by ascending id (the order they
+    /// were bought in, as ids are time-ordered).
+    async fn list_fixed_assets(&self) -> Result<Vec<FixedAsset>, StoreError>;
 }
 
 const _: () = {

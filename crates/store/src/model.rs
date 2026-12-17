@@ -1,7 +1,9 @@
 //! The rows a [`Store`](crate::Store) reads and writes.
 
 use chrono::{DateTime, NaiveDate, Utc};
-use gridflow_core::{CategoryLevel, Currency, ExchangeRate, JournalEntry, Quantity, TaxTreatment};
+use gridflow_core::{
+    AssetCategory, CategoryLevel, Currency, ExchangeRate, JournalEntry, Quantity, TaxTreatment,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -490,6 +492,39 @@ pub struct CostAdjustment {
     pub amount: i64,
 }
 
+keyed_enum! {
+    /// Where a fixed asset stands. Only `active` assets depreciate.
+    AssetStatus {
+        Active => "active",
+        Disposed => "disposed",
+        Cancelled => "cancelled",
+    }
+}
+
+/// A fixed asset bought by an `asset_purchase` operation (spec §7.9). Money is in minor units of
+/// the base currency.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixedAsset {
+    pub id: Uuid,
+    /// The `asset_purchase` operation that bought it.
+    pub operation_id: Uuid,
+    pub name: String,
+    pub category: AssetCategory,
+    /// What it cost before tax. Positive.
+    pub cost_base: i64,
+    /// The straight-line annual depreciation rate in basis points, from 1 to 10 000.
+    pub annual_rate_bp: u32,
+    /// When it started being used. Depreciation starts the month after.
+    pub in_service_date: NaiveDate,
+    /// The month end of the last depreciation posted, `None` before the first one.
+    pub depreciated_through: Option<NaiveDate>,
+    /// The depreciation posted so far, from 0 to `cost_base`.
+    pub accumulated_base: i64,
+    pub status: AssetStatus,
+    /// The `asset_disposal` operation that took it out of use, while it is disposed.
+    pub disposal_operation_id: Option<Uuid>,
+}
+
 /// What a product has in stock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StockRow {
@@ -654,6 +689,17 @@ mod tests {
         assert_eq!(SerialStatus::from_key("In_Stock"), None);
         assert_eq!(SerialStatus::from_key("written-off"), None);
         assert_eq!(Direction::from_key("IN"), None);
+    }
+
+    #[test]
+    fn asset_statuses_have_stable_keys() {
+        assert_keys_match_serde(AssetStatus::ALL, AssetStatus::key);
+        let keys: Vec<_> = AssetStatus::ALL.iter().map(AssetStatus::key).collect();
+        assert_eq!(keys, ["active", "disposed", "cancelled"]);
+        for status in AssetStatus::ALL {
+            assert_eq!(AssetStatus::from_key(status.key()), Some(*status));
+        }
+        assert_eq!(AssetStatus::from_key("Active"), None);
     }
 
     #[test]

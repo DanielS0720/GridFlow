@@ -7,16 +7,16 @@ use async_trait::async_trait;
 use chrono::NaiveDate;
 use gridflow_core::{JournalEntry, Quantity};
 use gridflow_store::{
-    BusinessSettings, Category, Consumption, Contact, CostAdjustment, InventoryLayer, MoneyAccount,
-    MoneyMovement, OpenItem, Operation, OperationKind, OperationLine, OperationStatus, Product,
-    REVERSED_ENTRY_NOT_FOUND, SerialItem, SerialMovement, SerialStatus, SettlementRow, StoreError,
-    StoreTx, validate_entry,
+    AssetStatus, BusinessSettings, Category, Consumption, Contact, CostAdjustment, FixedAsset,
+    InventoryLayer, MoneyAccount, MoneyMovement, OpenItem, Operation, OperationKind, OperationLine,
+    OperationStatus, Product, REVERSED_ENTRY_NOT_FOUND, SerialItem, SerialMovement, SerialStatus,
+    SettlementRow, StoreError, StoreTx, validate_entry,
 };
 use sqlx::{Sqlite, Transaction};
 use uuid::Uuid;
 
 use crate::{
-    backend, encode_account, encode_date, encode_timestamp, fetch_category, fetch_contact,
+    assets, backend, encode_account, encode_date, encode_timestamp, fetch_category, fetch_contact,
     fetch_journal_entry, fetch_money_account, fetch_product, fetch_settings, inventory, now,
     operations,
 };
@@ -282,6 +282,41 @@ impl StoreTx for SqliteTx {
         operation_id: Uuid,
     ) -> Result<Vec<CostAdjustment>, StoreError> {
         inventory::cost_adjustments_for_operation(&mut *self.tx, operation_id).await
+    }
+
+    async fn insert_fixed_asset(&mut self, asset: &FixedAsset) -> Result<(), StoreError> {
+        assets::insert_fixed_asset(&mut self.tx, asset).await
+    }
+
+    async fn fixed_asset(&mut self, id: Uuid) -> Result<FixedAsset, StoreError> {
+        assets::fetch_fixed_asset(&mut *self.tx, id).await
+    }
+
+    async fn lock_fixed_assets(&mut self, ids: &[Uuid]) -> Result<Vec<FixedAsset>, StoreError> {
+        assets::lock_fixed_assets(&mut self.tx, ids).await
+    }
+
+    async fn active_fixed_assets_for_update(&mut self) -> Result<Vec<FixedAsset>, StoreError> {
+        assets::active_fixed_assets(&mut *self.tx).await
+    }
+
+    async fn update_fixed_asset(
+        &mut self,
+        id: Uuid,
+        depreciated_through: Option<NaiveDate>,
+        accumulated_base: i64,
+        status: AssetStatus,
+        disposal_operation_id: Option<Uuid>,
+    ) -> Result<(), StoreError> {
+        assets::update_fixed_asset(
+            &mut self.tx,
+            id,
+            depreciated_through,
+            accumulated_base,
+            status,
+            disposal_operation_id,
+        )
+        .await
     }
 
     async fn journal_entry(&mut self, id: Uuid) -> Result<JournalEntry, StoreError> {

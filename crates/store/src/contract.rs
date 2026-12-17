@@ -13,19 +13,19 @@ use chrono::{DateTime, Duration, Months, NaiveDate, Utc};
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use gridflow_core::{
-    AccountRef, CategoryLevel, Currency, ExchangeRate, JournalEntry, JournalLine, Quantity,
-    SystemAccount, TaxTreatment,
+    AccountRef, AssetCategory, CategoryLevel, Currency, ExchangeRate, JournalEntry, JournalLine,
+    Quantity, SystemAccount, TaxTreatment,
 };
 use uuid::Uuid;
 
 use crate::{
-    BusinessSettings, Category, Consumption, Contact, ContactKind, CostAdjustment, CostTarget,
-    DEFAULT_MXN_SERIAL_THRESHOLD, Direction, InventoryLayer, MoneyAccount, MoneyAccountKind,
-    MoneyMovement, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser, OpenItem,
-    OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind, OperationLine,
-    OperationStatus, Product, ProductKind, REVERSED_ENTRY_NOT_FOUND, Role, SerialItem,
-    SerialMovement, SerialStatus, Session, SettlementRow, StockRow, Store, StoreError, StoreTx,
-    User,
+    AssetStatus, BusinessSettings, Category, Consumption, Contact, ContactKind, CostAdjustment,
+    CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD, Direction, FixedAsset, InventoryLayer, MoneyAccount,
+    MoneyAccountKind, MoneyMovement, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser,
+    OpenItem, OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind,
+    OperationLine, OperationStatus, Product, ProductKind, REVERSED_ENTRY_NOT_FOUND, Role,
+    SerialItem, SerialMovement, SerialStatus, Session, SettlementRow, StockRow, Store, StoreError,
+    StoreTx, User,
 };
 
 /// Runs every contract check, each against a fresh empty store from `make`.
@@ -95,6 +95,9 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(stock_layer_quantity_overflow_fails_loudly);
     run_check!(stock_serial_cost_overflow_fails_loudly);
     run_check!(concurrent_layer_consumption);
+    run_check!(fixed_asset_round_trip);
+    run_check!(fixed_asset_writes_are_checked);
+    run_check!(tx_fixed_asset_locks_serialize);
 
     assert!(
         failures.is_empty(),
@@ -4320,4 +4323,328 @@ async fn concurrent_layer_consumption<S: Store>(store: &S) {
         "nothing is left"
     );
     assert_eq!(tx.open_layers(product.id).await, Ok(Vec::new()));
+}
+
+fn fixed_asset(id: u128, operation_id: Uuid, name: &str, cost_base: i64) -> FixedAsset {
+    FixedAsset {
+        id: Uuid::from_u128(id),
+        operation_id,
+        name: name.to_owned(),
+        category: AssetCategory::Computer,
+        cost_base,
+        annual_rate_bp: 3000,
+        in_service_date: date(2027, 1, 10),
+        depreciated_through: None,
+        accumulated_base: 0,
+        status: AssetStatus::Active,
+        disposal_operation_id: None,
+    }
+}
+
+async fn commit_fixed_assets<S: Store>(store: &S, assets: &[FixedAsset]) {
+    let mut tx = begin(store).await;
+    for asset in assets {
+        tx.insert_fixed_asset(asset)
+            .await
+            .expect("insert_fixed_asset");
+    }
+    tx.commit().await.expect("commit");
+}
+
+async fn fixed_asset_round_trip<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    assert_eq!(store.list_fixed_assets().await, Ok(Vec::new()));
+    let bought = drafted(&owner, 1, OperationKind::AssetPurchase, date(2027, 1, 10));
+    let disposal = drafted(&owner, 2, OperationKind::AssetDisposal, date(2027, 4, 15));
+    write_operation(store, &bought, &[]).await;
+    write_operation(store, &disposal, &[]).await;
+    let mut laptop = fixed_asset(0x30, bought.1.id, "Laptop", 2_000_000);
+    let mut desk = fixed_asset(0x10, bought.1.id, "Escritorio", 500_000);
+    desk.category = AssetCategory::Furniture;
+    desk.annual_rate_bp = 1000;
+    desk.in_service_date = date(2027, 2, 1);
+    let mut truck = fixed_asset(0x20, bought.1.id, "Camioneta", 30_000_000);
+    truck.category = AssetCategory::Vehicle;
+    truck.annual_rate_bp = 10_000;
+    truck.depreciated_through = Some(date(2027, 3, 31));
+    truck.accumulated_base = 30_000_000;
+    truck.status = AssetStatus::Disposed;
+    truck.disposal_operation_id = Some(disposal.1.id);
+
+    let mut tx = begin(store).await;
+    tx.insert_fixed_asset(&laptop)
+        .await
+        .expect("insert_fixed_asset");
+    drop(tx);
+    assert_eq!(
+        store.list_fixed_assets().await,
+        Ok(Vec::new()),
+        "a dropped transaction writes nothing"
+    );
+    commit_fixed_assets(store, &[laptop.clone(), desk.clone(), truck.clone()]).await;
+
+    assert_eq!(
+        store.list_fixed_assets().await,
+        Ok(vec![desk.clone(), truck.clone(), laptop.clone()]),
+        "by ascending id, every status"
+    );
+    let mut tx = begin(store).await;
+    assert_eq!(tx.fixed_asset(laptop.id).await, Ok(laptop.clone()));
+    assert_eq!(
+        tx.fixed_asset(Uuid::from_u128(0x6057)).await,
+        Err(StoreError::NotFound)
+    );
+    assert_eq!(
+        tx.lock_fixed_assets(&[laptop.id, desk.id, laptop.id, truck.id])
+            .await,
+        Ok(vec![desk.clone(), truck.clone(), laptop.clone()]),
+        "each id once, by ascending id"
+    );
+    assert_eq!(tx.lock_fixed_assets(&[]).await, Ok(Vec::new()));
+    assert_eq!(
+        tx.active_fixed_assets_for_update().await,
+        Ok(vec![desk.clone(), laptop.clone()]),
+        "only active assets, by ascending id"
+    );
+    tx.commit().await.expect("commit");
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.lock_fixed_assets(&[laptop.id, Uuid::from_u128(0x6057)])
+            .await,
+        Err(StoreError::NotFound),
+        "an unknown id fails the whole call"
+    );
+    drop(tx);
+
+    let mut tx = begin(store).await;
+    tx.update_fixed_asset(
+        laptop.id,
+        Some(date(2027, 3, 31)),
+        100_000,
+        AssetStatus::Disposed,
+        Some(disposal.1.id),
+    )
+    .await
+    .expect("update_fixed_asset");
+    drop(tx);
+    assert_eq!(
+        store.list_fixed_assets().await.map(|all| all[2].clone()),
+        Ok(laptop.clone()),
+        "a dropped update changes nothing"
+    );
+    let mut tx = begin(store).await;
+    tx.update_fixed_asset(
+        laptop.id,
+        Some(date(2027, 3, 31)),
+        100_000,
+        AssetStatus::Disposed,
+        Some(disposal.1.id),
+    )
+    .await
+    .expect("update_fixed_asset");
+    tx.update_fixed_asset(truck.id, None, 0, AssetStatus::Cancelled, None)
+        .await
+        .expect("update_fixed_asset clears the date and the disposal");
+    tx.commit().await.expect("commit");
+    laptop.depreciated_through = Some(date(2027, 3, 31));
+    laptop.accumulated_base = 100_000;
+    laptop.status = AssetStatus::Disposed;
+    laptop.disposal_operation_id = Some(disposal.1.id);
+    truck.depreciated_through = None;
+    truck.accumulated_base = 0;
+    truck.status = AssetStatus::Cancelled;
+    truck.disposal_operation_id = None;
+    assert_eq!(
+        store.list_fixed_assets().await,
+        Ok(vec![desk.clone(), truck.clone(), laptop.clone()])
+    );
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.active_fixed_assets_for_update().await,
+        Ok(vec![desk.clone()])
+    );
+    assert_eq!(
+        tx.update_fixed_asset(Uuid::from_u128(0x6057), None, 0, AssetStatus::Active, None)
+            .await,
+        Err(StoreError::NotFound)
+    );
+}
+
+async fn fixed_asset_writes_are_checked<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let bought = drafted(&owner, 1, OperationKind::AssetPurchase, date(2027, 1, 10));
+    write_operation(store, &bought, &[]).await;
+    let valid = fixed_asset(0x10, bought.1.id, "Laptop", 2_000_000);
+    let broken: Vec<(&str, FixedAsset)> = vec![
+        (
+            "zero cost",
+            FixedAsset {
+                cost_base: 0,
+                ..valid.clone()
+            },
+        ),
+        (
+            "negative cost",
+            FixedAsset {
+                cost_base: -1,
+                ..valid.clone()
+            },
+        ),
+        (
+            "zero rate",
+            FixedAsset {
+                annual_rate_bp: 0,
+                ..valid.clone()
+            },
+        ),
+        (
+            "rate above 100 %",
+            FixedAsset {
+                annual_rate_bp: 10_001,
+                ..valid.clone()
+            },
+        ),
+        (
+            "rate beyond the column",
+            FixedAsset {
+                annual_rate_bp: u32::MAX,
+                ..valid.clone()
+            },
+        ),
+        (
+            "negative accumulated",
+            FixedAsset {
+                accumulated_base: -1,
+                ..valid.clone()
+            },
+        ),
+        (
+            "accumulated above cost",
+            FixedAsset {
+                accumulated_base: 2_000_001,
+                ..valid.clone()
+            },
+        ),
+    ];
+    for (case, asset) in &broken {
+        let mut tx = begin(store).await;
+        assert!(
+            matches!(
+                tx.insert_fixed_asset(asset).await,
+                Err(StoreError::Invalid(_))
+            ),
+            "{case}"
+        );
+    }
+    let mut tx = begin(store).await;
+    assert!(
+        matches!(
+            tx.insert_fixed_asset(&fixed_asset(0x20, op_id(99), "Ghost", 100))
+                .await,
+            Err(StoreError::Backend(_))
+        ),
+        "an unknown operation"
+    );
+    drop(tx);
+    assert_eq!(store.list_fixed_assets().await, Ok(Vec::new()));
+
+    commit_fixed_assets(store, std::slice::from_ref(&valid)).await;
+    for accumulated in [-1, 2_000_001] {
+        let mut tx = begin(store).await;
+        assert!(
+            matches!(
+                tx.update_fixed_asset(valid.id, None, accumulated, AssetStatus::Active, None)
+                    .await,
+                Err(StoreError::Invalid(_))
+            ),
+            "accumulated {accumulated}"
+        );
+    }
+    let mut tx = begin(store).await;
+    assert!(
+        matches!(
+            tx.update_fixed_asset(valid.id, None, 0, AssetStatus::Disposed, Some(op_id(99)))
+                .await,
+            Err(StoreError::Backend(_))
+        ),
+        "an unknown disposal operation"
+    );
+    drop(tx);
+    let mut tx = begin(store).await;
+    tx.update_fixed_asset(
+        valid.id,
+        Some(date(2027, 12, 31)),
+        2_000_000,
+        AssetStatus::Active,
+        None,
+    )
+    .await
+    .expect("the whole cost can be depreciated");
+    tx.commit().await.expect("commit");
+    assert_eq!(
+        store
+            .list_fixed_assets()
+            .await
+            .map(|all| all[0].accumulated_base),
+        Ok(2_000_000)
+    );
+}
+
+async fn tx_fixed_asset_locks_serialize<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let bought = drafted(&owner, 1, OperationKind::AssetPurchase, date(2027, 1, 10));
+    write_operation(store, &bought, &[]).await;
+    let laptop = fixed_asset(0x10, bought.1.id, "Laptop", 2_000_000);
+    let desk = fixed_asset(0x20, bought.1.id, "Escritorio", 500_000);
+    commit_fixed_assets(store, &[laptop.clone(), desk.clone()]).await;
+
+    // Each holder reads the asset through one lock method, signals, and holds on to it while it
+    // reads it again. The changer starts only after the signal, so it must wait for the holder to
+    // commit: without the row lock it would change the asset in the middle of the holder's
+    // transaction.
+    for (round, through_active) in [(1_i64, false), (2, true)] {
+        let (locked_tx, locked_rx) = futures::channel::oneshot::channel::<()>();
+        let holder = async {
+            let mut tx = begin(store).await;
+            let read = |assets: Vec<FixedAsset>| {
+                assets
+                    .into_iter()
+                    .find(|asset| asset.id == laptop.id)
+                    .expect("the laptop is read")
+            };
+            let first = if through_active {
+                read(tx.active_fixed_assets_for_update().await.expect("lock"))
+            } else {
+                read(tx.lock_fixed_assets(&[laptop.id]).await.expect("lock"))
+            };
+            locked_tx.send(()).expect("the changer is waiting");
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            let second = read(tx.lock_fixed_assets(&[laptop.id]).await.expect("again"));
+            assert_eq!(
+                first.accumulated_base, second.accumulated_base,
+                "a fixed asset locked by a transaction cannot change under it"
+            );
+            tx.commit().await.expect("commit");
+        };
+        let changer = async {
+            locked_rx
+                .await
+                .expect("the holder signals once it holds the asset");
+            let mut tx = begin(store).await;
+            tx.update_fixed_asset(laptop.id, None, round * 1_000, AssetStatus::Active, None)
+                .await
+                .expect("update_fixed_asset");
+            tx.commit().await.expect("commit");
+        };
+        tokio::join!(holder, changer);
+        assert_eq!(
+            store
+                .list_fixed_assets()
+                .await
+                .map(|all| all[0].accumulated_base),
+            Ok(round * 1_000),
+            "the change is kept"
+        );
+    }
 }
