@@ -449,7 +449,7 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
 - [ ] **Step 1: Write the failing tests** (`purchases.rs`, each over `engines()`):
   - `credit_purchase_in_mxn_posts_inventory_vat_and_payable`: 2 units at 50 000, 16 % → entry +Inventory 100 000, +VatInputPending 16 000, −AP 116 000; one layer (2, 100 000); open payable 116 000.
   - `usd_cash_purchase_from_mxn_account`: 10 units at 1 000 USD-cents, 16 %, rate `"17.500000"`, paid from an MXN account with `amount: 205000` → layer cost 175 000; VatInputPaid 28 000; Money −205 000; AP net 0; FX loss 2 000; open item outstanding 0.
-  - `serial_purchase_creates_items_with_split_cost`: 3 serials for a subtotal of 100 → costs 33, 33, 34.
+  - `serial_purchase_creates_items_with_split_cost`: 3 serials for a subtotal of 100 → costs 33, 34, 33 (sum 100).
   - `serial_rules`: missing serial, repeated serial, serial on a non-serial product → 422; existing serial → 409 `serial_taken`; nothing written.
   - `foreign_currency_needs_a_rate_and_base_currency_rejects_one` (422 both ways).
   - `viewer_cannot_purchase` (403).
