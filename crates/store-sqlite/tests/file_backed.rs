@@ -101,7 +101,7 @@ async fn file_backed_data_survives_reconnect() {
 
     let second = SqliteStore::connect(&url(&path)).await.unwrap();
     assert_eq!(second.is_initialized().await, Ok(true));
-    assert_eq!(second.schema_version().await, Ok(2));
+    assert_eq!(second.schema_version().await, Ok(3));
     assert_eq!(second.settings().await, Ok(settings));
     assert_eq!(second.user_by_id(created.id).await.unwrap(), created);
     drop(second);
@@ -208,7 +208,7 @@ async fn backs_up_before_a_pending_migration() {
     assert_eq!(phase_2_tables, 0, "the backup predates migration 2");
     backup.close().await.unwrap();
 
-    assert_eq!(store.schema_version().await, Ok(2));
+    assert_eq!(store.schema_version().await, Ok(3));
     assert_eq!(
         store.settings().await.unwrap().business_name,
         "Acme",
@@ -250,7 +250,7 @@ async fn no_backup_for_a_new_file_or_an_up_to_date_file() {
     drop(first);
 
     let second = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(second.schema_version().await, Ok(2));
+    assert_eq!(second.schema_version().await, Ok(3));
     assert_eq!(backups_in(&dir), Vec::<PathBuf>::new(), "up-to-date file");
     drop(second);
     std::fs::remove_dir_all(&dir).ok();

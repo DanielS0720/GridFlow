@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT account_kind AS \"account_kind!\", account_key AS \"account_key!\",\n                      debit AS \"debit!: i64\", credit AS \"credit!: i64\",\n                      category_id AS \"category_id?: Hyphenated\"\n               FROM journal_lines WHERE entry_id = ? ORDER BY line_no",
+  "query": "SELECT account_kind AS \"account_kind!\", account_key AS \"account_key!\",\n                  debit AS \"debit!: i64\", credit AS \"credit!: i64\",\n                  category_id AS \"category_id?: Hyphenated\"\n           FROM journal_lines WHERE entry_id = ? ORDER BY line_no",
   "describe": {
     "columns": [
       {
@@ -70,5 +70,5 @@
       true
     ]
   },
-  "hash": "2b6e2dfc7e4a1328e5096d92685931407d532e0d5d8d687cd2718acab373a609"
+  "hash": "4554c496798822f368e40fc02d4886eeb516ee4cf065017f0d2e90aa6c59622f"
 }

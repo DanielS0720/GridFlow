@@ -69,6 +69,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(money_movements::create_owner_withdrawal))
         .routes(routes!(operations::list_operations))
         .routes(routes!(operations::get_operation))
+        .routes(routes!(operations::cancel_operation))
         .routes(routes!(open_items::list_open_items))
         .routes(routes!(exchange_rates::suggested_exchange_rate))
 }

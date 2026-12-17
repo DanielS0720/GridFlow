@@ -6,8 +6,8 @@
 
 use gridflow_core::Quantity;
 use gridflow_store::{
-    Consumption, Direction, InventoryLayer, SerialItem, SerialMovement, SerialStatus, StockRow,
-    StoreError,
+    Consumption, CostAdjustment, CostTarget, Direction, InventoryLayer, SerialItem, SerialMovement,
+    SerialStatus, StockRow, StoreError,
 };
 use sqlx::error::ErrorKind;
 use sqlx::{Executor, Sqlite, SqliteConnection, SqlitePool};
@@ -25,6 +25,7 @@ const LAYER_RANGE: &str = "a layer needs a positive quantity in, a quantity rema
 const CONSUMPTION_RANGE: &str =
     "a consumption needs a positive quantity and a cost that is not negative";
 const SERIAL_COST: &str = "a serial item's cost cannot be negative";
+const ADJUSTMENT_AMOUNT: &str = "a cost adjustment needs a positive amount";
 
 /// A write to a table with range checks fails with `Invalid(message)` when one is broken.
 fn range_write_error(message: &'static str) -> impl Fn(sqlx::Error) -> StoreError {
@@ -132,6 +133,34 @@ pub(crate) async fn layers_for_operation<'e>(
     .into_iter()
     .map(LayerRow::into_layer)
     .collect()
+}
+
+pub(crate) async fn layers_by_id(
+    conn: &mut SqliteConnection,
+    ids: &[Uuid],
+) -> Result<Vec<InventoryLayer>, StoreError> {
+    let mut ids = ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut layers = Vec::with_capacity(ids.len());
+    for id in ids {
+        let row = sqlx::query_as!(
+            LayerRow,
+            r#"SELECT id AS "id!: Hyphenated", product_id AS "product_id!: Hyphenated",
+                      operation_id AS "operation_id!: Hyphenated", line_no AS "line_no!",
+                      layer_date AS "layer_date!", qty_in AS "qty_in!: i64",
+                      cost_in AS "cost_in!: i64", qty_remaining AS "qty_remaining!: i64",
+                      cost_remaining AS "cost_remaining!: i64", active AS "active!: bool"
+               FROM inventory_layers WHERE id = ?"#,
+            id.hyphenated()
+        )
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(backend)?
+        .ok_or(StoreError::NotFound)?;
+        layers.push(row.into_layer()?);
+    }
+    Ok(layers)
 }
 
 pub(crate) async fn insert_layer(
@@ -400,6 +429,67 @@ pub(crate) async fn serial_movements_for_operation<'e>(
                 direction: Direction::from_key(&row.direction)
                     .ok_or_else(|| corrupt("direction", &row.direction, "unknown direction"))?,
                 cost: row.cost,
+            })
+        })
+        .collect()
+}
+
+pub(crate) async fn insert_cost_adjustments(
+    conn: &mut SqliteConnection,
+    rows: &[CostAdjustment],
+) -> Result<(), StoreError> {
+    for row in rows {
+        let (layer_id, serial_item_id) = match row.target {
+            CostTarget::Layer(id) => (Some(id.hyphenated()), None),
+            CostTarget::SerialItem(id) => (None, Some(id.hyphenated())),
+        };
+        sqlx::query!(
+            "INSERT INTO cost_adjustments (operation_id, layer_id, serial_item_id, amount)
+             VALUES (?, ?, ?, ?)",
+            row.operation_id.hyphenated(),
+            layer_id,
+            serial_item_id,
+            row.amount
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(range_write_error(ADJUSTMENT_AMOUNT))?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn cost_adjustments_for_operation<'e>(
+    executor: impl Executor<'e, Database = Sqlite>,
+    operation_id: Uuid,
+) -> Result<Vec<CostAdjustment>, StoreError> {
+    let rows = sqlx::query!(
+        r#"SELECT operation_id AS "operation_id!: Hyphenated",
+                  layer_id AS "layer_id?: Hyphenated",
+                  serial_item_id AS "serial_item_id?: Hyphenated", amount AS "amount!: i64"
+           FROM cost_adjustments WHERE operation_id = ?
+           ORDER BY layer_id IS NULL, layer_id, serial_item_id"#,
+        operation_id.hyphenated()
+    )
+    .fetch_all(executor)
+    .await
+    .map_err(backend)?;
+    rows.into_iter()
+        .map(|row| {
+            let target = match (row.layer_id, row.serial_item_id) {
+                (Some(id), None) => CostTarget::Layer(id.into_uuid()),
+                (None, Some(id)) => CostTarget::SerialItem(id.into_uuid()),
+                _ => {
+                    return Err(corrupt(
+                        "cost adjustment",
+                        &row.operation_id.to_string(),
+                        "needs exactly one of a layer and a serial item",
+                    ));
+                }
+            };
+            Ok(CostAdjustment {
+                operation_id: row.operation_id.into_uuid(),
+                target,
+                amount: row.amount,
             })
         })
         .collect()

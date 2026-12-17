@@ -19,9 +19,9 @@ use gridflow_core::{JournalEntry, Quantity};
 use uuid::Uuid;
 
 use crate::{
-    BusinessSettings, Category, Consumption, Contact, InventoryLayer, MoneyAccount, MoneyMovement,
-    OpenItem, Operation, OperationKind, OperationLine, OperationStatus, Product, SerialItem,
-    SerialMovement, SerialStatus, SettlementRow, StoreError,
+    BusinessSettings, Category, Consumption, Contact, CostAdjustment, InventoryLayer, MoneyAccount,
+    MoneyMovement, OpenItem, Operation, OperationKind, OperationLine, OperationStatus, Product,
+    SerialItem, SerialMovement, SerialStatus, SettlementRow, StoreError,
 };
 
 /// An open write transaction, from [`Store::begin`](crate::Store::begin).
@@ -205,6 +205,13 @@ pub trait StoreTx: Send {
         operation_id: Uuid,
     ) -> Result<Vec<InventoryLayer>, StoreError>;
 
+    /// Reads layers by id, as they stand. The caller holds their products' locks, which is what
+    /// keeps others from changing them.
+    ///
+    /// The result holds each distinct id once, in ascending id order, whatever the order of
+    /// `ids`. If any id is unknown the whole call fails with [`StoreError::NotFound`].
+    async fn layers_by_id(&mut self, ids: &[Uuid]) -> Result<Vec<InventoryLayer>, StoreError>;
+
     /// Stores what is left of a layer and whether it still counts. The caller must hold the
     /// product's lock.
     ///
@@ -288,6 +295,22 @@ pub trait StoreTx: Send {
         &mut self,
         operation_id: Uuid,
     ) -> Result<Vec<SerialMovement>, StoreError>;
+
+    /// Writes how much operations already inserted lowered the cost of layers or serial items.
+    /// An `amount` that is not positive fails with [`StoreError::Invalid`]; other constraint
+    /// failures are [`StoreError::Backend`], as for [`StoreTx::insert_layer`].
+    async fn insert_cost_adjustments(&mut self, rows: &[CostAdjustment]) -> Result<(), StoreError>;
+
+    /// The cost adjustments an operation made, by target: layers first, then serial items, each
+    /// by ascending id.
+    async fn cost_adjustments_for_operation(
+        &mut self,
+        operation_id: Uuid,
+    ) -> Result<Vec<CostAdjustment>, StoreError>;
+
+    /// Reads a journal entry with its lines in order, as [`Store::journal_entry`](crate::Store::journal_entry)
+    /// does, inside the transaction. [`StoreError::NotFound`] if there is no such entry.
+    async fn journal_entry(&mut self, id: Uuid) -> Result<JournalEntry, StoreError>;
 
     /// Writes the entry header and all its lines, keeping the line order.
     ///

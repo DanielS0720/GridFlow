@@ -620,9 +620,9 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
   - asset purchase: only while no depreciation was posted and not disposed, asset `cancelled`; asset disposal: asset back to `active`;
   - money movements are reversed by the journal; the movement rows get negated copies under the cancellation operation so balances stay sums.
 
-- [ ] **Step 1: Write the failing tests** (both engines): `cancel_credit_purchase_restores_nothing_left` (layer inactive, payable inactive, journal net zero); `cancel_purchase_after_partial_sale_rejected` then `cancel_sale_then_purchase_works` (Review Focus 4); `cancel_collection_reopens_invoice` (outstanding, base and pending VAT restored); `cancel_invoice_with_collection_rejected` (`has_dependents`); `cancel_in_closed_period_posts_on_request_date` (close through 2027-01-31, cancel a 2027-01-10 sale with date 2027-02-03 → reversal dated 2027-02-03; with date 2027-01-31 → 409 `period_closed`) (Review Focus 3); `cancel_twice_rejected`; `viewer_cannot_cancel`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): cancellations`.
+- [x] **Step 1: Write the failing tests** (both engines): `cancel_credit_purchase_restores_nothing_left` (layer inactive, payable inactive, journal net zero); `cancel_purchase_after_partial_sale_rejected` then `cancel_sale_then_purchase_works` (Review Focus 4); `cancel_collection_reopens_invoice` (outstanding, base and pending VAT restored); `cancel_invoice_with_collection_rejected` (`has_dependents`); `cancel_in_closed_period_posts_on_request_date` (close through 2027-01-31, cancel a 2027-01-10 sale with date 2027-02-03 → reversal dated 2027-02-03; with date 2027-01-31 → 409 `period_closed`) (Review Focus 3); `cancel_twice_rejected`; `viewer_cannot_cancel`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): cancellations`.
 
 ---
 

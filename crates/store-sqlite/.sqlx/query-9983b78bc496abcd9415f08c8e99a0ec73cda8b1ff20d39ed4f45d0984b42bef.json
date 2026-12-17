@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT operation_id AS \"operation_id!: Hyphenated\",\n                  layer_id AS \"layer_id?: Hyphenated\",\n                  serial_item_id AS \"serial_item_id?: Hyphenated\", amount AS \"amount!: i64\"\n           FROM cost_adjustments WHERE operation_id = ?\n           ORDER BY layer_id IS NULL, layer_id, serial_item_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "operation_id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "cost_adjustments",
+            "name": "operation_id"
+          }
+        }
+      },
+      {
+        "name": "layer_id?: Hyphenated",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "cost_adjustments",
+            "name": "layer_id"
+          }
+        }
+      },
+      {
+        "name": "serial_item_id?: Hyphenated",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "cost_adjustments",
+            "name": "serial_item_id"
+          }
+        }
+      },
+      {
+        "name": "amount!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "cost_adjustments",
+            "name": "amount"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "9983b78bc496abcd9415f08c8e99a0ec73cda8b1ff20d39ed4f45d0984b42bef"
+}

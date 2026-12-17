@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO cost_adjustments (operation_id, layer_id, serial_item_id, amount)\n             VALUES (?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "a943eec25a482ec60846d01c9ae59fe7e0e7806d07a71f70f5b64b3b38dcc37d"
+}

@@ -1,0 +1,136 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, product_id, operation_id, line_no, layer_date, qty_in, cost_in, qty_remaining,\n                cost_remaining, active\n         FROM inventory_layers WHERE id = ANY($1) ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "product_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "product_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "operation_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "operation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "line_no",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "line_no"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "layer_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "layer_date"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "qty_in",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "qty_in"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "cost_in",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "cost_in"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "qty_remaining",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "qty_remaining"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "cost_remaining",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "cost_remaining"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "active",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "active"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "5846cd02e5d6a273957505a50625e07d648ab68ef1a9b44aadf04a06349d7ce3"
+}

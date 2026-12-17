@@ -2,6 +2,7 @@
 
 use axum::Json;
 use axum::extract::State;
+use axum::http::StatusCode;
 use chrono::{DateTime, NaiveDate, Utc};
 use gridflow_core::{AccountRef, ExchangeRate, JournalEntry, Quantity, TaxTreatment};
 use gridflow_store::{
@@ -13,9 +14,11 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::auth::extract::AuthUser;
+use crate::auth::extract::{AuthUser, Writer};
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::{ApiPath, ApiQuery};
+use crate::extract::{ApiJson, ApiPath, ApiQuery};
+use crate::ops::cancel::{CancelRequest, cancel};
+use crate::routes::purchases::PostedOperationResponse;
 
 /// An exchange rate as the API shows it: a decimal string with exactly 6 decimals.
 pub(crate) fn rate_text(rate: ExchangeRate) -> String {
@@ -346,6 +349,53 @@ pub async fn get_operation(
     Ok(Json(OperationResponse {
         operation: detail.into(),
     }))
+}
+
+/// Cancels an operation. Owners and bookkeepers only.
+///
+/// Records are never edited or deleted (§7.7): the cancellation is its own operation of kind
+/// `cancellation`, with `cancels_id` set to the cancelled one, whose entry reverses the original
+/// entry line by line. It posts on the original's date while that date is open; when it is in a
+/// closed period it posts on `date`, which must be open. The original's status becomes
+/// `cancelled`, and its effects are undone: layers it created become inactive and serial units
+/// it brought in become `cancelled` (a customer return's go back to `sold`), which needs them
+/// untouched and in stock; goods it took out go back on their layers or back in stock; cost a
+/// purchase discount took off a layer or serial units is added back, which needs them untouched
+/// and in stock; its own open items stop counting; what it settled of other open items is owed
+/// again, base value and pending VAT included; and its money movements are reversed by negated
+/// copies under the cancellation. Operations that depend on it (returns, discounts, payments and
+/// collections of its open items) must be cancelled first. `warnings` is always empty.
+#[utoipa::path(
+    post,
+    path = "/operations/{id}/cancel",
+    tag = "operations",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "The id of the operation to cancel")),
+    request_body = CancelRequest,
+    responses(
+        (status = 201, description = "The cancellation was recorded", body = PostedOperationResponse),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
+        (status = 404, description = "There is no such operation (`not_found`)", body = ErrorBody),
+        (status = 409, description = "The operation is already cancelled (`already_cancelled`); it is a cancellation, a depreciation or a fixed-asset operation (`not_cancellable`); other active operations depend on it (`has_dependents`); stock it brought in was already used or its serial units left stock (`layer_consumed`); the reversal's date is in a closed period (`period_closed`); or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = "The id is not a UUID, the memo is too long, the date is before the opening balance, or the body is not the expected JSON (`validation_error`)", body = ErrorBody),
+        (status = 500, description = "The storage backend failed", body = ErrorBody),
+    )
+)]
+pub async fn cancel_operation(
+    State(state): State<AppState>,
+    Writer(user): Writer,
+    ApiPath(id): ApiPath<Uuid>,
+    ApiJson(request): ApiJson<CancelRequest>,
+) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
+    let detail = cancel(&state.store, user.user.id, id, request).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(PostedOperationResponse {
+            operation: detail.into(),
+            warnings: Vec::new(),
+        }),
+    ))
 }
 
 #[cfg(test)]

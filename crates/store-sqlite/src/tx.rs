@@ -7,8 +7,8 @@ use async_trait::async_trait;
 use chrono::NaiveDate;
 use gridflow_core::{JournalEntry, Quantity};
 use gridflow_store::{
-    BusinessSettings, Category, Consumption, Contact, InventoryLayer, MoneyAccount, MoneyMovement,
-    OpenItem, Operation, OperationKind, OperationLine, OperationStatus, Product,
+    BusinessSettings, Category, Consumption, Contact, CostAdjustment, InventoryLayer, MoneyAccount,
+    MoneyMovement, OpenItem, Operation, OperationKind, OperationLine, OperationStatus, Product,
     REVERSED_ENTRY_NOT_FOUND, SerialItem, SerialMovement, SerialStatus, SettlementRow, StoreError,
     StoreTx, validate_entry,
 };
@@ -17,7 +17,8 @@ use uuid::Uuid;
 
 use crate::{
     backend, encode_account, encode_date, encode_timestamp, fetch_category, fetch_contact,
-    fetch_money_account, fetch_product, fetch_settings, inventory, now, operations,
+    fetch_journal_entry, fetch_money_account, fetch_product, fetch_settings, inventory, now,
+    operations,
 };
 
 /// A write transaction that owns its pooled connection. Dropping it rolls back.
@@ -202,6 +203,10 @@ impl StoreTx for SqliteTx {
         inventory::layers_for_operation(&mut *self.tx, operation_id).await
     }
 
+    async fn layers_by_id(&mut self, ids: &[Uuid]) -> Result<Vec<InventoryLayer>, StoreError> {
+        inventory::layers_by_id(&mut self.tx, ids).await
+    }
+
     async fn update_layer(
         &mut self,
         id: Uuid,
@@ -266,6 +271,21 @@ impl StoreTx for SqliteTx {
         operation_id: Uuid,
     ) -> Result<Vec<SerialMovement>, StoreError> {
         inventory::serial_movements_for_operation(&mut *self.tx, operation_id).await
+    }
+
+    async fn insert_cost_adjustments(&mut self, rows: &[CostAdjustment]) -> Result<(), StoreError> {
+        inventory::insert_cost_adjustments(&mut self.tx, rows).await
+    }
+
+    async fn cost_adjustments_for_operation(
+        &mut self,
+        operation_id: Uuid,
+    ) -> Result<Vec<CostAdjustment>, StoreError> {
+        inventory::cost_adjustments_for_operation(&mut *self.tx, operation_id).await
+    }
+
+    async fn journal_entry(&mut self, id: Uuid) -> Result<JournalEntry, StoreError> {
+        fetch_journal_entry(&mut self.tx, id).await
     }
 
     async fn post_journal_entry(&mut self, entry: &JournalEntry) -> Result<(), StoreError> {

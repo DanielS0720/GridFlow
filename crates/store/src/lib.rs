@@ -14,12 +14,12 @@ mod model;
 mod tx;
 
 pub use model::{
-    BusinessSettings, Category, Consumption, Contact, ContactKind, DEFAULT_MXN_SERIAL_THRESHOLD,
-    Direction, InventoryLayer, MoneyAccount, MoneyAccountKind, MoneyMovement, NewCategory,
-    NewContact, NewMoneyAccount, NewProduct, NewUser, OpenItem, OpenItemKind, Operation,
-    OperationDetail, OperationFilter, OperationKind, OperationLine, OperationStatus, Product,
-    ProductKind, Role, SerialItem, SerialMovement, SerialStatus, Session, SettlementRow, StockRow,
-    User, normalize_username,
+    BusinessSettings, Category, Consumption, Contact, ContactKind, CostAdjustment, CostTarget,
+    DEFAULT_MXN_SERIAL_THRESHOLD, Direction, InventoryLayer, MoneyAccount, MoneyAccountKind,
+    MoneyMovement, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser, OpenItem,
+    OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind, OperationLine,
+    OperationStatus, Product, ProductKind, Role, SerialItem, SerialMovement, SerialStatus, Session,
+    SettlementRow, StockRow, User, normalize_username,
 };
 pub use tx::{REVERSED_ENTRY_NOT_FOUND, StoreTx, validate_entry};
 
