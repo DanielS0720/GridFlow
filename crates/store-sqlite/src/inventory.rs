@@ -185,6 +185,27 @@ pub(crate) async fn update_layer(
     Ok(())
 }
 
+pub(crate) async fn reprice_layer(
+    conn: &mut SqliteConnection,
+    id: Uuid,
+    cost_in: i64,
+    cost_remaining: i64,
+) -> Result<(), StoreError> {
+    let result = sqlx::query!(
+        "UPDATE inventory_layers SET cost_in = ?, cost_remaining = ? WHERE id = ?",
+        cost_in,
+        cost_remaining,
+        id.hyphenated()
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(range_write_error(LAYER_RANGE))?;
+    if result.rows_affected() == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
+}
+
 pub(crate) async fn insert_consumptions(
     conn: &mut SqliteConnection,
     rows: &[Consumption],

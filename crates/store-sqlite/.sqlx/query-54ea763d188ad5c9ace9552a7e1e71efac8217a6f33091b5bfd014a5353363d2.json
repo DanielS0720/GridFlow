@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE inventory_layers SET cost_in = ?, cost_remaining = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "54ea763d188ad5c9ace9552a7e1e71efac8217a6f33091b5bfd014a5353363d2"
+}

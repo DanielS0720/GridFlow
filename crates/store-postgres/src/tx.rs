@@ -262,6 +262,15 @@ impl StoreTx for PgTx {
         inventory::update_layer(&mut self.tx, id, qty_remaining, cost_remaining, active).await
     }
 
+    async fn reprice_layer(
+        &mut self,
+        id: Uuid,
+        cost_in: i64,
+        cost_remaining: i64,
+    ) -> Result<(), StoreError> {
+        inventory::reprice_layer(&mut self.tx, id, cost_in, cost_remaining).await
+    }
+
     async fn insert_consumptions(&mut self, rows: &[Consumption]) -> Result<(), StoreError> {
         inventory::insert_consumptions(&mut self.tx, rows).await
     }

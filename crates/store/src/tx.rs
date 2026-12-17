@@ -218,6 +218,18 @@ pub trait StoreTx: Send {
         active: bool,
     ) -> Result<(), StoreError>;
 
+    /// Stores a layer's new `cost_in` and `cost_remaining`, as a purchase discount on goods still
+    /// in stock does. The caller must hold the product's lock.
+    ///
+    /// [`StoreError::NotFound`] for an unknown id; a negative cost fails with
+    /// [`StoreError::Invalid`].
+    async fn reprice_layer(
+        &mut self,
+        id: Uuid,
+        cost_in: i64,
+        cost_remaining: i64,
+    ) -> Result<(), StoreError>;
+
     /// Writes what operation lines took from layers. A `quantity` that is not positive or a
     /// negative `cost` fails with [`StoreError::Invalid`]; other constraint failures are
     /// [`StoreError::Backend`], as for [`StoreTx::insert_layer`].
