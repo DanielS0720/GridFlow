@@ -284,7 +284,7 @@ crates/api/                     # package gridflow-api (lib + bin "gridflow-api"
     - `async fn account_balance(&self, account: &AccountRef, up_to: NaiveDate) -> Result<i64, StoreError>`: Σdebit − Σcredit for entries dated `<= up_to`.
   - `pub mod contract` (behind cargo feature `contract`): `pub async fn run_all<S: Store>(make: impl Fn() -> BoxFuture<'static, S>)`. Each check gets a **fresh empty store** from `make` and runs the scenarios below; a failing check panics with its name.
 
-- [ ] **Step 1: Write the contract checks** in `contract.rs` (they are the tests; they run in Tasks 7–8):
+- [x] **Step 1: Write the contract checks** in `contract.rs` (they are the tests; they run in Tasks 7–8):
   - `initialize_once`: second `initialize` → `AlreadyInitialized`; two concurrent `initialize` calls (`tokio::join!`) → exactly one `Ok`.
   - `usernames_are_normalized`: create `" Daniel "` → stored `"daniel"`; `create_user("DANIEL")` → `Conflict("username_taken")`; `credentials_by_username("daniel ")` finds it.
   - `last_owner_guard`: with one owner, `update_user(owner, Some(Viewer), None)` → `LastOwner`, and the same for `active: Some(false)`; with two owners, demoting one succeeds.
@@ -293,8 +293,8 @@ crates/api/                     # package gridflow-api (lib + bin "gridflow-api"
   - `inactive_user_sessions_invalid`: deactivate a bookkeeper → their session lookup returns `None`.
   - `journal_round_trip`: post an entry, read it back equal (same line order); `account_balance` of the debit account = +amount and of the credit account = −amount; entries dated after `up_to` excluded.
   - `journal_atomic`: posting an entry whose id already exists → `Err`, and the balances are unchanged.
-- [ ] **Step 2:** Run `cargo build -p gridflow-store --features contract`. Expected: compiles (no implementation yet to run against).
-- [ ] **Step 3:** Commit `feat(store): storage contract and shared test suite`.
+- [x] **Step 2:** Run `cargo build -p gridflow-store --features contract`. Expected: compiles (no implementation yet to run against).
+- [x] **Step 3:** Commit `feat(store): storage contract and shared test suite`.
 
 ---
 
