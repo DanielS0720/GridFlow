@@ -61,7 +61,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T8 | Inventario en el almacenamiento (capas, números de serie) | [#27](https://github.com/DanielS0720/GridFlow/pull/27) | ✅ |
 | T9 | Contexto de registro + compras | [#28](https://github.com/DanielS0720/GridFlow/pull/28) | ✅ |
 | T10 | Ventas (PEPS y número de serie) | [#29](https://github.com/DanielS0720/GridFlow/pull/29) | ✅ |
-| T11 | Gastos | — | ✅ |
+| T11 | Gastos | [#30](https://github.com/DanielS0720/GridFlow/pull/30) | ✅ |
 | T12 | Cobros y pagos con diferencia cambiaria | — | 📝 |
 | T13 | Transferencias y aportaciones/retiros del dueño | — | 📝 |
 | T14 | Tipo de cambio sugerido de Banxico (FIX) | — | 📝 |
