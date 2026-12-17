@@ -510,13 +510,13 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
 **Interfaces:**
 - Produces: `POST /collections` and `POST /payments` `{ date, money_account_id, amount, rate?, memo?, allocations: [{ open_item_id, amount }] }`. Collections only take receivables, payments only payables (422 otherwise); 1–100 allocations, no repeated open item; each `amount` ≤ outstanding; inactive (cancelled) or settled items → 422 `"open item is not open"`. Uses `plan_settlement`/`write_settlement` from Task 9. Operation `contact_id` = the items' contact when they all share one, else `null`.
 
-- [ ] **Step 1: Write the failing tests** (both engines):
+- [x] **Step 1: Write the failing tests** (both engines):
   - `partial_usd_collections_clear_exactly` (Review Focus 2): USD credit sale 1 000.00 + 16 % at 17.00 (AR base 1 972 000, VAT pending 272 000 base); collect 580.00 USD into a USD account at 18.00 and the rest 580.00 at 16.50 → outstanding, outstanding_base and vat_pending_base all 0; first posts FxGain 58 000, second FxLoss 29 000; sum of `VatOutputCollected` credits = 272 000.
   - `payment_from_mxn_account_for_usd_payable` (implied rate; FX gain when paying less base than carrying).
   - `one_collection_for_two_invoices` (split by `split_paid`, last gets the remainder).
   - `allocation_over_outstanding_rejected`, `wrong_kind_rejected`, `account_in_third_currency_rejected` (EUR account, USD invoice) → 422; nothing written.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): collections and payments with fx differences`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): collections and payments with fx differences`.
 
 ---
 

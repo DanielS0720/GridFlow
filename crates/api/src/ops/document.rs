@@ -52,7 +52,7 @@ pub fn check_header(
 ) -> Result<String, ApiError> {
     let memo = validate::memo(memo)?;
     if line_count == 0 || line_count > MAX_LINES {
-        return invalid(&format!("a {what} needs 1 to {MAX_LINES} lines"));
+        return invalid(&format!("each {what} needs 1 to {MAX_LINES} lines"));
     }
     if let PaymentTerms::Credit {
         due_date: Some(due),
