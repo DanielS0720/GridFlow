@@ -6,7 +6,12 @@ use utoipa_axum::routes;
 use crate::AppState;
 
 pub mod auth;
+pub mod categories;
+pub mod contacts;
 pub mod health;
+pub mod money_accounts;
+pub mod products;
+pub mod settings;
 pub mod setup;
 pub mod users;
 
@@ -22,4 +27,19 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(auth::revoke_session))
         .routes(routes!(users::list_users, users::create_user))
         .routes(routes!(users::update_user))
+        .routes(routes!(settings::get_settings, settings::update_settings))
+        .routes(routes!(
+            categories::list_categories,
+            categories::create_category
+        ))
+        .routes(routes!(categories::update_category))
+        .routes(routes!(contacts::list_contacts, contacts::create_contact))
+        .routes(routes!(contacts::update_contact))
+        .routes(routes!(
+            money_accounts::list_money_accounts,
+            money_accounts::create_money_account
+        ))
+        .routes(routes!(money_accounts::update_money_account))
+        .routes(routes!(products::list_products, products::create_product))
+        .routes(routes!(products::update_product))
 }

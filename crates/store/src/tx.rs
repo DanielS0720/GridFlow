@@ -12,8 +12,9 @@
 use async_trait::async_trait;
 use chrono::NaiveDate;
 use gridflow_core::JournalEntry;
+use uuid::Uuid;
 
-use crate::{BusinessSettings, StoreError};
+use crate::{BusinessSettings, Category, Contact, MoneyAccount, Product, StoreError};
 
 /// An open write transaction, from [`Store::begin`](crate::Store::begin).
 ///
@@ -44,6 +45,23 @@ pub trait StoreTx: Send {
     /// moves forward is the caller's job. [`StoreError::NotFound`] before
     /// [`Store::initialize`](crate::Store::initialize).
     async fn set_closed_through(&mut self, date: NaiveDate) -> Result<(), StoreError>;
+
+    /// [`StoreError::NotFound`] if there is no such category.
+    async fn category(&mut self, id: Uuid) -> Result<Category, StoreError>;
+
+    /// [`StoreError::NotFound`] if there is no such contact.
+    async fn contact(&mut self, id: Uuid) -> Result<Contact, StoreError>;
+
+    /// [`StoreError::NotFound`] if there is no such money account.
+    async fn money_account(&mut self, id: Uuid) -> Result<MoneyAccount, StoreError>;
+
+    /// Reads the products and locks them for the rest of the transaction.
+    ///
+    /// The result holds each distinct id once, in ascending id order, whatever the order of
+    /// `ids`. If any id is unknown the whole call fails with [`StoreError::NotFound`]. On
+    /// PostgreSQL the rows are taken with `FOR UPDATE` in that order, so concurrent callers queue
+    /// instead of deadlocking; on SQLite this is a plain read.
+    async fn lock_products(&mut self, ids: &[Uuid]) -> Result<Vec<Product>, StoreError>;
 
     /// Writes the entry header and all its lines, keeping the line order.
     ///

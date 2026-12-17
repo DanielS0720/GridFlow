@@ -8,11 +8,15 @@ use async_trait::async_trait;
 use chrono::NaiveDate;
 use gridflow_core::JournalEntry;
 use gridflow_store::{
-    BusinessSettings, REVERSED_ENTRY_NOT_FOUND, StoreError, StoreTx, validate_entry,
+    BusinessSettings, Category, Contact, MoneyAccount, Product, REVERSED_ENTRY_NOT_FOUND,
+    StoreError, StoreTx, validate_entry,
 };
 use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
 
-use crate::{SettingsRow, backend, encode_account, now};
+use crate::{
+    CategoryRow, ContactRow, MoneyAccountRow, ProductRow, SettingsRow, backend, encode_account, now,
+};
 
 /// A write transaction that owns its pooled connection. Dropping it rolls back.
 pub(crate) struct PgTx {
@@ -60,6 +64,64 @@ impl StoreTx for PgTx {
             return Err(StoreError::NotFound);
         }
         Ok(())
+    }
+
+    async fn category(&mut self, id: Uuid) -> Result<Category, StoreError> {
+        sqlx::query_as!(
+            CategoryRow,
+            "SELECT id, name, level, active FROM categories WHERE id = $1",
+            id
+        )
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(backend)?
+        .ok_or(StoreError::NotFound)?
+        .into_category()
+    }
+
+    async fn contact(&mut self, id: Uuid) -> Result<Contact, StoreError> {
+        sqlx::query_as!(
+            ContactRow,
+            "SELECT id, name, kind, tax_id, active FROM contacts WHERE id = $1",
+            id
+        )
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(backend)?
+        .ok_or(StoreError::NotFound)?
+        .into_contact()
+    }
+
+    async fn money_account(&mut self, id: Uuid) -> Result<MoneyAccount, StoreError> {
+        sqlx::query_as!(
+            MoneyAccountRow,
+            "SELECT id, name, kind, currency, active FROM money_accounts WHERE id = $1",
+            id
+        )
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(backend)?
+        .ok_or(StoreError::NotFound)?
+        .into_money_account()
+    }
+
+    async fn lock_products(&mut self, ids: &[Uuid]) -> Result<Vec<Product>, StoreError> {
+        let mut ids = ids.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        let rows = sqlx::query_as!(
+            ProductRow,
+            "SELECT id, sku, name, kind, serial_tracked, unit, revenue_category_id, active
+             FROM products WHERE id = ANY($1) ORDER BY id FOR UPDATE",
+            &ids[..]
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(backend)?;
+        if rows.len() != ids.len() {
+            return Err(StoreError::NotFound);
+        }
+        rows.into_iter().map(ProductRow::into_product).collect()
     }
 
     async fn post_journal_entry(&mut self, entry: &JournalEntry) -> Result<(), StoreError> {

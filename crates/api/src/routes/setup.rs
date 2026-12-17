@@ -3,8 +3,8 @@
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use gridflow_core::Currency;
-use gridflow_store::{BusinessSettings, NewUser, Role};
+use gridflow_core::{CategoryLevel, Currency};
+use gridflow_store::{BusinessSettings, NewCategory, NewUser, Role};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -15,7 +15,60 @@ use crate::error::{ApiError, ErrorBody};
 use crate::extract::ApiJson;
 use crate::validate;
 
-const MAX_BUSINESS_NAME_CHARS: usize = 200;
+/// The language of the starting categories.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Locale {
+    /// Spanish names, for a business in Mexico. The default.
+    #[default]
+    Es,
+    /// English names.
+    En,
+}
+
+/// The categories every new business starts with, in the language of `locale`.
+fn seed_categories(locale: Locale) -> Vec<NewCategory> {
+    use CategoryLevel::{
+        CostOfSales, IncomeTax, OperatingExpenses, OtherExpenses, OtherIncome, Revenue,
+    };
+    let names: [(CategoryLevel, &str); 12] = match locale {
+        Locale::Es => [
+            (Revenue, "Ventas"),
+            (Revenue, "Servicios"),
+            (CostOfSales, "Fletes de compra"),
+            (OperatingExpenses, "Renta"),
+            (OperatingExpenses, "Luz, agua e internet"),
+            (OperatingExpenses, "Sueldos"),
+            (OperatingExpenses, "Publicidad"),
+            (OperatingExpenses, "Papelería y oficina"),
+            (OperatingExpenses, "Comisiones bancarias"),
+            (OtherIncome, "Intereses ganados"),
+            (OtherExpenses, "Intereses pagados"),
+            (IncomeTax, "ISR"),
+        ],
+        Locale::En => [
+            (Revenue, "Sales"),
+            (Revenue, "Services"),
+            (CostOfSales, "Freight-in"),
+            (OperatingExpenses, "Rent"),
+            (OperatingExpenses, "Utilities"),
+            (OperatingExpenses, "Wages"),
+            (OperatingExpenses, "Advertising"),
+            (OperatingExpenses, "Office supplies"),
+            (OperatingExpenses, "Bank fees"),
+            (OtherIncome, "Interest earned"),
+            (OtherExpenses, "Interest paid"),
+            (IncomeTax, "Income tax"),
+        ],
+    };
+    names
+        .into_iter()
+        .map(|(level, name)| NewCategory {
+            name: name.to_owned(),
+            level,
+        })
+        .collect()
+}
 
 /// What the first-run setup needs: the business and its owner.
 #[derive(Deserialize, ToSchema)]
@@ -42,6 +95,9 @@ pub struct SetupRequest {
         example = "correct horse battery"
     )]
     pub password: String,
+    /// The language of the starting categories: `es` (the default) or `en`.
+    #[serde(default)]
+    pub locale: Locale,
 }
 
 /// The created owner.
@@ -55,15 +111,12 @@ struct ValidSetup {
     username: String,
     display_name: String,
     password: String,
+    categories: Vec<NewCategory>,
 }
 
 impl SetupRequest {
     fn validate(self) -> Result<ValidSetup, ApiError> {
-        let business_name = validate::trimmed(
-            "business_name",
-            &self.business_name,
-            MAX_BUSINESS_NAME_CHARS,
-        )?;
+        let business_name = validate::business_name(&self.business_name)?;
         let base_currency = Currency::parse(self.base_currency.trim()).map_err(|_| {
             ApiError::Validation("base_currency is not a supported ISO 4217 currency code".into())
         })?;
@@ -75,11 +128,13 @@ impl SetupRequest {
             username,
             display_name,
             password: self.password,
+            categories: seed_categories(self.locale),
         })
     }
 }
 
-/// Creates the business settings and its first user, the owner. Works exactly once.
+/// Creates the business settings, its first user (the owner) and the starting categories. Works
+/// exactly once.
 #[utoipa::path(
     post,
     path = "/setup",
@@ -101,6 +156,7 @@ pub async fn setup(
         username,
         display_name,
         password,
+        categories,
     } = request.validate()?;
     if state.store.is_initialized().await? {
         return Err(ApiError::AlreadyInitialized);
@@ -112,7 +168,7 @@ pub async fn setup(
         password_hash,
         role: Role::Owner,
     };
-    let user = state.store.initialize(settings, owner).await?;
+    let user = state.store.initialize(settings, owner, categories).await?;
     Ok((
         StatusCode::CREATED,
         Json(SetupResponse { user: user.into() }),
@@ -130,6 +186,7 @@ mod tests {
             username: " Daniel ".into(),
             display_name: " Daniel Suarez ".into(),
             password: "correct horse battery".into(),
+            locale: Locale::default(),
         }
     }
 
@@ -143,6 +200,56 @@ mod tests {
         assert_eq!(valid.username, "daniel");
         assert_eq!(valid.display_name, "Daniel Suarez");
         assert_eq!(valid.password, "correct horse battery");
+    }
+
+    #[test]
+    fn the_locale_defaults_to_spanish_and_rejects_unknown_values() {
+        let body = |locale: &str| {
+            format!(
+                r#"{{"business_name":"A","base_currency":"MXN","username":"abc","display_name":"A","password":"correct horse battery"{locale}}}"#
+            )
+        };
+        let parse = |json: String| serde_json::from_str::<SetupRequest>(&json);
+        assert_eq!(parse(body("")).unwrap().locale, Locale::Es);
+        assert_eq!(parse(body(r#","locale":"es""#)).unwrap().locale, Locale::Es);
+        assert_eq!(parse(body(r#","locale":"en""#)).unwrap().locale, Locale::En);
+        assert!(parse(body(r#","locale":"fr""#)).is_err());
+        assert!(parse(body(r#","locale":"EN""#)).is_err());
+    }
+
+    #[test]
+    fn both_languages_seed_the_same_twelve_categories_by_level() {
+        let levels = |locale| -> Vec<CategoryLevel> {
+            seed_categories(locale).iter().map(|c| c.level).collect()
+        };
+        let spanish = seed_categories(Locale::Es);
+        let english = seed_categories(Locale::En);
+        assert_eq!(spanish.len(), 12);
+        assert_eq!(levels(Locale::Es), levels(Locale::En));
+        for seeds in [&spanish, &english] {
+            let distinct: std::collections::HashSet<_> =
+                seeds.iter().map(|c| (c.level, c.name.clone())).collect();
+            assert_eq!(distinct.len(), seeds.len(), "no repeated (level, name)");
+            for level in CategoryLevel::ALL {
+                assert!(seeds.iter().any(|c| c.level == *level), "{level:?}");
+            }
+        }
+        assert!(spanish.iter().any(|c| c.name == "Renta"));
+        assert!(english.iter().any(|c| c.name == "Rent"));
+    }
+
+    #[test]
+    fn a_valid_request_carries_its_seeds() {
+        let mut english = request();
+        english.locale = Locale::En;
+        assert_eq!(
+            english.validate().unwrap().categories,
+            seed_categories(Locale::En)
+        );
+        assert_eq!(
+            request().validate().unwrap().categories,
+            seed_categories(Locale::Es)
+        );
     }
 
     #[test]

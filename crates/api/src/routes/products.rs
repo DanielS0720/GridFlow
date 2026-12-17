@@ -1,0 +1,253 @@
+//! `/api/v1/products`: what the business buys, makes and sells.
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+use gridflow_core::{CategoryLevel, Quantity};
+use gridflow_store::{NewProduct, Product, ProductKind};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::AppState;
+use crate::auth::extract::{AuthUser, Writer};
+use crate::dto::nullable;
+use crate::error::{ApiError, ErrorBody};
+use crate::extract::{ApiJson, ApiPath};
+use crate::validate;
+
+/// A product as the API shows it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProductDto {
+    pub id: Uuid,
+    /// The stock-keeping unit, or `null`.
+    #[schema(example = "CAB-USB-1M")]
+    pub sku: Option<String>,
+    #[schema(example = "USB cable 1 m")]
+    pub name: String,
+    /// One of `resale`, `raw_material`, `finished_good` or `service`.
+    #[schema(value_type = String, example = "resale")]
+    pub kind: ProductKind,
+    /// Whether each unit is tracked by its serial number.
+    pub serial_tracked: bool,
+    /// The unit of measure.
+    #[schema(example = "pza")]
+    pub unit: String,
+    /// The `revenue` category its sales are filed under, or `null`.
+    pub revenue_category_id: Option<Uuid>,
+    /// Inactive products stay on past records but cannot be chosen for new ones.
+    pub active: bool,
+    /// The quantity in stock, as a decimal string with up to 3 decimals.
+    #[schema(value_type = String, example = "0")]
+    pub on_hand: Quantity,
+    /// The cost of the stock, in minor units of the base currency.
+    #[schema(example = 0)]
+    pub stock_value_base: i64,
+}
+
+impl From<Product> for ProductDto {
+    fn from(product: Product) -> Self {
+        ProductDto {
+            id: product.id,
+            sku: product.sku,
+            name: product.name,
+            kind: product.kind,
+            serial_tracked: product.serial_tracked,
+            unit: product.unit,
+            revenue_category_id: product.revenue_category_id,
+            active: product.active,
+            on_hand: Quantity::ZERO,
+            stock_value_base: 0,
+        }
+    }
+}
+
+/// Every product.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProductsResponse {
+    pub products: Vec<ProductDto>,
+}
+
+/// One product.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProductResponse {
+    pub product: ProductDto,
+}
+
+/// What it takes to add a product.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateProductRequest {
+    /// The SKU, 1 to 64 characters after trimming. Unique. Leave it out or `null` for none.
+    #[schema(example = "CAB-USB-1M")]
+    pub sku: Option<String>,
+    /// The name, 1 to 200 characters after trimming.
+    #[schema(example = "USB cable 1 m")]
+    pub name: String,
+    /// One of `resale`, `raw_material`, `finished_good` or `service`. It cannot be changed later.
+    #[schema(value_type = String, example = "resale")]
+    pub kind: ProductKind,
+    /// Track each unit by serial number. Services cannot be tracked. It cannot be changed later.
+    /// Defaults to `false`.
+    #[serde(default)]
+    pub serial_tracked: bool,
+    /// The unit of measure, 1 to 16 characters after trimming. It cannot be changed later.
+    #[schema(example = "pza")]
+    pub unit: String,
+    /// The category its sales are filed under: an active category of level `revenue`.
+    pub revenue_category_id: Option<Uuid>,
+}
+
+/// What to change about a product. Fields left out stay as they are; the kind, serial tracking
+/// and unit cannot change.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateProductRequest {
+    /// The new name, 1 to 200 characters after trimming.
+    pub name: Option<String>,
+    /// The new SKU, 1 to 64 characters after trimming. `null` removes it; leaving the field out
+    /// keeps it.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schema(value_type = Option<String>)]
+    pub sku: Option<Option<String>>,
+    /// The new revenue category: an active category of level `revenue`. `null` removes it;
+    /// leaving the field out keeps it.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schema(value_type = Option<Uuid>)]
+    pub revenue_category_id: Option<Option<Uuid>>,
+    /// `false` deactivates the product, `true` reactivates it.
+    pub active: Option<bool>,
+}
+
+async fn require_revenue_category(state: &AppState, id: Uuid) -> Result<(), ApiError> {
+    let categories = state.store.list_categories().await?;
+    let usable = categories.iter().any(|category| {
+        category.id == id && category.active && category.level == CategoryLevel::Revenue
+    });
+    if usable {
+        Ok(())
+    } else {
+        Err(ApiError::Validation(
+            "revenue_category_id must be an active revenue category".into(),
+        ))
+    }
+}
+
+/// Lists every product, inactive ones included, oldest first.
+///
+/// `on_hand` and `stock_value_base` are `0` until stock movements are recorded.
+#[utoipa::path(
+    get,
+    path = "/products",
+    tag = "products",
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "Every product", body = ProductsResponse),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 500, description = "The storage backend failed", body = ErrorBody),
+    )
+)]
+pub async fn list_products(
+    State(state): State<AppState>,
+    _user: AuthUser,
+) -> Result<Json<ProductsResponse>, ApiError> {
+    let products = state.store.list_products().await?;
+    Ok(Json(ProductsResponse {
+        products: products.into_iter().map(ProductDto::from).collect(),
+    }))
+}
+
+/// Adds an active product. Owners and bookkeepers only.
+#[utoipa::path(
+    post,
+    path = "/products",
+    tag = "products",
+    security(("bearer" = [])),
+    request_body = CreateProductRequest,
+    responses(
+        (status = 201, description = "The product was created", body = ProductResponse),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
+        (status = 409, description = "The SKU is taken (`sku_taken`), or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = "A field is invalid, the kind is unknown, a service is serial tracked, the revenue category is not an active revenue category, or the body is not the expected JSON (`validation_error`)", body = ErrorBody),
+        (status = 500, description = "The storage backend failed", body = ErrorBody),
+    )
+)]
+pub async fn create_product(
+    State(state): State<AppState>,
+    _writer: Writer,
+    ApiJson(request): ApiJson<CreateProductRequest>,
+) -> Result<(StatusCode, Json<ProductResponse>), ApiError> {
+    let sku = request.sku.as_deref().map(validate::sku).transpose()?;
+    let name = validate::name(&request.name)?;
+    let unit = validate::unit(&request.unit)?;
+    if request.kind == ProductKind::Service && request.serial_tracked {
+        return Err(ApiError::Validation(
+            "a service cannot be serial tracked".into(),
+        ));
+    }
+    if let Some(id) = request.revenue_category_id {
+        require_revenue_category(&state, id).await?;
+    }
+    let product = state
+        .store
+        .create_product(NewProduct {
+            sku,
+            name,
+            kind: request.kind,
+            serial_tracked: request.serial_tracked,
+            unit,
+            revenue_category_id: request.revenue_category_id,
+        })
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(ProductResponse {
+            product: product.into(),
+        }),
+    ))
+}
+
+/// Renames a product, changes its SKU or revenue category and/or turns it on or off. Owners and
+/// bookkeepers only.
+#[utoipa::path(
+    patch,
+    path = "/products/{id}",
+    tag = "products",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "The id of the product to change")),
+    request_body = UpdateProductRequest,
+    responses(
+        (status = 200, description = "The product after the change", body = ProductResponse),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
+        (status = 404, description = "There is no such product (`not_found`)", body = ErrorBody),
+        (status = 409, description = "The SKU is taken (`sku_taken`), or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = "The id is not a UUID, a field is invalid or unknown, the revenue category is not an active revenue category, or the body is not the expected JSON (`validation_error`)", body = ErrorBody),
+        (status = 500, description = "The storage backend failed", body = ErrorBody),
+    )
+)]
+pub async fn update_product(
+    State(state): State<AppState>,
+    _writer: Writer,
+    ApiPath(id): ApiPath<Uuid>,
+    ApiJson(request): ApiJson<UpdateProductRequest>,
+) -> Result<Json<ProductResponse>, ApiError> {
+    let name = request.name.as_deref().map(validate::name).transpose()?;
+    let sku = match request.sku {
+        None => None,
+        Some(None) => Some(None),
+        Some(Some(raw)) => Some(Some(validate::sku(&raw)?)),
+    };
+    if let Some(Some(category_id)) = request.revenue_category_id {
+        require_revenue_category(&state, category_id).await?;
+    }
+    let product = state
+        .store
+        .update_product(id, name, sku, request.revenue_category_id, request.active)
+        .await?;
+    Ok(Json(ProductResponse {
+        product: product.into(),
+    }))
+}

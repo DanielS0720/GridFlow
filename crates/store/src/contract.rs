@@ -12,12 +12,15 @@ use std::panic::AssertUnwindSafe;
 use chrono::{DateTime, Duration, Months, NaiveDate, Utc};
 use futures::FutureExt;
 use futures::future::BoxFuture;
-use gridflow_core::{AccountRef, Currency, JournalEntry, JournalLine, SystemAccount};
+use gridflow_core::{
+    AccountRef, CategoryLevel, Currency, JournalEntry, JournalLine, SystemAccount,
+};
 use uuid::Uuid;
 
 use crate::{
-    BusinessSettings, DEFAULT_MXN_SERIAL_THRESHOLD, NewUser, REVERSED_ENTRY_NOT_FOUND, Role,
-    Session, Store, StoreError, StoreTx, User,
+    BusinessSettings, Category, Contact, ContactKind, DEFAULT_MXN_SERIAL_THRESHOLD, MoneyAccount,
+    MoneyAccountKind, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser, Product,
+    ProductKind, REVERSED_ENTRY_NOT_FOUND, Role, Session, Store, StoreError, StoreTx, User,
 };
 
 /// Runs every contract check, each against a fresh empty store from `make`.
@@ -55,6 +58,12 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(tx_settings_reads_and_closes);
     run_check!(tx_writers_serialize);
     run_check!(tx_unknown_reversal_is_invalid);
+    run_check!(initialize_seeds_categories);
+    run_check!(initialize_with_duplicate_seeds_writes_nothing);
+    run_check!(master_data_round_trip);
+    run_check!(tx_master_data_reads);
+    run_check!(tx_product_locks_serialize);
+    run_check!(settings_can_be_updated);
 
     assert!(
         failures.is_empty(),
@@ -95,6 +104,7 @@ async fn init_owner<S: Store>(store: &S) -> User {
         .initialize(
             business("Contract Co", "MXN"),
             new_user("owner", Role::Owner),
+            Vec::new(),
         )
         .await
         .expect("initialize on a fresh store")
@@ -223,7 +233,11 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
     );
     assert_eq!(settings.closed_through, None);
     let owner = store
-        .initialize(settings.clone(), new_user(" Boss ", Role::Owner))
+        .initialize(
+            settings.clone(),
+            new_user(" Boss ", Role::Owner),
+            Vec::new(),
+        )
         .await
         .expect("initialize");
     assert_eq!(owner.username, "boss");
@@ -254,8 +268,16 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
 
 async fn initialize_once<S: Store>(store: &S) {
     let (alpha, beta) = tokio::join!(
-        store.initialize(business("Alpha", "MXN"), new_user("alpha", Role::Owner)),
-        store.initialize(business("Beta", "USD"), new_user("beta", Role::Owner)),
+        store.initialize(
+            business("Alpha", "MXN"),
+            new_user("alpha", Role::Owner),
+            Vec::new()
+        ),
+        store.initialize(
+            business("Beta", "USD"),
+            new_user("beta", Role::Owner),
+            Vec::new()
+        ),
     );
     let (winner, winner_settings, loser) = match (alpha, beta) {
         (Ok(user), Err(error)) => (user, business("Alpha", "MXN"), error),
@@ -273,7 +295,11 @@ async fn initialize_once<S: Store>(store: &S) {
 
     assert_eq!(
         store
-            .initialize(business("Gamma", "EUR"), new_user("gamma", Role::Owner))
+            .initialize(
+                business("Gamma", "EUR"),
+                new_user("gamma", Role::Owner),
+                Vec::new()
+            )
             .await,
         Err(StoreError::AlreadyInitialized),
         "a later initialize"
@@ -294,6 +320,7 @@ async fn usernames_are_normalized<S: Store>(store: &S) {
         .initialize(
             business("Contract Co", "MXN"),
             new_user(" Boss ", Role::Owner),
+            Vec::new(),
         )
         .await
         .expect("initialize");
@@ -1196,4 +1223,683 @@ async fn tx_unknown_reversal_is_invalid<S: Store>(store: &S) {
     tx.commit().await.expect("commit");
     assert_eq!(read(store, reversal.id).await, reversal);
     assert_eq!(balance(store, &cash, year_end).await, 0);
+}
+
+fn new_category(name: &str, level: CategoryLevel) -> NewCategory {
+    NewCategory {
+        name: name.to_owned(),
+        level,
+    }
+}
+
+fn new_product(sku: Option<&str>, name: &str, kind: ProductKind) -> NewProduct {
+    NewProduct {
+        sku: sku.map(str::to_owned),
+        name: name.to_owned(),
+        kind,
+        serial_tracked: false,
+        unit: "pza".to_owned(),
+        revenue_category_id: None,
+    }
+}
+
+async fn initialize_seeds_categories<S: Store>(store: &S) {
+    let seeds = vec![
+        new_category("Sales", CategoryLevel::Revenue),
+        new_category("Rent", CategoryLevel::OperatingExpenses),
+        new_category("Sales", CategoryLevel::OtherIncome),
+    ];
+    store
+        .initialize(
+            business("Contract Co", "MXN"),
+            new_user("owner", Role::Owner),
+            seeds.clone(),
+        )
+        .await
+        .expect("initialize with categories");
+    let stored = store.list_categories().await.expect("list_categories");
+    let essentials: Vec<(&str, CategoryLevel, bool)> = stored
+        .iter()
+        .map(|category| (category.name.as_str(), category.level, category.active))
+        .collect();
+    assert_eq!(
+        essentials,
+        [
+            ("Sales", CategoryLevel::Revenue, true),
+            ("Rent", CategoryLevel::OperatingExpenses, true),
+            ("Sales", CategoryLevel::OtherIncome, true),
+        ],
+        "the seeded categories, active, in the order given"
+    );
+}
+
+async fn initialize_with_duplicate_seeds_writes_nothing<S: Store>(store: &S) {
+    let duplicated = vec![
+        new_category("Sales", CategoryLevel::Revenue),
+        new_category("Sales", CategoryLevel::Revenue),
+    ];
+    assert_eq!(
+        store
+            .initialize(
+                business("Contract Co", "MXN"),
+                new_user("owner", Role::Owner),
+                duplicated,
+            )
+            .await,
+        Err(StoreError::Conflict("name_taken")),
+        "a repeated (level, name) in the seeds"
+    );
+    assert_eq!(store.is_initialized().await, Ok(false), "still empty");
+    assert_eq!(store.settings().await, Err(StoreError::NotFound));
+    assert_eq!(store.list_categories().await, Ok(Vec::new()));
+    init_owner(store).await;
+}
+
+async fn master_data_round_trip<S: Store>(store: &S) {
+    init_owner(store).await;
+    lists_start_empty(store).await;
+    categories_round_trip(store).await;
+    contacts_round_trip(store).await;
+    money_accounts_round_trip(store).await;
+    products_round_trip(store).await;
+}
+
+async fn lists_start_empty<S: Store>(store: &S) {
+    assert_eq!(store.list_categories().await, Ok(Vec::new()));
+    assert_eq!(store.list_contacts().await, Ok(Vec::new()));
+    assert_eq!(store.list_money_accounts().await, Ok(Vec::new()));
+    assert_eq!(store.list_products().await, Ok(Vec::new()));
+}
+
+async fn categories_round_trip<S: Store>(store: &S) {
+    let ghost = Uuid::from_u128(0x6057);
+    let sales = store
+        .create_category(new_category("Sales", CategoryLevel::Revenue))
+        .await
+        .expect("create_category");
+    assert_eq!(
+        sales,
+        Category {
+            id: sales.id,
+            name: "Sales".to_owned(),
+            level: CategoryLevel::Revenue,
+            active: true,
+        }
+    );
+    let other_level = store
+        .create_category(new_category("Sales", CategoryLevel::OtherIncome))
+        .await
+        .expect("the same name in another level");
+    let rent = store
+        .create_category(new_category("Rent", CategoryLevel::OperatingExpenses))
+        .await
+        .expect("create_category");
+    assert_eq!(
+        store
+            .create_category(new_category("Sales", CategoryLevel::Revenue))
+            .await,
+        Err(StoreError::Conflict("name_taken")),
+        "a duplicate (level, name)"
+    );
+    assert_eq!(
+        store.list_categories().await,
+        Ok(vec![sales.clone(), other_level.clone(), rent.clone()]),
+        "list_categories, oldest first"
+    );
+
+    let renamed = store
+        .update_category(rent.id, Some("Office rent".to_owned()), None)
+        .await
+        .expect("rename");
+    assert_eq!(renamed.name, "Office rent");
+    assert!(renamed.active);
+    assert_eq!(renamed.level, CategoryLevel::OperatingExpenses);
+    let deactivated = store
+        .update_category(rent.id, None, Some(false))
+        .await
+        .expect("deactivate");
+    assert_eq!(deactivated.name, "Office rent", "the name is kept");
+    assert!(!deactivated.active);
+    assert_eq!(
+        store.update_category(rent.id, None, None).await,
+        Ok(deactivated.clone()),
+        "no change returns the row as is"
+    );
+    let reactivated = store
+        .update_category(rent.id, None, Some(true))
+        .await
+        .expect("reactivate");
+    assert!(reactivated.active);
+    assert_eq!(
+        store
+            .update_category(other_level.id, Some("Sales".to_owned()), None)
+            .await,
+        Ok(other_level.clone()),
+        "restating the current name is not a conflict"
+    );
+    assert_eq!(
+        store
+            .update_category(other_level.id, Some("Office rent".to_owned()), None)
+            .await
+            .map(|category| category.name),
+        Ok("Office rent".to_owned()),
+        "a name used in another level is free"
+    );
+    store
+        .create_category(new_category("Wages", CategoryLevel::OperatingExpenses))
+        .await
+        .expect("create_category");
+    assert_eq!(
+        store
+            .update_category(rent.id, Some("Wages".to_owned()), None)
+            .await,
+        Err(StoreError::Conflict("name_taken")),
+        "renaming into a taken name"
+    );
+    assert_eq!(
+        store
+            .update_category(ghost, Some("x".to_owned()), None)
+            .await,
+        Err(StoreError::NotFound),
+        "update_category of an unknown id"
+    );
+    assert_eq!(
+        store.update_category(ghost, None, None).await,
+        Err(StoreError::NotFound),
+        "update_category without changes of an unknown id"
+    );
+}
+
+async fn contacts_round_trip<S: Store>(store: &S) {
+    let ghost = Uuid::from_u128(0x6057);
+    let ana = store
+        .create_contact(NewContact {
+            name: "Ana".to_owned(),
+            kind: ContactKind::Customer,
+            tax_id: None,
+        })
+        .await
+        .expect("create_contact");
+    assert_eq!(
+        ana,
+        Contact {
+            id: ana.id,
+            name: "Ana".to_owned(),
+            kind: ContactKind::Customer,
+            tax_id: None,
+            active: true,
+        }
+    );
+    let twin = store
+        .create_contact(NewContact {
+            name: "Ana".to_owned(),
+            kind: ContactKind::Both,
+            tax_id: Some("XAXX010101000".to_owned()),
+        })
+        .await
+        .expect("contact names are not unique");
+    assert_eq!(twin.tax_id.as_deref(), Some("XAXX010101000"));
+    assert_eq!(
+        store.list_contacts().await,
+        Ok(vec![ana.clone(), twin.clone()]),
+        "list_contacts, oldest first"
+    );
+
+    let updated = store
+        .update_contact(
+            ana.id,
+            Some("Ana Perez".to_owned()),
+            Some(Some("PEPA800101AAA".to_owned())),
+            None,
+        )
+        .await
+        .expect("update_contact");
+    assert_eq!(updated.name, "Ana Perez");
+    assert_eq!(updated.tax_id.as_deref(), Some("PEPA800101AAA"));
+    assert_eq!(updated.kind, ContactKind::Customer, "the kind is kept");
+    let name_only = store
+        .update_contact(ana.id, Some("Ana P.".to_owned()), None, None)
+        .await
+        .expect("rename");
+    assert_eq!(
+        name_only.tax_id.as_deref(),
+        Some("PEPA800101AAA"),
+        "an absent tax id is kept"
+    );
+    let cleared = store
+        .update_contact(ana.id, None, Some(None), Some(false))
+        .await
+        .expect("clear the tax id and deactivate");
+    assert_eq!(cleared.tax_id, None, "a null tax id is cleared");
+    assert!(!cleared.active);
+    assert_eq!(cleared.name, "Ana P.");
+    assert_eq!(
+        store.update_contact(ana.id, None, None, None).await,
+        Ok(cleared.clone()),
+        "no change returns the row as is"
+    );
+    assert_eq!(
+        store.update_contact(ghost, None, None, Some(false)).await,
+        Err(StoreError::NotFound),
+        "update_contact of an unknown id"
+    );
+    assert_eq!(
+        store.list_contacts().await,
+        Ok(vec![cleared, twin]),
+        "the update is stored"
+    );
+}
+
+async fn money_accounts_round_trip<S: Store>(store: &S) {
+    let ghost = Uuid::from_u128(0x6057);
+    let new_account = |name: &str, kind, currency: &str| NewMoneyAccount {
+        name: name.to_owned(),
+        kind,
+        currency: Currency::parse(currency).expect("built-in currency"),
+    };
+    let cash = store
+        .create_money_account(new_account("Cash drawer", MoneyAccountKind::Cash, "MXN"))
+        .await
+        .expect("create_money_account");
+    assert_eq!(
+        cash,
+        MoneyAccount {
+            id: cash.id,
+            name: "Cash drawer".to_owned(),
+            kind: MoneyAccountKind::Cash,
+            currency: Currency::parse("MXN").unwrap(),
+            active: true,
+        }
+    );
+    let dollars = store
+        .create_money_account(new_account("Dollars", MoneyAccountKind::Bank, "USD"))
+        .await
+        .expect("create_money_account");
+    assert_eq!(
+        store
+            .create_money_account(new_account("Cash drawer", MoneyAccountKind::Bank, "USD"))
+            .await,
+        Err(StoreError::Conflict("name_taken")),
+        "a duplicate name, whatever the kind and currency"
+    );
+    assert_eq!(
+        store.list_money_accounts().await,
+        Ok(vec![cash.clone(), dollars.clone()]),
+        "list_money_accounts, oldest first"
+    );
+    let renamed = store
+        .update_money_account(cash.id, Some("Till".to_owned()), None)
+        .await
+        .expect("rename");
+    assert_eq!(renamed.name, "Till");
+    assert_eq!(renamed.currency, cash.currency, "the currency is kept");
+    assert_eq!(renamed.kind, MoneyAccountKind::Cash, "the kind is kept");
+    let deactivated = store
+        .update_money_account(cash.id, None, Some(false))
+        .await
+        .expect("deactivate");
+    assert!(!deactivated.active);
+    assert_eq!(deactivated.name, "Till");
+    assert_eq!(
+        store.update_money_account(cash.id, None, None).await,
+        Ok(deactivated),
+        "no change returns the row as is"
+    );
+    assert_eq!(
+        store
+            .update_money_account(cash.id, Some("Dollars".to_owned()), None)
+            .await,
+        Err(StoreError::Conflict("name_taken")),
+        "renaming into a taken name"
+    );
+    assert_eq!(
+        store
+            .update_money_account(ghost, Some("x".to_owned()), None)
+            .await,
+        Err(StoreError::NotFound),
+        "update_money_account of an unknown id"
+    );
+}
+
+async fn products_round_trip<S: Store>(store: &S) {
+    let ghost = Uuid::from_u128(0x6057);
+    let revenue = store
+        .create_category(new_category("Product sales", CategoryLevel::Revenue))
+        .await
+        .expect("create_category");
+    let laptop = store
+        .create_product(NewProduct {
+            sku: Some("LAP-1".to_owned()),
+            name: "Laptop".to_owned(),
+            kind: ProductKind::Resale,
+            serial_tracked: true,
+            unit: "pza".to_owned(),
+            revenue_category_id: Some(revenue.id),
+        })
+        .await
+        .expect("create_product");
+    assert_eq!(
+        laptop,
+        Product {
+            id: laptop.id,
+            sku: Some("LAP-1".to_owned()),
+            name: "Laptop".to_owned(),
+            kind: ProductKind::Resale,
+            serial_tracked: true,
+            unit: "pza".to_owned(),
+            revenue_category_id: Some(revenue.id),
+            active: true,
+        }
+    );
+    let cable = store
+        .create_product(new_product(None, "Cable", ProductKind::RawMaterial))
+        .await
+        .expect("a product without a SKU");
+    let wire = store
+        .create_product(new_product(None, "Wire", ProductKind::FinishedGood))
+        .await
+        .expect("several products may have no SKU");
+    assert_eq!(cable.sku, None);
+    assert_eq!(
+        store
+            .create_product(new_product(Some("LAP-1"), "Other", ProductKind::Resale))
+            .await,
+        Err(StoreError::Conflict("sku_taken")),
+        "a duplicate SKU"
+    );
+    let service = store
+        .create_product(new_product(Some("SVC"), "Repair", ProductKind::Service))
+        .await
+        .expect("a service");
+    assert!(!service.serial_tracked);
+    assert!(
+        matches!(
+            store
+                .create_product(NewProduct {
+                    serial_tracked: true,
+                    ..new_product(Some("SVC-2"), "Setup", ProductKind::Service)
+                })
+                .await,
+            Err(StoreError::Invalid(_))
+        ),
+        "a serial-tracked service"
+    );
+    assert!(
+        matches!(
+            store
+                .create_product(NewProduct {
+                    revenue_category_id: Some(ghost),
+                    ..new_product(Some("X"), "Ghost category", ProductKind::Resale)
+                })
+                .await,
+            Err(StoreError::Invalid(_))
+        ),
+        "an unknown revenue category"
+    );
+    assert_eq!(
+        store.list_products().await,
+        Ok(vec![
+            laptop.clone(),
+            cable.clone(),
+            wire.clone(),
+            service.clone()
+        ]),
+        "list_products, oldest first; refused products are not stored"
+    );
+
+    let renamed = store
+        .update_product(
+            laptop.id,
+            Some("Laptop 14".to_owned()),
+            Some(Some("LAP-14".to_owned())),
+            None,
+            None,
+        )
+        .await
+        .expect("update_product");
+    assert_eq!(renamed.name, "Laptop 14");
+    assert_eq!(renamed.sku.as_deref(), Some("LAP-14"));
+    assert_eq!(
+        renamed.revenue_category_id,
+        Some(revenue.id),
+        "an absent revenue category is kept"
+    );
+    assert!(renamed.serial_tracked, "serial tracking is kept");
+    assert_eq!(renamed.unit, "pza", "the unit is kept");
+    assert_eq!(renamed.kind, ProductKind::Resale, "the kind is kept");
+    let cleared = store
+        .update_product(laptop.id, None, Some(None), Some(None), Some(false))
+        .await
+        .expect("clear the SKU and the revenue category, and deactivate");
+    assert_eq!(cleared.sku, None);
+    assert_eq!(cleared.revenue_category_id, None);
+    assert!(!cleared.active);
+    assert_eq!(cleared.name, "Laptop 14");
+    let recategorized = store
+        .update_product(laptop.id, None, None, Some(Some(revenue.id)), Some(true))
+        .await
+        .expect("set the revenue category and reactivate");
+    assert_eq!(recategorized.revenue_category_id, Some(revenue.id));
+    assert!(recategorized.active);
+    assert_eq!(
+        store
+            .update_product(laptop.id, None, None, None, None)
+            .await,
+        Ok(recategorized),
+        "no change returns the row as is"
+    );
+    assert_eq!(
+        store
+            .update_product(cable.id, None, Some(Some("SVC".to_owned())), None, None)
+            .await,
+        Err(StoreError::Conflict("sku_taken")),
+        "a new SKU that is taken"
+    );
+    assert_eq!(
+        store
+            .update_product(cable.id, None, Some(Some("LAP-1".to_owned())), None, None)
+            .await
+            .map(|product| product.sku),
+        Ok(Some("LAP-1".to_owned())),
+        "a SKU released by another product is free again"
+    );
+    assert!(
+        matches!(
+            store
+                .update_product(cable.id, None, None, Some(Some(ghost)), None)
+                .await,
+            Err(StoreError::Invalid(_))
+        ),
+        "an unknown revenue category"
+    );
+    assert_eq!(
+        store
+            .update_product(ghost, Some("x".to_owned()), None, None, None)
+            .await,
+        Err(StoreError::NotFound),
+        "update_product of an unknown id"
+    );
+}
+
+async fn tx_master_data_reads<S: Store>(store: &S) {
+    init_owner(store).await;
+    let category = store
+        .create_category(new_category("Sales", CategoryLevel::Revenue))
+        .await
+        .expect("create_category");
+    let contact = store
+        .create_contact(NewContact {
+            name: "Ana".to_owned(),
+            kind: ContactKind::Supplier,
+            tax_id: Some("XAXX010101000".to_owned()),
+        })
+        .await
+        .expect("create_contact");
+    let account = store
+        .create_money_account(NewMoneyAccount {
+            name: "Cash".to_owned(),
+            kind: MoneyAccountKind::Cash,
+            currency: Currency::parse("USD").expect("built-in currency"),
+        })
+        .await
+        .expect("create_money_account");
+    let mut products = Vec::new();
+    for name in ["A", "B", "C"] {
+        products.push(
+            store
+                .create_product(new_product(Some(name), name, ProductKind::Resale))
+                .await
+                .expect("create_product"),
+        );
+    }
+    let mut by_id = products.clone();
+    by_id.sort_by_key(|product| product.id);
+    let ghost = Uuid::from_u128(0x6057);
+
+    let mut tx = begin(store).await;
+    assert_eq!(tx.category(category.id).await, Ok(category.clone()));
+    assert_eq!(tx.contact(contact.id).await, Ok(contact.clone()));
+    assert_eq!(tx.money_account(account.id).await, Ok(account.clone()));
+    assert_eq!(tx.category(ghost).await, Err(StoreError::NotFound));
+    assert_eq!(tx.contact(ghost).await, Err(StoreError::NotFound));
+    assert_eq!(tx.money_account(ghost).await, Err(StoreError::NotFound));
+    assert_eq!(
+        tx.category(contact.id).await,
+        Err(StoreError::NotFound),
+        "an id of another kind of row"
+    );
+
+    let wanted = [by_id[2].id, by_id[0].id, by_id[2].id, by_id[1].id];
+    assert_eq!(
+        tx.lock_products(&wanted).await,
+        Ok(by_id.clone()),
+        "lock_products returns each product once, in ascending id order"
+    );
+    assert_eq!(
+        tx.lock_products(&[by_id[1].id]).await,
+        Ok(vec![by_id[1].clone()]),
+        "a subset"
+    );
+    assert_eq!(
+        tx.lock_products(&[]).await,
+        Ok(Vec::new()),
+        "no ids, no products"
+    );
+    assert_eq!(
+        tx.lock_products(&[by_id[0].id, ghost]).await,
+        Err(StoreError::NotFound),
+        "one unknown id fails the whole call"
+    );
+    tx.commit().await.expect("commit a read-only transaction");
+
+    let deactivated = store
+        .update_product(products[0].id, None, None, None, Some(false))
+        .await
+        .expect("deactivate");
+    let mut tx = begin(store).await;
+    let locked = tx
+        .lock_products(&[deactivated.id])
+        .await
+        .expect("lock_products reads inactive products too");
+    assert_eq!(locked, vec![deactivated]);
+}
+
+async fn tx_product_locks_serialize<S: Store>(store: &S) {
+    init_owner(store).await;
+    let product = store
+        .create_product(new_product(Some("LOCK"), "original", ProductKind::Resale))
+        .await
+        .expect("create_product");
+    let (locked_tx, locked_rx) = futures::channel::oneshot::channel::<()>();
+
+    // The holder locks the product, signals, and holds the lock while it reads the product
+    // again. The renamer starts only after the signal, so it must wait for the holder to commit:
+    // without the row lock it would rename the product in the middle of the holder's transaction.
+    let holder = async {
+        let mut tx = begin(store).await;
+        let first = tx
+            .lock_products(&[product.id])
+            .await
+            .expect("lock_products");
+        assert_eq!(first[0].name, "original");
+        locked_tx.send(()).expect("the renamer is waiting");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let second = tx
+            .lock_products(&[product.id])
+            .await
+            .expect("lock_products again");
+        assert_eq!(
+            second[0].name, "original",
+            "a locked product cannot change under the transaction that locked it"
+        );
+        tx.commit().await.expect("commit");
+    };
+    let renamer = async {
+        locked_rx
+            .await
+            .expect("the holder signals once it holds the lock");
+        store
+            .update_product(product.id, Some("renamed".to_owned()), None, None, None)
+            .await
+            .expect("update_product")
+    };
+    let ((), renamed) = tokio::join!(holder, renamer);
+    assert_eq!(renamed.name, "renamed");
+
+    let mut tx = begin(store).await;
+    let after = tx
+        .lock_products(&[product.id])
+        .await
+        .expect("lock_products");
+    assert_eq!(after[0].name, "renamed", "the rename is kept");
+}
+
+async fn settings_can_be_updated<S: Store>(store: &S) {
+    assert_eq!(
+        store.update_settings(Some("x".to_owned()), None).await,
+        Err(StoreError::NotFound),
+        "update_settings before initialize"
+    );
+    init_owner(store).await;
+    let original = business("Contract Co", "MXN");
+    assert_eq!(
+        store.update_settings(None, None).await,
+        Ok(original.clone()),
+        "no change"
+    );
+    let renamed = store
+        .update_settings(Some("New Name".to_owned()), None)
+        .await
+        .expect("rename");
+    assert_eq!(renamed.business_name, "New Name");
+    assert_eq!(
+        renamed.serial_threshold, original.serial_threshold,
+        "an absent threshold is kept"
+    );
+    let off = store
+        .update_settings(None, Some(None))
+        .await
+        .expect("turn the threshold off");
+    assert_eq!(off.serial_threshold, None);
+    assert_eq!(off.business_name, "New Name", "the name is kept");
+    let on = store
+        .update_settings(None, Some(Some(250)))
+        .await
+        .expect("set the threshold");
+    assert_eq!(on.serial_threshold, Some(250));
+    let both = store
+        .update_settings(Some("Third".to_owned()), Some(Some(7)))
+        .await
+        .expect("both");
+    assert_eq!(both.business_name, "Third");
+    assert_eq!(both.serial_threshold, Some(7));
+    assert_eq!(
+        both.closed_through, None,
+        "the closed period is not touched"
+    );
+    assert_eq!(
+        store.settings().await,
+        Ok(both),
+        "what is returned is stored"
+    );
 }

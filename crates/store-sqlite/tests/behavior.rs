@@ -15,6 +15,7 @@ async fn store_with_owner() -> (SqliteStore, User) {
                 password_hash: "hash".to_owned(),
                 role: Role::Owner,
             },
+            Vec::new(),
         )
         .await
         .unwrap();

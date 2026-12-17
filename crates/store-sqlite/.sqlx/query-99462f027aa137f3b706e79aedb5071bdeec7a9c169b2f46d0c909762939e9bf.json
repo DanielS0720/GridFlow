@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO money_accounts (id, name, kind, currency, active, created_at)\n             VALUES (?, ?, ?, ?, 1, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "99462f027aa137f3b706e79aedb5071bdeec7a9c169b2f46d0c909762939e9bf"
+}

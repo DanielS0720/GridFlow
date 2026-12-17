@@ -14,8 +14,9 @@ mod model;
 mod tx;
 
 pub use model::{
-    BusinessSettings, DEFAULT_MXN_SERIAL_THRESHOLD, NewUser, Role, Session, User,
-    normalize_username,
+    BusinessSettings, Category, Contact, ContactKind, DEFAULT_MXN_SERIAL_THRESHOLD, MoneyAccount,
+    MoneyAccountKind, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser, Product,
+    ProductKind, Role, Session, User, normalize_username,
 };
 pub use tx::{REVERSED_ENTRY_NOT_FOUND, StoreTx, validate_entry};
 
@@ -47,16 +48,18 @@ pub enum StoreError {
 /// only compares timestamps at whole-second precision, because engines store them differently.
 #[async_trait]
 pub trait Store: Send + Sync {
-    /// Writes the settings, as given, and the first user in one transaction. New installs pass
-    /// [`BusinessSettings::new`].
+    /// Writes the settings, as given, the first user and the starting `categories` in one
+    /// transaction. New installs pass [`BusinessSettings::new`].
     ///
     /// Fails with [`StoreError::AlreadyInitialized`] if any user exists. Of two concurrent calls
     /// on an empty store exactly one succeeds and the other fails with that error. The caller
-    /// passes [`Role::Owner`] in `owner.role`.
+    /// passes [`Role::Owner`] in `owner.role`. A repeated (level, name) among `categories` fails
+    /// with `Conflict("name_taken")` and nothing is written.
     async fn initialize(
         &self,
         settings: BusinessSettings,
         owner: NewUser,
+        categories: Vec<NewCategory>,
     ) -> Result<User, StoreError>;
 
     /// Starts a write transaction. See [`StoreTx`].
@@ -74,6 +77,18 @@ pub trait Store: Send + Sync {
 
     /// The business settings, or [`StoreError::NotFound`] before [`Store::initialize`].
     async fn settings(&self) -> Result<BusinessSettings, StoreError>;
+
+    /// Changes the business name and/or the serial-number threshold and returns the settings
+    /// after the change.
+    ///
+    /// `None` leaves a value as it is. For the threshold, `Some(None)` turns the suggestion off
+    /// and `Some(Some(n))` sets it. Checking the values is the caller's job.
+    /// [`StoreError::NotFound`] before [`Store::initialize`].
+    async fn update_settings(
+        &self,
+        business_name: Option<String>,
+        serial_threshold: Option<Option<i64>>,
+    ) -> Result<BusinessSettings, StoreError>;
 
     /// Creates an active user with a normalized username.
     ///
@@ -132,6 +147,83 @@ pub trait Store: Send + Sync {
 
     /// Revokes a session of `user_id`. [`StoreError::NotFound`] if the session is not theirs.
     async fn revoke_session(&self, user_id: Uuid, session_id: Uuid) -> Result<(), StoreError>;
+
+    /// Creates an active category. `Conflict("name_taken")` if the level already has one with
+    /// that name.
+    async fn create_category(&self, category: NewCategory) -> Result<Category, StoreError>;
+
+    /// Renames and/or (de)activates a category; `None` leaves a value as it is. The level never
+    /// changes. [`StoreError::NotFound`] for an unknown id, `Conflict("name_taken")` if the new
+    /// name is taken in the category's level.
+    async fn update_category(
+        &self,
+        id: Uuid,
+        name: Option<String>,
+        active: Option<bool>,
+    ) -> Result<Category, StoreError>;
+
+    /// Every category, inactive ones included, oldest first.
+    async fn list_categories(&self) -> Result<Vec<Category>, StoreError>;
+
+    /// Creates an active contact. Contact names need not be unique.
+    async fn create_contact(&self, contact: NewContact) -> Result<Contact, StoreError>;
+
+    /// Renames, changes the tax id of and/or (de)activates a contact. `None` leaves a value as
+    /// it is; for `tax_id`, `Some(None)` clears it. The kind never changes.
+    /// [`StoreError::NotFound`] for an unknown id.
+    async fn update_contact(
+        &self,
+        id: Uuid,
+        name: Option<String>,
+        tax_id: Option<Option<String>>,
+        active: Option<bool>,
+    ) -> Result<Contact, StoreError>;
+
+    /// Every contact, inactive ones included, oldest first.
+    async fn list_contacts(&self) -> Result<Vec<Contact>, StoreError>;
+
+    /// Creates an active money account. `Conflict("name_taken")` if the name exists.
+    async fn create_money_account(
+        &self,
+        account: NewMoneyAccount,
+    ) -> Result<MoneyAccount, StoreError>;
+
+    /// Renames and/or (de)activates a money account; `None` leaves a value as it is. Kind and
+    /// currency never change. [`StoreError::NotFound`] for an unknown id,
+    /// `Conflict("name_taken")` if the new name exists.
+    async fn update_money_account(
+        &self,
+        id: Uuid,
+        name: Option<String>,
+        active: Option<bool>,
+    ) -> Result<MoneyAccount, StoreError>;
+
+    /// Every money account, inactive ones included, oldest first.
+    async fn list_money_accounts(&self) -> Result<Vec<MoneyAccount>, StoreError>;
+
+    /// Creates an active product. `Conflict("sku_taken")` if the SKU exists.
+    ///
+    /// A service that is serial tracked, or a `revenue_category_id` that names no category, fails
+    /// with [`StoreError::Invalid`]. Whether the category is an active `revenue` one is the
+    /// caller's job.
+    async fn create_product(&self, product: NewProduct) -> Result<Product, StoreError>;
+
+    /// Renames, changes the SKU and revenue category of and/or (de)activates a product. `None`
+    /// leaves a value as it is; for `sku` and `revenue_category_id`, `Some(None)` clears it.
+    /// Kind, serial tracking and unit never change. [`StoreError::NotFound`] for an unknown id,
+    /// `Conflict("sku_taken")` if the new SKU exists, [`StoreError::Invalid`] if the new revenue
+    /// category does not exist.
+    async fn update_product(
+        &self,
+        id: Uuid,
+        name: Option<String>,
+        sku: Option<Option<String>>,
+        revenue_category_id: Option<Option<Uuid>>,
+        active: Option<bool>,
+    ) -> Result<Product, StoreError>;
+
+    /// Every product, inactive ones included, oldest first.
+    async fn list_products(&self) -> Result<Vec<Product>, StoreError>;
 
     /// Posts one entry in its own transaction: [`Store::begin`], then
     /// [`StoreTx::post_journal_entry`], then [`StoreTx::commit`].
