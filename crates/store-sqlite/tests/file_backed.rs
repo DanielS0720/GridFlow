@@ -101,7 +101,7 @@ async fn file_backed_data_survives_reconnect() {
 
     let second = SqliteStore::connect(&url(&path)).await.unwrap();
     assert_eq!(second.is_initialized().await, Ok(true));
-    assert_eq!(second.schema_version().await, Ok(3));
+    assert_eq!(second.schema_version().await, Ok(4));
     assert_eq!(second.settings().await, Ok(settings));
     assert_eq!(second.user_by_id(created.id).await.unwrap(), created);
     drop(second);
@@ -208,7 +208,7 @@ async fn backs_up_before_a_pending_migration() {
     assert_eq!(phase_2_tables, 0, "the backup predates migration 2");
     backup.close().await.unwrap();
 
-    assert_eq!(store.schema_version().await, Ok(3));
+    assert_eq!(store.schema_version().await, Ok(4));
     assert_eq!(
         store.settings().await.unwrap().business_name,
         "Acme",
@@ -250,7 +250,7 @@ async fn no_backup_for_a_new_file_or_an_up_to_date_file() {
     drop(first);
 
     let second = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(second.schema_version().await, Ok(3));
+    assert_eq!(second.schema_version().await, Ok(4));
     assert_eq!(backups_in(&dir), Vec::<PathBuf>::new(), "up-to-date file");
     drop(second);
     std::fs::remove_dir_all(&dir).ok();
@@ -320,6 +320,146 @@ async fn a_failed_backup_stops_the_migration_and_keeps_existing_backups() {
         .await
         .unwrap();
     assert_eq!(version, 1, "the database was not migrated");
+    conn.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+async fn phase_2_database(path: &Path) {
+    let migrations = path.with_extension("v3-migrations");
+    std::fs::create_dir_all(&migrations).unwrap();
+    for (name, sql) in [
+        ("0001_init.sql", include_str!("../migrations/0001_init.sql")),
+        (
+            "0002_buy_sell.sql",
+            include_str!("../migrations/0002_buy_sell.sql"),
+        ),
+        (
+            "0003_cancellations.sql",
+            include_str!("../migrations/0003_cancellations.sql"),
+        ),
+    ] {
+        std::fs::write(migrations.join(name), sql).unwrap();
+    }
+    let migrator = Migrator::new(migrations.as_path()).await.unwrap();
+    let options = SqliteConnectOptions::from_str(&url(path))
+        .unwrap()
+        .create_if_missing(true)
+        .foreign_keys(true)
+        .journal_mode(SqliteJournalMode::Wal);
+    let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+    migrator.run(&mut conn).await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO settings (id, business_name, base_currency) VALUES (1, 'Acme', 'MXN');
+         INSERT INTO users VALUES ('u', 'boss', 'Boss', 'h', 'owner', 1, '2023-01-01T00:00:00Z');
+         INSERT INTO journal_entries VALUES ('j', '2023-01-01', '', NULL, '2023-01-01T00:00:00Z');
+         INSERT INTO products (id, name, kind, serial_tracked, unit, active, created_at)
+             VALUES ('p', 'Phone', 'resale', 1, 'pza', 1, '2023-01-01T00:00:00Z');
+         INSERT INTO operations (id, kind, op_date, currency, memo, status, journal_entry_id,
+                                 created_by, created_at)
+             VALUES ('o', 'purchase', '2023-01-01', 'MXN', '', 'cancelled', 'j', 'u',
+                     '2023-01-01T00:00:00Z');
+         INSERT INTO serial_items VALUES ('s1', 'p', 'SN-1', 100, 'cancelled');
+         INSERT INTO serial_items VALUES ('s2', 'p', 'SN-2', 200, 'in_stock');
+         INSERT INTO serial_movements VALUES ('s1', 'o', 0, 'in', 100);
+         INSERT INTO serial_movements VALUES ('s2', 'o', 0, 'in', 200);
+         INSERT INTO cost_adjustments VALUES ('o', NULL, 's1', 5);
+         INSERT INTO cost_adjustments VALUES ('o', NULL, 's2', 7);",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    conn.close().await.unwrap();
+    std::fs::remove_dir_all(&migrations).unwrap();
+}
+
+#[tokio::test]
+async fn migration_4_frees_cancelled_serials_and_keeps_references() {
+    let dir = scratch_dir();
+    let path = dir.join("books.db");
+    phase_2_database(&path).await;
+
+    let store = SqliteStore::connect(&url(&path)).await.unwrap();
+    assert_eq!(store.schema_version().await, Ok(4));
+    drop(store);
+
+    let options = SqliteConnectOptions::from_str(&url(&path))
+        .unwrap()
+        .foreign_keys(true);
+    let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+    let items: Vec<(String, String, String, i64, String)> =
+        sqlx::query_as("SELECT id, product_id, serial, cost, status FROM serial_items ORDER BY id")
+            .fetch_all(&mut conn)
+            .await
+            .unwrap();
+    let row = |id: &str, serial: &str, cost: i64, status: &str| {
+        (
+            id.to_owned(),
+            "p".to_owned(),
+            serial.to_owned(),
+            cost,
+            status.to_owned(),
+        )
+    };
+    assert_eq!(
+        items,
+        vec![
+            row("s1", "SN-1", 100, "cancelled"),
+            row("s2", "SN-2", 200, "in_stock")
+        ]
+    );
+    let movements: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM serial_movements")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    let adjustments: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM cost_adjustments")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!((movements, adjustments), (2, 2));
+    let dangling: Vec<(String, i64, String, i64)> = sqlx::query_as("PRAGMA foreign_key_check")
+        .fetch_all(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(dangling, Vec::new(), "foreign keys still hold");
+
+    run(
+        &mut conn,
+        "INSERT INTO serial_items VALUES ('s3', 'p', 'SN-1', 300, 'in_stock')".into(),
+    )
+    .await
+    .expect("the serial of a cancelled item is free");
+    assert!(
+        rejected(
+            &mut conn,
+            "INSERT INTO serial_items VALUES ('s4', 'p', 'SN-2', 400, 'in_stock')".into()
+        )
+        .await,
+        "a live serial stays unique"
+    );
+    assert!(
+        rejected(
+            &mut conn,
+            "INSERT INTO serial_items VALUES ('s5', 'p', 'SN-1', 500, 'sold')".into()
+        )
+        .await,
+        "the reused serial is live again"
+    );
+    assert!(
+        rejected(
+            &mut conn,
+            "INSERT INTO serial_movements VALUES ('ghost', 'o', 1, 'in', 1)".into()
+        )
+        .await,
+        "serial_movements still references serial_items"
+    );
+    assert!(
+        rejected(
+            &mut conn,
+            "INSERT INTO cost_adjustments VALUES ('o', NULL, 'ghost', 1)".into()
+        )
+        .await,
+        "cost_adjustments still references serial_items"
+    );
     conn.close().await.unwrap();
     std::fs::remove_dir_all(&dir).ok();
 }

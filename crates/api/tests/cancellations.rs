@@ -811,6 +811,81 @@ async fn cancel_customer_return() {
 }
 
 #[tokio::test]
+async fn a_cancelled_purchase_frees_its_serials() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let phone = product(&app, &token, "Phone", true).await;
+        let first = purchase(
+            &app,
+            &token,
+            "2027-01-05",
+            json!([serial_line(&phone, 30_000, &["SN1", "SN2"])]),
+        )
+        .await;
+        cancelled(&app, &token, &first).await;
+        purchase(
+            &app,
+            &token,
+            "2027-01-06",
+            json!([serial_line(&phone, 40_000, &["SN1"])]),
+        )
+        .await;
+        assert_eq!(
+            serials(&app, &token, &phone).await,
+            vec![
+                unit("SN1", 30_000, "cancelled"),
+                unit("SN1", 40_000, "in_stock"),
+                unit("SN2", 30_000, "cancelled"),
+            ],
+            "{}",
+            app.engine
+        );
+        assert_error(
+            &app,
+            post(
+                &app,
+                "/purchases",
+                &token,
+                &json!({ "date": "2027-01-07", "currency": "MXN", "payment": credit(), "lines": [serial_line(&phone, 1, &["SN1"])] }),
+            )
+            .await,
+            409,
+            "serial_taken",
+        );
+
+        let sold = sale(
+            &app,
+            &token,
+            "2027-01-10",
+            json!([serial_line(&phone, 50_000, &["SN1"])]),
+        )
+        .await;
+        assert_eq!(net(&sold, "cost_of_sales"), 40_000, "{}", app.engine);
+        assert_eq!(
+            serials(&app, &token, &phone).await,
+            vec![
+                unit("SN1", 30_000, "cancelled"),
+                unit("SN1", 40_000, "sold"),
+                unit("SN2", 30_000, "cancelled"),
+            ]
+        );
+        assert_error(
+            &app,
+            post(
+                &app,
+                "/sales",
+                &token,
+                &json!({ "date": "2027-01-11", "currency": "MXN", "payment": credit(), "lines": [serial_line(&phone, 50_000, &["SN2"])] }),
+            )
+            .await,
+            409,
+            "serial_unavailable",
+        );
+        assert_eq!(stock(&app, &token, &phone).await, ("0".into(), 0));
+    }
+}
+
+#[tokio::test]
 async fn cancel_serial_customer_return() {
     for app in engines().await {
         let token = app.owner_token().await;

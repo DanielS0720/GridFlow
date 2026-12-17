@@ -44,6 +44,7 @@ use crate::AppState;
         (name = "operations", description = "Every recorded operation with its lines, settlements, money movements and journal entry: any signed-in user reads"),
         (name = "open-items", description = "Receivables and payables: any signed-in user reads"),
         (name = "periods", description = "Closing accounting periods, posting the depreciation due: owners only"),
+        (name = "opening", description = "The opening balance of money, stock, receivables, payables and fixed assets, recorded before any other operation: owners only"),
         (name = "exchange-rates", description = "Exchange rates suggested by Banxico's FIX series, only a suggestion: any signed-in user reads"),
     ),
     modifiers(&BearerAuth)

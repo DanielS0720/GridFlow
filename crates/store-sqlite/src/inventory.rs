@@ -300,7 +300,8 @@ pub(crate) async fn serial_items(
             SerialItemRow,
             r#"SELECT id AS "id!: Hyphenated", product_id AS "product_id!: Hyphenated",
                       serial AS "serial!", cost AS "cost!: i64", status AS "status!"
-               FROM serial_items WHERE product_id = ? AND serial = ?"#,
+               FROM serial_items
+               WHERE product_id = ? AND serial = ? AND status <> 'cancelled'"#,
             product_id.hyphenated(),
             serial
         )
@@ -343,12 +344,13 @@ pub(crate) async fn insert_serial_item(
     conn: &mut SqliteConnection,
     item: &SerialItem,
 ) -> Result<(), StoreError> {
-    // `ON CONFLICT DO NOTHING` names only the (product, serial) rule, so an id that already
-    // exists is still an error, and a taken serial is told apart without failing the statement.
+    // `ON CONFLICT DO NOTHING` names only the (product, serial) rule of the items that are not
+    // cancelled, so an id that already exists is still an error, and a taken serial is told
+    // apart without failing the statement.
     let result = sqlx::query!(
         "INSERT INTO serial_items (id, product_id, serial, cost, status)
          VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT (product_id, serial) DO NOTHING",
+         ON CONFLICT (product_id, serial) WHERE status <> 'cancelled' DO NOTHING",
         item.id.hyphenated(),
         item.product_id.hyphenated(),
         item.serial,

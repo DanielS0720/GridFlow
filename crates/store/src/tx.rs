@@ -248,9 +248,10 @@ pub trait StoreTx: Send {
         operation_id: Uuid,
     ) -> Result<Vec<Consumption>, StoreError>;
 
-    /// The items of `product_id` whose serial is in `serials`, of any status, in the order of
-    /// `serials`. Unknown serials are skipped and a repeated serial is returned once, at its first
-    /// position.
+    /// The items of `product_id` whose serial is in `serials`, of any status but `cancelled`, in
+    /// the order of `serials`. Unknown serials, and serials whose only items are cancelled, are
+    /// skipped, and a repeated serial is returned once, at its first position. A product has at
+    /// most one item that is not cancelled per serial.
     ///
     /// On PostgreSQL the rows are taken `FOR UPDATE`, in ascending id order, so a status change
     /// cannot race with a cancellation; the caller holds the product's lock first (products
@@ -272,9 +273,10 @@ pub trait StoreTx: Send {
 
     /// Writes a serial item of a product locked with [`StoreTx::lock_products`].
     ///
-    /// A serial the product already has fails with `Conflict("serial_taken")` and leaves the
-    /// transaction usable. A negative cost fails with [`StoreError::Invalid`]; other constraint
-    /// failures are [`StoreError::Backend`], as for [`StoreTx::insert_layer`].
+    /// A serial the product already has on an item that is not cancelled fails with
+    /// `Conflict("serial_taken")` and leaves the transaction usable; cancelled items do not
+    /// count. A negative cost fails with [`StoreError::Invalid`]; other constraint failures are
+    /// [`StoreError::Backend`], as for [`StoreTx::insert_layer`].
     async fn insert_serial_item(&mut self, item: &SerialItem) -> Result<(), StoreError>;
 
     /// Changes the status of a serial item and, with `Some`, its cost. [`StoreError::NotFound`]

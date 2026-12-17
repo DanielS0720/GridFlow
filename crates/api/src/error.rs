@@ -37,13 +37,19 @@ pub enum ApiError {
     LastOwner,
     /// `409` with a stable code. Besides the uniqueness codes of master data (`username_taken`,
     /// `name_taken`, `sku_taken`), operations use: `period_closed` (dated in a closed period),
-    /// `insufficient_stock`, `serial_taken` (the serial number exists for the product),
+    /// `insufficient_stock`, `serial_taken` (the serial number exists for the product on a
+    /// non-cancelled item),
     /// `serial_unavailable` (unknown, sold or otherwise not in stock), `layer_consumed` (stock
     /// it brought in was already used), `has_dependents` (other active operations depend on
     /// it), `already_cancelled`, `not_cancellable`, `asset_not_active` (a disposed fixed asset
-    /// or one whose purchase was cancelled) and `opening_exists`.
+    /// or one whose purchase was cancelled). `opening_exists` has its own variant,
+    /// [`ApiError::OpeningExists`].
     #[error("the request conflicts with existing data ({0})")]
     Conflict(&'static str),
+    /// `409 opening_exists`: an opening balance cannot be recorded now, either because one is
+    /// active or because other operations were recorded first. The message says which.
+    #[error("{0}")]
+    OpeningExists(&'static str),
     /// `409 insufficient_stock`: a sale asked for more than the product has. It names the
     /// product, which is the owner's own data, and the quantity that is available.
     #[error("insufficient stock for {product}: {available} available")]
@@ -121,6 +127,7 @@ impl ApiError {
             ApiError::AlreadyInitialized => (StatusCode::CONFLICT, "already_initialized"),
             ApiError::LastOwner => (StatusCode::CONFLICT, "last_owner"),
             ApiError::Conflict(code) => (StatusCode::CONFLICT, code),
+            ApiError::OpeningExists(_) => (StatusCode::CONFLICT, "opening_exists"),
             ApiError::InsufficientStock { .. } => (StatusCode::CONFLICT, "insufficient_stock"),
             ApiError::Validation(_) => (StatusCode::UNPROCESSABLE_ENTITY, "validation_error"),
             ApiError::NotInitialized => (StatusCode::CONFLICT, "not_initialized"),
@@ -194,6 +201,11 @@ mod tests {
             (ApiError::AlreadyInitialized, 409, "already_initialized"),
             (ApiError::LastOwner, 409, "last_owner"),
             (ApiError::Conflict("username_taken"), 409, "username_taken"),
+            (
+                ApiError::OpeningExists("an opening balance already exists"),
+                409,
+                "opening_exists",
+            ),
             (ApiError::Validation("bad".into()), 422, "validation_error"),
             (ApiError::NotInitialized, 409, "not_initialized"),
             (ApiError::FxSourceDisabled, 409, "fx_source_disabled"),

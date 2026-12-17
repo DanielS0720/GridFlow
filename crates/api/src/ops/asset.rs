@@ -101,7 +101,10 @@ pub struct DisposalRequest {
 
 /// The rate an asset depreciates at: the request's, which must be 1 to 10000 basis points, or
 /// the category's default.
-fn annual_rate(category: AssetCategory, requested: Option<u32>) -> Result<u32, ApiError> {
+pub(crate) fn annual_rate(
+    category: AssetCategory,
+    requested: Option<u32>,
+) -> Result<u32, ApiError> {
     match requested {
         None => Ok(category.default_rate_bp()),
         Some(rate) if (1..=MAX_RATE_BP).contains(&rate) => Ok(rate),

@@ -248,7 +248,7 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
         Ok(Vec::new()),
         "fresh store users"
     );
-    assert_eq!(store.schema_version().await, Ok(3), "schema_version");
+    assert_eq!(store.schema_version().await, Ok(4), "schema_version");
     assert_eq!(
         store
             .account_balance(
@@ -282,7 +282,7 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
     assert_eq!(store.settings().await, Ok(settings), "stored settings");
     assert_eq!(
         store.schema_version().await,
-        Ok(3),
+        Ok(4),
         "schema_version after use"
     );
 
@@ -3799,6 +3799,69 @@ async fn serial_items_unique_per_product<S: Store>(store: &S) {
     let reused = serial_item(0x31, phones.id, "SN-9", 600, SerialStatus::InStock);
     commit_serial_items(store, std::slice::from_ref(&reused)).await;
 
+    let tablets = stocked_product(store, "TABLET", true).await;
+    let gone = serial_item(0x50, tablets.id, "T-1", 700, SerialStatus::InStock);
+    commit_serial_items(store, std::slice::from_ref(&gone)).await;
+    let mut tx = begin(store).await;
+    tx.set_serial_status(gone.id, SerialStatus::Cancelled, None)
+        .await
+        .expect("set_serial_status");
+    let back = serial_item(0x51, tablets.id, "T-1", 800, SerialStatus::InStock);
+    tx.insert_serial_item(&back)
+        .await
+        .expect("a cancelled item does not hold its serial");
+    assert_eq!(
+        tx.insert_serial_item(&serial_item(
+            0x52,
+            tablets.id,
+            "T-1",
+            900,
+            SerialStatus::InStock
+        ))
+        .await,
+        Err(StoreError::Conflict("serial_taken")),
+        "the serial is taken again by its live item"
+    );
+    assert_eq!(
+        tx.serial_items(tablets.id, &["T-1".to_owned()]).await,
+        Ok(vec![back.clone()]),
+        "the lookup finds the live item, not the cancelled one"
+    );
+    tx.commit().await.expect("commit");
+    let mut tx = begin(store).await;
+    tx.set_serial_status(back.id, SerialStatus::Sold, None)
+        .await
+        .expect("set_serial_status");
+    assert_eq!(
+        tx.insert_serial_item(&serial_item(
+            0x53,
+            tablets.id,
+            "T-1",
+            900,
+            SerialStatus::InStock
+        ))
+        .await,
+        Err(StoreError::Conflict("serial_taken")),
+        "a sold item still holds its serial"
+    );
+    drop(tx);
+    let mut stored = store
+        .serial_items_for_product(tablets.id, None)
+        .await
+        .expect("serial_items_for_product");
+    stored.sort_by_key(|item| item.id);
+    assert_eq!(
+        stored,
+        vec![
+            SerialItem {
+                status: SerialStatus::Cancelled,
+                ..gone
+            },
+            back
+        ],
+        "both rows are kept"
+    );
+
     let mut tx = begin(store).await;
     let negative = serial_item(0x40, phones.id, "SN-NEG", -1, SerialStatus::InStock);
     assert!(
@@ -3853,13 +3916,13 @@ async fn serial_items_lookup_and_status<S: Store>(store: &S) {
         tx.serial_items(phones.id, &wanted(&["SN-3", "ghost", "SN-1", "SN-3"]))
             .await,
         Ok(vec![sn3.clone(), sn1.clone()]),
-        "in the order asked, any status, unknown serials skipped, repeated ones once"
+        "in the order asked, any live status, unknown serials skipped, repeated ones once"
     );
     assert_eq!(
         tx.serial_items(phones.id, &wanted(&["SN-2", "SN-1", "B-1", "SN-10"]))
             .await,
-        Ok(vec![sn2.clone(), sn1.clone(), upper.clone(), sn10.clone()]),
-        "the order of the input, not of the ids"
+        Ok(vec![sn2.clone(), sn1.clone(), sn10.clone()]),
+        "the order of the input, not of the ids, cancelled items skipped"
     );
     assert_eq!(tx.serial_items(phones.id, &[]).await, Ok(Vec::new()));
     assert_eq!(
