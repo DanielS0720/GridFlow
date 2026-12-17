@@ -25,6 +25,7 @@ use crate::error::ApiError;
 
 pub mod document;
 pub mod expense;
+pub mod money;
 pub mod purchase;
 pub mod sale;
 pub mod settlement;

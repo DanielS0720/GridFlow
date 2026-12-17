@@ -528,9 +528,9 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
 **Interfaces:**
 - Produces: `POST /transfers { date, from_account_id, to_account_id, amount_sent, amount_received?, rate?, memo? }` (same currency → `amount_received` absent and equal; different → `amount_received` required; base value `B` = `amount_sent` if the from-account is in base currency, else `amount_sent` converted with `rate` (required)); `POST /owner-contributions` and `POST /owner-withdrawals { date, money_account_id, amount, rate?, memo? }`. Same account on both sides → 422. These operations do not touch the income statement (§7.8).
 
-- [ ] **Step 1: Write the failing tests:** `mxn_transfer_moves_balance`; `usd_to_mxn_transfer_records_both_amounts`; `owner_contribution_and_withdrawal_hit_equity`; `same_account_rejected`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): transfers and owner movements`.
+- [x] **Step 1: Write the failing tests:** `mxn_transfer_moves_balance`; `usd_to_mxn_transfer_records_both_amounts`; `owner_contribution_and_withdrawal_hit_equity`; `same_account_rejected`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): transfers and owner movements`.
 
 ---
 
