@@ -42,7 +42,7 @@ pub struct FixedAssetDto {
     /// `active`, `disposed` or `cancelled` (its purchase was cancelled).
     #[schema(value_type = String, example = "active")]
     pub status: AssetStatus,
-    /// The `asset_purchase` operation that bought it.
+    /// The `asset_purchase` operation that bought it, or the `opening` that loaded it.
     pub operation_id: Uuid,
     /// The `asset_disposal` operation, while it is disposed.
     pub disposal_operation_id: Option<Uuid>,

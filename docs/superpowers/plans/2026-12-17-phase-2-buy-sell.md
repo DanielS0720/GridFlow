@@ -668,9 +668,9 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
 **Interfaces:**
 - Produces: `POST /opening` (owner) `{ date, money: [{ money_account_id, amount, rate? }], inventory: [{ product_id, quantity, cost_base, serials?: [{ serial, cost_base }] }], receivables: [{ contact_id, currency, amount, rate?, vat_pending_base, due_date? }], payables: [same], assets: [{ name, category, cost_base, annual_rate_bp?, in_service_date, accumulated_base }] }` (§7.7). Allowed only when there is no active opening (409 `opening_exists`) and `active_operations_exist(excluding [opening, cancellation])` is false (409 `opening_exists` with message "the opening must come before any other operation"); its date must be open. One `opening` operation: layers, serial items, open items (`original = outstanding = amount`), money movements, fixed assets with `depreciated_through` = the opening date's month end; entry per the table with OpeningBalanceEquity as the balancing line. It can be cancelled like any operation (Task 18 rules), after which a new opening is allowed again only while no other operation exists. Later operations dated before the opening date are rejected (Task 9 `check_date`).
 
-- [ ] **Step 1: Write the failing tests:** `opening_loads_all_balances` (stock, money, AR with pending VAT, AP, asset; equity line balances); `second_opening_rejected`; `opening_after_a_sale_rejected`; `operation_before_opening_date_rejected` (422); `redo_opening_before_other_operations` (cancel, then a new opening → 201).
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): opening balances`.
+- [x] **Step 1: Write the failing tests:** `opening_loads_all_balances` (stock, money, AR with pending VAT, AP, asset; equity line balances); `second_opening_rejected`; `opening_after_a_sale_rejected`; `operation_before_opening_date_rejected` (422); `redo_opening_before_other_operations` (cancel, then a new opening → 201).
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): opening balances`.
 
 ---
 

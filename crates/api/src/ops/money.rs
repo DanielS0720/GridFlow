@@ -253,7 +253,7 @@ fn transfer_value(
 /// What `amount` of `currency` is worth in the base currency: itself in the base currency, where
 /// `rate` must be left out, and converted with `rate`, which is then required, in any other
 /// currency. It must come to at least one minor unit.
-fn base_value(
+pub(crate) fn base_value(
     base: Currency,
     currency: Currency,
     amount: i64,

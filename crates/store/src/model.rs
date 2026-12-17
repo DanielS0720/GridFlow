@@ -506,7 +506,7 @@ keyed_enum! {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FixedAsset {
     pub id: Uuid,
-    /// The `asset_purchase` operation that bought it.
+    /// The `asset_purchase` operation that bought it, or the `opening` that loaded it.
     pub operation_id: Uuid,
     pub name: String,
     pub category: AssetCategory,

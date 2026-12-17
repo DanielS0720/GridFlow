@@ -15,7 +15,9 @@
 //!   `cancelled`; an asset disposal makes its asset `active` again, keeping the depreciation
 //!   posted before it (those `depreciation` operations stay: they cannot be cancelled). The
 //!   depreciation and the disposal of an asset have the purchase as `related_id`, so while any
-//!   of them is active the purchase has dependents.
+//!   of them is active the purchase has dependents. An opening's assets follow the purchase
+//!   rule: the opening is their `related_id`, they must be active and depreciated only as
+//!   loaded, and they become `cancelled`.
 //!
 //! Every check runs before anything is written, so an error leaves the store unchanged.
 
@@ -34,6 +36,7 @@ use uuid::Uuid;
 
 use crate::error::ApiError;
 use crate::ops::PostingContext;
+use crate::ops::opening::month_end;
 use crate::validate;
 
 /// A cancellation of an operation.
@@ -197,10 +200,12 @@ pub async fn cancel(
         return Err(ApiError::Conflict("has_dependents"));
     }
     let asset_ids: Vec<Uuid> = match target.kind {
-        OperationKind::AssetPurchase | OperationKind::AssetDisposal => lines
-            .iter()
-            .filter_map(|line| line.fixed_asset_id)
-            .collect(),
+        OperationKind::AssetPurchase | OperationKind::AssetDisposal | OperationKind::Opening => {
+            lines
+                .iter()
+                .filter_map(|line| line.fixed_asset_id)
+                .collect()
+        }
         _ => Vec::new(),
     };
     let assets = if asset_ids.is_empty() {
@@ -223,7 +228,21 @@ pub async fn cancel(
     }
     let mut asset_states: BTreeMap<Uuid, AssetState> = BTreeMap::new();
     for asset in &assets {
-        let state = if target.kind == OperationKind::AssetPurchase {
+        let state = if target.kind == OperationKind::Opening {
+            // Its assets' depreciation and disposal are dependents, refused above; this guards
+            // the asset's own state as well: still active and depreciated only as loaded.
+            if asset.status != AssetStatus::Active
+                || asset.depreciated_through != Some(month_end(target.date)?)
+            {
+                return Err(ApiError::Conflict("has_dependents"));
+            }
+            (
+                asset.depreciated_through,
+                asset.accumulated_base,
+                AssetStatus::Cancelled,
+                None,
+            )
+        } else if target.kind == OperationKind::AssetPurchase {
             // Its depreciation and disposal are dependents, refused above; this guards the
             // asset's own state as well.
             if asset.status != AssetStatus::Active

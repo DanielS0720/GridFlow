@@ -7,8 +7,10 @@
 //! `gridflow-core`, adding lines to one [`EntryBuilder`] → [`PostingContext::record`] → write
 //! the kind-specific rows (layers, serial items, open items, settlements, money movements),
 //! which reference the operation → [`PostingContext::commit`]. Any error before `commit` drops
-//! the transaction, so nothing is written. The one transaction that changes the settings, the
-//! period close of [`close`], starts with [`PostingContext::begin_locked`] instead.
+//! the transaction, so nothing is written. Two transactions start with
+//! [`PostingContext::begin_locked`] instead: the period close of [`close`], which changes the
+//! settings, and the [`opening`] balance, which must run alone so that it is never recorded
+//! together with another opening or after another operation.
 
 use std::sync::Arc;
 
@@ -34,6 +36,7 @@ pub mod discount;
 pub mod document;
 pub mod expense;
 pub mod money;
+pub mod opening;
 pub mod purchase;
 pub mod returns;
 pub mod sale;
@@ -107,7 +110,7 @@ impl PostingContext {
     }
 
     /// Like [`PostingContext::begin`], but takes the settings locked for change
-    /// ([`StoreTx::lock_settings`]), as a period close does: on PostgreSQL it waits for every
+    /// ([`StoreTx::lock_settings`]), as a period close and an opening balance do: on PostgreSQL it waits for every
     /// posting that holds the settings and blocks every later one until it ends. The settings it
     /// holds, `closed_through` included, are the ones nobody can change before this transaction
     /// ends.
