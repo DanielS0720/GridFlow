@@ -76,6 +76,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(list_operations_is_capped);
     run_check!(active_operation_queries);
     run_check!(dependents_follow_related_and_settlements);
+    run_check!(lines_sourced_from_follow_kind_and_status);
     run_check!(tx_operation_locks_serialize);
     run_check!(layers_fifo_order);
     run_check!(consumption_updates_layer);
@@ -2833,6 +2834,90 @@ async fn dependents_follow_related_and_settlements<S: Store>(store: &S) {
     assert_eq!(tx.dependents(paying.1.id).await, Ok(Vec::new()));
     assert_eq!(tx.dependents(unrelated.1.id).await, Ok(Vec::new()));
     assert_eq!(tx.dependents(op_id(99)).await, Ok(Vec::new()));
+}
+
+async fn lines_sourced_from_follow_kind_and_status<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let sale = drafted(&owner, 1, OperationKind::Sale, date(2027, 1, 1));
+    let other_sale = drafted(&owner, 2, OperationKind::Sale, date(2027, 1, 1));
+    let first_return = drafted(&owner, 3, OperationKind::CustomerReturn, date(2027, 1, 5));
+    let second_return = drafted(&owner, 4, OperationKind::CustomerReturn, date(2027, 1, 6));
+    let cancelled_return = drafted(&owner, 5, OperationKind::CustomerReturn, date(2027, 1, 7));
+    let discount = drafted(&owner, 6, OperationKind::SaleDiscount, date(2027, 1, 8));
+    let other_return = drafted(&owner, 7, OperationKind::CustomerReturn, date(2027, 1, 9));
+    let sourced = |operation_id: Uuid, line_no: i32, source: (Uuid, i32)| OperationLine {
+        source: Some(source),
+        ..plain_line(operation_id, line_no, 100 + i64::from(line_no))
+    };
+    let first_lines = vec![
+        sourced(first_return.1.id, 0, (sale.1.id, 1)),
+        sourced(first_return.1.id, 1, (sale.1.id, 0)),
+    ];
+    let second_lines = vec![
+        plain_line(second_return.1.id, 0, 5),
+        sourced(second_return.1.id, 1, (sale.1.id, 1)),
+    ];
+
+    write_operation(
+        store,
+        &sale,
+        &[
+            plain_line(sale.1.id, 0, 1_000),
+            plain_line(sale.1.id, 1, 2_000),
+        ],
+    )
+    .await;
+    write_operation(store, &other_sale, &[plain_line(other_sale.1.id, 0, 1_000)]).await;
+    write_operation(store, &first_return, &first_lines).await;
+    write_operation(store, &second_return, &second_lines).await;
+    write_operation(
+        store,
+        &cancelled_return,
+        &[sourced(cancelled_return.1.id, 0, (sale.1.id, 0))],
+    )
+    .await;
+    write_operation(
+        store,
+        &discount,
+        &[sourced(discount.1.id, 0, (sale.1.id, 0))],
+    )
+    .await;
+    write_operation(
+        store,
+        &other_return,
+        &[sourced(other_return.1.id, 0, (other_sale.1.id, 0))],
+    )
+    .await;
+    let mut tx = begin(store).await;
+    tx.set_operation_status(cancelled_return.1.id, OperationStatus::Cancelled)
+        .await
+        .expect("set_operation_status");
+    tx.commit().await.expect("commit");
+
+    let mut tx = begin(store).await;
+    let mut expected = first_lines.clone();
+    expected.push(second_lines[1].clone());
+    assert_eq!(
+        tx.lines_sourced_from(sale.1.id, OperationKind::CustomerReturn)
+            .await,
+        Ok(expected),
+        "active returns only, by operation then line; not other sales' returns or unsourced lines"
+    );
+    assert_eq!(
+        tx.lines_sourced_from(sale.1.id, OperationKind::SaleDiscount)
+            .await,
+        Ok(vec![sourced(discount.1.id, 0, (sale.1.id, 0))])
+    );
+    assert_eq!(
+        tx.lines_sourced_from(sale.1.id, OperationKind::SupplierReturn)
+            .await,
+        Ok(Vec::new())
+    );
+    assert_eq!(
+        tx.lines_sourced_from(op_id(99), OperationKind::CustomerReturn)
+            .await,
+        Ok(Vec::new())
+    );
 }
 
 async fn tx_operation_locks_serialize<S: Store>(store: &S) {

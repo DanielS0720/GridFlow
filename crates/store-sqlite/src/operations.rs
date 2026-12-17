@@ -237,6 +237,39 @@ pub(crate) async fn fetch_lines<'e>(
     .collect()
 }
 
+pub(crate) async fn fetch_lines_sourced_from<'e>(
+    executor: impl Executor<'e, Database = Sqlite>,
+    operation_id: Uuid,
+    kind: OperationKind,
+) -> Result<Vec<OperationLine>, StoreError> {
+    sqlx::query_as!(
+        LineRow,
+        r#"SELECT l.operation_id AS "operation_id!: Hyphenated", l.line_no AS "line_no!",
+                  l.product_id AS "product_id?: Hyphenated",
+                  l.category_id AS "category_id?: Hyphenated",
+                  l.fixed_asset_id AS "fixed_asset_id?: Hyphenated",
+                  l.description AS "description!",
+                  l.quantity AS "quantity?: i64", l.unit_price AS "unit_price?: i64",
+                  l.subtotal AS "subtotal!: i64", l.tax_kind AS "tax_kind!",
+                  l.tax_bp AS "tax_bp?: i64", l.tax AS "tax!: i64", l.total AS "total!: i64",
+                  l.subtotal_base AS "subtotal_base!: i64", l.tax_base AS "tax_base!: i64",
+                  l.cost_base AS "cost_base!: i64",
+                  l.source_operation_id AS "source_operation_id?: Hyphenated",
+                  l.source_line_no AS "source_line_no?: i64"
+           FROM operation_lines l JOIN operations o ON o.id = l.operation_id
+           WHERE l.source_operation_id = ? AND o.kind = ? AND o.status = 'active'
+           ORDER BY l.operation_id, l.line_no"#,
+        operation_id.hyphenated(),
+        kind.key()
+    )
+    .fetch_all(executor)
+    .await
+    .map_err(backend)?
+    .into_iter()
+    .map(LineRow::into_line)
+    .collect()
+}
+
 pub(crate) async fn fetch_open_item<'e>(
     executor: impl Executor<'e, Database = Sqlite>,
     id: Uuid,
