@@ -62,6 +62,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(initialize_with_duplicate_seeds_writes_nothing);
     run_check!(master_data_round_trip);
     run_check!(tx_master_data_reads);
+    run_check!(tx_product_locks_serialize);
     run_check!(settings_can_be_updated);
 
     assert!(
@@ -1801,6 +1802,56 @@ async fn tx_master_data_reads<S: Store>(store: &S) {
         .await
         .expect("lock_products reads inactive products too");
     assert_eq!(locked, vec![deactivated]);
+}
+
+async fn tx_product_locks_serialize<S: Store>(store: &S) {
+    init_owner(store).await;
+    let product = store
+        .create_product(new_product(Some("LOCK"), "original", ProductKind::Resale))
+        .await
+        .expect("create_product");
+    let (locked_tx, locked_rx) = futures::channel::oneshot::channel::<()>();
+
+    // The holder locks the product, signals, and holds the lock while it reads the product
+    // again. The renamer starts only after the signal, so it must wait for the holder to commit:
+    // without the row lock it would rename the product in the middle of the holder's transaction.
+    let holder = async {
+        let mut tx = begin(store).await;
+        let first = tx
+            .lock_products(&[product.id])
+            .await
+            .expect("lock_products");
+        assert_eq!(first[0].name, "original");
+        locked_tx.send(()).expect("the renamer is waiting");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let second = tx
+            .lock_products(&[product.id])
+            .await
+            .expect("lock_products again");
+        assert_eq!(
+            second[0].name, "original",
+            "a locked product cannot change under the transaction that locked it"
+        );
+        tx.commit().await.expect("commit");
+    };
+    let renamer = async {
+        locked_rx
+            .await
+            .expect("the holder signals once it holds the lock");
+        store
+            .update_product(product.id, Some("renamed".to_owned()), None, None, None)
+            .await
+            .expect("update_product")
+    };
+    let ((), renamed) = tokio::join!(holder, renamer);
+    assert_eq!(renamed.name, "renamed");
+
+    let mut tx = begin(store).await;
+    let after = tx
+        .lock_products(&[product.id])
+        .await
+        .expect("lock_products");
+    assert_eq!(after[0].name, "renamed", "the rename is kept");
 }
 
 async fn settings_can_be_updated<S: Store>(store: &S) {

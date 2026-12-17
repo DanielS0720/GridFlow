@@ -12,17 +12,30 @@ const MAX_SKU_CHARS: usize = 64;
 const MAX_UNIT_CHARS: usize = 16;
 const MAX_TAX_ID_CHARS: usize = 20;
 
-/// `value` without surrounding whitespace, if it is 1 to `max_chars` characters long.
+/// Fails if `value` has a control character, such as NUL, a newline or a tab. PostgreSQL text
+/// cannot hold NUL while SQLite can, so refusing them keeps both engines alike.
+fn no_control_characters(field: &str, value: &str) -> Result<(), ApiError> {
+    if value.chars().any(char::is_control) {
+        Err(ApiError::Validation(format!(
+            "{field} must not contain control characters"
+        )))
+    } else {
+        Ok(())
+    }
+}
+
+/// `value` without surrounding whitespace, if it is 1 to `max_chars` characters long and has no
+/// control characters.
 pub(crate) fn trimmed(field: &str, value: &str, max_chars: usize) -> Result<String, ApiError> {
     let value = value.trim();
     let length = value.chars().count();
-    if (1..=max_chars).contains(&length) {
-        Ok(value.to_owned())
-    } else {
-        Err(ApiError::Validation(format!(
+    if !(1..=max_chars).contains(&length) {
+        return Err(ApiError::Validation(format!(
             "{field} must be between 1 and {max_chars} characters"
-        )))
+        )));
     }
+    no_control_characters(field, value)?;
+    Ok(value.to_owned())
 }
 
 /// The canonical form of a login name, if it is 3 to 32 characters of `a-z`, `0-9`, `.`, `_` and
@@ -67,7 +80,8 @@ pub(crate) fn unit(raw: &str) -> Result<String, ApiError> {
     trimmed("unit", raw, MAX_UNIT_CHARS)
 }
 
-/// A tax id of at most 20 characters after trimming. Blank means there is none.
+/// A tax id of at most 20 characters after trimming, without control characters. Blank means
+/// there is none.
 pub(crate) fn tax_id(raw: &str) -> Result<Option<String>, ApiError> {
     let value = raw.trim();
     if value.chars().count() > MAX_TAX_ID_CHARS {
@@ -75,6 +89,7 @@ pub(crate) fn tax_id(raw: &str) -> Result<Option<String>, ApiError> {
             "tax_id must be at most {MAX_TAX_ID_CHARS} characters"
         )));
     }
+    no_control_characters("tax_id", value)?;
     Ok((!value.is_empty()).then(|| value.to_owned()))
 }
 
@@ -130,6 +145,25 @@ mod tests {
             tax_id(&"x".repeat(21)),
             Err(ApiError::Validation(_))
         ));
+    }
+
+    #[test]
+    fn text_with_control_characters_is_refused() {
+        for bad in ["a\0b", "\0", "a\nb", "a\tb", "a\u{7f}b", "a\u{85}b"] {
+            assert!(matches!(name(bad), Err(ApiError::Validation(_))), "{bad:?}");
+            assert!(sku(bad).is_err(), "{bad:?}");
+            assert!(unit(bad).is_err(), "{bad:?}");
+            assert!(display_name(bad).is_err(), "{bad:?}");
+            assert!(business_name(bad).is_err(), "{bad:?}");
+            assert!(tax_id(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            name("  tab ok\t").unwrap(),
+            "tab ok",
+            "surrounding whitespace is trimmed"
+        );
+        assert_eq!(name("Papelería y oficina").unwrap(), "Papelería y oficina");
+        assert_eq!(name("Café 東京 \u{1F600}").unwrap(), "Café 東京 \u{1F600}");
     }
 
     #[test]

@@ -90,12 +90,14 @@ fn user_agent(headers: &HeaderMap) -> Option<String> {
 }
 
 /// Whether the credentials could belong to any account. Names and passwords longer than setup
-/// allows, and empty ones, cannot, so they are never looked up or hashed as given.
+/// allows, and empty ones, cannot, nor can names with control characters (PostgreSQL text cannot
+/// even be queried with NUL), so they are never looked up or hashed as given.
 fn plausible(username: &str, password: &str) -> bool {
     let name_chars = username.chars().count();
     let password_chars = password.chars().count();
     (1..=MAX_USERNAME_CHARS).contains(&name_chars)
         && (1..=MAX_PASSWORD_CHARS).contains(&password_chars)
+        && !username.chars().any(char::is_control)
 }
 
 /// Logs in with a username and password and starts a session that lasts 30 days.
@@ -296,6 +298,8 @@ mod tests {
         ));
         assert!(!plausible("", "password"));
         assert!(!plausible("daniel", ""));
+        assert!(!plausible("dan\0iel", "password"));
+        assert!(!plausible("dan\niel", "password"));
         assert!(!plausible(&"u".repeat(MAX_USERNAME_CHARS + 1), "password"));
         assert!(!plausible("daniel", &"p".repeat(MAX_PASSWORD_CHARS + 1)));
     }

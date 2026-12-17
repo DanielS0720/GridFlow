@@ -38,16 +38,21 @@ async fn created(app: &TestApp, path: &str, token: &str, key: &str, body: &Value
     body[key].take()
 }
 
-async fn assert_error(response: Response, status: u16, code: &str) {
-    assert_eq!(response.status(), status);
+async fn assert_error(app: &TestApp, response: Response, status: u16, code: &str) {
+    let actual = response.status();
     let body: Value = response.json().await.unwrap();
-    assert_eq!(body["code"], code);
-    assert!(body["message"].as_str().is_some_and(|m| !m.is_empty()));
+    assert_eq!(actual, status, "{}: {body}", app.engine);
+    assert_eq!(body["code"], code, "{}: {body}", app.engine);
+    assert!(
+        body["message"].as_str().is_some_and(|m| !m.is_empty()),
+        "{}: {body}",
+        app.engine
+    );
 }
 
 async fn list(app: &TestApp, path: &str, token: &str, key: &str) -> Vec<Value> {
     let response = get(app, path, token).await;
-    assert_eq!(response.status(), 200);
+    assert_eq!(response.status(), 200, "{}: GET {path}", app.engine);
     let body: Value = response.json().await.unwrap();
     body[key].as_array().unwrap().clone()
 }
@@ -97,7 +102,7 @@ fn setup_body(extra: Value) -> Value {
 
 async fn setup(app: &TestApp, extra: Value) {
     let response = post(app, "/setup", "", &setup_body(extra)).await;
-    assert_eq!(response.status(), 201);
+    assert_eq!(response.status(), 201, "{}: POST /setup", app.engine);
 }
 
 #[tokio::test]
@@ -134,7 +139,7 @@ async fn setup_seeds_english_categories_on_request() {
 async fn setup_rejects_an_unknown_locale_and_seeds_nothing() {
     for app in engines().await {
         let response = post(&app, "/setup", "", &setup_body(json!({ "locale": "fr" }))).await;
-        assert_error(response, 422, "validation_error").await;
+        assert_error(&app, response, 422, "validation_error").await;
         setup(&app, json!({})).await;
         let token = app.owner_token().await;
         assert_eq!(
@@ -166,14 +171,24 @@ async fn viewer_cannot_create_but_can_list() {
         let ghost = "00000000-0000-7000-8000-000000000000";
         for (path, body) in bodies {
             let response = post(&app, path, &viewer, &body).await;
-            assert_error(response, 403, "forbidden").await;
+            assert_error(&app, response, 403, "forbidden").await;
             let response = patch(&app, &format!("{path}/{ghost}"), &viewer, &json!({})).await;
-            assert_error(response, 403, "forbidden").await;
+            assert_error(&app, response, 403, "forbidden").await;
             let response = post(&app, path, &viewer, &json!("not an object")).await;
-            assert_error(response, 403, "forbidden").await;
-            assert_eq!(get(&app, path, &viewer).await.status(), 200, "{path}");
+            assert_error(&app, response, 403, "forbidden").await;
+            assert_eq!(
+                get(&app, path, &viewer).await.status(),
+                200,
+                "{} {path}",
+                app.engine
+            );
         }
-        assert_eq!(get(&app, "/settings", &viewer).await.status(), 200);
+        assert_eq!(
+            get(&app, "/settings", &viewer).await.status(),
+            200,
+            "{}",
+            app.engine
+        );
     }
 }
 
@@ -188,14 +203,14 @@ async fn master_data_requires_a_signed_in_user() {
             "/products",
             "/settings",
         ] {
-            assert_error(get(&app, path, "nope").await, 401, "unauthenticated").await;
+            assert_error(&app, get(&app, path, "nope").await, 401, "unauthenticated").await;
             let response = app
                 .client
                 .get(app.url(&format!("/api/v1{path}")))
                 .send()
                 .await
                 .unwrap();
-            assert_error(response, 401, "unauthenticated").await;
+            assert_error(&app, response, 401, "unauthenticated").await;
         }
     }
 }
@@ -246,7 +261,7 @@ async fn product_with_unknown_or_expense_revenue_category_is_rejected() {
             interest.as_str(),
         ] {
             let response = post(&app, "/products", &token, &new_product(category, "A")).await;
-            assert_error(response, 422, "validation_error").await;
+            assert_error(&app, response, 422, "validation_error").await;
         }
         let response = patch(
             &app,
@@ -255,9 +270,9 @@ async fn product_with_unknown_or_expense_revenue_category_is_rejected() {
             &json!({ "active": false }),
         )
         .await;
-        assert_eq!(response.status(), 200);
+        assert_eq!(response.status(), 200, "{}", app.engine);
         let response = post(&app, "/products", &token, &new_product(&sales, "A")).await;
-        assert_error(response, 422, "validation_error").await;
+        assert_error(&app, response, 422, "validation_error").await;
         patch(
             &app,
             &format!("/categories/{sales}"),
@@ -278,9 +293,9 @@ async fn product_with_unknown_or_expense_revenue_category_is_rejected() {
 
         let path = format!("/products/{}", id_of(&product));
         let response = patch(&app, &path, &token, &json!({ "revenue_category_id": rent })).await;
-        assert_error(response, 422, "validation_error").await;
+        assert_error(&app, response, 422, "validation_error").await;
         let response = patch(&app, &path, &token, &json!({ "revenue_category_id": null })).await;
-        assert_eq!(response.status(), 200);
+        assert_eq!(response.status(), 200, "{}", app.engine);
         let body: Value = response.json().await.unwrap();
         assert_eq!(body["product"]["revenue_category_id"], Value::Null);
         let response = patch(
@@ -290,7 +305,7 @@ async fn product_with_unknown_or_expense_revenue_category_is_rejected() {
             &json!({ "revenue_category_id": sales }),
         )
         .await;
-        assert_eq!(response.status(), 200);
+        assert_eq!(response.status(), 200, "{}", app.engine);
         let response = patch(&app, &path, &token, &json!({ "name": "B" })).await;
         let body: Value = response.json().await.unwrap();
         assert_eq!(body["product"]["revenue_category_id"], sales);
@@ -303,7 +318,7 @@ async fn service_products_cannot_be_serial_tracked() {
         let token = app.owner_token().await;
         let service = |serial: bool| json!({ "name": "Repair", "kind": "service", "unit": "h", "serial_tracked": serial });
         let response = post(&app, "/products", &token, &service(true)).await;
-        assert_error(response, 422, "validation_error").await;
+        assert_error(&app, response, 422, "validation_error").await;
         assert!(list(&app, "/products", &token, "products").await.is_empty());
         let plain = created(&app, "/products", &token, "product", &service(false)).await;
         assert_eq!(plain["serial_tracked"], false);
@@ -340,7 +355,7 @@ async fn only_owner_patches_settings() {
                 &json!({ "serial_threshold": null }),
             )
             .await;
-            assert_error(response, 403, "forbidden").await;
+            assert_error(&app, response, 403, "forbidden").await;
         }
         let unchanged: Value = get(&app, "/settings", &owner).await.json().await.unwrap();
         assert_eq!(unchanged, before);
@@ -352,7 +367,7 @@ async fn only_owner_patches_settings() {
             &json!({ "serial_threshold": null }),
         )
         .await;
-        assert_eq!(response.status(), 200);
+        assert_eq!(response.status(), 200, "{}", app.engine);
         let patched: Value = response.json().await.unwrap();
         assert_eq!(patched["serial_threshold"], Value::Null);
         assert_eq!(patched["business_name"], "Acme Supplies");
@@ -416,7 +431,7 @@ async fn settings_patch_rejects_bad_values() {
             json!({ "closed_through": "2027-01-31" }),
         ] {
             let response = patch(&app, "/settings", &owner, &body).await;
-            assert_error(response, 422, "validation_error").await;
+            assert_error(&app, response, 422, "validation_error").await;
         }
         let after: Value = get(&app, "/settings", &owner).await.json().await.unwrap();
         assert_eq!(after, before);
@@ -453,7 +468,7 @@ async fn categories_are_unique_per_level_and_can_be_renamed_and_deactivated() {
             &json!({ "name": "Online", "level": "revenue" }),
         )
         .await;
-        assert_error(response, 409, "name_taken").await;
+        assert_error(&app, response, 409, "name_taken").await;
         for body in [
             json!({ "name": "", "level": "revenue" }),
             json!({ "name": "x".repeat(201), "level": "revenue" }),
@@ -462,6 +477,7 @@ async fn categories_are_unique_per_level_and_can_be_renamed_and_deactivated() {
             json!({ "name": "A", "level": "revenue", "active": false }),
         ] {
             assert_error(
+                &app,
                 post(&app, "/categories", &token, &body).await,
                 422,
                 "validation_error",
@@ -492,11 +508,22 @@ async fn categories_are_unique_per_level_and_can_be_renamed_and_deactivated() {
         assert_eq!(same, off);
         let other_path = format!("/categories/{}", id_of(&other));
         let response = patch(&app, &other_path, &token, &json!({ "name": "Web" })).await;
-        assert_eq!(response.status(), 200, "the same name in another level");
+        assert_eq!(
+            response.status(),
+            200,
+            "{}: the same name in another level",
+            app.engine
+        );
         let response = patch(&app, &path, &token, &json!({ "name": "Web" })).await;
-        assert_eq!(response.status(), 200, "restating the current name");
+        assert_eq!(
+            response.status(),
+            200,
+            "{}: restating the current name",
+            app.engine
+        );
 
         assert_error(
+            &app,
             patch(&app, &path, &token, &json!({ "level": "income_tax" })).await,
             422,
             "validation_error",
@@ -504,12 +531,14 @@ async fn categories_are_unique_per_level_and_can_be_renamed_and_deactivated() {
         .await;
         let ghost = "/categories/00000000-0000-7000-8000-000000000000";
         assert_error(
+            &app,
             patch(&app, ghost, &token, &json!({ "active": false })).await,
             404,
             "not_found",
         )
         .await;
         assert_error(
+            &app,
             patch(&app, "/categories/nope", &token, &json!({})).await,
             422,
             "validation_error",
@@ -561,6 +590,7 @@ async fn contacts_keep_their_kind_and_can_clear_the_tax_id() {
             json!({ "kind": "customer" }),
         ] {
             assert_error(
+                &app,
                 post(&app, "/contacts", &token, &body).await,
                 422,
                 "validation_error",
@@ -596,12 +626,14 @@ async fn contacts_keep_their_kind_and_can_clear_the_tax_id() {
         assert_eq!(cleared["contact"]["active"], false);
         assert_eq!(cleared["contact"]["name"], "Ana Perez");
         assert_error(
+            &app,
             patch(&app, &path, &token, &json!({ "kind": "supplier" })).await,
             422,
             "validation_error",
         )
         .await;
         assert_error(
+            &app,
             patch(&app, &path, &token, &json!({ "tax_id": "x".repeat(21) })).await,
             422,
             "validation_error",
@@ -609,6 +641,7 @@ async fn contacts_keep_their_kind_and_can_clear_the_tax_id() {
         .await;
         let ghost = "/contacts/00000000-0000-7000-8000-000000000000";
         assert_error(
+            &app,
             patch(&app, ghost, &token, &json!({})).await,
             404,
             "not_found",
@@ -649,7 +682,7 @@ async fn money_accounts_have_unique_names_and_a_fixed_currency() {
             &json!({ "name": "Caja", "kind": "bank", "currency": "USD" }),
         )
         .await;
-        assert_error(response, 409, "name_taken").await;
+        assert_error(&app, response, 409, "name_taken").await;
         for body in [
             json!({ "name": "A", "kind": "cash", "currency": "XXX" }),
             json!({ "name": "A", "kind": "cash", "currency": "" }),
@@ -657,6 +690,7 @@ async fn money_accounts_have_unique_names_and_a_fixed_currency() {
             json!({ "name": "", "kind": "cash", "currency": "MXN" }),
         ] {
             assert_error(
+                &app,
                 post(&app, "/money-accounts", &token, &body).await,
                 422,
                 "validation_error",
@@ -679,18 +713,21 @@ async fn money_accounts_have_unique_names_and_a_fixed_currency() {
         assert_eq!(renamed["money_account"]["active"], false);
         assert_eq!(renamed["money_account"]["currency"], "MXN");
         assert_error(
+            &app,
             patch(&app, &path, &token, &json!({ "name": "Dolares" })).await,
             409,
             "name_taken",
         )
         .await;
         assert_error(
+            &app,
             patch(&app, &path, &token, &json!({ "currency": "USD" })).await,
             422,
             "validation_error",
         )
         .await;
         assert_error(
+            &app,
             patch(&app, &path, &token, &json!({ "kind": "bank" })).await,
             422,
             "validation_error",
@@ -698,6 +735,7 @@ async fn money_accounts_have_unique_names_and_a_fixed_currency() {
         .await;
         let ghost = "/money-accounts/00000000-0000-7000-8000-000000000000";
         assert_error(
+            &app,
             patch(&app, ghost, &token, &json!({})).await,
             404,
             "not_found",
@@ -738,6 +776,7 @@ async fn products_have_unique_skus_and_fixed_kind_unit_and_tracking() {
         assert_eq!(bare["sku"], Value::Null);
         assert_eq!(also_bare["sku"], Value::Null);
         assert_error(
+            &app,
             post(&app, "/products", &token, &body("A-1", "Third")).await,
             409,
             "sku_taken",
@@ -753,6 +792,7 @@ async fn products_have_unique_skus_and_fixed_kind_unit_and_tracking() {
             json!({ "name": "A", "kind": "resale" }),
         ] {
             assert_error(
+                &app,
                 post(&app, "/products", &token, &bad).await,
                 422,
                 "validation_error",
@@ -796,12 +836,14 @@ async fn products_have_unique_skus_and_fixed_kind_unit_and_tracking() {
         assert_eq!(cleared["product"]["active"], false);
         let second_path = format!("/products/{}", id_of(&second));
         assert_error(
+            &app,
             patch(&app, &second_path, &token, &json!({ "sku": "A-1" })).await,
             409,
             "sku_taken",
         )
         .await;
         assert_error(
+            &app,
             patch(&app, &second_path, &token, &json!({ "sku": "" })).await,
             422,
             "validation_error",
@@ -813,6 +855,7 @@ async fn products_have_unique_skus_and_fixed_kind_unit_and_tracking() {
             json!({ "serial_tracked": true }),
         ] {
             assert_error(
+                &app,
                 patch(&app, &second_path, &token, &fixed).await,
                 422,
                 "validation_error",
@@ -821,6 +864,7 @@ async fn products_have_unique_skus_and_fixed_kind_unit_and_tracking() {
         }
         let ghost = "/products/00000000-0000-7000-8000-000000000000";
         assert_error(
+            &app,
             patch(&app, ghost, &token, &json!({})).await,
             404,
             "not_found",
@@ -870,5 +914,155 @@ async fn the_openapi_document_describes_the_master_data_routes() {
         assert_eq!(locale["enum"], json!(["es", "en"]));
         let threshold = &document["components"]["schemas"]["UpdateSettingsRequest"]["properties"]["serial_threshold"];
         assert!(threshold.to_string().contains("null"), "{threshold}");
+    }
+}
+
+#[tokio::test]
+async fn control_characters_are_rejected_in_text_fields() {
+    for app in engines().await {
+        for bad in ["bad\u{0}text", "bad\ntext"] {
+            for field in ["business_name", "display_name"] {
+                let response = post(&app, "/setup", "", &setup_body(json!({ field: bad }))).await;
+                assert_error(&app, response, 422, "validation_error").await;
+            }
+        }
+        let owner = app.owner_token().await;
+        let category = created(
+            &app,
+            "/categories",
+            &owner,
+            "category",
+            &json!({ "name": "Extra", "level": "revenue" }),
+        )
+        .await;
+        let contact = created(
+            &app,
+            "/contacts",
+            &owner,
+            "contact",
+            &json!({ "name": "Ana", "kind": "customer" }),
+        )
+        .await;
+        let account = created(
+            &app,
+            "/money-accounts",
+            &owner,
+            "money_account",
+            &json!({ "name": "Caja", "kind": "cash", "currency": "MXN" }),
+        )
+        .await;
+        let product = created(
+            &app,
+            "/products",
+            &owner,
+            "product",
+            &json!({ "name": "Cable", "kind": "resale", "unit": "pza" }),
+        )
+        .await;
+        let settings: Value = get(&app, "/settings", &owner).await.json().await.unwrap();
+
+        let bad = "bad\u{0}text";
+        let creates = [
+            ("/categories", json!({ "name": bad, "level": "revenue" })),
+            ("/contacts", json!({ "name": bad, "kind": "customer" })),
+            (
+                "/contacts",
+                json!({ "name": "Luis", "kind": "customer", "tax_id": bad }),
+            ),
+            (
+                "/money-accounts",
+                json!({ "name": bad, "kind": "cash", "currency": "MXN" }),
+            ),
+            (
+                "/products",
+                json!({ "name": bad, "kind": "resale", "unit": "pza" }),
+            ),
+            (
+                "/products",
+                json!({ "sku": bad, "name": "Wire", "kind": "resale", "unit": "pza" }),
+            ),
+            (
+                "/products",
+                json!({ "name": "Wire", "kind": "resale", "unit": bad }),
+            ),
+            (
+                "/users",
+                json!({ "username": "maria", "display_name": bad, "password": "another good password", "role": "viewer" }),
+            ),
+        ];
+        for (path, body) in creates {
+            assert_error(
+                &app,
+                post(&app, path, &owner, &body).await,
+                422,
+                "validation_error",
+            )
+            .await;
+        }
+        let patches = [
+            (
+                format!("/categories/{}", id_of(&category)),
+                json!({ "name": bad }),
+            ),
+            (
+                format!("/contacts/{}", id_of(&contact)),
+                json!({ "name": bad }),
+            ),
+            (
+                format!("/contacts/{}", id_of(&contact)),
+                json!({ "tax_id": bad }),
+            ),
+            (
+                format!("/money-accounts/{}", id_of(&account)),
+                json!({ "name": bad }),
+            ),
+            (
+                format!("/products/{}", id_of(&product)),
+                json!({ "name": bad }),
+            ),
+            (
+                format!("/products/{}", id_of(&product)),
+                json!({ "sku": bad }),
+            ),
+            ("/settings".to_owned(), json!({ "business_name": bad })),
+        ];
+        for (path, body) in patches {
+            assert_error(
+                &app,
+                patch(&app, &path, &owner, &body).await,
+                422,
+                "validation_error",
+            )
+            .await;
+        }
+
+        assert_eq!(
+            list(&app, "/categories", &owner, "categories").await.len(),
+            13
+        );
+        assert_eq!(
+            list(&app, "/contacts", &owner, "contacts").await,
+            vec![contact]
+        );
+        assert_eq!(
+            list(&app, "/money-accounts", &owner, "money_accounts").await,
+            vec![account]
+        );
+        assert_eq!(
+            list(&app, "/products", &owner, "products").await,
+            vec![product]
+        );
+        assert_eq!(list(&app, "/users", &owner, "users").await.len(), 1);
+        let after: Value = get(&app, "/settings", &owner).await.json().await.unwrap();
+        assert_eq!(after, settings);
+
+        let login = post(
+            &app,
+            "/auth/login",
+            "",
+            &json!({ "username": "dan\u{0}iel", "password": "correct horse battery" }),
+        )
+        .await;
+        assert_error(&app, login, 401, "invalid_credentials").await;
     }
 }
