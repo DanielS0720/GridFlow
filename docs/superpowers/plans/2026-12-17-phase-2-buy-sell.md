@@ -702,11 +702,11 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
 **Interfaces:**
 - Consumes: everything above.
 
-- [ ] **Step 1: Write the scenario test** (both engines, no comments): setup → products (one serial laptop, one cable sold by the meter) → opening with stock and an MXN bank balance → USD credit purchase at a given rate → MXN payment of it → credit sale and partial collection → customer return → expense → fixed asset → close January → a sale dated in January is 409 → every journal entry balances and `account_balance` of AccountsReceivable equals the sum of open receivables' `outstanding_base`, of AccountsPayable equals minus the sum of open payables' `outstanding_base`, of Inventory equals the sum of `stock_value_base`.
-- [ ] **Step 2:** `cargo test --workspace` (PG URL set) → pass.
-- [ ] **Step 3:** Docker CI `docker compose -f docker-compose.ci.yml run --rm ci` → exit 0; note the warm run time in the PR (must stay well under 15 minutes).
-- [ ] **Step 4:** Update the READMEs and ROADMAP.
-- [ ] **Step 5:** Commit `test(api): hardware store scenario and phase 2 docs`.
+- [x] **Step 1: Write the scenario test** (both engines, no comments): setup → products (one serial laptop, one cable sold by the meter) → opening with stock and an MXN bank balance → USD credit purchase at a given rate → MXN payment of it → credit sale and partial collection → customer return → expense → fixed asset → close January → a sale dated in January is 409 → every journal entry balances and `account_balance` of AccountsReceivable equals the sum of open receivables' `outstanding_base`, of AccountsPayable equals minus the sum of open payables' `outstanding_base`, of Inventory equals the sum of `stock_value_base`.
+- [x] **Step 2:** `cargo test --workspace` (PG URL set) → pass.
+- [x] **Step 3:** Docker CI `docker compose -f docker-compose.ci.yml run --rm ci` → exit 0; note the warm run time in the PR (must stay well under 15 minutes).
+- [x] **Step 4:** Update the READMEs and ROADMAP.
+- [x] **Step 5:** Commit `test(api): hardware store scenario and phase 2 docs`.
 
 ---
 
