@@ -21,7 +21,7 @@ Phase 1's Global Constraints all still apply (English code and messages; money n
 - **Proration** always goes through `gridflow_core::share` (Task 1). When the last part of a whole is taken, the taker gets exactly what is left, so repeated partial takes always add up to the original amount.
 - **Records are never edited or deleted (§7.7).** Corrections are cancellations (Task 18) plus new operations. Master data (categories, contacts, accounts, products) is deactivated, never deleted.
 - **One operation = one `StoreTx` = one journal entry.** Any error before `commit` leaves the store unchanged (dropping a `StoreTx` rolls back).
-- **Lock order (PostgreSQL)**, to avoid deadlocks: settings row → operations → products → open items → fixed assets; within each kind, ascending id. SQLite takes the database write lock at `begin` (`BEGIN IMMEDIATE`), so its lock methods are plain reads.
+- **Lock order (PostgreSQL)**, to avoid deadlocks: settings row → operations → products → serial items → open items → fixed assets; within each kind, ascending id. SQLite takes the database write lock at `begin` (`BEGIN IMMEDIATE`), so its lock methods are plain reads.
 - **Posting dates:** an operation's date must be after `settings.closed_through` (409 `period_closed`) and not before the active opening's date (422).
 - **Roles:** reads need any signed-in user; operations and master-data writes need owner or bookkeeper (the new `Writer` extractor, 403 for viewers); settings, period close and password resets need owner.
 - **Every operation records `created_by`** (the signed-in user).
@@ -449,7 +449,7 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
   - `GET /operations?kind&from&to&status&contact_id`, `GET /operations/{id}`, `GET /open-items?kind=receivable|payable&open=true`.
   - New 409 codes in `error.rs` docs: `period_closed`, `insufficient_stock`, `serial_taken`, `serial_unavailable`, `layer_consumed`, `has_dependents`, `already_cancelled`, `not_cancellable`, `opening_exists`.
 
-- [ ] **Step 1: Write the failing tests** (`purchases.rs`, each over `engines()`):
+- [x] **Step 1: Write the failing tests** (`purchases.rs`, each over `engines()`):
   - `credit_purchase_in_mxn_posts_inventory_vat_and_payable`: 2 units at 50 000, 16 % → entry +Inventory 100 000, +VatInputPending 16 000, −AP 116 000; one layer (2, 100 000); open payable 116 000.
   - `usd_cash_purchase_from_mxn_account`: 10 units at 1 000 USD-cents, 16 %, rate `"17.500000"`, paid from an MXN account with `amount: 205000` → layer cost 175 000; VatInputPaid 28 000; Money −205 000; AP net 0; FX loss 2 000; open item outstanding 0.
   - `serial_purchase_creates_items_with_split_cost`: 3 serials for a subtotal of 100 → costs 33, 34, 33 (sum 100).
@@ -457,10 +457,10 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
   - `foreign_currency_needs_a_rate_and_base_currency_rejects_one` (422 both ways).
   - `viewer_cannot_purchase` (403).
   - `serial_threshold_warning`: unit cost 6 000 000 MXN-cents on a non-serial product → `warnings` has `serial_suggested`.
-- [ ] **Step 2:** `cargo test -p gridflow-api` → fail.
-- [ ] **Step 3:** Implement; set `GRIDFLOW_REQUIRE_PG=1` in the `test-linux` job and the compose `ci` service.
-- [ ] **Step 4:** `cargo test --workspace` (PG URL set) → pass; Docker CI → pass.
-- [ ] **Step 5:** Commit `feat(api): posting context and purchases`.
+- [x] **Step 2:** `cargo test -p gridflow-api` → fail.
+- [x] **Step 3:** Implement; set `GRIDFLOW_REQUIRE_PG=1` in the `test-linux` job and the compose `ci` service.
+- [x] **Step 4:** `cargo test --workspace` (PG URL set) → pass; Docker CI → pass.
+- [x] **Step 5:** Commit `feat(api): posting context and purchases`.
 
 ---
 

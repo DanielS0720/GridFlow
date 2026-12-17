@@ -15,7 +15,7 @@ use crate::AppState;
 #[openapi(
     info(
         title = "GridFlow API",
-        description = "REST API of GridFlow, an open-source accounting tool for small businesses."
+        description = "REST API of GridFlow, an open-source accounting tool for small businesses.\n\nEvery error is a JSON `{\"code\", \"message\"}`. The `409` codes of operations are `period_closed`, `insufficient_stock`, `serial_taken`, `serial_unavailable`, `layer_consumed`, `has_dependents`, `already_cancelled`, `not_cancellable` and `opening_exists`."
     ),
     tags(
         (name = "health", description = "Server liveness and compatibility"),
@@ -27,6 +27,9 @@ use crate::AppState;
         (name = "contacts", description = "Customers and suppliers: any signed-in user reads, owners and bookkeepers write"),
         (name = "money-accounts", description = "Cash, bank and card accounts: any signed-in user reads, owners and bookkeepers write"),
         (name = "products", description = "Products and services: any signed-in user reads, owners and bookkeepers write"),
+        (name = "purchases", description = "Purchases of goods for stock, on credit or for cash: owners and bookkeepers"),
+        (name = "operations", description = "Every recorded operation with its lines, settlements, money movements and journal entry: any signed-in user reads"),
+        (name = "open-items", description = "Receivables and payables: any signed-in user reads"),
     ),
     modifiers(&BearerAuth)
 )]

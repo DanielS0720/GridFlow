@@ -5,8 +5,8 @@
 //! reads, locks and writes below.
 //!
 //! **Locking.** On PostgreSQL the lock methods take row locks, always in this order to avoid
-//! deadlocks: settings row → operations → products → open items → fixed assets, and within
-//! each kind by ascending id. SQLite takes the database write lock when the transaction begins
+//! deadlocks: settings row → operations → products → serial items → open items → fixed assets,
+//! and within each kind by ascending id. SQLite takes the database write lock when the transaction begins
 //! (`BEGIN IMMEDIATE`), so there its lock methods are plain reads.
 //!
 //! **Inventory.** The product lock is what serializes work on a product's stock: take it with

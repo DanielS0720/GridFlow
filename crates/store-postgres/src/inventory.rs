@@ -7,8 +7,9 @@
 //! Layers are never locked: the caller holds the product's row lock
 //! ([`StoreTx::lock_products`](gridflow_store::StoreTx::lock_products)), and every transaction
 //! that reads or changes a product's layers takes that lock first, so they queue on it. Serial
-//! items are different: they are locked `FOR UPDATE` when read, so that a status change cannot
-//! race with a cancellation even when it is not made under the product lock.
+//! items follow the same rule: writers take the product lock first, and that is what serializes
+//! them. Reading serial items also locks them `FOR UPDATE`, after their product, as defence in
+//! depth.
 
 use std::collections::HashMap;
 

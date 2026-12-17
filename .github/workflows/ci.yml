@@ -52,6 +52,7 @@ jobs:
     timeout-minutes: 15
     env:
       GRIDFLOW_TEST_PG_URL: postgres://gridflow:gridflow@localhost:5432/postgres
+      GRIDFLOW_REQUIRE_PG: "1"
     services:
       postgres:
         image: postgres:17

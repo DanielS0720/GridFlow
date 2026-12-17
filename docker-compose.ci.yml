@@ -33,6 +33,7 @@ services:
       CARGO_TARGET_DIR: /target
       SQLX_OFFLINE: "true"
       GRIDFLOW_TEST_PG_URL: postgres://gridflow:gridflow@postgres:5432/postgres
+      GRIDFLOW_REQUIRE_PG: "1"
       SQLX_CHECK_PG_URL: postgres://gridflow:gridflow@postgres:5432/gridflow_dev
       SQLX_CHECK_SQLITE_FILE: /tmp/sqlx-check.db
     volumes:

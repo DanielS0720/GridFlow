@@ -11,6 +11,8 @@ const MAX_NAME_CHARS: usize = 200;
 const MAX_SKU_CHARS: usize = 64;
 const MAX_UNIT_CHARS: usize = 16;
 const MAX_TAX_ID_CHARS: usize = 20;
+const MAX_MEMO_CHARS: usize = 500;
+const MAX_SERIAL_CHARS: usize = 64;
 
 /// Fails if `value` has a control character, such as NUL, a newline or a tab. PostgreSQL text
 /// cannot hold NUL while SQLite can, so refusing them keeps both engines alike.
@@ -78,6 +80,24 @@ pub(crate) fn sku(raw: &str) -> Result<String, ApiError> {
 /// A unit of measure: 1 to 16 characters after trimming.
 pub(crate) fn unit(raw: &str) -> Result<String, ApiError> {
     trimmed("unit", raw, MAX_UNIT_CHARS)
+}
+
+/// An operation memo: at most 500 characters after trimming, without control characters. Left
+/// out means an empty memo.
+pub(crate) fn memo(raw: Option<&str>) -> Result<String, ApiError> {
+    let value = raw.unwrap_or_default().trim();
+    if value.chars().count() > MAX_MEMO_CHARS {
+        return Err(ApiError::Validation(format!(
+            "memo must be at most {MAX_MEMO_CHARS} characters"
+        )));
+    }
+    no_control_characters("memo", value)?;
+    Ok(value.to_owned())
+}
+
+/// A serial number: 1 to 64 characters after trimming.
+pub(crate) fn serial(raw: &str) -> Result<String, ApiError> {
+    trimmed("serial", raw, MAX_SERIAL_CHARS)
 }
 
 /// A tax id of at most 20 characters after trimming, without control characters. Blank means
@@ -164,6 +184,31 @@ mod tests {
         );
         assert_eq!(name("Papelería y oficina").unwrap(), "Papelería y oficina");
         assert_eq!(name("Café 東京 \u{1F600}").unwrap(), "Café 東京 \u{1F600}");
+    }
+
+    #[test]
+    fn memos_may_be_empty_and_are_bounded() {
+        assert_eq!(memo(None).unwrap(), "");
+        assert_eq!(memo(Some("  ")).unwrap(), "");
+        assert_eq!(memo(Some(" Factura 12 ")).unwrap(), "Factura 12");
+        assert!(memo(Some(&"x".repeat(500))).is_ok());
+        assert!(matches!(
+            memo(Some(&"x".repeat(501))),
+            Err(ApiError::Validation(_))
+        ));
+        assert!(memo(Some("a\nb")).is_err());
+    }
+
+    #[test]
+    fn serials_are_trimmed_and_bounded() {
+        assert_eq!(serial(" SN-1 ").unwrap(), "SN-1");
+        assert!(serial(&"x".repeat(64)).is_ok());
+        for bad in ["", "  ", &"x".repeat(65), "a\0b"] {
+            assert!(
+                matches!(serial(bad), Err(ApiError::Validation(_))),
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]
