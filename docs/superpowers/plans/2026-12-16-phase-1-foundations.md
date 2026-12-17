@@ -451,7 +451,7 @@ Schema: same tables as Task 7, with native types: `UUID`, `DATE`, `TIMESTAMPTZ`,
   - Every job has `timeout-minutes: 15` (§17 limit). `test-linux` calls `scripts/ci.sh`.
   - Triggers: pull requests to `develop` and `main`, and pushes to `develop`.
 - [x] **Step 2:** Run `docker compose -f docker-compose.ci.yml run --rm ci`. Expected: exit 0.
-- [ ] **Step 3:** Push the feature branch, open the PR to `develop`, and confirm all jobs are green (`gh pr checks --watch`). Expected: all pass, each job under 15 minutes.
+- [x] **Step 3:** Push the feature branch, open the PR to `develop`, and confirm all jobs are green (`gh pr checks --watch`). Expected: all pass, each job under 15 minutes.
 - [x] **Step 4:** Commit `ci: full matrix, local Docker CI mirror and 15-minute limits`.
 
 ---

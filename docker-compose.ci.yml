@@ -1,5 +1,6 @@
-# Local mirror of the GitHub CI `test-linux` job. The project name keeps it apart from
-# docker-compose.dev.yml (project `gridflow`), so `down` here never touches the dev database.
+# Local mirror of the GitHub CI `lint` and `test-linux` jobs (fmt, clippy, tests, .sqlx freshness).
+# The project name keeps it apart from docker-compose.dev.yml (project `gridflow`), so `down`
+# here never touches the dev database.
 name: gridflow-ci
 
 services:
@@ -17,11 +18,12 @@ services:
 
   ci:
     # The first run installs the toolchain that rust-toolchain.toml asks for (stable) into the
-    # ci-rustup volume; later runs are offline. `docker compose -f docker-compose.ci.yml down -v`
-    # resets the volumes. The build output lives in ci-target, so the host target/ is untouched.
+    # ci-rustup volume and sqlx-cli into ci-cargo-bin; later runs are offline.
+    # `docker compose -f docker-compose.ci.yml down -v` resets the volumes. The build output lives
+    # in ci-target, so the host target/ is untouched.
     image: rust:1.100.1-bookworm
     working_dir: /work
-    command: ["bash", "scripts/ci.sh"]
+    command: ["bash", "-c", "bash scripts/ci.sh && bash scripts/sqlx-check.sh"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -31,15 +33,19 @@ services:
       CARGO_TARGET_DIR: /target
       SQLX_OFFLINE: "true"
       GRIDFLOW_TEST_PG_URL: postgres://gridflow:gridflow@postgres:5432/postgres
+      SQLX_CHECK_PG_URL: postgres://gridflow:gridflow@postgres:5432/gridflow_dev
+      SQLX_CHECK_SQLITE_FILE: /tmp/sqlx-check.db
     volumes:
       - .:/work
       - ci-target:/target
       - ci-cargo-registry:/usr/local/cargo/registry
       - ci-cargo-git:/usr/local/cargo/git
+      - ci-cargo-bin:/usr/local/cargo/bin
       - ci-rustup:/usr/local/rustup
 
 volumes:
   ci-target:
   ci-cargo-registry:
   ci-cargo-git:
+  ci-cargo-bin:
   ci-rustup:

@@ -6,7 +6,7 @@ Vista rápida del avance. El diseño completo está en [`specs/2026-12-16-gridfl
 
 ```mermaid
 flowchart LR
-    F1["1 · Fundaciones<br/>🔄"]:::doing --> F2["2 · Compra-venta<br/>📝"]:::todo
+    F1["1 · Fundaciones<br/>✅"]:::done --> F2["2 · Compra-venta<br/>📝"]:::todo
     F2 --> F3["3 · Reportes<br/>📝"]:::todo
     F3 --> F4["4 · App de escritorio<br/>📝"]:::todo
     F4 --> F5["5 · Producción<br/>📝"]:::todo
@@ -20,7 +20,7 @@ flowchart LR
 
 | # | Fase | Qué incluye | Plan | Estado |
 |---|------|-------------|------|--------|
-| 1 | **Fundaciones** | Dinero, monedas, tipo de cambio, IVA, libro de partida doble, almacenamiento SQLite + PostgreSQL, API con configuración inicial, login y usuarios, CI | [phase-1-foundations](superpowers/plans/2026-12-16-phase-1-foundations.md) | 🔄 12/13 tareas |
+| 1 | **Fundaciones** | Dinero, monedas, tipo de cambio, IVA, libro de partida doble, almacenamiento SQLite + PostgreSQL, API con configuración inicial, login y usuarios, CI | [phase-1-foundations](superpowers/plans/2026-12-16-phase-1-foundations.md) | ✅ 13/13 tareas |
 | 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | — | 📝 |
 | 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA | — | 📝 |
 | 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés | — | 📝 |
@@ -45,7 +45,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T10 | Configuración inicial (primer dueño) | [#13](https://github.com/DanielS0720/GridFlow/pull/13) | ✅ |
 | T11 | Login, sesiones, autenticación | [#14](https://github.com/DanielS0720/GridFlow/pull/14) | ✅ |
 | T12 | Gestión de usuarios y roles | [#15](https://github.com/DanielS0720/GridFlow/pull/15) | ✅ |
-| T13 | CI completo (Linux/Windows/macOS) + CI local en Docker | — | 🔄 |
+| T13 | CI completo (Linux/Windows/macOS) + CI local en Docker | [#17](https://github.com/DanielS0720/GridFlow/pull/17) | ✅ |
 
 ## Decisiones pendientes del dueño
 

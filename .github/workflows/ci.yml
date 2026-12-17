@@ -41,26 +41,11 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
-      - name: Install sqlx-cli
-        run: cargo install --locked sqlx-cli --version 0.9.1 --no-default-features --features sqlite,postgres,rustls
-      - name: Check .sqlx data (store-postgres)
-        working-directory: crates/store-postgres
-        env:
-          SQLX_OFFLINE: "false"
-        run: |
-          sqlx database create
-          sqlx migrate run
-          cargo sqlx prepare --check
-      - name: Check .sqlx data (store-sqlite)
-        working-directory: crates/store-sqlite
-        env:
-          SQLX_OFFLINE: "false"
-        run: |
-          sqlx database create --database-url sqlite://dev.db
-          sqlx migrate run --database-url sqlite://dev.db
-          cargo sqlx prepare --check --database-url "sqlite:$PWD/dev.db"
+      - run: bash scripts/sqlx-check.sh
 
   test-linux:
     runs-on: ubuntu-latest
