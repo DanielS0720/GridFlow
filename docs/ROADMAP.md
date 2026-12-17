@@ -52,7 +52,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | Tarea | Qué hace | PR | Estado |
 |-------|----------|----|--------|
 | T1 | Cantidades, prorrateo, niveles de categoría | [#20](https://github.com/DanielS0720/GridFlow/pull/20) | ✅ |
-| T2 | Capas PEPS y cálculo de cobros/pagos | — | ✅ |
+| T2 | Capas PEPS y cálculo de cobros/pagos | [#21](https://github.com/DanielS0720/GridFlow/pull/21) | ✅ |
 | T3 | Constructor de asientos y depreciación | — | 📝 |
 | T4 | Esquema de la Fase 2 + respaldo SQLite antes de migrar | — | 📝 |
 | T5 | Objeto de transacción (decisión 1B) | — | 📝 |
