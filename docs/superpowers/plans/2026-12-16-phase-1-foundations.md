@@ -443,16 +443,16 @@ Schema: same tables as Task 7, with native types: `UUID`, `DATE`, `TIMESTAMPTZ`,
 
 **Interfaces:** none.
 
-- [ ] **Step 1:** CI jobs:
+- [x] **Step 1:** CI jobs:
   - `lint` (ubuntu): fmt check, `clippy -D warnings`, `SQLX_OFFLINE=true`, and `cargo sqlx prepare --check` in both store crates (fails if `.sqlx` is stale).
   - `test-linux` (ubuntu): `postgres:17` service; `GRIDFLOW_TEST_PG_URL` set; `cargo test --workspace` with `SQLX_OFFLINE=true`.
   - `test-desktop-os` (matrix `windows-latest`, `macos-latest`): `cargo test --workspace --exclude gridflow-store-postgres` with `SQLX_OFFLINE=true`.
   - Cache with `Swatinem/rust-cache`.
   - Every job has `timeout-minutes: 15` (§17 limit). `test-linux` calls `scripts/ci.sh`.
   - Triggers: pull requests to `develop` and `main`, and pushes to `develop`.
-- [ ] **Step 2:** Run `docker compose -f docker-compose.ci.yml run --rm ci`. Expected: exit 0.
-- [ ] **Step 3:** Push the feature branch, open the PR to `develop`, and confirm all jobs are green (`gh pr checks --watch`). Expected: all pass, each job under 15 minutes.
-- [ ] **Step 4:** Commit `ci: full matrix, local Docker CI mirror and 15-minute limits`.
+- [x] **Step 2:** Run `docker compose -f docker-compose.ci.yml run --rm ci`. Expected: exit 0.
+- [x] **Step 3:** Push the feature branch, open the PR to `develop`, and confirm all jobs are green (`gh pr checks --watch`). Expected: all pass, each job under 15 minutes.
+- [x] **Step 4:** Commit `ci: full matrix, local Docker CI mirror and 15-minute limits`.
 
 ---
 
