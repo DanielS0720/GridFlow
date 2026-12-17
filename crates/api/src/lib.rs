@@ -4,6 +4,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use axum::Router;
+use fx::FxSource;
 use gridflow_store::Store;
 use tokio::net::TcpListener;
 use utoipa::OpenApi;
@@ -14,6 +15,7 @@ pub mod config;
 pub mod dto;
 pub mod error;
 pub mod extract;
+pub mod fx;
 pub mod openapi;
 pub mod ops;
 pub mod routes;
@@ -26,6 +28,8 @@ pub use error::ApiError;
 #[derive(Clone)]
 pub struct AppState {
     pub store: Arc<dyn Store>,
+    /// Where exchange-rate suggestions come from; `None` when no source is configured.
+    pub fx: Option<Arc<dyn FxSource>>,
 }
 
 /// The path prefix of every API route.

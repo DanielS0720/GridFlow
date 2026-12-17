@@ -9,6 +9,8 @@ use gridflow_store_postgres::PgStore;
 use gridflow_store_sqlite::SqliteStore;
 use thiserror::Error;
 
+use crate::fx::DEFAULT_BANXICO_URL;
+
 const DEFAULT_DATABASE_URL: &str = "sqlite://gridflow.db";
 const DEFAULT_BIND: &str = "127.0.0.1:8080";
 
@@ -17,15 +19,22 @@ const DEFAULT_BIND: &str = "127.0.0.1:8080";
 pub enum ConfigError {
     #[error("GRIDFLOW_BIND must be a socket address such as 127.0.0.1:8080, got {value:?}")]
     InvalidBind { value: String },
+    #[error("GRIDFLOW_BANXICO_URL must start with http:// or https://")]
+    InvalidBanxicoUrl,
 }
 
 /// What the server needs to start.
 ///
-/// `Debug` hides the password inside `database_url`, so a configuration can be logged safely.
+/// `Debug` hides the password inside `database_url` and the Banxico token, so a configuration
+/// can be logged safely.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Config {
     pub database_url: String,
     pub bind: SocketAddr,
+    /// The access token of Banxico's SIE API. `None` turns the exchange-rate suggestions off.
+    pub banxico_token: Option<String>,
+    /// Where Banxico's SIE API lives.
+    pub banxico_url: String,
 }
 
 impl fmt::Debug for Config {
@@ -33,6 +42,11 @@ impl fmt::Debug for Config {
         f.debug_struct("Config")
             .field("database_url", &redact_url_password(&self.database_url))
             .field("bind", &self.bind)
+            .field(
+                "banxico_token",
+                &self.banxico_token.as_ref().map(|_| REDACTED),
+            )
+            .field("banxico_url", &redact_url_password(&self.banxico_url))
             .finish()
     }
 }
@@ -47,7 +61,7 @@ const REDACTED: &str = "***";
 /// userinfo of such a URL, the whole string is hidden instead. A string that is not a URL with a
 /// scheme but still contains an `@` is hidden entirely too. `sqlite` URLs have no userinfo and
 /// may contain `@` in their file path, so they are exempt.
-fn redact_url_password(url: &str) -> String {
+pub(crate) fn redact_url_password(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://") else {
         return if url.contains('@') {
             REDACTED.to_owned()
@@ -92,8 +106,10 @@ fn redact_url_password(url: &str) -> String {
 }
 
 impl Config {
-    /// Reads `GRIDFLOW_DATABASE_URL` (default `sqlite://gridflow.db`) and `GRIDFLOW_BIND`
-    /// (default `127.0.0.1:8080`).
+    /// Reads `GRIDFLOW_DATABASE_URL` (default `sqlite://gridflow.db`), `GRIDFLOW_BIND`
+    /// (default `127.0.0.1:8080`), `GRIDFLOW_BANXICO_TOKEN` (default none: exchange-rate
+    /// suggestions are off; surrounding whitespace is dropped and an empty value counts as
+    /// none) and `GRIDFLOW_BANXICO_URL` (default Banxico's SIE API).
     pub fn from_env() -> Result<Config, ConfigError> {
         Config::from_lookup(|name| std::env::var(name).ok())
     }
@@ -105,7 +121,22 @@ impl Config {
         let bind = bind
             .parse()
             .map_err(|_| ConfigError::InvalidBind { value: bind })?;
-        Ok(Config { database_url, bind })
+        let banxico_token = lookup("GRIDFLOW_BANXICO_TOKEN")
+            .map(|token| token.trim().to_owned())
+            .filter(|token| !token.is_empty());
+        let banxico_url = lookup("GRIDFLOW_BANXICO_URL")
+            .map(|url| url.trim().to_owned())
+            .filter(|url| !url.is_empty())
+            .unwrap_or_else(|| DEFAULT_BANXICO_URL.to_owned());
+        if !banxico_url.starts_with("https://") && !banxico_url.starts_with("http://") {
+            return Err(ConfigError::InvalidBanxicoUrl);
+        }
+        Ok(Config {
+            database_url,
+            bind,
+            banxico_token,
+            banxico_url,
+        })
     }
 }
 
@@ -141,6 +172,11 @@ mod tests {
         let config = Config::from_lookup(lookup(&[])).unwrap();
         assert_eq!(config.database_url, "sqlite://gridflow.db");
         assert_eq!(config.bind, "127.0.0.1:8080".parse().unwrap());
+        assert_eq!(config.banxico_token, None);
+        assert_eq!(
+            config.banxico_url,
+            "https://www.banxico.org.mx/SieAPIRest/service/v1"
+        );
     }
 
     #[test]
@@ -148,10 +184,51 @@ mod tests {
         let config = Config::from_lookup(lookup(&[
             ("GRIDFLOW_DATABASE_URL", "postgres://u:p@db/gridflow"),
             ("GRIDFLOW_BIND", "0.0.0.0:9000"),
+            ("GRIDFLOW_BANXICO_TOKEN", " abc123 "),
+            ("GRIDFLOW_BANXICO_URL", "http://127.0.0.1:9/v1"),
         ]))
         .unwrap();
         assert_eq!(config.database_url, "postgres://u:p@db/gridflow");
         assert_eq!(config.bind, "0.0.0.0:9000".parse().unwrap());
+        assert_eq!(config.banxico_token.as_deref(), Some("abc123"));
+        assert_eq!(config.banxico_url, "http://127.0.0.1:9/v1");
+    }
+
+    #[test]
+    fn an_empty_banxico_token_or_url_counts_as_unset() {
+        let config = Config::from_lookup(lookup(&[
+            ("GRIDFLOW_BANXICO_TOKEN", "  "),
+            ("GRIDFLOW_BANXICO_URL", ""),
+        ]))
+        .unwrap();
+        assert_eq!(config.banxico_token, None);
+        assert_eq!(config.banxico_url, DEFAULT_BANXICO_URL);
+    }
+
+    #[test]
+    fn a_banxico_url_without_a_scheme_is_rejected() {
+        let error =
+            Config::from_lookup(lookup(&[("GRIDFLOW_BANXICO_URL", "banxico.org.mx")])).unwrap_err();
+        assert!(matches!(error, ConfigError::InvalidBanxicoUrl), "{error:?}");
+    }
+
+    #[test]
+    fn config_debug_redacts_the_token() {
+        let config = Config::from_lookup(lookup(&[
+            ("GRIDFLOW_BANXICO_TOKEN", "s3cr3t-token"),
+            (
+                "GRIDFLOW_BANXICO_URL",
+                "https://user:hunter2@example.test/v1",
+            ),
+        ]))
+        .unwrap();
+        for debug in [format!("{config:?}"), format!("{config:#?}")] {
+            assert!(!debug.contains("s3cr3t-token"), "{debug}");
+            assert!(!debug.contains("hunter2"), "{debug}");
+            assert!(debug.contains("***"), "{debug}");
+        }
+        let none = Config::from_lookup(lookup(&[])).unwrap();
+        assert!(format!("{none:?}").contains("banxico_token: None"));
     }
 
     #[test]

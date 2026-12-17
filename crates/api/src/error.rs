@@ -54,6 +54,14 @@ pub enum ApiError {
     Validation(String),
     #[error("the business has not been initialized yet")]
     NotInitialized,
+    /// `409 fx_source_disabled`: no exchange-rate source is configured.
+    #[error("no exchange-rate source is configured")]
+    FxSourceDisabled,
+    /// `502 fx_source_error`: the exchange-rate source failed or answered with something
+    /// unreadable. The cause is logged, never returned: it must not reveal the source's
+    /// credentials or answer.
+    #[error("the exchange-rate source failed")]
+    FxSourceError,
     /// The detail is logged, never returned to the client.
     #[error("internal error")]
     Backend(String),
@@ -115,6 +123,8 @@ impl ApiError {
             ApiError::InsufficientStock { .. } => (StatusCode::CONFLICT, "insufficient_stock"),
             ApiError::Validation(_) => (StatusCode::UNPROCESSABLE_ENTITY, "validation_error"),
             ApiError::NotInitialized => (StatusCode::CONFLICT, "not_initialized"),
+            ApiError::FxSourceDisabled => (StatusCode::CONFLICT, "fx_source_disabled"),
+            ApiError::FxSourceError => (StatusCode::BAD_GATEWAY, "fx_source_error"),
             ApiError::Backend(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
         }
     }
@@ -185,6 +195,8 @@ mod tests {
             (ApiError::Conflict("username_taken"), 409, "username_taken"),
             (ApiError::Validation("bad".into()), 422, "validation_error"),
             (ApiError::NotInitialized, 409, "not_initialized"),
+            (ApiError::FxSourceDisabled, 409, "fx_source_disabled"),
+            (ApiError::FxSourceError, 502, "fx_source_error"),
             (ApiError::Backend("boom".into()), 500, "internal_error"),
         ];
         for (error, status, code) in cases {

@@ -1,5 +1,7 @@
 use std::process::ExitCode;
+use std::sync::Arc;
 
+use gridflow_api::fx::{BanxicoFix, FxSource};
 use gridflow_api::{AppState, Config, open_store, serve};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -28,6 +30,19 @@ async fn run() -> Result<(), String> {
     let store = open_store(&config.database_url)
         .await
         .map_err(|error| format!("cannot open the database: {error}"))?;
+    let fx = match &config.banxico_token {
+        Some(token) => {
+            let source = BanxicoFix::new(&config.banxico_url, token).map_err(|error| {
+                format!("cannot set up the Banxico exchange-rate source: {error}")
+            })?;
+            tracing::info!("Banxico exchange-rate suggestions are on");
+            Some(Arc::new(source) as Arc<dyn FxSource>)
+        }
+        None => {
+            tracing::info!("GRIDFLOW_BANXICO_TOKEN is not set: exchange-rate suggestions are off");
+            None
+        }
+    };
     let listener = TcpListener::bind(config.bind)
         .await
         .map_err(|error| format!("cannot listen on {}: {error}", config.bind))?;
@@ -35,7 +50,7 @@ async fn run() -> Result<(), String> {
         .local_addr()
         .map_err(|error| format!("cannot read the bound address: {error}"))?;
     tracing::info!(%address, "GridFlow API listening");
-    serve(listener, AppState { store }, shutdown_signal())
+    serve(listener, AppState { store, fx }, shutdown_signal())
         .await
         .map_err(|error| format!("server error: {error}"))
 }

@@ -51,7 +51,7 @@ Every operation's journal entry is built with `EntryBuilder` (Task 3): `add(acco
 | Collection, per allocation | +Money `paid` · −AccountsReceivable `carrying` · −FxGain (`paid − carrying`) when positive, else +FxLoss · +VatOutputPending `vat` · −VatOutputCollected `vat` |
 | Payment, per allocation | −Money `paid` · +AccountsPayable `carrying` · −FxGain (`carrying − paid`) when positive, else +FxLoss · −VatInputPending `vat` · +VatInputPaid `vat` |
 | Cash purchase / sale / expense / asset | the document's own entry **plus** one full payment or collection of its own open item, in the same entry |
-| Transfer | +Money(to) `B` · −Money(from) `B` (`B` = base value of the amount sent) |
+| Transfer | +Money(to) `B` · −Money(from) `B` (`B` = `amount_sent` if the from-account is in base currency; else `amount_received` if the to-account is in base currency (rate refused); else `amount_sent` converted with the rate) |
 | Owner contribution / withdrawal | ±Money `B` · ∓OwnerEquity `B` |
 | Inventory adjustment | `shrinkage`: +Shrinkage `C` · −Inventory `C`. `count` out: +OtherExpenses `C` · −Inventory `C`. `count` in: +Inventory `V` · −OtherIncome `V` |
 | Customer return | +Revenue `S_r` (category) · +Inventory `C_r` · −CostOfSales `C_r` · VAT and receivable/refund side per `plan_reduction` (Task 16) |
@@ -526,7 +526,7 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
 - Create: `crates/api/src/ops/money.rs`, `crates/api/src/routes/money_movements.rs`, `crates/api/tests/money.rs`
 
 **Interfaces:**
-- Produces: `POST /transfers { date, from_account_id, to_account_id, amount_sent, amount_received?, rate?, memo? }` (same currency → `amount_received` absent and equal; different → `amount_received` required; base value `B` = `amount_sent` if the from-account is in base currency, else `amount_sent` converted with `rate` (required)); `POST /owner-contributions` and `POST /owner-withdrawals { date, money_account_id, amount, rate?, memo? }`. Same account on both sides → 422. These operations do not touch the income statement (§7.8).
+- Produces: `POST /transfers { date, from_account_id, to_account_id, amount_sent, amount_received?, rate?, memo? }` (same currency → `amount_received` absent and equal; different → `amount_received` required; base value `B` = `amount_sent` if the from-account is in base currency; else `amount_received` if the to-account is in base currency (`rate` refused); else `amount_sent` converted with `rate` (required)); `POST /owner-contributions` and `POST /owner-withdrawals { date, money_account_id, amount, rate?, memo? }`. Same account on both sides → 422. These operations do not touch the income statement (§7.8).
 
 - [x] **Step 1: Write the failing tests:** `mxn_transfer_moves_balance`; `usd_to_mxn_transfer_records_both_amounts`; `owner_contribution_and_withdrawal_hit_equity`; `same_account_rejected`.
 - [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
@@ -546,13 +546,13 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
   - `BanxicoFix { client: reqwest::Client (10 s timeout, rustls), base_url, token }`: `GET {base}/series/SF43718/datos/{date − 10 days}/{date}` with header `Bmx-Token`, `Accept: application/json`; parses `bmx.series[0].datos[] { fecha: "dd/mm/yyyy", dato: "17.1234" }`, skips non-numeric `dato` (e.g. `"N/E"`), returns the latest `fecha <= date`. The FIX is the rate Banxico publishes for that date; on a non-business day the last published one is used (§7.2).
   - `GET /api/v1/exchange-rates/suggested?currency=USD&date=YYYY-MM-DD` (any role) → `{ "currency": "USD", "date": "<rate date>", "rate": "17.123400", "source": "banxico_fix" }`. Base currency not MXN or currency not USD → 422; no source configured → 409 `fx_source_disabled`; upstream error or bad JSON → 502 `fx_source_error`; nothing published in the window → 404 `not_found`. The token never appears in logs or responses. The suggestion is only a suggestion: operations still take the `rate` the client sends (§7.2).
 
-- [ ] **Step 1: Write the failing tests** against a local Axum mock server on `127.0.0.1:0` (no network in tests):
+- [x] **Step 1: Write the failing tests** against a local Axum mock server on `127.0.0.1:0` (no network in tests):
   - `parses_the_latest_published_fix` (data for 13, 14 and 15 Jan with 15 as `"N/E"`, asking for 16 Jan → 14 Jan's value, rate micro exact).
   - `sends_the_token_header` (mock asserts `Bmx-Token`).
   - `disabled_source_is_409`, `upstream_500_is_502`, `non_usd_is_422`.
   - `config_debug_redacts_the_token`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): banxico fix exchange-rate suggestion`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): banxico fix exchange-rate suggestion`.
 
 ---
 

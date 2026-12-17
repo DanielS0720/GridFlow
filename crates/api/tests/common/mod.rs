@@ -10,6 +10,7 @@ use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use gridflow_api::fx::{FxSource, install_crypto_provider};
 use gridflow_api::{AppState, serve};
 use gridflow_store::Store;
 use gridflow_store_postgres::PgStore;
@@ -49,12 +50,16 @@ impl TestApp {
     }
 
     pub async fn owner_token(&self) -> String {
+        self.owner_token_with_base("MXN").await
+    }
+
+    pub async fn owner_token_with_base(&self, base_currency: &str) -> String {
         let response = self
             .client
             .post(self.url("/api/v1/setup"))
             .json(&json!({
                 "business_name": "Acme Supplies",
-                "base_currency": "MXN",
+                "base_currency": base_currency,
                 "username": OWNER_USERNAME,
                 "display_name": "Daniel Suarez",
                 "password": OWNER_PASSWORD,
@@ -202,7 +207,9 @@ async fn start(
     target: Target,
     dir: Option<TempDir>,
     database: Option<PgDatabase>,
+    fx: Option<Arc<dyn FxSource>>,
 ) -> TestApp {
+    install_crypto_provider();
     let (shutdown, shutdown_signal) = oneshot::channel();
     let (ready, bound) = mpsc::channel::<SocketAddr>();
     let server_target = target.clone();
@@ -215,7 +222,7 @@ async fn start(
             let store = connect(&server_target).await;
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             ready.send(listener.local_addr().unwrap()).unwrap();
-            serve(listener, AppState { store }, async {
+            serve(listener, AppState { store, fx }, async {
                 let _ = shutdown_signal.await;
             })
             .await
@@ -236,21 +243,33 @@ async fn start(
 }
 
 pub async fn spawn_app() -> TestApp {
+    spawn_sqlite_app(None).await
+}
+
+async fn spawn_sqlite_app(fx: Option<Arc<dyn FxSource>>) -> TestApp {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("test.db");
     let url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
-    start("sqlite", Target::Sqlite(url), Some(dir), None).await
+    start("sqlite", Target::Sqlite(url), Some(dir), None, fx).await
 }
 
-async fn spawn_postgres_app(admin_url: &str) -> TestApp {
+async fn spawn_postgres_app(admin_url: &str, fx: Option<Arc<dyn FxSource>>) -> TestApp {
     let (database, url) = PgDatabase::create(admin_url).await;
-    start("postgres", Target::Postgres(url), None, Some(database)).await
+    start("postgres", Target::Postgres(url), None, Some(database), fx).await
 }
 
 pub async fn engines() -> Vec<TestApp> {
-    let mut apps = vec![spawn_app().await];
+    engines_with(None).await
+}
+
+pub async fn engines_with_fx(fx: Arc<dyn FxSource>) -> Vec<TestApp> {
+    engines_with(Some(fx)).await
+}
+
+async fn engines_with(fx: Option<Arc<dyn FxSource>>) -> Vec<TestApp> {
+    let mut apps = vec![spawn_sqlite_app(fx.clone()).await];
     match std::env::var(PG_URL_VAR) {
-        Ok(admin_url) => apps.push(spawn_postgres_app(&admin_url).await),
+        Ok(admin_url) => apps.push(spawn_postgres_app(&admin_url, fx).await),
         Err(_) => {
             assert!(
                 std::env::var(REQUIRE_PG_VAR).as_deref() != Ok("1"),

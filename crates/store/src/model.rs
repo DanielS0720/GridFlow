@@ -293,6 +293,11 @@ keyed_enum! {
 ///
 /// All amounts of its lines are in `currency`, converted to the base currency at `rate` (`None`
 /// when `currency` is the base currency).
+///
+/// For a transfer, which has no lines, `currency` and `rate` are informational: `currency` is the
+/// sending money account's and `rate` is only what the request stated. A transfer from a foreign
+/// account into a base-currency account has `rate: None`. The base values of a transfer are in
+/// its money movements and its journal entry, never `amount × rate`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Operation {
     pub id: Uuid,
