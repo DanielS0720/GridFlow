@@ -360,11 +360,11 @@ Schema: same tables as Task 7, with native types: `UUID`, `DATE`, `TIMESTAMPTZ`,
   - `GET /api/v1/health` → 200 `{"status":"ok","initialized":bool,"version":"<CARGO_PKG_VERSION>","schema_version":<latest applied migration number>}` (spec §12.1: lets the app detect app/server incompatibility). Uses `Store::schema_version` (Task 6).
   - `tests/common/mod.rs`: `async fn spawn_app() -> TestApp { base_url, client }`, using `SqliteStore` on a temp file and binding to `127.0.0.1:0`.
 
-- [ ] **Step 1: Write failing tests** (`tests/health.rs`): health returns 200 with `initialized: false` on a fresh store; `GET /docs` returns 200 HTML; `GET /api/v1/openapi.json` parses and contains path `/api/v1/health`; an unknown route under `/api/v1` returns 404 JSON with `code == "not_found"`. Unit test in `config.rs`: `open_store("mysql://x")` → error.
-- [ ] **Step 2:** `cargo test -p gridflow-api`. Expected: FAIL.
-- [ ] **Step 3:** Implement. Document every route with `#[utoipa::path]` (English descriptions); serve the UI with utoipa-scalar at `/docs`. `main.rs` builds `Config`, opens the store, binds, serves with Ctrl-C shutdown, and logs the bound address with `tracing`.
-- [ ] **Step 4:** Rerun tests. Expected: PASS.
-- [ ] **Step 5:** Commit `feat(api): skeleton with config, error mapping, health and OpenAPI docs`.
+- [x] **Step 1: Write failing tests** (`tests/health.rs`): health returns 200 with `initialized: false` on a fresh store; `GET /docs` returns 200 HTML; `GET /api/v1/openapi.json` parses and contains path `/api/v1/health`; an unknown route under `/api/v1` returns 404 JSON with `code == "not_found"`. Unit test in `config.rs`: `open_store("mysql://x")` → error.
+- [x] **Step 2:** `cargo test -p gridflow-api`. Expected: FAIL.
+- [x] **Step 3:** Implement. Document every route with `#[utoipa::path]` (English descriptions); serve the UI with utoipa-scalar at `/docs`. `main.rs` builds `Config`, opens the store, binds, serves with Ctrl-C shutdown, and logs the bound address with `tracing`.
+- [x] **Step 4:** Rerun tests. Expected: PASS.
+- [x] **Step 5:** Commit `feat(api): skeleton with config, error mapping, health and OpenAPI docs`.
 
 ---
 

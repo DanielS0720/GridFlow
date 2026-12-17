@@ -1,6 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/store", "crates/store-sqlite", "crates/store-postgres"]
+members = [
+    "crates/core",
+    "crates/store",
+    "crates/store-sqlite",
+    "crates/store-postgres",
+    "crates/api",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,13 +19,21 @@ unsafe_code = "forbid"
 
 [workspace.dependencies]
 async-trait = "0.1"
+axum = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
 futures = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
 rust_decimal = "1.43"
 rust_decimal_macros = "1.40"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sqlx = { version = "0.9", default-features = false, features = ["migrate", "macros", "uuid", "chrono", "runtime-tokio", "tls-rustls"] }
+tempfile = "3.27"
 thiserror = "2.0"
 tokio = { version = "1", default-features = false }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+utoipa = "6"
+utoipa-axum = "0.3"
+utoipa-scalar = { version = "0.4", features = ["axum"] }
 uuid = { version = "1.29", features = ["v7", "serde"] }
