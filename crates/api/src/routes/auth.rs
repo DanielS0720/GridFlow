@@ -19,7 +19,7 @@ use crate::auth::token::new_token;
 use crate::dto::UserDto;
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::{ApiJson, ApiPath};
-use crate::routes::setup::MAX_USERNAME_CHARS;
+use crate::validate::MAX_USERNAME_CHARS;
 
 /// The longest `User-Agent` kept with a session, in characters.
 const MAX_USER_AGENT_CHARS: usize = 512;

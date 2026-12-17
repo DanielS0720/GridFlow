@@ -21,6 +21,7 @@ use crate::AppState;
         (name = "health", description = "Server liveness and compatibility"),
         (name = "setup", description = "First-run setup of the business and its owner"),
         (name = "auth", description = "Login, logout and the caller's sessions"),
+        (name = "users", description = "User accounts and roles, for owners only"),
     ),
     modifiers(&BearerAuth)
 )]

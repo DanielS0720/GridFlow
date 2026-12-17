@@ -16,6 +16,7 @@ pub mod error;
 pub mod extract;
 pub mod openapi;
 pub mod routes;
+pub(crate) mod validate;
 
 pub use config::{Config, ConfigError, open_store};
 pub use error::ApiError;
