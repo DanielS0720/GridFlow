@@ -15,7 +15,7 @@ use crate::AppState;
 #[openapi(
     info(
         title = "GridFlow API",
-        description = "REST API of GridFlow, an open-source accounting tool for small businesses.\n\nEvery error is a JSON `{\"code\", \"message\"}`. The `409` codes of operations are `period_closed`, `insufficient_stock`, `serial_taken`, `serial_unavailable`, `layer_consumed`, `has_dependents`, `already_cancelled`, `not_cancellable` and `opening_exists`."
+        description = "REST API of GridFlow, an open-source accounting tool for small businesses.\n\nEvery error is a JSON `{\"code\", \"message\"}`. The `409` codes of operations are `period_closed`, `insufficient_stock`, `serial_taken`, `serial_unavailable`, `layer_consumed`, `has_dependents`, `already_cancelled`, `not_cancellable` and `opening_exists`. Exchange-rate suggestions add `409 fx_source_disabled` (no source is configured) and `502 fx_source_error` (the source failed)."
     ),
     tags(
         (name = "health", description = "Server liveness and compatibility"),
@@ -37,6 +37,7 @@ use crate::AppState;
         (name = "owner-withdrawals", description = "Money the owner takes out of a money account, posted to owner equity: owners and bookkeepers"),
         (name = "operations", description = "Every recorded operation with its lines, settlements, money movements and journal entry: any signed-in user reads"),
         (name = "open-items", description = "Receivables and payables: any signed-in user reads"),
+        (name = "exchange-rates", description = "Exchange rates suggested by Banxico's FIX series, only a suggestion: any signed-in user reads"),
     ),
     modifiers(&BearerAuth)
 )]

@@ -12,6 +12,18 @@ cargo run -p gridflow-api
 
 Después abre <http://127.0.0.1:8080/docs> para ver la documentación interactiva de la API. Por defecto la API guarda sus datos en `gridflow.db` (SQLite) dentro del directorio actual; define `GRIDFLOW_DATABASE_URL` con una URL `postgres://` para usar PostgreSQL y `GRIDFLOW_BIND` para cambiar la dirección.
 
+## Sugerencia de tipo de cambio (Banxico)
+
+`GET /api/v1/exchange-rates/suggested?currency=USD&date=AAAA-MM-DD` sugiere el tipo de cambio del dólar para un día: el FIX que Banxico publicó para ese día, o el último publicado antes de él cuando el día es inhábil. Solo funciona si la moneda principal del negocio es MXN y solo para USD. La sugerencia es opcional: las operaciones siempre toman el `rate` que tú envías, así que puedes capturarlo a mano.
+
+Para activarla necesitas un token gratuito de la API del SIE de Banxico:
+
+1. Solicítalo en <https://www.banxico.org.mx/SieAPIRest/service/v1/token> (solo pide un correo electrónico; el token aparece en la página).
+2. Defínelo en el entorno de la API: `GRIDFLOW_BANXICO_TOKEN=<tu token>`.
+3. Opcionalmente define `GRIDFLOW_BANXICO_URL` para usar otro servidor (por defecto es `https://www.banxico.org.mx/SieAPIRest/service/v1`).
+
+Sin token, el endpoint responde `409 fx_source_disabled`; si no se puede llegar a Banxico o este responde con un error, responde `502 fx_source_error`. El token nunca se escribe en los registros ni lo devuelve la API.
+
 ## CI local (Docker)
 
 ```sh

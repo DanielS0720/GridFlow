@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 argon2 = { workspace = true }
+async-trait = { workspace = true }
 axum = { workspace = true }
 base64 = { workspace = true }
 chrono = { workspace = true, features = ["clock"] }
@@ -23,6 +24,8 @@ gridflow-core = { path = "../core" }
 gridflow-store = { path = "../store" }
 gridflow-store-postgres = { path = "../store-postgres" }
 gridflow-store-sqlite = { path = "../store-sqlite" }
+reqwest = { workspace = true, features = ["rustls-no-provider"] }
+rustls = { workspace = true }
 serde = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
@@ -35,7 +38,6 @@ utoipa-scalar = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
-reqwest = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true, features = ["postgres"] }
 tempfile = { workspace = true }

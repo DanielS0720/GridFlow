@@ -546,13 +546,13 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
   - `BanxicoFix { client: reqwest::Client (10 s timeout, rustls), base_url, token }`: `GET {base}/series/SF43718/datos/{date − 10 days}/{date}` with header `Bmx-Token`, `Accept: application/json`; parses `bmx.series[0].datos[] { fecha: "dd/mm/yyyy", dato: "17.1234" }`, skips non-numeric `dato` (e.g. `"N/E"`), returns the latest `fecha <= date`. The FIX is the rate Banxico publishes for that date; on a non-business day the last published one is used (§7.2).
   - `GET /api/v1/exchange-rates/suggested?currency=USD&date=YYYY-MM-DD` (any role) → `{ "currency": "USD", "date": "<rate date>", "rate": "17.123400", "source": "banxico_fix" }`. Base currency not MXN or currency not USD → 422; no source configured → 409 `fx_source_disabled`; upstream error or bad JSON → 502 `fx_source_error`; nothing published in the window → 404 `not_found`. The token never appears in logs or responses. The suggestion is only a suggestion: operations still take the `rate` the client sends (§7.2).
 
-- [ ] **Step 1: Write the failing tests** against a local Axum mock server on `127.0.0.1:0` (no network in tests):
+- [x] **Step 1: Write the failing tests** against a local Axum mock server on `127.0.0.1:0` (no network in tests):
   - `parses_the_latest_published_fix` (data for 13, 14 and 15 Jan with 15 as `"N/E"`, asking for 16 Jan → 14 Jan's value, rate micro exact).
   - `sends_the_token_header` (mock asserts `Bmx-Token`).
   - `disabled_source_is_409`, `upstream_500_is_502`, `non_usd_is_422`.
   - `config_debug_redacts_the_token`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): banxico fix exchange-rate suggestion`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): banxico fix exchange-rate suggestion`.
 
 ---
 
