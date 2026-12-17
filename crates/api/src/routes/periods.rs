@@ -2,7 +2,7 @@
 
 use axum::Json;
 use axum::extract::State;
-use chrono::NaiveDate;
+use chrono::{NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -17,8 +17,8 @@ use crate::ops::close::close_period as close;
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ClosePeriodRequest {
-    /// The last day of the last month to close: a month end, after `closed_through` and not
-    /// before the opening balance.
+    /// The last day of the last month to close: a month end that is not after today (the
+    /// server's UTC date), is after `closed_through` and is not before the opening balance.
     #[schema(example = "2027-03-31")]
     pub through: NaiveDate,
 }
@@ -34,7 +34,8 @@ pub struct ClosePeriodResponse {
     pub depreciation_operations: Vec<Uuid>,
 }
 
-/// Closes every period through the month end `through`. Owners only.
+/// Closes every period through the month end `through`, which cannot be later than today. Owners
+/// only.
 ///
 /// In one transaction it posts the depreciation every active fixed asset still needs through
 /// `through` (one `depreciation` operation per asset and month, dated at the month end) and then
@@ -59,7 +60,7 @@ pub struct ClosePeriodResponse {
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is not an owner (`forbidden`)", body = ErrorBody),
         (status = 409, description = "A month of depreciation to post is already in a closed period (`period_closed`), or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
-        (status = 422, description = "`through` is not the last day of a month, is not after the last closed period or is before the opening balance, or the body is not the expected JSON (`validation_error`)", body = ErrorBody),
+        (status = 422, description = "`through` is not the last day of a month, is after today, is not after the last closed period or is before the opening balance, or the body is not the expected JSON (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )
 )]
@@ -68,7 +69,8 @@ pub async fn close_period(
     OwnerOnly(owner): OwnerOnly,
     ApiJson(request): ApiJson<ClosePeriodRequest>,
 ) -> Result<Json<ClosePeriodResponse>, ApiError> {
-    let closed = close(&state.store, owner.user.id, request.through).await?;
+    let today = Utc::now().date_naive();
+    let closed = close(&state.store, owner.user.id, request.through, today).await?;
     Ok(Json(ClosePeriodResponse {
         closed_through: closed.closed_through,
         depreciation_operations: closed.depreciation_ids,

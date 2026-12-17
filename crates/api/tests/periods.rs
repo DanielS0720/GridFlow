@@ -2,7 +2,7 @@ mod common;
 
 use std::time::Duration;
 
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate, Utc};
 use common::{TestApp, assert_error, created, engines, get, net, operations, post, vat16};
 use serde_json::{Value, json};
 
@@ -131,27 +131,27 @@ async fn close_posts_depreciation_and_blocks_old_dates() {
     for app in engines().await {
         let token = app.owner_token().await;
         let repair = service(&app, &token).await;
-        let bought = buy_laptop(&app, &token, "2027-01-10").await;
+        let bought = buy_laptop(&app, &token, "2023-01-10").await;
 
-        let (status, response) = close(&app, &token, "2027-03-31").await;
+        let (status, response) = close(&app, &token, "2023-03-31").await;
         assert_eq!(status, 200, "{}: {response}", app.engine);
-        assert_eq!(response["closed_through"], "2027-03-31");
+        assert_eq!(response["closed_through"], "2023-03-31");
         assert_depreciation(
             &app,
             &token,
             &response["depreciation_operations"],
             &bought,
-            &[("2027-02-28", 50_000), ("2027-03-31", 50_000)],
+            &[("2023-02-28", 50_000), ("2023-03-31", 50_000)],
         )
         .await;
-        assert_eq!(closed_through(&app, &token).await, "2027-03-31");
+        assert_eq!(closed_through(&app, &token).await, "2023-03-31");
         let after = asset(&app, &token, "Laptop").await;
         assert_eq!(after["accumulated_base"], 100_000, "{}", app.engine);
-        assert_eq!(after["depreciated_through"], "2027-03-31");
+        assert_eq!(after["depreciated_through"], "2023-03-31");
         assert_eq!(after["book_value_base"], 1_900_000);
         assert_eq!(after["status"], "active");
 
-        for date in ["2027-03-15", "2027-03-31", "2027-01-01"] {
+        for date in ["2023-03-15", "2023-03-31", "2023-01-01"] {
             assert_error(
                 &app,
                 post(&app, "/sales", &token, &sale(&repair, date)).await,
@@ -160,20 +160,20 @@ async fn close_posts_depreciation_and_blocks_old_dates() {
             );
         }
         assert_eq!(operations(&app, &token).await.len(), 3, "{}", app.engine);
-        let (status, april) = post(&app, "/sales", &token, &sale(&repair, "2027-04-01")).await;
+        let (status, april) = post(&app, "/sales", &token, &sale(&repair, "2023-04-01")).await;
         assert_eq!(status, 201, "{}: {april}", app.engine);
 
-        let (status, response) = close(&app, &token, "2027-05-31").await;
+        let (status, response) = close(&app, &token, "2023-05-31").await;
         assert_eq!(status, 200, "{}: {response}", app.engine);
         assert_depreciation(
             &app,
             &token,
             &response["depreciation_operations"],
             &bought,
-            &[("2027-04-30", 50_000), ("2027-05-31", 50_000)],
+            &[("2023-04-30", 50_000), ("2023-05-31", 50_000)],
         )
         .await;
-        assert_eq!(closed_through(&app, &token).await, "2027-05-31");
+        assert_eq!(closed_through(&app, &token).await, "2023-05-31");
         assert_eq!(
             asset(&app, &token, "Laptop").await["accumulated_base"],
             200_000
@@ -186,29 +186,29 @@ async fn close_posts_depreciation_and_blocks_old_dates() {
 async fn close_skips_assets_with_nothing_to_depreciate() {
     for app in engines().await {
         let token = app.owner_token().await;
-        let (status, response) = close(&app, &token, "2027-01-31").await;
+        let (status, response) = close(&app, &token, "2023-01-31").await;
         assert_eq!(status, 200, "{}: {response}", app.engine);
         assert_eq!(response["depreciation_operations"], json!([]));
-        assert_eq!(response["closed_through"], "2027-01-31");
+        assert_eq!(response["closed_through"], "2023-01-31");
 
-        let mut tiny = laptop("2027-02-10");
+        let mut tiny = laptop("2023-02-10");
         tiny["name"] = json!("Tiny");
         tiny["subtotal"] = json!(1_000);
         tiny["annual_rate_bp"] = json!(10_000);
         created(&app, "/fixed-assets", &token, "operation", &tiny).await;
-        buy_laptop(&app, &token, "2027-02-11").await;
+        buy_laptop(&app, &token, "2023-02-11").await;
         let sold = asset(&app, &token, "Laptop").await;
         let (status, body) = post(
             &app,
             &format!("/fixed-assets/{}/disposal", sold["id"].as_str().unwrap()),
             &token,
-            &json!({ "date": "2027-03-01" }),
+            &json!({ "date": "2023-03-01" }),
         )
         .await;
         assert_eq!(status, 201, "{}: {body}", app.engine);
         let before = of_kind(&app, &token, "depreciation").await.len();
 
-        let (status, response) = close(&app, &token, "2028-04-30").await;
+        let (status, response) = close(&app, &token, "2024-04-30").await;
         assert_eq!(status, 200, "{}: {response}", app.engine);
         let ids = response["depreciation_operations"].as_array().unwrap();
         assert_eq!(ids.len(), 13, "{}", app.engine);
@@ -225,10 +225,10 @@ async fn close_skips_assets_with_nothing_to_depreciate() {
         );
         assert_eq!(asset(&app, &token, "Laptop").await["status"], "disposed");
 
-        let (status, response) = close(&app, &token, "2028-05-31").await;
+        let (status, response) = close(&app, &token, "2024-05-31").await;
         assert_eq!(status, 200, "{}: {response}", app.engine);
         assert_eq!(response["depreciation_operations"], json!([]));
-        assert_eq!(closed_through(&app, &token).await, "2028-05-31");
+        assert_eq!(closed_through(&app, &token).await, "2024-05-31");
     }
 }
 
@@ -236,8 +236,8 @@ async fn close_skips_assets_with_nothing_to_depreciate() {
 async fn close_must_be_month_end_and_forward() {
     for app in engines().await {
         let token = app.owner_token().await;
-        buy_laptop(&app, &token, "2027-01-10").await;
-        for through in ["2027-03-30", "2027-03-01", "2028-02-28", "2027-12-30"] {
+        buy_laptop(&app, &token, "2023-01-10").await;
+        for through in ["2023-03-30", "2023-03-01", "2024-02-28", "2023-12-30"] {
             assert_error(
                 &app,
                 close(&app, &token, through).await,
@@ -248,10 +248,10 @@ async fn close_must_be_month_end_and_forward() {
         for body in [
             json!({}),
             json!({ "through": null }),
-            json!({ "through": "2027-02-29" }),
+            json!({ "through": "2023-02-29" }),
             json!({ "through": "March" }),
-            json!({ "through": 20_270_331 }),
-            json!({ "through": "2027-03-31", "extra": true }),
+            json!({ "through": 20_230_331 }),
+            json!({ "through": "2023-03-31", "extra": true }),
         ] {
             assert_error(
                 &app,
@@ -263,10 +263,10 @@ async fn close_must_be_month_end_and_forward() {
         assert_eq!(closed_through(&app, &token).await, Value::Null);
         assert_eq!(operations(&app, &token).await.len(), 1, "{}", app.engine);
 
-        let (status, response) = close(&app, &token, "2027-03-31").await;
+        let (status, response) = close(&app, &token, "2023-03-31").await;
         assert_eq!(status, 200, "{}: {response}", app.engine);
         assert_eq!(operations(&app, &token).await.len(), 3);
-        for through in ["2027-03-31", "2027-02-28", "2026-12-31", "2027-03-30"] {
+        for through in ["2023-03-31", "2023-02-28", "2022-12-31", "2023-03-30"] {
             assert_error(
                 &app,
                 close(&app, &token, through).await,
@@ -274,12 +274,42 @@ async fn close_must_be_month_end_and_forward() {
                 "validation_error",
             );
         }
-        assert_eq!(closed_through(&app, &token).await, "2027-03-31");
+        assert_eq!(closed_through(&app, &token).await, "2023-03-31");
         assert_eq!(operations(&app, &token).await.len(), 3);
 
-        let (status, response) = close(&app, &token, "2028-02-29").await;
+        let (status, response) = close(&app, &token, "2024-02-29").await;
         assert_eq!(status, 200, "{}: {response}", app.engine);
-        assert_eq!(closed_through(&app, &token).await, "2028-02-29");
+        assert_eq!(closed_through(&app, &token).await, "2024-02-29");
+    }
+}
+
+#[tokio::test]
+async fn a_period_that_has_not_ended_cannot_be_closed() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        buy_laptop(&app, &token, "2023-01-10").await;
+        let today = Utc::now().date_naive();
+        let next_month = if today.month() == 12 {
+            month_end(today.year() + 1, 1)
+        } else {
+            month_end(today.year(), today.month() + 1)
+        };
+        for through in [next_month.as_str(), "2099-12-31", "9999-12-31"] {
+            assert_error(
+                &app,
+                close(&app, &token, through).await,
+                422,
+                "validation_error",
+            );
+        }
+        assert_eq!(closed_through(&app, &token).await, Value::Null);
+        assert_eq!(operations(&app, &token).await.len(), 1, "{}", app.engine);
+        assert_eq!(asset(&app, &token, "Laptop").await["accumulated_base"], 0);
+
+        let through = today.with_day(1).unwrap().pred_opt().unwrap();
+        let (status, response) = close(&app, &token, &through.to_string()).await;
+        assert_eq!(status, 200, "{}: {response}", app.engine);
+        assert_eq!(closed_through(&app, &token).await, through.to_string());
     }
 }
 
@@ -287,13 +317,13 @@ async fn close_must_be_month_end_and_forward() {
 async fn bookkeeper_cannot_close() {
     for app in engines().await {
         let owner = app.owner_token().await;
-        buy_laptop(&app, &owner, "2027-01-10").await;
+        buy_laptop(&app, &owner, "2023-01-10").await;
         let bookkeeper = app.bookkeeper_token().await;
         let viewer = app.viewer_token().await;
         for token in [&bookkeeper, &viewer] {
             assert_error(
                 &app,
-                close(&app, token, "2027-03-31").await,
+                close(&app, token, "2023-03-31").await,
                 403,
                 "forbidden",
             );
@@ -306,7 +336,7 @@ async fn bookkeeper_cannot_close() {
         }
         assert_error(
             &app,
-            close(&app, "nope", "2027-03-31").await,
+            close(&app, "nope", "2023-03-31").await,
             401,
             "unauthenticated",
         );
@@ -320,11 +350,11 @@ async fn posting_racing_a_close() {
     for app in engines().await {
         let token = app.owner_token().await;
         let repair = service(&app, &token).await;
-        buy_laptop(&app, &token, "2026-12-10").await;
+        buy_laptop(&app, &token, "2022-12-10").await;
         let mut committed = 0;
         for month in 1..=5_u32 {
-            let date = format!("2027-{month:02}-15");
-            let through = month_end(2027, month);
+            let date = format!("2023-{month:02}-15");
+            let through = month_end(2023, month);
             let body = sale(&repair, &date);
             let (sold, closed) = tokio::join!(
                 post(&app, "/sales", &token, &body),
@@ -378,11 +408,11 @@ async fn posting_racing_a_close() {
 async fn a_close_waits_for_a_posting_in_flight() {
     for app in engines().await {
         let token = app.owner_token().await;
-        let bought = buy_laptop(&app, &token, "2027-01-10").await;
+        let bought = buy_laptop(&app, &token, "2023-01-10").await;
         let mut posting = app.store().begin().await.unwrap();
         posting.settings_for_posting().await.unwrap();
 
-        let mut closing = Box::pin(close(&app, &token, "2027-03-31"));
+        let mut closing = Box::pin(close(&app, &token, "2023-03-31"));
         still_waiting(&app, &mut closing).await;
         posting.commit().await.unwrap();
         let (status, response) = closing.await;
@@ -393,10 +423,10 @@ async fn a_close_waits_for_a_posting_in_flight() {
             &token,
             &response["depreciation_operations"],
             &bought,
-            &[("2027-02-28", 50_000), ("2027-03-31", 50_000)],
+            &[("2023-02-28", 50_000), ("2023-03-31", 50_000)],
         )
         .await;
-        assert_eq!(closed_through(&app, &token).await, "2027-03-31");
+        assert_eq!(closed_through(&app, &token).await, "2023-03-31");
     }
 }
 
@@ -407,9 +437,9 @@ async fn a_posting_waits_for_a_close_in_flight() {
         let repair = service(&app, &token).await;
         let mut closing = app.store().begin().await.unwrap();
         closing.lock_settings().await.unwrap();
-        closing.set_closed_through(day("2027-03-31")).await.unwrap();
+        closing.set_closed_through(day("2023-03-31")).await.unwrap();
 
-        let body = sale(&repair, "2027-03-15");
+        let body = sale(&repair, "2023-03-15");
         let mut selling = Box::pin(post(&app, "/sales", &token, &body));
         still_waiting(&app, &mut selling).await;
         closing.commit().await.unwrap();
@@ -421,7 +451,7 @@ async fn a_posting_waits_for_a_close_in_flight() {
             "{}",
             app.engine
         );
-        let (status, april) = post(&app, "/sales", &token, &sale(&repair, "2027-04-15")).await;
+        let (status, april) = post(&app, "/sales", &token, &sale(&repair, "2023-04-15")).await;
         assert_eq!(status, 201, "{}: {april}", app.engine);
     }
 }
@@ -431,12 +461,12 @@ async fn concurrent_closes_do_not_duplicate_depreciation() {
     for app in engines().await {
         let token = app.owner_token().await;
         for _ in 0..6 {
-            buy_laptop(&app, &token, "2027-01-10").await;
+            buy_laptop(&app, &token, "2023-01-10").await;
         }
 
         let (first, second) = tokio::join!(
-            close(&app, &token, "2027-03-31"),
-            close(&app, &token, "2027-03-31")
+            close(&app, &token, "2023-03-31"),
+            close(&app, &token, "2023-03-31")
         );
         let mut statuses = [first.0, second.0];
         statuses.sort_unstable();
@@ -444,8 +474,8 @@ async fn concurrent_closes_do_not_duplicate_depreciation() {
         assert_eq!(of_kind(&app, &token, "depreciation").await.len(), 12);
 
         let (earlier, later) = tokio::join!(
-            close(&app, &token, "2027-04-30"),
-            close(&app, &token, "2027-05-31")
+            close(&app, &token, "2023-04-30"),
+            close(&app, &token, "2023-05-31")
         );
         assert_eq!(later.0, 200, "{}: {later:?}", app.engine);
         assert!(
@@ -453,12 +483,12 @@ async fn concurrent_closes_do_not_duplicate_depreciation() {
             "{}: {earlier:?}",
             app.engine
         );
-        assert_eq!(closed_through(&app, &token).await, "2027-05-31");
+        assert_eq!(closed_through(&app, &token).await, "2023-05-31");
         assert_eq!(of_kind(&app, &token, "depreciation").await.len(), 24);
         let (_, body) = get(&app, "/fixed-assets", &token).await;
         for asset in body["fixed_assets"].as_array().unwrap() {
             assert_eq!(asset["accumulated_base"], 200_000, "{}", app.engine);
-            assert_eq!(asset["depreciated_through"], "2027-05-31");
+            assert_eq!(asset["depreciated_through"], "2023-05-31");
         }
     }
 }
