@@ -3,7 +3,9 @@ use std::fmt;
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::CoreError;
+use rust_decimal::Decimal;
+
+use crate::{CoreError, round_to_minor};
 
 const MILLI_PER_UNIT: i64 = 1000;
 const DECIMALS: usize = 3;
@@ -93,6 +95,16 @@ impl Quantity {
     pub const fn is_positive(self) -> bool {
         self.0 > 0
     }
+
+    /// `self × unit_price`, an amount in the minor units `unit_price` is in, rounded once, half
+    /// away from zero. A result that does not fit in an `i64` is [`CoreError::Overflow`].
+    pub fn times_price(self, unit_price: i64) -> Result<i64, CoreError> {
+        let value = Decimal::from(self.0)
+            .checked_mul(Decimal::from(unit_price))
+            .and_then(|scaled| scaled.checked_div(Decimal::from(MILLI_PER_UNIT)))
+            .ok_or(CoreError::Overflow)?;
+        round_to_minor(value, 0)
+    }
 }
 
 /// The shortest decimal text that reads back to the same value: `2`, `1.5`, `0.125`.
@@ -148,6 +160,24 @@ mod tests {
 
     fn q(milli: i64) -> Quantity {
         Quantity::from_milli(milli)
+    }
+
+    #[test]
+    fn times_price_multiplies_and_rounds_once_half_away_from_zero() {
+        assert_eq!(q(2000).times_price(50_000), Ok(100_000));
+        assert_eq!(q(1500).times_price(333), Ok(500));
+        assert_eq!(q(1).times_price(500), Ok(1));
+        assert_eq!(q(1).times_price(499), Ok(0));
+        assert_eq!(q(125).times_price(4), Ok(1));
+        assert_eq!(q(-1500).times_price(333), Ok(-500));
+        assert_eq!(q(0).times_price(10), Ok(0));
+        assert_eq!(q(1000).times_price(i64::MAX), Ok(i64::MAX));
+    }
+
+    #[test]
+    fn times_price_overflow_is_an_error() {
+        assert_eq!(q(2000).times_price(i64::MAX), Err(CoreError::Overflow));
+        assert_eq!(q(i64::MAX).times_price(i64::MAX), Err(CoreError::Overflow));
     }
 
     #[test]
