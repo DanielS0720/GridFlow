@@ -56,7 +56,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T3 | Constructor de asientos y depreciación | [#22](https://github.com/DanielS0720/GridFlow/pull/22) | ✅ |
 | T4 | Esquema de la Fase 2 + respaldo SQLite antes de migrar | [#23](https://github.com/DanielS0720/GridFlow/pull/23) | ✅ |
 | T5 | Objeto de transacción (decisión 1B) | [#24](https://github.com/DanielS0720/GridFlow/pull/24) | ✅ |
-| T6 | Catálogos: categorías, contactos, cuentas de dinero, productos; configuración | — | ✅ |
+| T6 | Catálogos: categorías, contactos, cuentas de dinero, productos; configuración | [#25](https://github.com/DanielS0720/GridFlow/pull/25) | ✅ |
 | T7 | Operaciones, saldos pendientes y movimientos de dinero (almacenamiento) | — | 📝 |
 | T8 | Inventario en el almacenamiento (capas, números de serie) | — | 📝 |
 | T9 | Contexto de registro + compras | — | 📝 |
