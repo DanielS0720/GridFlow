@@ -274,8 +274,9 @@ pub trait StoreTx: Send {
     /// Writes a serial item of a product locked with [`StoreTx::lock_products`].
     ///
     /// A serial the product already has on an item that is not cancelled fails with
-    /// `Conflict("serial_taken")` and leaves the transaction usable; cancelled items do not count. A negative cost fails with [`StoreError::Invalid`]; other constraint
-    /// failures are [`StoreError::Backend`], as for [`StoreTx::insert_layer`].
+    /// `Conflict("serial_taken")` and leaves the transaction usable; cancelled items do not
+    /// count. A negative cost fails with [`StoreError::Invalid`]; other constraint failures are
+    /// [`StoreError::Backend`], as for [`StoreTx::insert_layer`].
     async fn insert_serial_item(&mut self, item: &SerialItem) -> Result<(), StoreError>;
 
     /// Changes the status of a serial item and, with `Some`, its cost. [`StoreError::NotFound`]

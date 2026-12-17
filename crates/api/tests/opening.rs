@@ -61,7 +61,7 @@ fn full(books: &Books, date: &str, serials: [&str; 2]) -> Value {
         ],
         "receivables": [
             { "contact_id": books.customer, "currency": "MXN", "amount": 116_000, "vat_pending_base": 16_000, "due_date": "2023-04-30" },
-            { "contact_id": books.customer, "currency": "USD", "amount": 1_000, "rate": "18", "vat_pending_base": 0 },
+            { "contact_id": books.customer, "currency": "USD", "amount": 1_000, "rate": "18", "vat_pending_base": 0, "due_date": "2023-01-31" },
         ],
         "payables": [
             { "contact_id": books.supplier, "currency": "MXN", "amount": 232_000, "vat_pending_base": 32_000 },
@@ -279,10 +279,25 @@ async fn opening_loads_all_balances() {
             vec![("MXN".into(), 232_000, 232_000, 232_000, 32_000, true)]
         );
         let (_, receivables) = get(&app, "/open-items?kind=receivable", &token).await;
+        let mut due: Vec<(String, String)> = Vec::new();
         for item in receivables["open_items"].as_array().unwrap() {
             assert_eq!(item["operation_id"], opening["id"]);
             assert_eq!(item["contact_id"], books.customer.as_str());
+            due.push((
+                item["currency"].as_str().unwrap().to_owned(),
+                item["due_date"].as_str().unwrap().to_owned(),
+            ));
         }
+        due.sort();
+        assert_eq!(
+            due,
+            vec![
+                ("MXN".into(), "2023-04-30".into()),
+                ("USD".into(), "2023-01-31".into())
+            ],
+            "{}: an overdue balance keeps its due date",
+            app.engine
+        );
         assert_eq!(
             balance(&app, &token, &books.cash).await,
             (1_500_000, 1_500_000)
@@ -675,7 +690,6 @@ async fn opening_validation() {
             owed(item("amount", json!(0))),
             owed(item("vat_pending_base", json!(-1))),
             owed(item("vat_pending_base", json!(1_001))),
-            owed(item("due_date", json!("2023-03-30"))),
             owed(item("currency", json!("XYZ"))),
             owed(item("rate", json!("1"))),
             owed(item("contact_id", json!(gone))),

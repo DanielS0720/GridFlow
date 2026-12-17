@@ -134,7 +134,8 @@ pub struct OpeningOpenItem {
     /// currency: from zero to the amount's base-currency value.
     #[schema(example = 16_000)]
     pub vat_pending_base: i64,
-    /// On or after the opening date.
+    /// When it falls due: any date, also before the opening date for a balance already overdue,
+    /// so that its aging is right.
     pub due_date: Option<NaiveDate>,
 }
 
@@ -256,9 +257,6 @@ fn check_request(
             }
             if item.vat_pending_base < 0 {
                 return invalid(&format!("{field}.vat_pending_base must not be negative"));
-            }
-            if item.due_date.is_some_and(|due| due < request.date) {
-                return invalid(&format!("{field}.due_date must not be before the date"));
             }
         }
     }
@@ -456,6 +454,8 @@ pub async fn opening(
             .extend(serials);
     }
     let units = read_units(&mut ctx, &serials_by_product).await?;
+    // Defensive: a live serial item belongs to an active operation, which already made this
+    // request `409 opening_exists`, so this cannot be reached through the API.
     if units.values().any(|found| !found.is_empty()) {
         return Err(ApiError::Conflict("serial_taken"));
     }

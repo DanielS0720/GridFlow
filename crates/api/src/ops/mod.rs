@@ -110,10 +110,10 @@ impl PostingContext {
     }
 
     /// Like [`PostingContext::begin`], but takes the settings locked for change
-    /// ([`StoreTx::lock_settings`]), as a period close and an opening balance do: on PostgreSQL it waits for every
-    /// posting that holds the settings and blocks every later one until it ends. The settings it
-    /// holds, `closed_through` included, are the ones nobody can change before this transaction
-    /// ends.
+    /// ([`StoreTx::lock_settings`]), as a period close and an opening balance do: on PostgreSQL
+    /// it waits for every posting that holds the settings and blocks every later one until it
+    /// ends. The settings it holds, `closed_through` included, are the ones nobody can change
+    /// before this transaction ends.
     ///
     /// The settings lock must be the first one taken. A transaction that read the settings with
     /// [`PostingContext::begin`] and then locked them for change would deadlock with another doing
