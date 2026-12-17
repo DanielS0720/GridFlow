@@ -1,0 +1,46 @@
+# gridflow-store-postgres
+
+PostgreSQL implementation of the GridFlow `Store` trait, built on sqlx with compile-time checked queries.
+
+## Local database
+
+From the repository root:
+
+```sh
+docker compose -f docker-compose.dev.yml up -d --wait
+```
+
+This starts PostgreSQL 17 on `localhost:5432` (user, password and database `gridflow`). Create the development database once; the `.env` file in this crate points the query macros and `sqlx` at it:
+
+```sh
+cd crates/store-postgres
+sqlx database create
+sqlx migrate run
+```
+
+## Running the tests
+
+The contract test needs a server where it may create databases. It makes one throwaway database named `gridflow_test_<uuid>` per check and drops them all at the end:
+
+```sh
+GRIDFLOW_TEST_PG_URL=postgres://gridflow:gridflow@localhost:5432/postgres cargo test -p gridflow-store-postgres
+```
+
+Without `GRIDFLOW_TEST_PG_URL` the test prints `skipping: GRIDFLOW_TEST_PG_URL not set` and passes, except when `CI=true`, where it fails so CI can never skip it silently.
+
+## Changing SQL queries
+
+Builds use the committed `.sqlx/` query data by default (`SQLX_OFFLINE=true` from the repo's `.cargo/config.toml`), so no database is needed to build. After editing a query or a migration, check it against a real database and regenerate the data. Run this inside `crates/store-postgres` with the compose database up (Git Bash shown):
+
+```sh
+sqlx database create
+sqlx migrate run
+SQLX_OFFLINE=false cargo build -p gridflow-store-postgres
+cargo sqlx prepare
+```
+
+Commit the updated `.sqlx/` files together with the change.
+
+## Concurrency
+
+`initialize` takes `LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE` before it checks for users, so of two concurrent calls the second waits and then sees the first one's user. `update_user` locks the target and every active owner with one `SELECT ... ORDER BY id FOR NO KEY UPDATE`, so concurrent changes queue in the same order (no deadlocks) and the last-owner count is taken over rows nobody else can change. Both run at READ COMMITTED regardless of the server default.

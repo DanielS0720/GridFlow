@@ -334,12 +334,12 @@ plus an index on `journal_lines(account_kind, account_key)`. `account_key` holds
 
 Schema: same tables as Task 7, with native types: `UUID`, `DATE`, `TIMESTAMPTZ`, `BIGINT`, `BOOLEAN`, `BYTEA`.
 
-- [ ] **Step 1:** Write `tests/contract.rs`. Each check needs an empty database: the factory connects to `GRIDFLOW_TEST_PG_URL`, creates a uniquely named database (`gridflow_test_<uuid simple>`) and returns a `PgStore` on it. If `GRIDFLOW_TEST_PG_URL` is unset, print `skipping: GRIDFLOW_TEST_PG_URL not set` and return, **except** when `CI=true`, where it panics so CI can never skip silently.
-- [ ] **Step 2:** `docker compose -f docker-compose.dev.yml up -d`, then `GRIDFLOW_TEST_PG_URL=postgres://gridflow:gridflow@localhost:5432/postgres cargo test -p gridflow-store-postgres`. Expected: compile FAIL.
-- [ ] **Step 3:** Write the migration, run `sqlx migrate run` against the dev DB, implement `Store for PgStore` with `query!` macros.
-- [ ] **Step 4:** Rerun the step 2 command. Expected: PASS.
-- [ ] **Step 5:** `cargo sqlx prepare` in the crate; `SQLX_OFFLINE=true cargo build -p gridflow-store-postgres`. Expected: builds.
-- [ ] **Step 6:** Commit `feat(store-postgres): PostgreSQL implementation of the store contract`.
+- [x] **Step 1:** Write `tests/contract.rs`. Each check needs an empty database: the factory connects to `GRIDFLOW_TEST_PG_URL`, creates a uniquely named database (`gridflow_test_<uuid simple>`) and returns a `PgStore` on it. If `GRIDFLOW_TEST_PG_URL` is unset, print `skipping: GRIDFLOW_TEST_PG_URL not set` and return, **except** when `CI=true`, where it panics so CI can never skip silently.
+- [x] **Step 2:** `docker compose -f docker-compose.dev.yml up -d`, then `GRIDFLOW_TEST_PG_URL=postgres://gridflow:gridflow@localhost:5432/postgres cargo test -p gridflow-store-postgres`. Expected: compile FAIL.
+- [x] **Step 3:** Write the migration, run `sqlx migrate run` against the dev DB, implement `Store for PgStore` with `query!` macros.
+- [x] **Step 4:** Rerun the step 2 command. Expected: PASS.
+- [x] **Step 5:** `cargo sqlx prepare` in the crate; `SQLX_OFFLINE=true cargo build -p gridflow-store-postgres`. Expected: builds.
+- [x] **Step 6:** Commit `feat(store-postgres): PostgreSQL implementation of the store contract`.
 
 ---
 

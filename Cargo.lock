@@ -497,6 +497,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "gridflow-store-postgres"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "futures",
+ "gridflow-core",
+ "gridflow-store",
+ "sqlx",
+ "tokio",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "gridflow-store-sqlite"
 version = "0.1.0"
 dependencies = [
