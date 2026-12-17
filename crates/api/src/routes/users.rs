@@ -68,6 +68,21 @@ pub struct UpdateUserResponse {
     pub user: UserDto,
 }
 
+/// The new password of a user.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetPasswordRequest {
+    /// The new password, 10 to 128 characters.
+    #[schema(
+        format = Password,
+        write_only,
+        min_length = 10,
+        max_length = 128,
+        example = "a brand new password"
+    )]
+    pub password: String,
+}
+
 /// Lists every user, inactive ones included, oldest first.
 #[utoipa::path(
     get,
@@ -165,4 +180,41 @@ pub async fn update_user(
         .update_user(id, request.role, request.active)
         .await?;
     Ok(Json(UpdateUserResponse { user: user.into() }))
+}
+
+/// Replaces a user's password. Owners only.
+///
+/// Meant for an owner who sets a new password for someone who forgot theirs. All of the user's
+/// sessions end at once: their old tokens get `401` on the next request, and so does the
+/// caller's own token when the caller resets their own password through this route. It does not
+/// change whether the user is active: an inactive user stays inactive. When no owner can sign
+/// in any more, `gridflow-api reset-owner <username>` on the server's machine sets an owner's
+/// password and activates them.
+#[utoipa::path(
+    put,
+    path = "/users/{id}/password",
+    tag = "users",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "The id of the user whose password is replaced")),
+    request_body = SetPasswordRequest,
+    responses(
+        (status = 204, description = "The password was replaced and the user's sessions were revoked"),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 403, description = "The caller is not an owner (`forbidden`)", body = ErrorBody),
+        (status = 404, description = "There is no such user (`not_found`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = "The id is not a UUID, the password is not 10 to 128 characters, or the body is not the expected JSON (`validation_error`)", body = ErrorBody),
+        (status = 500, description = "The storage backend failed", body = ErrorBody),
+    )
+)]
+pub async fn set_password(
+    State(state): State<AppState>,
+    _owner: OwnerOnly,
+    ApiPath(id): ApiPath<Uuid>,
+    ApiJson(request): ApiJson<SetPasswordRequest>,
+) -> Result<StatusCode, ApiError> {
+    validate_password(&request.password)?;
+    let password_hash = hash_password_blocking(request.password).await?;
+    state.store.set_password(id, &password_hash, false).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

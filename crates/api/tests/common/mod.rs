@@ -31,6 +31,7 @@ const STAFF_PASSWORD: &str = "another good password";
 
 pub struct TestApp {
     pub base_url: String,
+    pub database_url: String,
     pub client: reqwest::Client,
     pub engine: &'static str,
     shutdown: Option<oneshot::Sender<()>>,
@@ -98,7 +99,7 @@ impl TestApp {
         self.login(role, STAFF_PASSWORD).await
     }
 
-    async fn login(&self, username: &str, password: &str) -> String {
+    pub async fn login(&self, username: &str, password: &str) -> String {
         let response = self
             .client
             .post(self.url("/api/v1/auth/login"))
@@ -230,8 +231,12 @@ async fn start(
         });
     });
     let address = bound.recv().unwrap();
+    let database_url = match &target {
+        Target::Sqlite(url) | Target::Postgres(url) => url.clone(),
+    };
     TestApp {
         base_url: format!("http://{address}"),
+        database_url,
         client: reqwest::Client::builder().no_proxy().build().unwrap(),
         engine,
         shutdown: Some(shutdown),

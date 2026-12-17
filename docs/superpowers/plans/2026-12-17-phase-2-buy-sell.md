@@ -687,9 +687,9 @@ CREATE TABLE fixed_assets (id TEXT PRIMARY KEY NOT NULL,
   - `PUT /api/v1/users/{id}/password { password }` (owner only): same rules, `activate: false`, revokes the target's sessions; `204`.
   - Login rate limiting (owner decision 2A) is **not** in this phase; it is planned before server mode (Phase 6) and listed in `docs/ROADMAP.md`.
 
-- [ ] **Step 1: Write the failing tests:** contract `set_password_revokes_sessions`; API `owner_resets_another_users_password` (old token 401, new password logs in), `bookkeeper_cannot_reset` (403), `short_password_rejected` (422); CLI test runs the binary (`env!("CARGO_BIN_EXE_gridflow-api")`) with a temp SQLite URL and the password on stdin → exit 0, login works; non-owner username → exit 1.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): owner password recovery`.
+- [x] **Step 1: Write the failing tests:** contract `set_password_revokes_sessions`; API `owner_resets_another_users_password` (old token 401, new password logs in), `bookkeeper_cannot_reset` (403), `short_password_rejected` (422); CLI test runs the binary (`env!("CARGO_BIN_EXE_gridflow-api")`) with a temp SQLite URL and the password on stdin → exit 0, login works; non-owner username → exit 1.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): owner password recovery`.
 
 ---
 

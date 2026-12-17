@@ -11,6 +11,7 @@ use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
 
 pub mod auth;
+pub mod cli;
 pub mod config;
 pub mod dto;
 pub mod error;
@@ -21,7 +22,7 @@ pub mod ops;
 pub mod routes;
 pub(crate) mod validate;
 
-pub use config::{Config, ConfigError, open_store};
+pub use config::{Config, ConfigError, database_url_from_env, open_store};
 pub use error::ApiError;
 
 /// What every handler can reach. Cheap to clone.

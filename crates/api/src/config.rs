@@ -105,6 +105,17 @@ pub(crate) fn redact_url_password(url: &str) -> String {
     redacted
 }
 
+/// `GRIDFLOW_DATABASE_URL`, or `sqlite://gridflow.db` when it is not set.
+fn database_url(lookup: &impl Fn(&str) -> Option<String>) -> String {
+    lookup("GRIDFLOW_DATABASE_URL").unwrap_or_else(|| DEFAULT_DATABASE_URL.to_owned())
+}
+
+/// The database URL alone, read like [`Config::from_env`] reads it, for commands that need the
+/// database but not the rest of the configuration.
+pub fn database_url_from_env() -> String {
+    database_url(&|name| std::env::var(name).ok())
+}
+
 impl Config {
     /// Reads `GRIDFLOW_DATABASE_URL` (default `sqlite://gridflow.db`), `GRIDFLOW_BIND`
     /// (default `127.0.0.1:8080`), `GRIDFLOW_BANXICO_TOKEN` (default none: exchange-rate
@@ -115,8 +126,7 @@ impl Config {
     }
 
     fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Config, ConfigError> {
-        let database_url =
-            lookup("GRIDFLOW_DATABASE_URL").unwrap_or_else(|| DEFAULT_DATABASE_URL.to_owned());
+        let database_url = database_url(&lookup);
         let bind = lookup("GRIDFLOW_BIND").unwrap_or_else(|| DEFAULT_BIND.to_owned());
         let bind = bind
             .parse()
@@ -177,6 +187,16 @@ mod tests {
             config.banxico_url,
             "https://www.banxico.org.mx/SieAPIRest/service/v1"
         );
+    }
+
+    #[test]
+    fn the_database_url_alone_follows_the_same_rules() {
+        assert_eq!(database_url(&lookup(&[])), "sqlite://gridflow.db");
+        let url = database_url(&lookup(&[
+            ("GRIDFLOW_DATABASE_URL", "postgres://u:p@db/gridflow"),
+            ("GRIDFLOW_BIND", "not-an-address"),
+        ]));
+        assert_eq!(url, "postgres://u:p@db/gridflow");
     }
 
     #[test]

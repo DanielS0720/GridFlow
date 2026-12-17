@@ -1,23 +1,53 @@
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use gridflow_api::cli::{self, Command};
 use gridflow_api::fx::{BanxicoFix, FxSource};
 use gridflow_api::{AppState, Config, open_store, serve};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 
+/// Exit code of a command line that is not understood.
+const EXIT_USAGE: u8 = 2;
+
 #[tokio::main]
 async fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::builder()
-                .with_default_directive(LevelFilter::INFO.into())
-                .from_env_lossy(),
-        )
-        .init();
-    match run().await {
-        Ok(()) => ExitCode::SUCCESS,
+    let args = std::env::args_os().map(|arg| arg.to_string_lossy().into_owned());
+    match cli::parse_args(args.skip(1)) {
+        Ok(Command::Serve) => {
+            tracing_subscriber::fmt()
+                .with_env_filter(
+                    EnvFilter::builder()
+                        .with_default_directive(LevelFilter::INFO.into())
+                        .from_env_lossy(),
+                )
+                .init();
+            finish(run().await.map(|()| None))
+        }
+        Ok(Command::ResetOwner { username }) => {
+            finish(cli::run_reset_owner(&username).await.map(Some))
+        }
+        Ok(Command::Help) => {
+            println!("{}", cli::USAGE);
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("gridflow-api: {error}\n\n{}", cli::USAGE);
+            ExitCode::from(EXIT_USAGE)
+        }
+    }
+}
+
+/// Prints the message of a command that succeeded, or the error of one that failed.
+fn finish(outcome: Result<Option<String>, String>) -> ExitCode {
+    match outcome {
+        Ok(message) => {
+            if let Some(message) = message {
+                println!("{message}");
+            }
+            ExitCode::SUCCESS
+        }
         Err(message) => {
             eprintln!("gridflow-api: {message}");
             ExitCode::FAILURE

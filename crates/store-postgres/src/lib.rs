@@ -584,6 +584,41 @@ impl Store for PgStore {
         })
     }
 
+    async fn set_password(
+        &self,
+        id: Uuid,
+        password_hash: &str,
+        activate: bool,
+    ) -> Result<User, StoreError> {
+        let mut tx = self.begin_read_committed().await?;
+        // The row lock of this statement is held until the commit, so a concurrent `update_user`
+        // of the same user waits and then sees the new state. Activating can only add an active
+        // owner, never remove one, so the last-owner rule needs no check here.
+        let user = sqlx::query_as!(
+            UserRow,
+            r#"UPDATE users SET password_hash = $1, active = (active OR $2) WHERE id = $3
+               RETURNING id, username, display_name, role, active, created_at"#,
+            password_hash,
+            activate,
+            id
+        )
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(backend)?
+        .ok_or(StoreError::NotFound)?
+        .into_user()?;
+        sqlx::query!(
+            "UPDATE sessions SET revoked_at = $1 WHERE user_id = $2 AND revoked_at IS NULL",
+            now(),
+            id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        Ok(user)
+    }
+
     async fn create_session(
         &self,
         user_id: Uuid,

@@ -41,6 +41,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(auth::revoke_session))
         .routes(routes!(users::list_users, users::create_user))
         .routes(routes!(users::update_user))
+        .routes(routes!(users::set_password))
         .routes(routes!(settings::get_settings, settings::update_settings))
         .routes(routes!(
             categories::list_categories,
