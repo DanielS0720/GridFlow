@@ -9,8 +9,10 @@ use tokio::net::TcpListener;
 use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
 
+pub mod auth;
 pub mod config;
 pub mod error;
+pub mod extract;
 pub mod openapi;
 pub mod routes;
 
@@ -26,14 +28,16 @@ pub struct AppState {
 /// The path prefix of every API route.
 pub const API_PREFIX: &str = "/api/v1";
 
-/// The whole HTTP application: `/api/v1/*` (with a JSON 404 for unknown paths), the OpenAPI
-/// document at `/api/v1/openapi.json` and the documentation page at `/docs`.
+/// The whole HTTP application: `/api/v1/*` (with a JSON 404 for unknown paths and a JSON 405 for
+/// a known path with the wrong method), the OpenAPI document at `/api/v1/openapi.json` and the
+/// documentation page at `/docs`.
 pub fn build_router(state: AppState) -> Router {
     let v1 = routes::router().fallback(error::not_found);
     let (router, document) = OpenApiRouter::with_openapi(openapi::ApiDoc::openapi())
         .nest(API_PREFIX, v1)
         .split_for_parts();
     router
+        .method_not_allowed_fallback(error::method_not_allowed)
         .merge(openapi::docs_router(document))
         .with_state(state)
 }

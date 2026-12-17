@@ -14,7 +14,10 @@ name = "gridflow-api"
 path = "src/main.rs"
 
 [dependencies]
+argon2 = { workspace = true }
 axum = { workspace = true }
+chrono = { workspace = true }
+gridflow-core = { path = "../core" }
 gridflow-store = { path = "../store" }
 gridflow-store-postgres = { path = "../store-postgres" }
 gridflow-store-sqlite = { path = "../store-sqlite" }
@@ -23,9 +26,10 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
-utoipa = { workspace = true }
+utoipa = { workspace = true, features = ["chrono", "uuid"] }
 utoipa-axum = { workspace = true }
 utoipa-scalar = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
 reqwest = { workspace = true }

@@ -28,6 +28,8 @@ pub enum ApiError {
     Forbidden,
     #[error("resource not found")]
     NotFound,
+    #[error("the method is not allowed for this resource")]
+    MethodNotAllowed,
     #[error("the business is already initialized")]
     AlreadyInitialized,
     #[error("the change would leave no active owner")]
@@ -62,6 +64,7 @@ impl ApiError {
             ApiError::Unauthenticated => (StatusCode::UNAUTHORIZED, "unauthenticated"),
             ApiError::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
             ApiError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
+            ApiError::MethodNotAllowed => (StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed"),
             ApiError::AlreadyInitialized => (StatusCode::CONFLICT, "already_initialized"),
             ApiError::LastOwner => (StatusCode::CONFLICT, "last_owner"),
             ApiError::Conflict(code) => (StatusCode::CONFLICT, code),
@@ -91,6 +94,11 @@ pub async fn not_found() -> ApiError {
     ApiError::NotFound
 }
 
+/// The fallback for requests under `/api/v1` whose path exists but not for their HTTP method.
+pub async fn method_not_allowed() -> ApiError {
+    ApiError::MethodNotAllowed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,6 +118,7 @@ mod tests {
             (ApiError::Unauthenticated, 401, "unauthenticated"),
             (ApiError::Forbidden, 403, "forbidden"),
             (ApiError::NotFound, 404, "not_found"),
+            (ApiError::MethodNotAllowed, 405, "method_not_allowed"),
             (ApiError::AlreadyInitialized, 409, "already_initialized"),
             (ApiError::LastOwner, 409, "last_owner"),
             (ApiError::Conflict("username_taken"), 409, "username_taken"),
