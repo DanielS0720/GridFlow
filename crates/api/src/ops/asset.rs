@@ -267,8 +267,20 @@ pub async fn post_depreciation(
         ));
     }
     let base = ctx.base();
+    let due = months_due(asset.in_service_date, asset.depreciated_through, through);
+    // Closed periods are contiguous: when the first month that needs depreciation is open, every
+    // later one is too. Checking it first keeps every check before the first write.
+    if let Some(first) = due.first()
+        && depreciation_for(
+            asset.cost_base,
+            asset.accumulated_base,
+            asset.annual_rate_bp,
+        )? > 0
+    {
+        ctx.check_date(*first)?;
+    }
     let mut posted = Vec::new();
-    for month_end in months_due(asset.in_service_date, asset.depreciated_through, through) {
+    for month_end in due {
         let amount = depreciation_for(
             asset.cost_base,
             asset.accumulated_base,

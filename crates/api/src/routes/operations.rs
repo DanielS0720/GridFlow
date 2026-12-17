@@ -381,7 +381,7 @@ pub async fn get_operation(
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
         (status = 404, description = "There is no such operation (`not_found`)", body = ErrorBody),
-        (status = 409, description = "The operation is already cancelled (`already_cancelled`); it is a cancellation or a depreciation (`not_cancellable`); other active operations depend on it, including an asset's depreciation and disposal (`has_dependents`); stock it brought in was already used or its serial units left stock (`layer_consumed`); the reversal's date is in a closed period (`period_closed`); or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 409, description = "The operation is already cancelled (`already_cancelled`); it is a cancellation or a depreciation (`not_cancellable`); other active operations depend on it, including an asset's depreciation and disposal (`has_dependents`); stock it brought in was already used or its serial units left stock (`layer_consumed`); the reversal's date is in a closed period, or cancelling an asset disposal would leave its asset owing depreciation for a closed month (`period_closed`); or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
         (status = 422, description = "The id is not a UUID, the memo is too long, the date is before the opening balance, or the body is not the expected JSON (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )

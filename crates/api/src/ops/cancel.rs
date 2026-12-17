@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use chrono::NaiveDate;
-use gridflow_core::CoreError;
+use gridflow_core::{CoreError, depreciation_for, months_due};
 use gridflow_store::{
     AssetStatus, CostTarget, Direction, InventoryLayer, MoneyMovement, OpenItem, Operation,
     OperationDetail, OperationKind, OperationStatus, SerialItem, SerialStatus, Store,
@@ -238,6 +238,18 @@ pub async fn cancel(
                 return Err(ApiError::Backend(
                     "the asset of a disposal is not disposed by it".into(),
                 ));
+            }
+            // Back in use, the asset would owe depreciation for months already closed, which no
+            // later operation could post.
+            if let Some(closed) = ctx.settings.closed_through
+                && !months_due(asset.in_service_date, asset.depreciated_through, closed).is_empty()
+                && depreciation_for(
+                    asset.cost_base,
+                    asset.accumulated_base,
+                    asset.annual_rate_bp,
+                )? > 0
+            {
+                return Err(ApiError::Conflict("period_closed"));
             }
             (
                 asset.depreciated_through,

@@ -704,6 +704,67 @@ async fn cancel_asset_disposal_reactivates_the_asset() {
 }
 
 #[tokio::test]
+async fn a_disposal_cannot_reactivate_an_asset_into_a_closed_period() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let bought = buy(&app, &token, &laptop(credit())).await;
+        let asset = asset_of(&app, &token, &bought).await;
+        let (status, first) = dispose(&app, &token, &asset, &json!({ "date": "2027-04-15" })).await;
+        assert_eq!(status, 201, "{}: {first}", app.engine);
+        close_through(&app, "2027-03-31").await;
+        let (status, body) = cancel(&app, &token, &first["operation"], "2027-04-20").await;
+        assert_eq!(status, 201, "{}: {body}", app.engine);
+        let (status, second) =
+            dispose(&app, &token, &asset, &json!({ "date": "2027-04-20" })).await;
+        assert_eq!(status, 201, "{}: {second}", app.engine);
+        assert_eq!(second["depreciation_operation_ids"], json!([]));
+        close_through(&app, "2027-05-31").await;
+        let before = asset_of(&app, &token, &bought).await;
+        let count = operations(&app, &token).await.len();
+        assert_error(
+            &app,
+            cancel(&app, &token, &second["operation"], "2027-06-05").await,
+            409,
+            "period_closed",
+        );
+        assert_eq!(
+            asset_of(&app, &token, &bought).await,
+            before,
+            "{}",
+            app.engine
+        );
+        assert_eq!(before["status"], "disposed");
+        assert_eq!(operations(&app, &token).await.len(), count);
+        assert_eq!(
+            operation(&app, &token, &second["operation"]["id"]).await["status"],
+            "active"
+        );
+
+        let mut small = laptop(credit());
+        small["subtotal"] = json!(1_000);
+        small["annual_rate_bp"] = json!(10_000);
+        small["date"] = json!("2027-06-10");
+        small["in_service_date"] = json!("2027-06-10");
+        let bought = buy(&app, &token, &small).await;
+        let asset = asset_of(&app, &token, &bought).await;
+        let (status, response) =
+            dispose(&app, &token, &asset, &json!({ "date": "2028-08-01" })).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        close_through(&app, "2028-09-30").await;
+        let (status, body) = cancel(&app, &token, &response["operation"], "2028-10-05").await;
+        assert_eq!(status, 201, "{}: {body}", app.engine);
+        assert_eq!(body["operation"]["date"], "2028-10-05");
+        let after = asset_of(&app, &token, &bought).await;
+        assert_eq!(
+            summary(&after),
+            (1_000, 1_000, 0, json!("2028-07-31"), "active".to_owned()),
+            "{}",
+            app.engine
+        );
+    }
+}
+
+#[tokio::test]
 async fn viewer_reads_but_cannot_buy_or_dispose() {
     for app in engines().await {
         let token = app.owner_token().await;
