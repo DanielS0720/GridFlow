@@ -152,9 +152,10 @@ pub trait Store: Send + Sync {
     /// Changes a user's role and/or active flag in one transaction.
     ///
     /// [`StoreError::NotFound`] for an unknown id. Fails with [`StoreError::LastOwner`] if the
-    /// result would leave zero active owners. Whenever the role or the active flag actually
-    /// changes, all of that user's sessions are revoked. With both options `None` the user is
-    /// returned unchanged and no session is touched.
+    /// result would leave zero active owners, even when two such changes run concurrently.
+    /// Whenever the role or the active flag actually changes, all of that user's sessions are
+    /// revoked. Restating the current values, or passing both options as `None`, is not a
+    /// change: the user is returned as is and no session is touched.
     async fn update_user(
         &self,
         id: Uuid,

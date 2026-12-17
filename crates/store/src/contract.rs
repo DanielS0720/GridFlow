@@ -39,6 +39,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(initialize_once);
     run_check!(usernames_are_normalized);
     run_check!(last_owner_guard);
+    run_check!(concurrent_owner_demotions);
     run_check!(role_change_revokes_sessions);
     run_check!(noop_update_changes_nothing);
     run_check!(sessions_expire_and_revoke);
@@ -340,7 +341,9 @@ async fn usernames_are_normalized<S: Store>(store: &S) {
 }
 
 async fn last_owner_guard<S: Store>(store: &S) {
+    let at = now();
     let owner1 = init_owner(store).await;
+    open_session(store, &owner1, 1, at + Duration::hours(1)).await;
 
     for (role, active, what) in [
         (Some(Role::Viewer), None, "demote"),
@@ -353,6 +356,10 @@ async fn last_owner_guard<S: Store>(store: &S) {
             "{what} the only owner"
         );
     }
+    assert!(
+        lookup(store, 1, at).await.is_some(),
+        "a rejected change revokes nothing"
+    );
     let unchanged = store.user_by_id(owner1.id).await.expect("user_by_id");
     assert_eq!(
         unchanged.role,
@@ -366,6 +373,10 @@ async fn last_owner_guard<S: Store>(store: &S) {
         .await
         .expect("restating the current role and flag is allowed");
     assert_eq!(essentials(&same), essentials(&owner1));
+    assert!(
+        lookup(store, 1, at).await.is_some(),
+        "restating the current values is not a change and must not revoke sessions"
+    );
 
     let owner2 = add_user(store, "second-owner", Role::Owner).await;
     let demoted = store
@@ -409,6 +420,74 @@ async fn last_owner_guard<S: Store>(store: &S) {
         .update_user(owner2.id, Some(Role::Viewer), None)
         .await
         .expect("demoting an owner while another active owner remains");
+}
+
+async fn concurrent_owner_demotions<S: Store>(store: &S) {
+    async fn active_owners<S: Store>(store: &S) -> Vec<User> {
+        store
+            .list_users()
+            .await
+            .expect("list_users")
+            .into_iter()
+            .filter(|user| user.role == Role::Owner && user.active)
+            .collect()
+    }
+
+    let first = init_owner(store).await;
+    let second = add_user(store, "second-owner", Role::Owner).await;
+    assert_eq!(active_owners(store).await.len(), 2);
+
+    let (a, b) = tokio::join!(
+        store.update_user(first.id, Some(Role::Viewer), None),
+        store.update_user(second.id, Some(Role::Viewer), None),
+    );
+    match (a, b) {
+        (Ok(_), Err(error)) | (Err(error), Ok(_)) => assert_eq!(
+            error,
+            StoreError::LastOwner,
+            "the rejected concurrent demotion"
+        ),
+        (a, b) => {
+            panic!("exactly one of two concurrent demotions must succeed, got {a:?} and {b:?}")
+        }
+    }
+    let survivors = active_owners(store).await;
+    assert_eq!(
+        survivors.len(),
+        1,
+        "concurrent demotions must leave exactly one active owner"
+    );
+
+    let demoted = if survivors[0].id == first.id {
+        &second
+    } else {
+        &first
+    };
+    store
+        .update_user(demoted.id, Some(Role::Owner), None)
+        .await
+        .expect("promoting back to owner");
+    assert_eq!(active_owners(store).await.len(), 2);
+
+    let (a, b) = tokio::join!(
+        store.update_user(first.id, None, Some(false)),
+        store.update_user(second.id, None, Some(false)),
+    );
+    match (a, b) {
+        (Ok(_), Err(error)) | (Err(error), Ok(_)) => assert_eq!(
+            error,
+            StoreError::LastOwner,
+            "the rejected concurrent deactivation"
+        ),
+        (a, b) => {
+            panic!("exactly one of two concurrent deactivations must succeed, got {a:?} and {b:?}")
+        }
+    }
+    assert_eq!(
+        active_owners(store).await.len(),
+        1,
+        "concurrent deactivations must leave exactly one active owner"
+    );
 }
 
 async fn role_change_revokes_sessions<S: Store>(store: &S) {
@@ -468,6 +547,16 @@ async fn noop_update_changes_nothing<S: Store>(store: &S) {
     assert!(
         lookup(store, 1, at).await.is_some(),
         "a no-op update must not revoke sessions"
+    );
+
+    let restated = store
+        .update_user(bookkeeper.id, Some(Role::Bookkeeper), Some(true))
+        .await
+        .expect("restating the current role and flag");
+    assert_eq!(essentials(&restated), essentials(&bookkeeper));
+    assert!(
+        lookup(store, 1, at).await.is_some(),
+        "restating the current values must not revoke sessions"
     );
 }
 
@@ -599,6 +688,17 @@ async fn inactive_user_sessions_invalid<S: Store>(store: &S) {
         lookup(store, 3, at).await.is_some(),
         "other users' sessions are untouched"
     );
+
+    if store
+        .create_session(bookkeeper.id, token(5), expires, None)
+        .await
+        .is_ok()
+    {
+        assert!(
+            lookup(store, 5, at).await.is_none(),
+            "a session created for an inactive user must not authenticate"
+        );
+    }
 
     let on = store
         .update_user(bookkeeper.id, None, Some(true))
