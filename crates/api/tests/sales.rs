@@ -1,11 +1,10 @@
 mod common;
 
 use common::{
-    TestApp, account, assert_error, created, engines, get, net, operations, patch, post, product,
-    stock, vat16,
+    TestApp, account, assert_error, consumptions, created, engines, get, net, operations, patch,
+    post, product, serial_movements, serial_statuses, stock, vat16,
 };
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 async fn receivables(app: &TestApp, token: &str) -> Vec<Value> {
     let (status, body) = get(app, "/open-items?kind=receivable", token).await;
@@ -48,46 +47,6 @@ fn serial_sale_line(product_id: &str, quantity: &str, serials: Value) -> Value {
         "product_id": product_id, "quantity": quantity, "unit_price": 5000, "tax": vat16(),
         "serials": serials,
     })
-}
-
-fn operation_id(operation: &Value) -> Uuid {
-    Uuid::parse_str(operation["id"].as_str().unwrap()).unwrap()
-}
-
-async fn consumptions(app: &TestApp, operation: &Value) -> Vec<(i32, String, i64)> {
-    let mut tx = app.store().begin().await.unwrap();
-    tx.consumptions_for_operation(operation_id(operation))
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|row| (row.line_no, row.quantity.to_string(), row.cost))
-        .collect()
-}
-
-async fn serial_movements(app: &TestApp, operation: &Value) -> Vec<(i32, String, i64)> {
-    let mut tx = app.store().begin().await.unwrap();
-    tx.serial_movements_for_operation(operation_id(operation))
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|row| (row.line_no, row.direction.key().to_owned(), row.cost))
-        .collect()
-}
-
-async fn serial_statuses(app: &TestApp, token: &str, product_id: &str) -> Vec<(String, String)> {
-    let (status, body) = get(app, &format!("/products/{product_id}/serials"), token).await;
-    assert_eq!(status, 200, "{}: {body}", app.engine);
-    body["serials"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| {
-            (
-                s["serial"].as_str().unwrap().to_owned(),
-                s["status"].as_str().unwrap().to_owned(),
-            )
-        })
-        .collect()
 }
 
 async fn sales_count(app: &TestApp, token: &str) -> usize {

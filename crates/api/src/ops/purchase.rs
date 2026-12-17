@@ -4,12 +4,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use chrono::NaiveDate;
-use gridflow_core::{
-    AccountRef, EntryBuilder, Money, Quantity, SystemAccount, TaxTreatment, split_paid,
-};
+use gridflow_core::{AccountRef, EntryBuilder, Money, Quantity, SystemAccount, TaxTreatment};
 use gridflow_store::{
-    Direction, InventoryLayer, OpenItem, OpenItemKind, OperationDetail, OperationKind,
-    OperationLine, Product, ProductKind, SerialItem, SerialMovement, SerialStatus, Store,
+    OpenItem, OpenItemKind, OperationDetail, OperationKind, OperationLine, Product, ProductKind,
+    Store,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -21,6 +19,7 @@ use crate::ops::document::{
     check_document, check_serials, due_date, invalid, parse_currency, plan_full_settlement,
 };
 use crate::ops::settlement::write_settlement;
+use crate::ops::stock::{add_stock, read_units};
 use crate::ops::{LineMoney, PaymentTerms, PostingContext, referenced};
 
 /// A purchase of goods for stock.
@@ -92,7 +91,7 @@ fn check_product(product: &Product, line: &CheckedLine) -> Result<(), ApiError> 
     if product.kind == ProductKind::Service {
         return invalid("services cannot be purchased for stock");
     }
-    check_serials(product, line)
+    check_serials(product, line.quantity, &line.serials)
 }
 
 /// Whether the unit cost `subtotal_base / quantity` is above `threshold`, compared exactly.
@@ -136,10 +135,9 @@ pub async fn purchase(
             .or_default()
             .extend(line.serials.iter().cloned());
     }
-    for (product_id, serials) in &serials_by_product {
-        if !serials.is_empty() && !ctx.tx.serial_items(*product_id, serials).await?.is_empty() {
-            return Err(ApiError::Conflict("serial_taken"));
-        }
+    let units = read_units(&mut ctx, &serials_by_product).await?;
+    if units.values().any(|found| !found.is_empty()) {
+        return Err(ApiError::Conflict("serial_taken"));
     }
     let cash_account = cash_account(&mut ctx, &request.payment).await?;
 
@@ -241,41 +239,18 @@ pub async fn purchase(
     ctx.record(&mut op, &op_lines, entry).await?;
     let mut movements = Vec::new();
     for (line, op_line) in lines.iter().zip(&op_lines) {
-        if line.serials.is_empty() {
-            ctx.tx
-                .insert_layer(&InventoryLayer {
-                    id: Uuid::now_v7(),
-                    product_id: line.product_id,
-                    operation_id: op.id,
-                    line_no: op_line.line_no,
-                    date: op.date,
-                    qty_in: line.quantity,
-                    cost_in: op_line.subtotal_base,
-                    qty_remaining: line.quantity,
-                    cost_remaining: op_line.subtotal_base,
-                    active: true,
-                })
-                .await?;
-            continue;
-        }
-        let costs = split_paid(op_line.subtotal_base, &vec![1; line.serials.len()])?;
-        for (serial, cost) in line.serials.iter().zip(costs) {
-            let item = SerialItem {
-                id: Uuid::now_v7(),
-                product_id: line.product_id,
-                serial: serial.clone(),
-                cost,
-                status: SerialStatus::InStock,
-            };
-            ctx.tx.insert_serial_item(&item).await?;
-            movements.push(SerialMovement {
-                serial_item_id: item.id,
-                operation_id: op.id,
-                line_no: op_line.line_no,
-                direction: Direction::In,
-                cost,
-            });
-        }
+        movements.extend(
+            add_stock(
+                &mut ctx,
+                &op,
+                op_line.line_no,
+                line.product_id,
+                line.quantity,
+                op_line.subtotal_base,
+                &line.serials,
+            )
+            .await?,
+        );
     }
     if !movements.is_empty() {
         ctx.tx.insert_serial_movements(&movements).await?;
