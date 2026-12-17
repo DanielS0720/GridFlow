@@ -1,0 +1,31 @@
+use crate::Currency;
+
+/// Errors produced by the accounting core.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CoreError {
+    #[error("unknown currency code: {0}")]
+    UnknownCurrency(String),
+    #[error("currency mismatch: {} vs {}", .left.code(), .right.code())]
+    CurrencyMismatch { left: Currency, right: Currency },
+    #[error("arithmetic overflow")]
+    Overflow,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_name_the_offending_values() {
+        assert_eq!(
+            CoreError::UnknownCurrency("XXX".to_owned()).to_string(),
+            "unknown currency code: XXX"
+        );
+        let left = Currency::parse("MXN").unwrap();
+        let right = Currency::parse("USD").unwrap();
+        assert_eq!(
+            CoreError::CurrencyMismatch { left, right }.to_string(),
+            "currency mismatch: MXN vs USD"
+        );
+    }
+}

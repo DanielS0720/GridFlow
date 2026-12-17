@@ -113,7 +113,7 @@ crates/api/                     # package gridflow-api (lib + bin "gridflow-api"
   - `pub enum CoreError { UnknownCurrency(String), CurrencyMismatch { left: Currency, right: Currency }, Overflow, … }` (thiserror; later tasks add variants).
   - `pub fn round_to_minor(value: Decimal, minor_units: u32) -> Result<i64, CoreError>`: rounds a decimal amount *already expressed in minor units* to an integer using MidpointAwayFromZero; `Overflow` if it does not fit in `i64`.
 
-- [ ] **Step 1: Write failing tests** in each module's `#[cfg(test)]`:
+- [x] **Step 1: Write failing tests** in each module's `#[cfg(test)]`:
 
 ```rust
 #[test] fn parses_codes_case_insensitively() { assert_eq!(Currency::parse("mxn").unwrap().code(), "MXN"); }
@@ -131,10 +131,10 @@ crates/api/                     # package gridflow-api (lib + bin "gridflow-api"
 ```
 (`mxn(n)`/`usd(n)` are test helpers; `dec!` from `rust_decimal_macros`, `serde_json` as dev-deps.)
 
-- [ ] **Step 2:** `cargo test -p gridflow-core`. Expected: compile failure (types missing).
-- [ ] **Step 3:** Implement the interfaces above.
-- [ ] **Step 4:** `cargo test -p gridflow-core`. Expected: all pass.
-- [ ] **Step 5:** Commit `feat(core): currency, money and rounding`.
+- [x] **Step 2:** `cargo test -p gridflow-core`. Expected: compile failure (types missing).
+- [x] **Step 3:** Implement the interfaces above.
+- [x] **Step 4:** `cargo test -p gridflow-core`. Expected: all pass.
+- [x] **Step 5:** Commit `feat(core): currency, money and rounding`.
 
 ---
 
