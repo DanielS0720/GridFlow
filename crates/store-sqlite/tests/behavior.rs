@@ -8,10 +8,7 @@ async fn store_with_owner() -> (SqliteStore, User) {
     let store = SqliteStore::in_memory().await.unwrap();
     let owner = store
         .initialize(
-            BusinessSettings {
-                business_name: "Acme".to_owned(),
-                base_currency: Currency::parse("MXN").unwrap(),
-            },
+            BusinessSettings::new("Acme".to_owned(), Currency::parse("MXN").unwrap()),
             NewUser {
                 username: "boss".to_owned(),
                 display_name: "Boss".to_owned(),

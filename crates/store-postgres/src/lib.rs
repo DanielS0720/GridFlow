@@ -1,17 +1,21 @@
 #![doc = "PostgreSQL implementation of the GridFlow storage contract."]
 
+mod tx;
+
 use std::fmt::Display;
 
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, SubsecRound, Utc};
 use gridflow_core::{AccountRef, Currency, JournalEntry, JournalLine, SystemAccount};
 use gridflow_store::{
-    BusinessSettings, NewUser, Role, Session, Store, StoreError, User, normalize_username,
+    BusinessSettings, NewUser, Role, Session, Store, StoreError, StoreTx, User, normalize_username,
 };
 use sqlx::error::ErrorKind;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
+
+use crate::tx::PgTx;
 
 /// The PostgreSQL implementation of [`Store`].
 ///
@@ -35,10 +39,10 @@ impl PgStore {
 
     /// Starts a transaction that always runs at READ COMMITTED, whatever the server default is.
     ///
-    /// The row and table locks taken by [`Store::initialize`] and [`Store::update_user`] rely on
-    /// READ COMMITTED: a statement that waits for a lock re-reads the newest committed row
-    /// instead of failing with a serialization error.
-    async fn begin(&self) -> Result<Transaction<'static, Postgres>, StoreError> {
+    /// The row and table locks taken by [`Store::initialize`], [`Store::update_user`] and the
+    /// [`StoreTx`] lock methods rely on READ COMMITTED: a statement that waits for a lock
+    /// re-reads the newest committed row instead of failing with a serialization error.
+    async fn begin_read_committed(&self) -> Result<Transaction<'static, Postgres>, StoreError> {
         self.pool
             .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
             .await
@@ -101,6 +105,26 @@ impl UserRow {
                 .ok_or_else(|| corrupt("role", &self.role, "unknown role"))?,
             active: self.active,
             created_at: self.created_at,
+        })
+    }
+}
+
+struct SettingsRow {
+    business_name: String,
+    base_currency: String,
+    closed_through: Option<NaiveDate>,
+    serial_threshold: Option<i64>,
+}
+
+impl SettingsRow {
+    fn into_settings(self) -> Result<BusinessSettings, StoreError> {
+        let base_currency = Currency::parse(&self.base_currency)
+            .map_err(|error| corrupt("currency", &self.base_currency, error))?;
+        Ok(BusinessSettings {
+            business_name: self.business_name,
+            base_currency,
+            closed_through: self.closed_through,
+            serial_threshold: self.serial_threshold,
         })
     }
 }
@@ -169,7 +193,7 @@ impl Store for PgStore {
         settings: BusinessSettings,
         owner: NewUser,
     ) -> Result<User, StoreError> {
-        let mut tx = self.begin().await?;
+        let mut tx = self.begin_read_committed().await?;
         // Blocks every other `initialize` (and any concurrent user write) until this transaction
         // ends. The existence check below then runs on a fresh snapshot that already contains
         // whatever the previous holder committed. Plain reads are not blocked.
@@ -186,9 +210,12 @@ impl Store for PgStore {
             return Err(StoreError::AlreadyInitialized);
         }
         sqlx::query!(
-            "INSERT INTO settings (id, business_name, base_currency) VALUES (1, $1, $2)",
+            "INSERT INTO settings (id, business_name, base_currency, closed_through, serial_threshold)
+             VALUES (1, $1, $2, $3, $4)",
             settings.business_name,
-            settings.base_currency.code()
+            settings.base_currency.code(),
+            settings.closed_through,
+            settings.serial_threshold
         )
         .execute(&mut *tx)
         .await
@@ -196,6 +223,12 @@ impl Store for PgStore {
         let user = insert_user(&mut tx, &owner).await?;
         tx.commit().await.map_err(backend)?;
         Ok(user)
+    }
+
+    async fn begin(&self) -> Result<Box<dyn StoreTx>, StoreError> {
+        Ok(Box::new(PgTx {
+            tx: self.begin_read_committed().await?,
+        }))
     }
 
     async fn is_initialized(&self) -> Result<bool, StoreError> {
@@ -215,17 +248,16 @@ impl Store for PgStore {
     }
 
     async fn settings(&self) -> Result<BusinessSettings, StoreError> {
-        let row = sqlx::query!("SELECT business_name, base_currency FROM settings WHERE id = 1")
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(backend)?
-            .ok_or(StoreError::NotFound)?;
-        let base_currency = Currency::parse(&row.base_currency)
-            .map_err(|error| corrupt("currency", &row.base_currency, error))?;
-        Ok(BusinessSettings {
-            business_name: row.business_name,
-            base_currency,
-        })
+        sqlx::query_as!(
+            SettingsRow,
+            "SELECT business_name, base_currency, closed_through, serial_threshold
+             FROM settings WHERE id = 1"
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(backend)?
+        .ok_or(StoreError::NotFound)?
+        .into_settings()
     }
 
     async fn create_user(&self, user: NewUser) -> Result<User, StoreError> {
@@ -295,7 +327,7 @@ impl Store for PgStore {
         role: Option<Role>,
         active: Option<bool>,
     ) -> Result<User, StoreError> {
-        let mut tx = self.begin().await?;
+        let mut tx = self.begin_read_committed().await?;
         // One statement locks the target and every active owner, in id order. A fixed order means
         // two concurrent updates queue up instead of deadlocking. A locked row that another
         // transaction changed while this one waited is re-checked against the filter and dropped
@@ -489,41 +521,9 @@ impl Store for PgStore {
     }
 
     async fn post_journal_entry(&self, entry: &JournalEntry) -> Result<(), StoreError> {
-        entry
-            .validate()
-            .map_err(|error| StoreError::Invalid(error.to_string()))?;
-        let mut tx = self.begin().await?;
-        sqlx::query!(
-            "INSERT INTO journal_entries (id, entry_date, memo, reverses_id, created_at)
-             VALUES ($1, $2, $3, $4, $5)",
-            entry.id,
-            entry.date,
-            entry.memo,
-            entry.reverses,
-            now()
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(backend)?;
-        for (line_no, line) in (0_i32..).zip(&entry.lines) {
-            let (account_kind, account_key) = encode_account(&line.account);
-            sqlx::query!(
-                "INSERT INTO journal_lines
-                     (entry_id, line_no, account_kind, account_key, debit, credit, category_id)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7)",
-                entry.id,
-                line_no,
-                account_kind,
-                account_key,
-                line.debit,
-                line.credit,
-                line.category_id
-            )
-            .execute(&mut *tx)
-            .await
-            .map_err(backend)?;
-        }
-        tx.commit().await.map_err(backend)
+        let mut tx = Store::begin(self).await?;
+        tx.post_journal_entry(entry).await?;
+        tx.commit().await
     }
 
     async fn journal_entry(&self, id: Uuid) -> Result<JournalEntry, StoreError> {

@@ -19,7 +19,7 @@ futures = { workspace = true, optional = true }
 gridflow-core = { path = "../core" }
 serde = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, optional = true, features = ["macros", "rt"] }
+tokio = { workspace = true, optional = true, features = ["macros", "rt", "time"] }
 uuid = { workspace = true }
 
 [dev-dependencies]

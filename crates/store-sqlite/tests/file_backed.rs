@@ -81,10 +81,9 @@ async fn file_backed_sqlite_satisfies_contract() {
 async fn file_backed_data_survives_reconnect() {
     let dir = scratch_dir();
     let path = dir.join("books.db");
-    let settings = BusinessSettings {
-        business_name: "Acme".to_owned(),
-        base_currency: Currency::parse("MXN").unwrap(),
-    };
+    let mut settings = BusinessSettings::new("Acme".to_owned(), Currency::parse("MXN").unwrap());
+    settings.closed_through = NaiveDate::from_ymd_opt(2027, 1, 31);
+    settings.serial_threshold = Some(123);
     let owner = NewUser {
         username: "Boss".to_owned(),
         display_name: "The Boss".to_owned(),

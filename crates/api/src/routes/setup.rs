@@ -71,10 +71,7 @@ impl SetupRequest {
         let display_name = validate::display_name(&self.display_name)?;
         validate_password(&self.password)?;
         Ok(ValidSetup {
-            settings: BusinessSettings {
-                business_name,
-                base_currency,
-            },
+            settings: BusinessSettings::new(business_name, base_currency),
             username,
             display_name,
             password: self.password,
@@ -141,6 +138,8 @@ mod tests {
         let valid = request().validate().unwrap();
         assert_eq!(valid.settings.business_name, "Acme");
         assert_eq!(valid.settings.base_currency.code(), "MXN");
+        assert_eq!(valid.settings.serial_threshold, Some(5_000_000));
+        assert_eq!(valid.settings.closed_through, None);
         assert_eq!(valid.username, "daniel");
         assert_eq!(valid.display_name, "Daniel Suarez");
         assert_eq!(valid.password, "correct horse battery");

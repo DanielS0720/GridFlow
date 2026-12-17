@@ -4,89 +4,20 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
-use gridflow_core::{AccountRef, Currency, JournalEntry};
-use serde::{Deserialize, Serialize};
+use gridflow_core::{AccountRef, JournalEntry};
 use thiserror::Error;
 use uuid::Uuid;
 
 #[cfg(feature = "contract")]
 pub mod contract;
+mod model;
+mod tx;
 
-/// What a user is allowed to do. Stored and serialized as its lowercase name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Role {
-    Owner,
-    Bookkeeper,
-    Viewer,
-}
-
-impl Role {
-    /// The stable lowercase string stored in the database. Never change an existing value.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Role::Owner => "owner",
-            Role::Bookkeeper => "bookkeeper",
-            Role::Viewer => "viewer",
-        }
-    }
-
-    /// The inverse of [`Role::as_str`]. Only the exact lowercase names are accepted.
-    pub fn parse(value: &str) -> Option<Role> {
-        match value {
-            "owner" => Some(Role::Owner),
-            "bookkeeper" => Some(Role::Bookkeeper),
-            "viewer" => Some(Role::Viewer),
-            _ => None,
-        }
-    }
-}
-
-/// A stored user. The password hash is never part of it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct User {
-    pub id: Uuid,
-    pub username: String,
-    pub display_name: String,
-    pub role: Role,
-    pub active: bool,
-    pub created_at: DateTime<Utc>,
-}
-
-/// The data needed to create a user. It carries the password hash, so it is not serializable.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NewUser {
-    pub username: String,
-    pub display_name: String,
-    pub password_hash: String,
-    pub role: Role,
-}
-
-/// A login session. The token itself is never stored, only its hash.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Session {
-    pub id: Uuid,
-    pub user_id: Uuid,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
-    pub last_seen_at: DateTime<Utc>,
-    pub user_agent: Option<String>,
-}
-
-/// The business-wide settings written once by [`Store::initialize`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BusinessSettings {
-    pub business_name: String,
-    pub base_currency: Currency,
-}
-
-/// The canonical form of a username: surrounding whitespace removed, lower-cased.
-///
-/// Every [`Store`] method that takes a username applies it, so `Daniel` and ` daniel ` are the
-/// same user.
-pub fn normalize_username(username: &str) -> String {
-    username.trim().to_lowercase()
-}
+pub use model::{
+    BusinessSettings, DEFAULT_MXN_SERIAL_THRESHOLD, NewUser, Role, Session, User,
+    normalize_username,
+};
+pub use tx::{REVERSED_ENTRY_NOT_FOUND, StoreTx, validate_entry};
 
 /// Why a [`Store`] operation failed.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -116,7 +47,8 @@ pub enum StoreError {
 /// only compares timestamps at whole-second precision, because engines store them differently.
 #[async_trait]
 pub trait Store: Send + Sync {
-    /// Writes the settings and the first user in one transaction.
+    /// Writes the settings, as given, and the first user in one transaction. New installs pass
+    /// [`BusinessSettings::new`].
     ///
     /// Fails with [`StoreError::AlreadyInitialized`] if any user exists. Of two concurrent calls
     /// on an empty store exactly one succeeds and the other fails with that error. The caller
@@ -126,6 +58,13 @@ pub trait Store: Send + Sync {
         settings: BusinessSettings,
         owner: NewUser,
     ) -> Result<User, StoreError>;
+
+    /// Starts a write transaction. See [`StoreTx`].
+    ///
+    /// SQLite: `BEGIN IMMEDIATE`, which takes the database write lock now, so a second writer
+    /// waits here (up to the busy timeout). PostgreSQL: `BEGIN` at READ COMMITTED; writers
+    /// serialize on the row locks the [`StoreTx`] lock methods take.
+    async fn begin(&self) -> Result<Box<dyn StoreTx>, StoreError>;
 
     /// Whether [`Store::initialize`] has succeeded.
     async fn is_initialized(&self) -> Result<bool, StoreError>;
@@ -194,12 +133,13 @@ pub trait Store: Send + Sync {
     /// Revokes a session of `user_id`. [`StoreError::NotFound`] if the session is not theirs.
     async fn revoke_session(&self, user_id: Uuid, session_id: Uuid) -> Result<(), StoreError>;
 
-    /// Writes the entry header and all its lines in one transaction, keeping the line order.
+    /// Posts one entry in its own transaction: [`Store::begin`], then
+    /// [`StoreTx::post_journal_entry`], then [`StoreTx::commit`].
     ///
     /// The entry is checked with [`JournalEntry::validate`] first, because its fields are public
-    /// and it can be built without `JournalEntry::new`; a broken entry fails with
-    /// [`StoreError::Invalid`] before anything is written. An id that already exists is an error
-    /// and leaves the store unchanged.
+    /// and it can be built without `JournalEntry::new`; a broken entry, or one that reverses an
+    /// unknown entry, fails with [`StoreError::Invalid`] before anything is written. An id that
+    /// already exists is an error and leaves the store unchanged.
     async fn post_journal_entry(&self, entry: &JournalEntry) -> Result<(), StoreError>;
 
     /// [`StoreError::NotFound`] if there is no such entry.
@@ -292,12 +232,26 @@ mod tests {
         assert_eq!(json["role"], "bookkeeper");
         assert_eq!(json["username"], "daniel");
         assert!(json.get("password_hash").is_none());
-        let settings = BusinessSettings {
-            business_name: "Acme".into(),
-            base_currency: Currency::parse("MXN").unwrap(),
-        };
+        let mut settings = BusinessSettings::new(
+            "Acme".into(),
+            gridflow_core::Currency::parse("MXN").unwrap(),
+        );
+        settings.closed_through = NaiveDate::from_ymd_opt(2027, 1, 31);
         let json = serde_json::to_value(&settings).unwrap();
         assert_eq!(json["base_currency"], "MXN");
+        assert_eq!(json["closed_through"], "2027-01-31");
+        assert_eq!(json["serial_threshold"], 5_000_000);
+    }
+
+    #[test]
+    fn new_installs_suggest_serials_only_in_mxn() {
+        let currency = |code| gridflow_core::Currency::parse(code).unwrap();
+        let mxn = BusinessSettings::new("Acme".into(), currency("MXN"));
+        assert_eq!(mxn.serial_threshold, Some(DEFAULT_MXN_SERIAL_THRESHOLD));
+        assert_eq!(mxn.closed_through, None);
+        let usd = BusinessSettings::new("Acme".into(), currency("USD"));
+        assert_eq!(usd.serial_threshold, None);
+        assert_eq!(usd.closed_through, None);
     }
 
     #[test]
