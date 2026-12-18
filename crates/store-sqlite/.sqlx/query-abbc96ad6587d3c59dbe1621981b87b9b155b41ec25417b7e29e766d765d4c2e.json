@@ -1,0 +1,191 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT a.id AS \"id!: Hyphenated\", a.operation_id AS \"operation_id!: Hyphenated\",\n                      a.name AS \"name!\", a.category AS \"category!\",\n                      a.cost_base AS \"cost_base!: i64\", a.annual_rate_bp AS \"annual_rate_bp!: i64\",\n                      a.in_service_date AS \"in_service_date!\",\n                      a.depreciated_through AS \"depreciated_through?\",\n                      a.accumulated_base AS \"accumulated_base!: i64\", a.status AS \"status!\",\n                      a.disposal_operation_id AS \"disposal_operation_id?: Hyphenated\",\n                      s.effective_from AS \"acquired_on!\", o.kind AS \"acquired_by!\",\n                      (SELECT COALESCE(SUM(l.subtotal_base), 0)\n                       FROM operation_lines l JOIN operations d ON d.id = l.operation_id\n                       WHERE l.fixed_asset_id = a.id AND d.kind = 'depreciation'\n                             AND d.op_date > ?1) AS \"later_depreciation!: i64\",\n                      (SELECT MAX(d.op_date)\n                       FROM operation_lines l JOIN operations d ON d.id = l.operation_id\n                       WHERE l.fixed_asset_id = a.id AND d.kind = 'depreciation'\n                             AND d.op_date <= ?1) AS \"last_depreciation?: String\",\n                      (SELECT MAX(ds.effective_from)\n                       FROM operation_lines l\n                       JOIN operations d ON d.id = l.operation_id\n                       JOIN operation_spans ds ON ds.id = d.id\n                       WHERE l.fixed_asset_id = a.id AND d.kind = 'asset_disposal'\n                             AND ds.effective_from <= ?1\n                             AND (ds.effective_until IS NULL OR ds.effective_until > ?1))\n                          AS \"disposed_on?: String\"\n               FROM fixed_assets a\n               JOIN operations o ON o.id = a.operation_id\n               JOIN operation_spans s ON s.id = a.operation_id\n               WHERE s.effective_from <= ?1\n                     AND (s.effective_until IS NULL OR s.effective_until > ?1)\n               ORDER BY a.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "operation_id!: Hyphenated",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "operation_id"
+          }
+        }
+      },
+      {
+        "name": "name!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "category!",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "category"
+          }
+        }
+      },
+      {
+        "name": "cost_base!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "cost_base"
+          }
+        }
+      },
+      {
+        "name": "annual_rate_bp!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "annual_rate_bp"
+          }
+        }
+      },
+      {
+        "name": "in_service_date!",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "in_service_date"
+          }
+        }
+      },
+      {
+        "name": "depreciated_through?",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "depreciated_through"
+          }
+        }
+      },
+      {
+        "name": "accumulated_base!: i64",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "accumulated_base"
+          }
+        }
+      },
+      {
+        "name": "status!",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "disposal_operation_id?: Hyphenated",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "disposal_operation_id"
+          }
+        }
+      },
+      {
+        "name": "acquired_on!",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "op_date"
+          }
+        }
+      },
+      {
+        "name": "acquired_by!",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "later_depreciation!: i64",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "last_depreciation?: String",
+        "ordinal": 14,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "disposed_on?: String",
+        "ordinal": 15,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "abbc96ad6587d3c59dbe1621981b87b9b155b41ec25417b7e29e766d765d4c2e"
+}

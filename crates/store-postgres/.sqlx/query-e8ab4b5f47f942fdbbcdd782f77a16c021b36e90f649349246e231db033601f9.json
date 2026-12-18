@@ -1,0 +1,218 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT i.id, i.operation_id, i.kind, i.contact_id, i.currency, i.due_date,\n                      i.original, i.outstanding, i.outstanding_base, i.vat_pending_base, i.active,\n                      i.original_base, i.original_vat_pending_base,\n                      s.effective_from AS \"document_date!\", c.name AS \"contact_name?\",\n                      (SELECT COALESCE(SUM(st.amount) FILTER (\n                                  WHERE ss.effective_from <= $1\n                                        AND (ss.effective_until IS NULL OR ss.effective_until > $1)),\n                              0)::BIGINT\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"amount_at!\",\n                      (SELECT COALESCE(SUM(st.carrying_base) FILTER (\n                                  WHERE ss.effective_from <= $1\n                                        AND (ss.effective_until IS NULL OR ss.effective_until > $1)),\n                              0)::BIGINT\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"carrying_at!\",\n                      (SELECT COALESCE(SUM(st.vat_base) FILTER (\n                                  WHERE ss.effective_from <= $1\n                                        AND (ss.effective_until IS NULL OR ss.effective_until > $1)),\n                              0)::BIGINT\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"vat_at!\"\n               FROM open_items i\n               JOIN operation_spans s ON s.id = i.operation_id\n               LEFT JOIN contacts c ON c.id = i.contact_id\n               WHERE i.kind = $2 AND s.effective_from <= $1\n                     AND (s.effective_until IS NULL OR s.effective_until > $1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "operation_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "operation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "contact_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "contact_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "currency",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "currency"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "due_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "due_date"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "original",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "original"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "outstanding",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "outstanding"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "outstanding_base",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "outstanding_base"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "vat_pending_base",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "vat_pending_base"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "active",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "active"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "original_base",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "original_base"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "original_vat_pending_base",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "original_vat_pending_base"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "document_date!",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "operation_spans",
+            "name": "effective_from"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "contact_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "contacts",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "amount_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 16,
+        "name": "carrying_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 17,
+        "name": "vat_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Date",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "e8ab4b5f47f942fdbbcdd782f77a16c021b36e90f649349246e231db033601f9"
+}

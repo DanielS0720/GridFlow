@@ -4,11 +4,13 @@
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
-use chrono::NaiveDate;
-use gridflow_core::{AccountRef, AccountTotal, DateRange};
+use chrono::{Datelike, Months, NaiveDate};
+use gridflow_core::{AccountRef, AccountTotal, DateRange, Quantity};
 use uuid::Uuid;
 
-use crate::{OperationKind, OperationLine, StoreError};
+use crate::{
+    FixedAsset, OpenItem, OpenItemKind, OperationKind, OperationLine, StockRow, StoreError,
+};
 
 /// One operation line as a flow report counts it on `date`.
 ///
@@ -23,6 +25,59 @@ pub struct ReportLine {
     /// `1` or `-1`.
     pub sign: i8,
     pub line: OperationLine,
+}
+
+/// An open item as it stood on a date, from [`ReportReader::open_items_at`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenItemAt {
+    /// The item with `outstanding`, `outstanding_base` and `vat_pending_base` as they stood on
+    /// the date, and `active` set. The other fields are as stored.
+    pub item: OpenItem,
+    /// The date of the operation that created the item.
+    pub document_date: NaiveDate,
+    /// The name of the item's contact, if it has one.
+    pub contact_name: Option<String>,
+}
+
+/// One money movement, with the operation that made it, from
+/// [`ReportReader::money_movements_in`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoneyMovementRow {
+    /// The operation's date.
+    pub date: NaiveDate,
+    pub operation_id: Uuid,
+    pub kind: OperationKind,
+    /// The operation's memo.
+    pub memo: String,
+    pub account_id: Uuid,
+    /// In minor units of the account's currency.
+    pub amount: i64,
+    /// The same movement in the base currency.
+    pub amount_base: i64,
+}
+
+/// A fixed asset as it stood on a date, from [`ReportReader::fixed_assets_at`].
+///
+/// Two consistent pairs feed [`projected_depreciation`](gridflow_core::projected_depreciation):
+/// `(asset.accumulated_base, asset.depreciated_through)`, the depreciation posted so far and the
+/// month it reaches, and `(accumulated_at, depreciated_through_at)`, the same on the date. In
+/// each pair the accumulation is what was posted up to that month, as the projection requires.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixedAssetAt {
+    /// The asset as it is stored now.
+    pub asset: FixedAsset,
+    /// The date of the `asset_purchase` or `opening` operation that brought it in.
+    pub acquired_on: NaiveDate,
+    /// The depreciation posted on or before the date (an opening's loaded accumulation
+    /// included): `asset.accumulated_base` less the depreciation dated after it.
+    pub accumulated_at: i64,
+    /// The month end `accumulated_at` reaches: the date of the last depreciation posted on or
+    /// before the date or, without one, the month end an opening loaded the asset through
+    /// (the end of the opening's month), and `None` for a purchased asset never depreciated by
+    /// then.
+    pub depreciated_through_at: Option<NaiveDate>,
+    /// The date of the asset's disposal, when a disposal is in force on the date.
+    pub disposed_on: Option<NaiveDate>,
 }
 
 /// A read-only snapshot of the books, from [`Store::read_snapshot`](crate::Store::read_snapshot).
@@ -65,6 +120,76 @@ pub trait ReportReader: Send {
     /// opposite sign, on the date of its cancellation, as in [`ReportReader::report_lines`].
     /// Days whose total is zero are not listed.
     async fn cash_income(&mut self, range: DateRange) -> Result<Vec<(NaiveDate, i64)>, StoreError>;
+
+    /// What was in stock at the end of `date`, one row per product with something on hand or
+    /// some value, by product id.
+    ///
+    /// An effect is **in force at D** when its operation is dated on or before D and is not
+    /// cancelled on or before D. For a product that is not serial tracked, `on_hand` is the
+    /// `qty_in` of its layers in force less what consumptions in force took from them, and
+    /// `value_base` their original cost (`cost_in` now plus the cost adjustments in force now)
+    /// less the cost adjustments and the consumption costs in force. For a serial-tracked
+    /// product, a unit counts when its `in` movements in force outnumber its `out` movements in
+    /// force by one; its value is the cost of those `in` movements less that of those `out`
+    /// movements and less its cost adjustments in force, which is the cost it last came in at,
+    /// lowered by the adjustments made since. A total that does not fit in an `i64` fails with
+    /// [`StoreError::Backend`].
+    async fn stock_at(&mut self, date: NaiveDate) -> Result<Vec<StockRow>, StoreError>;
+
+    /// The open items of `kind` with something outstanding at the end of `date`, as
+    /// [`sort_open_items_at`] orders them: those whose operation is in force on `date` (see
+    /// [`ReportReader::stock_at`]).
+    ///
+    /// `outstanding` is `original` less the `amount` of the settlements in force.
+    /// `outstanding_base` is the base value the item was created with less the `carrying_base`
+    /// of the settlements in force, and `vat_pending_base` the VAT pending it was created with
+    /// less their `vat_base`. The values at creation are stored apart, so an item whose own
+    /// operation was cancelled later (which zeroes its outstanding values) still shows them on
+    /// earlier dates. Items with nothing outstanding are left out.
+    async fn open_items_at(
+        &mut self,
+        kind: OpenItemKind,
+        date: NaiveDate,
+    ) -> Result<Vec<OpenItemAt>, StoreError>;
+
+    /// For every money account, inactive ones included, the sums of `amount` and `amount_base`
+    /// of the movements of operations dated on or before `date`, as `(account id, amount,
+    /// amount_base)`, oldest account first, as
+    /// [`Store::money_account_balances`](crate::Store::money_account_balances). A cancellation
+    /// writes negated copies of the movements it undoes on its own date, so these are plain
+    /// sums.
+    async fn money_balances_at(
+        &mut self,
+        date: NaiveDate,
+    ) -> Result<Vec<(Uuid, i64, i64)>, StoreError>;
+
+    /// For every money account, inactive ones included, oldest first, what came in and what went
+    /// out over the operations dated in `range`, in the account's currency, as `(account id,
+    /// inflow, outflow)`. Both are positive sums: a movement with a positive `amount` is an
+    /// inflow, one with a negative `amount` an outflow. A cancelled movement is not netted
+    /// against its original: the negated copy its cancellation wrote counts on the
+    /// cancellation's date, as an outflow for a cancelled receipt and an inflow for a cancelled
+    /// payment. So the balance at the day before the range plus the inflows less the outflows
+    /// is the balance at its end, however many movements [`ReportReader::money_movements_in`]
+    /// lists. The base-currency balance comes from [`ReportReader::money_balances_at`].
+    async fn money_flows_in(
+        &mut self,
+        range: DateRange,
+    ) -> Result<Vec<(Uuid, i64, i64)>, StoreError>;
+
+    /// The money movements of the operations dated in `range`, by date, operation id and
+    /// movement id, at most `limit` of them, and whether more were left out.
+    async fn money_movements_in(
+        &mut self,
+        range: DateRange,
+        limit: u32,
+    ) -> Result<(Vec<MoneyMovementRow>, bool), StoreError>;
+
+    /// The fixed assets whose `asset_purchase` or `opening` operation is in force at the end of
+    /// `date` (see [`ReportReader::stock_at`]), by id, disposed ones included, as described on
+    /// [`FixedAssetAt`]. Depreciation operations cannot be cancelled, so the depreciation dated
+    /// after `date` is all that `accumulated_at` takes off.
+    async fn fixed_assets_at(&mut self, date: NaiveDate) -> Result<Vec<FixedAssetAt>, StoreError>;
 }
 
 /// The days in `range` on which an operation dated `from`, and cancelled on `until` if it was,
@@ -148,6 +273,199 @@ pub fn sum_by_day(
         *total = total.checked_add(signed).ok_or_else(overflow)?;
     }
     Ok(days.into_iter().filter(|(_, total)| *total != 0).collect())
+}
+
+/// What an engine sums for [`ReportReader::stock_at`] over the layers in force of one product
+/// that is not serial tracked. Quantities are in thousandths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LayerSums {
+    pub product_id: Uuid,
+    /// The `qty_in` of the layers.
+    pub qty_in: i64,
+    /// What consumptions in force took from them.
+    pub qty_out: i64,
+    /// The `cost_in` of the layers, as stored now.
+    pub cost_in: i64,
+    /// Their cost adjustments in force now, which `cost_in` already has taken off.
+    pub adjusted_now: i64,
+    /// Their cost adjustments in force on the date.
+    pub adjusted_at: i64,
+    /// The cost of the consumptions in force.
+    pub cost_out: i64,
+}
+
+/// What an engine sums for [`ReportReader::stock_at`] over the units of one serial-tracked
+/// product that are in stock on the date.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SerialSums {
+    pub product_id: Uuid,
+    pub units: i64,
+    /// The cost of their `in` movements in force.
+    pub cost_in: i64,
+    /// The cost of their `out` movements in force.
+    pub cost_out: i64,
+    /// Their cost adjustments in force on the date.
+    pub adjusted_at: i64,
+}
+
+fn overflow(what: &str) -> StoreError {
+    StoreError::Backend(format!("{what} does not fit in an i64"))
+}
+
+fn checked(value: Option<i64>, what: &str) -> Result<i64, StoreError> {
+    value.ok_or_else(|| overflow(what))
+}
+
+/// The rows of [`ReportReader::stock_at`] from the engines' sums, with checked arithmetic: one
+/// per product with something on hand or some value, by product id.
+pub fn stock_rows(
+    layers: &[LayerSums],
+    serials: &[SerialSums],
+) -> Result<Vec<StockRow>, StoreError> {
+    const WHAT: &str = "a product's stock on a date";
+    let mut rows = Vec::with_capacity(layers.len() + serials.len());
+    for sums in layers {
+        let on_hand = checked(sums.qty_in.checked_sub(sums.qty_out), WHAT)?;
+        let value_base = checked(
+            sums.cost_in
+                .checked_add(sums.adjusted_now)
+                .and_then(|cost| cost.checked_sub(sums.adjusted_at))
+                .and_then(|cost| cost.checked_sub(sums.cost_out)),
+            WHAT,
+        )?;
+        rows.push(StockRow {
+            product_id: sums.product_id,
+            on_hand: Quantity::from_milli(on_hand),
+            value_base,
+        });
+    }
+    for sums in serials {
+        let on_hand = checked(sums.units.checked_mul(1_000), WHAT)?;
+        let value_base = checked(
+            sums.cost_in
+                .checked_sub(sums.cost_out)
+                .and_then(|cost| cost.checked_sub(sums.adjusted_at)),
+            WHAT,
+        )?;
+        rows.push(StockRow {
+            product_id: sums.product_id,
+            on_hand: Quantity::from_milli(on_hand),
+            value_base,
+        });
+    }
+    rows.retain(|row| row.on_hand != Quantity::ZERO || row.value_base != 0);
+    rows.sort_by_key(|row| row.product_id);
+    Ok(rows)
+}
+
+/// What an engine reads for [`ReportReader::open_items_at`] about one open item: the base value
+/// and VAT pending it was created with, and the sums of the `amount`, `carrying_base` and
+/// `vat_base` of its settlements in force on the date.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettledSums {
+    pub original_base: i64,
+    pub original_vat_pending_base: i64,
+    pub amount_at: i64,
+    pub carrying_at: i64,
+    pub vat_at: i64,
+}
+
+/// One row of [`ReportReader::open_items_at`] from the stored item and its settlement sums, or
+/// `None` when nothing was outstanding on the date. Checked arithmetic.
+pub fn open_item_at(
+    item: OpenItem,
+    document_date: NaiveDate,
+    contact_name: Option<String>,
+    sums: SettledSums,
+) -> Result<Option<OpenItemAt>, StoreError> {
+    const WHAT: &str = "an open item's balance on a date";
+    let outstanding = checked(item.original.checked_sub(sums.amount_at), WHAT)?;
+    if outstanding <= 0 {
+        return Ok(None);
+    }
+    let outstanding_base = checked(sums.original_base.checked_sub(sums.carrying_at), WHAT)?;
+    let vat_pending_base = checked(
+        sums.original_vat_pending_base.checked_sub(sums.vat_at),
+        WHAT,
+    )?;
+    Ok(Some(OpenItemAt {
+        item: OpenItem {
+            outstanding,
+            outstanding_base,
+            vat_pending_base,
+            active: true,
+            ..item
+        },
+        document_date,
+        contact_name,
+    }))
+}
+
+/// Puts open items in the order [`ReportReader::open_items_at`] promises: by due date, those
+/// without one last, then by id.
+pub fn sort_open_items_at(items: &mut [OpenItemAt]) {
+    items.sort_by_key(|row| (row.item.due_date.is_none(), row.item.due_date, row.item.id));
+}
+
+/// The last day of `date`'s month.
+pub fn month_end(date: NaiveDate) -> NaiveDate {
+    let first = date.with_day(1).unwrap_or(date);
+    first
+        .checked_add_months(Months::new(1))
+        .and_then(|next| next.pred_opt())
+        .unwrap_or(NaiveDate::MAX)
+}
+
+/// One row of [`ReportReader::fixed_assets_at`] from the stored asset and what an engine read
+/// for the date: `later_depreciation`, the depreciation dated after it; `last_depreciation`, the
+/// date of the last one on or before it; and whether an `opening` loaded the asset. Checked
+/// arithmetic.
+pub fn fixed_asset_at(
+    asset: FixedAsset,
+    acquired_on: NaiveDate,
+    loaded_by_opening: bool,
+    later_depreciation: i64,
+    last_depreciation: Option<NaiveDate>,
+    disposed_on: Option<NaiveDate>,
+) -> Result<FixedAssetAt, StoreError> {
+    let accumulated_at = checked(
+        asset.accumulated_base.checked_sub(later_depreciation),
+        "a fixed asset's depreciation on a date",
+    )?;
+    let depreciated_through_at =
+        last_depreciation.or_else(|| loaded_by_opening.then(|| month_end(acquired_on)));
+    Ok(FixedAssetAt {
+        asset,
+        acquired_on,
+        accumulated_at,
+        depreciated_through_at,
+        disposed_on,
+    })
+}
+
+/// [`ReportReader::money_flows_in`] from the engines' sums of positive and of negative amounts
+/// per account. Checked arithmetic.
+pub fn money_flows(
+    sums: impl IntoIterator<Item = (Uuid, i64, i64)>,
+) -> Result<Vec<(Uuid, i64, i64)>, StoreError> {
+    sums.into_iter()
+        .map(|(id, inflow, negative)| {
+            Ok((
+                id,
+                inflow,
+                checked(negative.checked_neg(), "a money outflow")?,
+            ))
+        })
+        .collect()
+}
+
+/// The first `limit` of `rows`, which an engine read with a limit one higher, and whether
+/// there were more, as [`ReportReader::money_movements_in`] returns them.
+pub fn truncate_to<T>(mut rows: Vec<T>, limit: u32) -> (Vec<T>, bool) {
+    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+    let truncated = rows.len() > limit;
+    rows.truncate(limit);
+    (rows, truncated)
 }
 
 #[cfg(test)]
@@ -281,5 +599,232 @@ mod tests {
             sum_by_day([(day(1, 1), -1, i64::MIN)]),
             Err(StoreError::Backend(_))
         ));
+    }
+
+    #[test]
+    fn stock_rows_value_layers_and_units_and_skip_empty_products() {
+        let product = |n| Uuid::from_u128(n);
+        let layers = [
+            LayerSums {
+                product_id: product(2),
+                qty_in: 20_000,
+                qty_out: 12_000,
+                cost_in: 2_000,
+                adjusted_now: 200,
+                adjusted_at: 200,
+                cost_out: 1_200,
+            },
+            LayerSums {
+                product_id: product(3),
+                qty_in: 1_000,
+                qty_out: 1_000,
+                cost_in: 100,
+                adjusted_now: 0,
+                adjusted_at: 0,
+                cost_out: 100,
+            },
+        ];
+        let serials = [SerialSums {
+            product_id: product(1),
+            units: 2,
+            cost_in: 1_500,
+            cost_out: 500,
+            adjusted_at: 100,
+        }];
+        assert_eq!(
+            stock_rows(&layers, &serials),
+            Ok(vec![
+                StockRow {
+                    product_id: product(1),
+                    on_hand: Quantity::from_milli(2_000),
+                    value_base: 900,
+                },
+                StockRow {
+                    product_id: product(2),
+                    on_hand: Quantity::from_milli(8_000),
+                    value_base: 800,
+                },
+            ])
+        );
+        let huge = LayerSums {
+            cost_in: i64::MAX,
+            adjusted_now: 1,
+            ..layers[1]
+        };
+        assert!(matches!(
+            stock_rows(&[huge], &[]),
+            Err(StoreError::Backend(_))
+        ));
+        let many = SerialSums {
+            units: i64::MAX,
+            ..serials[0]
+        };
+        assert!(matches!(
+            stock_rows(&[], &[many]),
+            Err(StoreError::Backend(_))
+        ));
+    }
+
+    #[test]
+    fn open_items_at_start_from_the_base_they_were_created_with() {
+        let item = OpenItem {
+            id: Uuid::from_u128(1),
+            operation_id: Uuid::from_u128(2),
+            kind: OpenItemKind::Receivable,
+            contact_id: None,
+            currency: gridflow_core::Currency::parse("USD").expect("a currency"),
+            due_date: None,
+            original: 10_000,
+            outstanding: 6_000,
+            outstanding_base: 120_000,
+            vat_pending_base: 600,
+            active: true,
+        };
+        let sums = SettledSums {
+            original_base: 200_000,
+            original_vat_pending_base: 1_000,
+            amount_at: 0,
+            carrying_at: 0,
+            vat_at: 0,
+        };
+        let found = open_item_at(item.clone(), day(1, 15), Some("Cliente".into()), sums)
+            .expect("no overflow")
+            .expect("something outstanding");
+        assert_eq!(
+            (
+                found.item.outstanding,
+                found.item.outstanding_base,
+                found.item.vat_pending_base
+            ),
+            (10_000, 200_000, 1_000)
+        );
+        assert_eq!(found.document_date, day(1, 15));
+        assert_eq!(found.contact_name.as_deref(), Some("Cliente"));
+        let settled = SettledSums {
+            amount_at: 10_000,
+            ..sums
+        };
+        assert_eq!(
+            open_item_at(item.clone(), day(1, 15), None, settled),
+            Ok(None)
+        );
+        let huge = SettledSums {
+            carrying_at: i64::MIN,
+            ..sums
+        };
+        assert!(matches!(
+            open_item_at(item, day(1, 15), None, huge),
+            Err(StoreError::Backend(_))
+        ));
+    }
+
+    #[test]
+    fn open_items_at_sort_by_due_date_with_undated_last() {
+        let row = |id: u128, due: Option<NaiveDate>| OpenItemAt {
+            item: OpenItem {
+                id: Uuid::from_u128(id),
+                operation_id: Uuid::from_u128(9),
+                kind: OpenItemKind::Payable,
+                contact_id: None,
+                currency: gridflow_core::Currency::parse("MXN").expect("a currency"),
+                due_date: due,
+                original: 1,
+                outstanding: 1,
+                outstanding_base: 1,
+                vat_pending_base: 0,
+                active: true,
+            },
+            document_date: day(1, 1),
+            contact_name: None,
+        };
+        let mut rows = vec![
+            row(1, None),
+            row(4, Some(day(2, 1))),
+            row(3, Some(day(1, 5))),
+            row(2, Some(day(2, 1))),
+        ];
+        sort_open_items_at(&mut rows);
+        let ids: Vec<u128> = rows.iter().map(|row| row.item.id.as_u128()).collect();
+        assert_eq!(ids, vec![3, 2, 4, 1]);
+    }
+
+    #[test]
+    fn month_ends() {
+        assert_eq!(month_end(day(1, 10)), day(1, 31));
+        assert_eq!(month_end(day(2, 1)), day(2, 28));
+        assert_eq!(
+            month_end(NaiveDate::from_ymd_opt(2028, 2, 29).expect("a leap day")),
+            NaiveDate::from_ymd_opt(2028, 2, 29).expect("a leap day")
+        );
+        assert_eq!(month_end(day(12, 31)), day(12, 31));
+    }
+
+    #[test]
+    fn fixed_assets_at_pair_accumulation_with_its_month() {
+        let asset = FixedAsset {
+            id: Uuid::from_u128(1),
+            operation_id: Uuid::from_u128(2),
+            name: "Desk".into(),
+            category: gridflow_core::AssetCategory::Furniture,
+            cost_base: 12_000,
+            annual_rate_bp: 1_000,
+            in_service_date: day(1, 1),
+            depreciated_through: Some(day(3, 31)),
+            accumulated_base: 2_200,
+            status: crate::AssetStatus::Active,
+            disposal_operation_id: None,
+        };
+        let opened =
+            fixed_asset_at(asset.clone(), day(1, 15), true, 200, None, None).expect("no overflow");
+        assert_eq!(
+            (opened.accumulated_at, opened.depreciated_through_at),
+            (2_000, Some(day(1, 31))),
+            "an opening's asset is loaded through the opening's month end"
+        );
+        let bought = fixed_asset_at(asset.clone(), day(1, 15), false, 2_200, None, None)
+            .expect("no overflow");
+        assert_eq!(
+            (bought.accumulated_at, bought.depreciated_through_at),
+            (0, None)
+        );
+        let later = fixed_asset_at(
+            asset.clone(),
+            day(1, 15),
+            true,
+            100,
+            Some(day(2, 28)),
+            Some(day(3, 10)),
+        )
+        .expect("no overflow");
+        assert_eq!(
+            (
+                later.accumulated_at,
+                later.depreciated_through_at,
+                later.disposed_on
+            ),
+            (2_100, Some(day(2, 28)), Some(day(3, 10)))
+        );
+        assert!(matches!(
+            fixed_asset_at(asset, day(1, 15), false, i64::MIN, None, None),
+            Err(StoreError::Backend(_))
+        ));
+    }
+
+    #[test]
+    fn money_flows_turn_outflows_positive() {
+        let id = Uuid::from_u128(7);
+        assert_eq!(money_flows([(id, 700, -900)]), Ok(vec![(id, 700, 900)]));
+        assert!(matches!(
+            money_flows([(id, 0, i64::MIN)]),
+            Err(StoreError::Backend(_))
+        ));
+    }
+
+    #[test]
+    fn truncation_keeps_the_limit_and_says_whether_more_were_read() {
+        assert_eq!(truncate_to(vec![1, 2, 3], 2), (vec![1, 2], true));
+        assert_eq!(truncate_to(vec![1, 2], 2), (vec![1, 2], false));
+        assert_eq!(truncate_to(vec![1], 0), (Vec::new(), true));
+        assert_eq!(truncate_to(Vec::<i32>::new(), 0), (Vec::new(), false));
     }
 }

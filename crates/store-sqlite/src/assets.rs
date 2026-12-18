@@ -26,22 +26,22 @@ fn asset_write_error(error: sqlx::Error) -> StoreError {
     }
 }
 
-struct AssetRow {
-    id: Hyphenated,
-    operation_id: Hyphenated,
-    name: String,
-    category: String,
-    cost_base: i64,
-    annual_rate_bp: i64,
-    in_service_date: String,
-    depreciated_through: Option<String>,
-    accumulated_base: i64,
-    status: String,
-    disposal_operation_id: Option<Hyphenated>,
+pub(crate) struct AssetRow {
+    pub(crate) id: Hyphenated,
+    pub(crate) operation_id: Hyphenated,
+    pub(crate) name: String,
+    pub(crate) category: String,
+    pub(crate) cost_base: i64,
+    pub(crate) annual_rate_bp: i64,
+    pub(crate) in_service_date: String,
+    pub(crate) depreciated_through: Option<String>,
+    pub(crate) accumulated_base: i64,
+    pub(crate) status: String,
+    pub(crate) disposal_operation_id: Option<Hyphenated>,
 }
 
 impl AssetRow {
-    fn into_asset(self) -> Result<FixedAsset, StoreError> {
+    pub(crate) fn into_asset(self) -> Result<FixedAsset, StoreError> {
         Ok(FixedAsset {
             id: self.id.into_uuid(),
             operation_id: self.operation_id.into_uuid(),

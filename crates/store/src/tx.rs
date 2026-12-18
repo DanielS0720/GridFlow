@@ -160,7 +160,10 @@ pub trait StoreTx: Send {
     /// The active `opening` operation, if there is one.
     async fn active_opening(&mut self) -> Result<Option<Operation>, StoreError>;
 
-    /// Writes an open item of an operation already inserted. Besides the constraint failures of
+    /// Writes an open item of an operation already inserted, created with nothing settled: its
+    /// `outstanding_base` and `vat_pending_base` are also stored as the values it was created
+    /// with, which [`ReportReader::open_items_at`](crate::ReportReader::open_items_at) starts
+    /// from. Besides the constraint failures of
     /// [`StoreTx::insert_operation`], an `original` that is not positive or an `outstanding`
     /// outside `0..=original` fails with [`StoreError::Invalid`].
     async fn insert_open_item(&mut self, item: &OpenItem) -> Result<(), StoreError>;

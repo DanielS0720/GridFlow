@@ -115,7 +115,7 @@ async fn file_backed_data_survives_reconnect() {
 
     let second = SqliteStore::connect(&url(&path)).await.unwrap();
     assert_eq!(second.is_initialized().await, Ok(true));
-    assert_eq!(second.schema_version().await, Ok(8));
+    assert_eq!(second.schema_version().await, Ok(9));
     assert_eq!(second.settings().await, Ok(settings));
     assert_eq!(second.user_by_id(created.id).await.unwrap(), created);
     drop(second);
@@ -222,7 +222,7 @@ async fn backs_up_before_a_pending_migration() {
     assert_eq!(phase_2_tables, 0, "the backup predates migration 2");
     backup.close().await.unwrap();
 
-    assert_eq!(store.schema_version().await, Ok(8));
+    assert_eq!(store.schema_version().await, Ok(9));
     assert_eq!(
         store.settings().await.unwrap().business_name,
         "Acme",
@@ -264,7 +264,7 @@ async fn no_backup_for_a_new_file_or_an_up_to_date_file() {
     drop(first);
 
     let second = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(second.schema_version().await, Ok(8));
+    assert_eq!(second.schema_version().await, Ok(9));
     assert_eq!(backups_in(&dir), Vec::<PathBuf>::new(), "up-to-date file");
     drop(second);
     std::fs::remove_dir_all(&dir).ok();
@@ -393,7 +393,7 @@ async fn migration_4_frees_cancelled_serials_and_keeps_references() {
     phase_2_database(&path).await;
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(8));
+    assert_eq!(store.schema_version().await, Ok(9));
     drop(store);
 
     let options = SqliteConnectOptions::from_str(&url(&path))
@@ -584,7 +584,7 @@ async fn backfill_renames_existing_duplicates() {
     v4_database_with_products(&path, &[(1, "Cable", None), (2, "CABLE", None)]).await;
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(8));
+    assert_eq!(store.schema_version().await, Ok(9));
     let names: Vec<String> = store
         .list_products()
         .await
@@ -809,7 +809,7 @@ async fn migration_6_frees_returned_and_written_off_serials() {
     }
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(8));
+    assert_eq!(store.schema_version().await, Ok(9));
     drop(store);
 
     let options = SqliteConnectOptions::from_str(&url(&path))
@@ -861,8 +861,8 @@ async fn migration_6_frees_returned_and_written_off_serials() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// The migrations before 0008, in order, to build databases from older versions.
-const MIGRATIONS_THROUGH_7: [(&str, &str); 7] = [
+/// The migrations before 0009, in order, to build databases from older versions.
+const MIGRATIONS_THROUGH_8: [(&str, &str); 8] = [
     ("0001_init.sql", include_str!("../migrations/0001_init.sql")),
     (
         "0002_buy_sell.sql",
@@ -888,13 +888,17 @@ const MIGRATIONS_THROUGH_7: [(&str, &str); 7] = [
         "0007_report_settings.sql",
         include_str!("../migrations/0007_report_settings.sql"),
     ),
+    (
+        "0008_report_reads.sql",
+        include_str!("../migrations/0008_report_reads.sql"),
+    ),
 ];
 
 /// A database file at `path` with the first `through` migrations applied, and a connection to it.
 async fn older_database(path: &Path, through: usize) -> SqliteConnection {
     let migrations = path.with_extension(format!("v{through}-migrations"));
     std::fs::create_dir_all(&migrations).unwrap();
-    for (name, sql) in &MIGRATIONS_THROUGH_7[..through] {
+    for (name, sql) in &MIGRATIONS_THROUGH_8[..through] {
         std::fs::write(migrations.join(name), sql).unwrap();
     }
     let migrator = Migrator::new(migrations.as_path()).await.unwrap();
@@ -942,7 +946,7 @@ async fn migration_7_gives_a_populated_database_a_profile_and_default_report_set
     v6_database(&path, true).await;
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(8));
+    assert_eq!(store.schema_version().await, Ok(9));
     let settings = store.settings().await.unwrap();
     assert_eq!(settings.business_name, "Old Acme");
     assert_eq!(settings.serial_threshold, Some(777));
@@ -980,7 +984,7 @@ async fn migration_7_leaves_an_empty_database_without_a_profile_until_initialize
     v6_database(&path, false).await;
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(8));
+    assert_eq!(store.schema_version().await, Ok(9));
     let mut conn = open_read_only(&path).await;
     assert!(profile_rows(&mut conn).await.is_empty());
     store
@@ -1416,8 +1420,325 @@ async fn migration_8_backfills_adjustment_kind() {
     conn.close().await.unwrap();
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(8));
+    assert_eq!(store.schema_version().await, Ok(9));
     assert_eq!(backfilled_kinds(&store).await, expected_backfill());
+    drop(store);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Version 8 rows for migration 9: open items whose original base is still in their stored
+/// values (an active sale with a live and a cancelled collection), and items of operations
+/// cancelled later (a sale in dollars and an opening), whose outstanding values were zeroed.
+fn v8_open_item_rows(true_: &str, false_: &str, now: &str) -> String {
+    let id = |prefix: &str, n: u32| format!("'00000000-0000-7000-8000-00000000{prefix}{n:03}'");
+    let mut sql = format!(
+        "INSERT INTO settings (id, business_name, base_currency) VALUES (1, 'Acme', 'MXN');
+         INSERT INTO users (id, username, display_name, password_hash, role, active, created_at)
+         VALUES ({}, 'boss', 'Boss', 'hash', 'owner', {true_}, {now});",
+        id("b", 1)
+    );
+    const AR: &str = "accounts_receivable";
+    let operations: [V8Operation; 8] = [
+        (
+            1,
+            "sale",
+            "2027-01-10",
+            "MXN",
+            "active",
+            None,
+            &[(AR, 11_600, 0), ("revenue", 0, 11_600)],
+            &[(10_000, 1_600)],
+        ),
+        (
+            2,
+            "collection",
+            "2027-01-20",
+            "MXN",
+            "active",
+            None,
+            &[("vat_output_collected", 3_000, 0), (AR, 0, 3_000)],
+            &[],
+        ),
+        (
+            3,
+            "collection",
+            "2027-01-25",
+            "MXN",
+            "cancelled",
+            None,
+            &[("vat_output_collected", 1_000, 0), (AR, 0, 1_000)],
+            &[],
+        ),
+        (
+            4,
+            "cancellation",
+            "2027-02-05",
+            "MXN",
+            "active",
+            Some(3),
+            &[(AR, 1_000, 0), ("vat_output_collected", 0, 1_000)],
+            &[],
+        ),
+        (
+            5,
+            "sale",
+            "2027-01-12",
+            "USD",
+            "cancelled",
+            None,
+            &[(AR, 12_180, 0), ("revenue", 0, 12_180)],
+            &[(10_000, 1_600), (500, 80)],
+        ),
+        (
+            6,
+            "cancellation",
+            "2027-02-10",
+            "USD",
+            "active",
+            Some(5),
+            &[("revenue", 12_180, 0), (AR, 0, 12_180)],
+            &[],
+        ),
+        (
+            7,
+            "opening",
+            "2027-01-01",
+            "MXN",
+            "cancelled",
+            None,
+            &[
+                (AR, 7_000, 0),
+                ("vat_input_pending", 160, 0),
+                ("vat_output_pending", 0, 800),
+                ("accounts_payable", 0, 1_000),
+                ("opening_balance_equity", 0, 5_360),
+            ],
+            &[],
+        ),
+        (
+            8,
+            "cancellation",
+            "2027-03-01",
+            "MXN",
+            "active",
+            Some(7),
+            &[
+                ("vat_output_pending", 800, 0),
+                ("accounts_payable", 1_000, 0),
+                ("opening_balance_equity", 5_360, 0),
+                (AR, 0, 7_000),
+                ("vat_input_pending", 0, 160),
+            ],
+            &[],
+        ),
+    ];
+    for (n, kind, on, currency, status, cancels, entry_lines, lines) in operations {
+        sql.push_str(&format!(
+            "INSERT INTO journal_entries (id, entry_date, memo, created_at)
+             VALUES ({}, '{on}', 'old', {now});",
+            id("e", n)
+        ));
+        for (line_no, (key, debit, credit)) in entry_lines.iter().enumerate() {
+            sql.push_str(&format!(
+                "INSERT INTO journal_lines (entry_id, line_no, account_kind, account_key, debit, credit)
+                 VALUES ({}, {line_no}, 'system', '{key}', {debit}, {credit});",
+                id("e", n)
+            ));
+        }
+        let cancels = cancels.map_or("NULL".to_owned(), |of| id("a", of));
+        sql.push_str(&format!(
+            "INSERT INTO operations (id, kind, op_date, currency, memo, status, cancels_id,
+                                     journal_entry_id, created_by, created_at)
+             VALUES ({}, '{kind}', '{on}', '{currency}', 'old', '{status}', {cancels}, {}, {},
+                     {now});",
+            id("a", n),
+            id("e", n),
+            id("b", 1)
+        ));
+        for (line_no, (subtotal_base, tax_base)) in lines.iter().enumerate() {
+            sql.push_str(&format!(
+                "INSERT INTO operation_lines (operation_id, line_no, description, subtotal, tax_kind,
+                                              tax, total, subtotal_base, tax_base, cost_base)
+                 VALUES ({}, {line_no}, 'old', 0, 'exempt', 0, 0, {subtotal_base}, {tax_base}, 0);",
+                id("a", n)
+            ));
+        }
+    }
+    let items: [V8Item; 5] = [
+        (
+            1,
+            1,
+            "receivable",
+            "MXN",
+            11_600,
+            8_600,
+            8_600,
+            1_200,
+            true_,
+        ),
+        (2, 5, "receivable", "USD", 600, 0, 0, 0, false_),
+        (3, 7, "receivable", "MXN", 5_000, 0, 0, 0, false_),
+        (4, 7, "receivable", "USD", 100, 0, 0, 0, false_),
+        (5, 7, "payable", "USD", 50, 0, 0, 0, false_),
+    ];
+    for (n, operation, kind, currency, original, outstanding, base, vat, active) in items {
+        sql.push_str(&format!(
+            "INSERT INTO open_items (id, operation_id, kind, currency, original, outstanding,
+                                     outstanding_base, vat_pending_base, active)
+             VALUES ({}, {}, '{kind}', '{currency}', {original}, {outstanding}, {base}, {vat},
+                     {active});",
+            id("c", n),
+            id("a", operation)
+        ));
+    }
+    for (n, operation, amount, vat) in [(1, 2, 3_000, 400), (2, 3, 1_000, 100)] {
+        sql.push_str(&format!(
+            "INSERT INTO settlements (id, operation_id, open_item_id, amount, carrying_base,
+                                      paid_base, vat_base)
+             VALUES ({}, {}, {}, {amount}, {amount}, {amount}, {vat});",
+            id("d", n),
+            id("a", operation),
+            id("c", 1)
+        ));
+    }
+    sql
+}
+
+/// (item, operation, kind, currency, original, outstanding, base, VAT pending, active).
+type V8Item<'a> = (u32, u32, &'a str, &'a str, i64, i64, i64, i64, &'a str);
+
+/// (operation, kind, date, currency, status, cancelled operation, entry lines, line bases).
+type V8Operation = (
+    u32,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<u32>,
+    &'static [(&'static str, i64, i64)],
+    &'static [(i64, i64)],
+);
+
+/// What [`v8_open_item_rows`] shows on 2027-01-31 once migration 9 has backfilled the original
+/// values: every item counts in full, so receivables and payables add up to the ledger. The VAT
+/// of the two receivables of the cancelled opening cannot be split and stays 0.
+async fn assert_backfilled_open_items(store: &impl Store) {
+    use gridflow_store::{OpenItem, OpenItemAt, OpenItemKind};
+    let id = |prefix: &str, n: u32| {
+        Uuid::parse_str(&format!("00000000-0000-7000-8000-00000000{prefix}{n:03}")).unwrap()
+    };
+    let day = |month, day| NaiveDate::from_ymd_opt(2027, month, day).unwrap();
+    let item = |n: u32,
+                operation: u32,
+                kind: OpenItemKind,
+                currency: &str,
+                original: i64,
+                document_date: NaiveDate,
+                (outstanding, base, vat): (i64, i64, i64)| OpenItemAt {
+        item: OpenItem {
+            id: id("c", n),
+            operation_id: id("a", operation),
+            kind,
+            contact_id: None,
+            currency: Currency::parse(currency).unwrap(),
+            due_date: None,
+            original,
+            outstanding,
+            outstanding_base: base,
+            vat_pending_base: vat,
+            active: true,
+        },
+        document_date,
+        contact_name: None,
+    };
+    let receivable = OpenItemKind::Receivable;
+    let on = day(1, 31);
+    let mut reader = store.read_snapshot().await.unwrap();
+    let receivables = reader.open_items_at(receivable, on).await.unwrap();
+    let payables = reader
+        .open_items_at(OpenItemKind::Payable, on)
+        .await
+        .unwrap();
+    let ar = reader
+        .account_balance(&AccountRef::System(SystemAccount::AccountsReceivable), on)
+        .await
+        .unwrap();
+    let ap = reader
+        .account_balance(&AccountRef::System(SystemAccount::AccountsPayable), on)
+        .await
+        .unwrap();
+    drop(reader);
+    assert_eq!(
+        receivables,
+        vec![
+            item(
+                1,
+                1,
+                receivable,
+                "MXN",
+                11_600,
+                day(1, 10),
+                (7_600, 7_600, 1_100)
+            ),
+            item(
+                2,
+                5,
+                receivable,
+                "USD",
+                600,
+                day(1, 12),
+                (600, 12_180, 1_680)
+            ),
+            item(3, 7, receivable, "MXN", 5_000, day(1, 1), (5_000, 5_000, 0)),
+            item(4, 7, receivable, "USD", 100, day(1, 1), (100, 2_000, 0)),
+        ]
+    );
+    assert_eq!(
+        payables,
+        vec![item(
+            5,
+            7,
+            OpenItemKind::Payable,
+            "USD",
+            50,
+            day(1, 1),
+            (50, 1_000, 160)
+        )]
+    );
+    assert_eq!(
+        receivables
+            .iter()
+            .map(|row| row.item.outstanding_base)
+            .sum::<i64>(),
+        ar
+    );
+    assert_eq!(
+        payables
+            .iter()
+            .map(|row| row.item.outstanding_base)
+            .sum::<i64>(),
+        -ap
+    );
+}
+
+#[tokio::test]
+async fn migration_9_backfills_open_item_original_base() {
+    let dir = scratch_dir();
+    let path = dir.join("books.db");
+    let mut conn = older_database(&path, 8).await;
+    sqlx::raw_sql(AssertSqlSafe(v8_open_item_rows(
+        "1",
+        "0",
+        "'2027-01-10T00:00:00Z'",
+    )))
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    conn.close().await.unwrap();
+
+    let store = SqliteStore::connect(&url(&path)).await.unwrap();
+    assert_eq!(store.schema_version().await, Ok(9));
+    assert_backfilled_open_items(&store).await;
     drop(store);
     std::fs::remove_dir_all(&dir).ok();
 }

@@ -1,0 +1,43 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.id AS \"id!\",\n                      COALESCE(SUM(m.amount) FILTER (WHERE m.amount > 0), 0)::BIGINT\n                          AS \"inflow!\",\n                      COALESCE(SUM(m.amount) FILTER (WHERE m.amount < 0), 0)::BIGINT\n                          AS \"outflow!\"\n               FROM money_accounts a\n               LEFT JOIN (SELECT mm.account_id, mm.amount\n                          FROM money_movements mm JOIN operations o ON o.id = mm.operation_id\n                          WHERE o.op_date BETWEEN $1 AND $2) m ON m.account_id = a.id\n               GROUP BY a.id ORDER BY a.created_at, a.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "money_accounts",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "inflow!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "outflow!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Date",
+        "Date"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "059dff57e1180cfa1515d195229d6ff33f19f5e9d1904f8eae2a14069aa68765"
+}

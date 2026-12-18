@@ -1,0 +1,54 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT i.product_id AS \"product_id!: Hyphenated\", COUNT(*) AS \"units!: i64\",\n                      SUM(x.cost_in) AS \"cost_in!: i64\", SUM(x.cost_out) AS \"cost_out!: i64\",\n                      SUM((SELECT COALESCE(SUM(a.amount), 0)\n                           FROM cost_adjustments a JOIN operation_spans s_a ON s_a.id = a.operation_id\n                           WHERE a.serial_item_id = i.id AND s_a.effective_from <= ?1\n                                 AND (s_a.effective_until IS NULL OR s_a.effective_until > ?1)))\n                          AS \"adjusted_at!: i64\"\n               FROM (SELECT m.serial_item_id AS item_id,\n                            SUM(CASE WHEN m.direction = 'in' THEN 1 ELSE -1 END) AS net,\n                            SUM(CASE WHEN m.direction = 'in' THEN m.cost ELSE 0 END) AS cost_in,\n                            SUM(CASE WHEN m.direction = 'out' THEN m.cost ELSE 0 END) AS cost_out\n                     FROM serial_movements m JOIN operation_spans s ON s.id = m.operation_id\n                     WHERE s.effective_from <= ?1\n                           AND (s.effective_until IS NULL OR s.effective_until > ?1)\n                     GROUP BY m.serial_item_id) x\n               JOIN serial_items i ON i.id = x.item_id\n               JOIN products p ON p.id = i.product_id\n               WHERE x.net = 1 AND p.serial_tracked = 1\n               GROUP BY i.product_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "product_id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "serial_items",
+            "name": "product_id"
+          }
+        }
+      },
+      {
+        "name": "units!: i64",
+        "ordinal": 1,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "cost_in!: i64",
+        "ordinal": 2,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "cost_out!: i64",
+        "ordinal": 3,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "adjusted_at!: i64",
+        "ordinal": 4,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "8d6f785bcf77d34a8b3e5983961426be4871b0685641c704166da080462e9097"
+}

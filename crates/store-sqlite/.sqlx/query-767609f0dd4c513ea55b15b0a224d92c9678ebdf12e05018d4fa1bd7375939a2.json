@@ -1,0 +1,215 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT i.id AS \"id!: Hyphenated\", i.operation_id AS \"operation_id!: Hyphenated\",\n                      i.kind AS \"kind!\", i.contact_id AS \"contact_id?: Hyphenated\",\n                      i.currency AS \"currency!\", i.due_date AS \"due_date?\",\n                      i.original AS \"original!: i64\", i.outstanding AS \"outstanding!: i64\",\n                      i.outstanding_base AS \"outstanding_base!: i64\",\n                      i.vat_pending_base AS \"vat_pending_base!: i64\", i.active AS \"active!: bool\",\n                      i.original_base AS \"original_base!: i64\",\n                      i.original_vat_pending_base AS \"original_vat_pending_base!: i64\",\n                      s.effective_from AS \"document_date!\", c.name AS \"contact_name?\",\n                      (SELECT COALESCE(SUM(CASE WHEN ss.effective_from <= ?1\n                                                     AND (ss.effective_until IS NULL\n                                                          OR ss.effective_until > ?1)\n                                                THEN st.amount ELSE 0 END), 0)\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"amount_at!: i64\",\n                      (SELECT COALESCE(SUM(CASE WHEN ss.effective_from <= ?1\n                                                     AND (ss.effective_until IS NULL\n                                                          OR ss.effective_until > ?1)\n                                                THEN st.carrying_base ELSE 0 END), 0)\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"carrying_at!: i64\",\n                      (SELECT COALESCE(SUM(CASE WHEN ss.effective_from <= ?1\n                                                     AND (ss.effective_until IS NULL\n                                                          OR ss.effective_until > ?1)\n                                                THEN st.vat_base ELSE 0 END), 0)\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"vat_at!: i64\"\n               FROM open_items i\n               JOIN operation_spans s ON s.id = i.operation_id\n               LEFT JOIN contacts c ON c.id = i.contact_id\n               WHERE i.kind = ?2 AND s.effective_from <= ?1\n                     AND (s.effective_until IS NULL OR s.effective_until > ?1)",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "operation_id!: Hyphenated",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "operation_id"
+          }
+        }
+      },
+      {
+        "name": "kind!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "contact_id?: Hyphenated",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "contact_id"
+          }
+        }
+      },
+      {
+        "name": "currency!",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "currency"
+          }
+        }
+      },
+      {
+        "name": "due_date?",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "due_date"
+          }
+        }
+      },
+      {
+        "name": "original!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "original"
+          }
+        }
+      },
+      {
+        "name": "outstanding!: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "outstanding"
+          }
+        }
+      },
+      {
+        "name": "outstanding_base!: i64",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "outstanding_base"
+          }
+        }
+      },
+      {
+        "name": "vat_pending_base!: i64",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "vat_pending_base"
+          }
+        }
+      },
+      {
+        "name": "active!: bool",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "active"
+          }
+        }
+      },
+      {
+        "name": "original_base!: i64",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "original_base"
+          }
+        }
+      },
+      {
+        "name": "original_vat_pending_base!: i64",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "original_vat_pending_base"
+          }
+        }
+      },
+      {
+        "name": "document_date!",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "op_date"
+          }
+        }
+      },
+      {
+        "name": "contact_name?",
+        "ordinal": 14,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "contacts",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "amount_at!: i64",
+        "ordinal": 15,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "carrying_at!: i64",
+        "ordinal": 16,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "vat_at!: i64",
+        "ordinal": 17,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "767609f0dd4c513ea55b15b0a224d92c9678ebdf12e05018d4fa1bd7375939a2"
+}

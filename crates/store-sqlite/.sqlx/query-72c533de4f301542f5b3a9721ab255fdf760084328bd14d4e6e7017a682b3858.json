@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO open_items\n             (id, operation_id, kind, contact_id, currency, due_date, original, outstanding,\n              outstanding_base, vat_pending_base, active, original_base,\n              original_vat_pending_base)\n         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 13
+    },
+    "nullable": []
+  },
+  "hash": "72c533de4f301542f5b3a9721ab255fdf760084328bd14d4e6e7017a682b3858"
+}

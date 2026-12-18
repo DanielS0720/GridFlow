@@ -30,22 +30,22 @@ fn asset_write_error(error: sqlx::Error) -> StoreError {
     }
 }
 
-struct AssetRow {
-    id: Uuid,
-    operation_id: Uuid,
-    name: String,
-    category: String,
-    cost_base: i64,
-    annual_rate_bp: i32,
-    in_service_date: NaiveDate,
-    depreciated_through: Option<NaiveDate>,
-    accumulated_base: i64,
-    status: String,
-    disposal_operation_id: Option<Uuid>,
+pub(crate) struct AssetRow {
+    pub(crate) id: Uuid,
+    pub(crate) operation_id: Uuid,
+    pub(crate) name: String,
+    pub(crate) category: String,
+    pub(crate) cost_base: i64,
+    pub(crate) annual_rate_bp: i32,
+    pub(crate) in_service_date: NaiveDate,
+    pub(crate) depreciated_through: Option<NaiveDate>,
+    pub(crate) accumulated_base: i64,
+    pub(crate) status: String,
+    pub(crate) disposal_operation_id: Option<Uuid>,
 }
 
 impl AssetRow {
-    fn into_asset(self) -> Result<FixedAsset, StoreError> {
+    pub(crate) fn into_asset(self) -> Result<FixedAsset, StoreError> {
         Ok(FixedAsset {
             id: self.id,
             operation_id: self.operation_id,

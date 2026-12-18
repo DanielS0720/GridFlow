@@ -1,0 +1,68 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT l.product_id AS \"product_id!: Hyphenated\",\n                      SUM(l.qty_in) AS \"qty_in!: i64\",\n                      SUM((SELECT COALESCE(SUM(c.quantity), 0)\n                           FROM inventory_consumptions c JOIN operation_spans cs ON cs.id = c.operation_id\n                           WHERE c.layer_id = l.id AND cs.effective_from <= ?1\n                                 AND (cs.effective_until IS NULL OR cs.effective_until > ?1)))\n                          AS \"qty_out!: i64\",\n                      SUM(l.cost_in) AS \"cost_in!: i64\",\n                      SUM((SELECT COALESCE(SUM(a.amount), 0)\n                           FROM cost_adjustments a JOIN operation_spans s_a ON s_a.id = a.operation_id\n                           WHERE a.layer_id = l.id AND s_a.effective_until IS NULL))\n                          AS \"adjusted_now!: i64\",\n                      SUM((SELECT COALESCE(SUM(a.amount), 0)\n                           FROM cost_adjustments a JOIN operation_spans s_a ON s_a.id = a.operation_id\n                           WHERE a.layer_id = l.id AND s_a.effective_from <= ?1\n                                 AND (s_a.effective_until IS NULL OR s_a.effective_until > ?1)))\n                          AS \"adjusted_at!: i64\",\n                      SUM((SELECT COALESCE(SUM(c.cost), 0)\n                           FROM inventory_consumptions c JOIN operation_spans cs ON cs.id = c.operation_id\n                           WHERE c.layer_id = l.id AND cs.effective_from <= ?1\n                                 AND (cs.effective_until IS NULL OR cs.effective_until > ?1)))\n                          AS \"cost_out!: i64\"\n               FROM inventory_layers l\n               JOIN products p ON p.id = l.product_id\n               JOIN operation_spans s ON s.id = l.operation_id\n               WHERE p.serial_tracked = 0 AND s.effective_from <= ?1\n                     AND (s.effective_until IS NULL OR s.effective_until > ?1)\n               GROUP BY l.product_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "product_id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "product_id"
+          }
+        }
+      },
+      {
+        "name": "qty_in!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "qty_out!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "cost_in!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "adjusted_now!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "adjusted_at!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "cost_out!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "79588b456d091c9f67169e7b389246fe730349f4b52cabb20fb57a614141eaf3"
+}

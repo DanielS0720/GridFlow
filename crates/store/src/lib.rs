@@ -25,8 +25,10 @@ pub use model::{
     plan_product_key_backfill, product_key,
 };
 pub use report::{
-    ReportLine, ReportReader, cash_income_of, counted_on, sort_account_totals, sort_report_lines,
-    sum_by_day,
+    FixedAssetAt, LayerSums, MoneyMovementRow, OpenItemAt, ReportLine, ReportReader, SerialSums,
+    SettledSums, cash_income_of, counted_on, fixed_asset_at, money_flows, month_end, open_item_at,
+    sort_account_totals, sort_open_items_at, sort_report_lines, stock_rows, sum_by_day,
+    truncate_to,
 };
 pub use tx::{REVERSED_ENTRY_NOT_FOUND, StoreTx, validate_entry};
 

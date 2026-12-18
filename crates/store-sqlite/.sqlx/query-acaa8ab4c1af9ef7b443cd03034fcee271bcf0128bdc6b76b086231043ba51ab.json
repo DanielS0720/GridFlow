@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT o.op_date AS \"op_date!\", o.id AS \"operation_id!: Hyphenated\",\n                      o.kind AS \"kind!\", o.memo AS \"memo!\",\n                      m.account_id AS \"account_id!: Hyphenated\", m.amount AS \"amount!: i64\",\n                      m.amount_base AS \"amount_base!: i64\"\n               FROM money_movements m JOIN operations o ON o.id = m.operation_id\n               WHERE o.op_date BETWEEN ?1 AND ?2\n               ORDER BY o.op_date, o.id, m.id\n               LIMIT ?3",
+  "describe": {
+    "columns": [
+      {
+        "name": "op_date!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "op_date"
+          }
+        }
+      },
+      {
+        "name": "operation_id!: Hyphenated",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "kind!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "memo!",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "memo"
+          }
+        }
+      },
+      {
+        "name": "account_id!: Hyphenated",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "money_movements",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "name": "amount!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "money_movements",
+            "name": "amount"
+          }
+        }
+      },
+      {
+        "name": "amount_base!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "money_movements",
+            "name": "amount_base"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "acaa8ab4c1af9ef7b443cd03034fcee271bcf0128bdc6b76b086231043ba51ab"
+}

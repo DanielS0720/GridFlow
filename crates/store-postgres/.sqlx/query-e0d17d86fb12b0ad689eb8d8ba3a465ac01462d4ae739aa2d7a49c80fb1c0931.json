@@ -1,0 +1,70 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.product_id AS \"product_id!\",\n                      SUM(l.qty_in)::BIGINT AS \"qty_in!\",\n                      SUM((SELECT COALESCE(SUM(c.quantity), 0)\n                           FROM inventory_consumptions c JOIN operation_spans cs ON cs.id = c.operation_id\n                           WHERE c.layer_id = l.id AND cs.effective_from <= $1\n                                 AND (cs.effective_until IS NULL OR cs.effective_until > $1)))::BIGINT\n                          AS \"qty_out!\",\n                      SUM(l.cost_in)::BIGINT AS \"cost_in!\",\n                      SUM((SELECT COALESCE(SUM(a.amount), 0)\n                           FROM cost_adjustments a JOIN operation_spans s_a ON s_a.id = a.operation_id\n                           WHERE a.layer_id = l.id AND s_a.effective_until IS NULL))::BIGINT\n                          AS \"adjusted_now!\",\n                      SUM((SELECT COALESCE(SUM(a.amount), 0)\n                           FROM cost_adjustments a JOIN operation_spans s_a ON s_a.id = a.operation_id\n                           WHERE a.layer_id = l.id AND s_a.effective_from <= $1\n                                 AND (s_a.effective_until IS NULL OR s_a.effective_until > $1)))::BIGINT\n                          AS \"adjusted_at!\",\n                      SUM((SELECT COALESCE(SUM(c.cost), 0)\n                           FROM inventory_consumptions c JOIN operation_spans cs ON cs.id = c.operation_id\n                           WHERE c.layer_id = l.id AND cs.effective_from <= $1\n                                 AND (cs.effective_until IS NULL OR cs.effective_until > $1)))::BIGINT\n                          AS \"cost_out!\"\n               FROM inventory_layers l\n               JOIN products p ON p.id = l.product_id\n               JOIN operation_spans s ON s.id = l.operation_id\n               WHERE NOT p.serial_tracked AND s.effective_from <= $1\n                     AND (s.effective_until IS NULL OR s.effective_until > $1)\n               GROUP BY l.product_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "product_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "product_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "qty_in!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "qty_out!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "cost_in!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "adjusted_now!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "adjusted_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "cost_out!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Date"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "e0d17d86fb12b0ad689eb8d8ba3a465ac01462d4ae739aa2d7a49c80fb1c0931"
+}
