@@ -771,9 +771,9 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
   - `pub fn render_pdf(template: Template, data: &serde_json::Value, sankey_svg: Option<&str>, logo: Option<&Logo>) -> Result<Vec<u8>, ApiError>`: `typst::compile::<PagedDocument>` then `typst_pdf::pdf`. Compile errors are logged and returned as `500 internal_error`. `pub fn document_text(...) -> Result<String, ApiError>` (for tests: concatenated text of all frames).
   - `GET /reports/income-statement/pdf?<ReportQuery>` → `application/pdf`, `Content-Disposition: attachment; filename="estado-de-resultados-2027-03.pdf"` (English: `income-statement-2027-03.pdf`). It holds KPIs with comparatives, the Sankey, the statement table, and the notes (ISR estimate clearly marked, §4).
 
-- [ ] **Step 1: Write the failing tests** (SQLite only, Global Constraints timing): `pdf_starts_with_magic`; `pdf_text_has_title_business_and_kpis` (es: "Estado de resultados", the business name, "ISR estimado" when a regime is set; en: "Income statement"); `hostile_names_render_literally` (business `#set page(width: 1pt)` and category `$x$ [y]` → the document text contains them verbatim and the page is A4; Review Focus 4); `svg_logo_and_png_logo_render`; `empty_period_pdf_renders` (Review Focus 3); `world_refuses_other_files`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass. Note the warm and cold build time of `gridflow-api` in the PR.
-- [ ] **Step 5:** Commit `feat(api): typst pdf engine and income statement pdf`.
+- [x] **Step 1: Write the failing tests** (SQLite only, Global Constraints timing): `pdf_starts_with_magic`; `pdf_text_has_title_business_and_kpis` (es: "Estado de resultados", the business name, "ISR estimado" when a regime is set; en: "Income statement"); `hostile_names_render_literally` (business `#set page(width: 1pt)` and category `$x$ [y]` → the document text contains them verbatim and the page is A4; Review Focus 4); `svg_logo_and_png_logo_render`; `empty_period_pdf_renders` (Review Focus 3); `world_refuses_other_files`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass. Note the warm and cold build time of `gridflow-api` in the PR.
+- [x] **Step 5:** Commit `feat(api): typst pdf engine and income statement pdf`.
 
 ---
 
