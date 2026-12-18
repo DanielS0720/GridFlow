@@ -2400,8 +2400,32 @@ async fn operations_round_trip<S: Store>(store: &S) {
             .operation_detail(cancelled.id)
             .await
             .map(|detail| detail.operation),
-        Ok(cancelled),
+        Ok(cancelled.clone()),
         "only the status changed"
+    );
+
+    let (reversal_entry, mut reversal) =
+        drafted(&owner, 3, OperationKind::Cancellation, date(2026, 12, 10));
+    reversal.contact_id = Some(customer.id);
+    reversal.cancels_id = Some(cancelled.id);
+    write_operation(store, &(reversal_entry.clone(), reversal.clone()), &[]).await;
+    let detail = store
+        .operation_detail(reversal.id)
+        .await
+        .expect("operation_detail");
+    assert_eq!(detail.operation, reversal);
+    assert_eq!(
+        detail.operation.cancels_id,
+        Some(cancelled.id),
+        "a cancellation keeps the operation it cancels"
+    );
+    assert_eq!(detail.operation.related_id, None);
+    assert_eq!(detail.lines, Vec::new());
+    assert_eq!(detail.entry, reversal_entry);
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.lock_operation(reversal.id).await.map(|op| op.cancels_id),
+        Ok(Some(cancelled.id))
     );
 }
 

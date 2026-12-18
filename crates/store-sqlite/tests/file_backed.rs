@@ -548,3 +548,34 @@ async fn phase_2_tables_enforce_their_checks() {
     drop(store);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+const BROKEN_SOURCE_PAIRS: [&str; 4] = [
+    "INSERT INTO cost_adjustments (operation_id, layer_id, serial_item_id, amount)
+     VALUES ('op1', NULL, NULL, 1)",
+    "INSERT INTO cost_adjustments (operation_id, layer_id, serial_item_id, amount)
+     VALUES ('op1', 'layer1', 'item1', 1)",
+    "INSERT INTO operation_lines (operation_id, line_no, description, subtotal, tax_kind, tax,
+     total, subtotal_base, tax_base, source_operation_id, source_line_no)
+     VALUES ('op1', 0, 'x', 1, 'exempt', 0, 1, 1, 0, 'op0', NULL)",
+    "INSERT INTO operation_lines (operation_id, line_no, description, subtotal, tax_kind, tax,
+     total, subtotal_base, tax_base, source_operation_id, source_line_no)
+     VALUES ('op1', 0, 'x', 1, 'exempt', 0, 1, 1, 0, NULL, 0)",
+];
+
+#[tokio::test]
+async fn source_pair_checks_refuse_half_a_source() {
+    let dir = scratch_dir();
+    let url = url(&dir.join("books.db"));
+    let store = SqliteStore::connect(&url).await.unwrap();
+    let mut admin = SqliteConnection::connect(&url).await.unwrap();
+    for sql in BROKEN_SOURCE_PAIRS {
+        let error = sqlx::raw_sql(sql).execute(&mut admin).await.unwrap_err();
+        assert!(
+            error.to_string().contains("CHECK constraint failed"),
+            "{sql}: {error}"
+        );
+    }
+    admin.close().await.unwrap();
+    drop(store);
+    std::fs::remove_dir_all(&dir).ok();
+}
