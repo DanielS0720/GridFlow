@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT operation_id AS \"operation_id!: Hyphenated\", line_no AS \"line_no!\",\n                  layer_id AS \"layer_id!: Hyphenated\", quantity AS \"quantity!: i64\",\n                  cost AS \"cost!: i64\"\n           FROM inventory_consumptions WHERE operation_id = ? ORDER BY line_no, layer_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "operation_id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "inventory_consumptions",
+            "name": "operation_id"
+          }
+        }
+      },
+      {
+        "name": "line_no!",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "inventory_consumptions",
+            "name": "line_no"
+          }
+        }
+      },
+      {
+        "name": "layer_id!: Hyphenated",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "inventory_consumptions",
+            "name": "layer_id"
+          }
+        }
+      },
+      {
+        "name": "quantity!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "inventory_consumptions",
+            "name": "quantity"
+          }
+        }
+      },
+      {
+        "name": "cost!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "inventory_consumptions",
+            "name": "cost"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "da53c78b5c4f5eba816cc49a8efa6e8b0a272a019f5768d849afbb83b9719a17"
+}

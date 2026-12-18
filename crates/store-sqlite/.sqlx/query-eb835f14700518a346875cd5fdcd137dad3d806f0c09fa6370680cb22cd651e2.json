@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: Hyphenated\", operation_id AS \"operation_id!: Hyphenated\",\n                  account_id AS \"account_id!: Hyphenated\", amount AS \"amount!: i64\",\n                  amount_base AS \"amount_base!: i64\"\n           FROM money_movements WHERE operation_id = ? ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "money_movements",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "operation_id!: Hyphenated",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "money_movements",
+            "name": "operation_id"
+          }
+        }
+      },
+      {
+        "name": "account_id!: Hyphenated",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "money_movements",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "name": "amount!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "money_movements",
+            "name": "amount"
+          }
+        }
+      },
+      {
+        "name": "amount_base!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "money_movements",
+            "name": "amount_base"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "eb835f14700518a346875cd5fdcd137dad3d806f0c09fa6370680cb22cd651e2"
+}

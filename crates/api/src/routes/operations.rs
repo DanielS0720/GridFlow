@@ -1,0 +1,416 @@
+//! `/api/v1/operations`: every recorded business event, with what it wrote.
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+use chrono::{DateTime, NaiveDate, Utc};
+use gridflow_core::{AccountRef, ExchangeRate, JournalEntry, Quantity, TaxTreatment};
+use gridflow_store::{
+    MoneyMovement, Operation, OperationDetail, OperationFilter, OperationKind, OperationLine,
+    OperationStatus, SettlementRow,
+};
+use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
+
+use crate::AppState;
+use crate::auth::extract::{AuthUser, Writer};
+use crate::error::{ApiError, ErrorBody};
+use crate::extract::{ApiJson, ApiPath, ApiQuery};
+use crate::ops::cancel::{CancelRequest, cancel};
+use crate::routes::purchases::PostedOperationResponse;
+
+/// An exchange rate as the API shows it: a decimal string with exactly 6 decimals.
+pub(crate) fn rate_text(rate: ExchangeRate) -> String {
+    format!("{}.{:06}", rate.micro / 1_000_000, rate.micro % 1_000_000)
+}
+
+/// The header of an operation.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct OperationDto {
+    pub id: Uuid,
+    /// What the operation is, such as `purchase` or `sale`.
+    #[schema(value_type = String, example = "purchase")]
+    pub kind: OperationKind,
+    pub date: NaiveDate,
+    pub contact_id: Option<Uuid>,
+    /// The document currency every amount of its lines is in. For a transfer, which has no
+    /// lines, it is the sending money account's currency and informational only.
+    #[schema(value_type = String, example = "MXN")]
+    pub currency: String,
+    /// The exchange rate to the base currency, as a decimal string, or `null` in the base
+    /// currency. For a transfer, which has no lines, it is informational: it is what the request
+    /// stated, and `null` when either money account is in the base currency (a transfer from a
+    /// foreign account into a base-currency account has `rate: null`). The base values of a
+    /// transfer come from `movements` and `entry`, never from `amount × rate`.
+    #[schema(example = "17.500000")]
+    pub rate: Option<String>,
+    pub memo: String,
+    /// `active` or `cancelled`.
+    #[schema(value_type = String, example = "active")]
+    pub status: OperationStatus,
+    /// The operation this one belongs to, such as the sale a return is about.
+    pub related_id: Option<Uuid>,
+    /// The operation this one cancels.
+    pub cancels_id: Option<Uuid>,
+    pub journal_entry_id: Uuid,
+    /// The user who recorded it.
+    pub created_by: Uuid,
+    pub created_at: DateTime<Utc>,
+}
+
+impl From<Operation> for OperationDto {
+    fn from(op: Operation) -> Self {
+        OperationDto {
+            id: op.id,
+            kind: op.kind,
+            date: op.date,
+            contact_id: op.contact_id,
+            currency: op.currency.code().to_owned(),
+            rate: op.rate.map(rate_text),
+            memo: op.memo,
+            status: op.status,
+            related_id: op.related_id,
+            cancels_id: op.cancels_id,
+            journal_entry_id: op.journal_entry_id,
+            created_by: op.created_by,
+            created_at: op.created_at,
+        }
+    }
+}
+
+/// One line of an operation. Amounts are minor units of the operation's currency, except the
+/// `*_base` ones, which are in the base currency.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct OperationLineDto {
+    pub line_no: i32,
+    pub product_id: Option<Uuid>,
+    pub category_id: Option<Uuid>,
+    pub fixed_asset_id: Option<Uuid>,
+    pub description: String,
+    /// A decimal string with up to 3 decimals.
+    #[schema(value_type = Option<String>, example = "2")]
+    pub quantity: Option<Quantity>,
+    pub unit_price: Option<i64>,
+    pub subtotal: i64,
+    /// `{"rate":{"basis_points":1600}}` or `"exempt"`.
+    #[schema(value_type = Object)]
+    pub treatment: TaxTreatment,
+    pub tax: i64,
+    pub total: i64,
+    pub subtotal_base: i64,
+    pub tax_base: i64,
+    /// The inventory cost the line took out of stock, in the base currency.
+    pub cost_base: i64,
+    /// The operation and line this line reduces or reverses.
+    pub source_operation_id: Option<Uuid>,
+    pub source_line_no: Option<i32>,
+}
+
+impl From<OperationLine> for OperationLineDto {
+    fn from(line: OperationLine) -> Self {
+        OperationLineDto {
+            line_no: line.line_no,
+            product_id: line.product_id,
+            category_id: line.category_id,
+            fixed_asset_id: line.fixed_asset_id,
+            description: line.description,
+            quantity: line.quantity,
+            unit_price: line.unit_price,
+            subtotal: line.subtotal,
+            treatment: line.treatment,
+            tax: line.tax,
+            total: line.total,
+            subtotal_base: line.subtotal_base,
+            tax_base: line.tax_base,
+            cost_base: line.cost_base,
+            source_operation_id: line.source.map(|(id, _)| id),
+            source_line_no: line.source.map(|(_, line_no)| line_no),
+        }
+    }
+}
+
+/// One payment or collection applied to an open item.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct SettlementDto {
+    pub id: Uuid,
+    pub open_item_id: Uuid,
+    /// In minor units of the open item's currency.
+    pub amount: i64,
+    /// The base value the paid part was carried at.
+    pub carrying_base: i64,
+    /// The base value actually paid; the difference to `carrying_base` is an exchange gain or
+    /// loss.
+    pub paid_base: i64,
+    /// The VAT moved from pending to collected or paid, in the base currency.
+    pub vat_base: i64,
+}
+
+impl From<SettlementRow> for SettlementDto {
+    fn from(row: SettlementRow) -> Self {
+        SettlementDto {
+            id: row.id,
+            open_item_id: row.open_item_id,
+            amount: row.amount,
+            carrying_base: row.carrying_base,
+            paid_base: row.paid_base,
+            vat_base: row.vat_base,
+        }
+    }
+}
+
+/// Money entering (positive) or leaving (negative) a money account.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct MoneyMovementDto {
+    pub id: Uuid,
+    pub money_account_id: Uuid,
+    /// In minor units of the account's currency.
+    pub amount: i64,
+    pub amount_base: i64,
+}
+
+impl From<MoneyMovement> for MoneyMovementDto {
+    fn from(row: MoneyMovement) -> Self {
+        MoneyMovementDto {
+            id: row.id,
+            money_account_id: row.account_id,
+            amount: row.amount,
+            amount_base: row.amount_base,
+        }
+    }
+}
+
+/// One line of a journal entry, in minor units of the base currency.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct JournalLineDto {
+    /// A system account such as `inventory` or `accounts_payable`, or `money` for a money
+    /// account.
+    #[schema(example = "inventory")]
+    pub account: String,
+    /// The money account, when `account` is `money`.
+    pub money_account_id: Option<Uuid>,
+    pub debit: i64,
+    pub credit: i64,
+    pub category_id: Option<Uuid>,
+}
+
+/// The balanced journal entry an operation posted.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct JournalEntryDto {
+    pub id: Uuid,
+    pub date: NaiveDate,
+    pub memo: String,
+    /// The entry this one reverses.
+    pub reverses: Option<Uuid>,
+    pub lines: Vec<JournalLineDto>,
+}
+
+impl From<JournalEntry> for JournalEntryDto {
+    fn from(entry: JournalEntry) -> Self {
+        JournalEntryDto {
+            id: entry.id,
+            date: entry.date,
+            memo: entry.memo,
+            reverses: entry.reverses,
+            lines: entry
+                .lines
+                .into_iter()
+                .map(|line| {
+                    let (account, money_account_id) = match line.account {
+                        AccountRef::System(account) => (account.key().to_owned(), None),
+                        AccountRef::Money(id) => ("money".to_owned(), Some(id)),
+                    };
+                    JournalLineDto {
+                        account,
+                        money_account_id,
+                        debit: line.debit,
+                        credit: line.credit,
+                        category_id: line.category_id,
+                    }
+                })
+                .collect(),
+        }
+    }
+}
+
+/// An operation with everything it wrote.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct OperationDetailDto {
+    #[serde(flatten)]
+    pub header: OperationDto,
+    pub lines: Vec<OperationLineDto>,
+    pub settlements: Vec<SettlementDto>,
+    pub movements: Vec<MoneyMovementDto>,
+    pub entry: JournalEntryDto,
+}
+
+impl From<OperationDetail> for OperationDetailDto {
+    fn from(detail: OperationDetail) -> Self {
+        OperationDetailDto {
+            header: detail.operation.into(),
+            lines: detail.lines.into_iter().map(Into::into).collect(),
+            settlements: detail.settlements.into_iter().map(Into::into).collect(),
+            movements: detail.movements.into_iter().map(Into::into).collect(),
+            entry: detail.entry.into(),
+        }
+    }
+}
+
+/// One operation.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OperationResponse {
+    pub operation: OperationDetailDto,
+}
+
+/// A list of operations, newest first.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OperationsResponse {
+    pub operations: Vec<OperationDto>,
+}
+
+/// Narrows the list of operations. Every parameter left out matches everything.
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct OperationsQuery {
+    /// Only operations of this kind, such as `purchase`.
+    #[param(value_type = Option<String>, example = "purchase")]
+    pub kind: Option<OperationKind>,
+    /// Only operations dated on or after this day.
+    pub from: Option<NaiveDate>,
+    /// Only operations dated on or before this day.
+    pub to: Option<NaiveDate>,
+    /// `active` or `cancelled`.
+    #[param(value_type = Option<String>, example = "active")]
+    pub status: Option<OperationStatus>,
+    /// Only operations with this contact.
+    pub contact_id: Option<Uuid>,
+}
+
+/// Lists operations, newest first (by date, then id), at most 500. Any signed-in user can read
+/// them.
+#[utoipa::path(
+    get,
+    path = "/operations",
+    tag = "operations",
+    security(("bearer" = [])),
+    params(OperationsQuery),
+    responses(
+        (status = 200, description = "The matching operations", body = OperationsResponse),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = "A parameter is invalid or unknown (`validation_error`)", body = ErrorBody),
+        (status = 500, description = "The storage backend failed", body = ErrorBody),
+    )
+)]
+pub async fn list_operations(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiQuery(query): ApiQuery<OperationsQuery>,
+) -> Result<Json<OperationsResponse>, ApiError> {
+    let operations = state
+        .store
+        .list_operations(OperationFilter {
+            kind: query.kind,
+            from: query.from,
+            to: query.to,
+            status: query.status,
+            contact_id: query.contact_id,
+        })
+        .await?;
+    Ok(Json(OperationsResponse {
+        operations: operations.into_iter().map(Into::into).collect(),
+    }))
+}
+
+/// Reads one operation with its lines, settlements, money movements and journal entry. Any
+/// signed-in user can read it.
+#[utoipa::path(
+    get,
+    path = "/operations/{id}",
+    tag = "operations",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "The id of the operation")),
+    responses(
+        (status = 200, description = "The operation", body = OperationResponse),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 404, description = "There is no such operation (`not_found`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = "The id is not a UUID (`validation_error`)", body = ErrorBody),
+        (status = 500, description = "The storage backend failed", body = ErrorBody),
+    )
+)]
+pub async fn get_operation(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<Json<OperationResponse>, ApiError> {
+    let detail = state.store.operation_detail(id).await?;
+    Ok(Json(OperationResponse {
+        operation: detail.into(),
+    }))
+}
+
+/// Cancels an operation. Owners and bookkeepers only.
+///
+/// Records are never edited or deleted (§7.7): the cancellation is its own operation of kind
+/// `cancellation`, with `cancels_id` set to the cancelled one, whose entry reverses the original
+/// entry line by line. It posts on the original's date while that date is open; when it is in a
+/// closed period it posts on `date`, which must be open. The original's status becomes
+/// `cancelled`, and its effects are undone: layers it created become inactive and serial units
+/// it brought in become `cancelled` (a customer return's go back to `sold`), which needs them
+/// untouched and in stock; goods it took out go back on their layers or back in stock; cost a
+/// purchase discount took off a layer or serial units is added back, which needs them untouched
+/// and in stock; its own open items stop counting; what it settled of other open items is owed
+/// again, base value and pending VAT included; and its money movements are reversed by negated
+/// copies under the cancellation. An asset purchase makes its asset `cancelled`; an asset
+/// disposal makes its asset `active` again, keeping the depreciation posted before it.
+/// Operations that depend on it (returns, discounts, payments and collections of its open items,
+/// and an asset's depreciation and disposal) must be cancelled first; depreciation cannot be
+/// cancelled, so an asset purchase can only be cancelled before any depreciation was posted.
+/// `warnings` is always empty.
+#[utoipa::path(
+    post,
+    path = "/operations/{id}/cancel",
+    tag = "operations",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "The id of the operation to cancel")),
+    request_body = CancelRequest,
+    responses(
+        (status = 201, description = "The cancellation was recorded", body = PostedOperationResponse),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
+        (status = 404, description = "There is no such operation (`not_found`)", body = ErrorBody),
+        (status = 409, description = "The operation is already cancelled (`already_cancelled`); it is a cancellation or a depreciation (`not_cancellable`); other active operations depend on it, including an asset's depreciation and disposal (`has_dependents`); stock it brought in was already used or its serial units left stock (`layer_consumed`); the reversal's date is in a closed period, or cancelling an asset disposal would leave its asset owing depreciation for a closed month (`period_closed`); or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = "The id is not a UUID, the memo is too long, the date is before the opening balance, or the body is not the expected JSON (`validation_error`)", body = ErrorBody),
+        (status = 500, description = "The storage backend failed", body = ErrorBody),
+    )
+)]
+pub async fn cancel_operation(
+    State(state): State<AppState>,
+    Writer(user): Writer,
+    ApiPath(id): ApiPath<Uuid>,
+    ApiJson(request): ApiJson<CancelRequest>,
+) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
+    let detail = cancel(&state.store, user.user.id, id, request).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(PostedOperationResponse {
+            operation: detail.into(),
+            warnings: Vec::new(),
+        }),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rates_show_six_decimals() {
+        let rate = |text| rate_text(ExchangeRate::parse(text).unwrap());
+        assert_eq!(rate("17.5"), "17.500000");
+        assert_eq!(rate("0.000001"), "0.000001");
+        assert_eq!(rate("20"), "20.000000");
+    }
+}

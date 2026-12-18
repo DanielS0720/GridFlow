@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE contacts\n               SET name = COALESCE(?, name), tax_id = CASE WHEN ? THEN ? ELSE tax_id END,\n                   active = COALESCE(?, active)\n               WHERE id = ?\n               RETURNING id AS \"id!: Hyphenated\", name AS \"name!\", kind AS \"kind!\",\n                         tax_id AS \"tax_id?\", active AS \"active!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "contacts",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "name!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "contacts",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "kind!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "contacts",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "tax_id?",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "contacts",
+            "name": "tax_id"
+          }
+        }
+      },
+      {
+        "name": "active!: bool",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "contacts",
+            "name": "active"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "9c05a79a7db470f1bd5360be175f0bcd100636abfeae31032bcee193a2f4d3a1"
+}

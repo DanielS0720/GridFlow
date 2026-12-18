@@ -1,0 +1,434 @@
+#![doc = "GridFlow storage contract: the `Store` trait, its row types and a shared test suite."]
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use chrono::{DateTime, NaiveDate, Utc};
+use gridflow_core::{AccountRef, JournalEntry};
+use thiserror::Error;
+use uuid::Uuid;
+
+#[cfg(feature = "contract")]
+pub mod contract;
+mod model;
+mod tx;
+
+pub use model::{
+    AssetStatus, BusinessSettings, Category, Consumption, Contact, ContactKind, CostAdjustment,
+    CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD, Direction, FixedAsset, InventoryLayer, MoneyAccount,
+    MoneyAccountKind, MoneyMovement, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser,
+    OpenItem, OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind,
+    OperationLine, OperationStatus, Product, ProductKind, Role, SerialItem, SerialMovement,
+    SerialStatus, Session, SettlementRow, StockRow, User, normalize_username,
+};
+pub use tx::{REVERSED_ENTRY_NOT_FOUND, StoreTx, validate_entry};
+
+/// Why a [`Store`] operation failed.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum StoreError {
+    #[error("not found")]
+    NotFound,
+    /// A uniqueness rule was violated. The code is a stable machine-readable string such as
+    /// `"username_taken"`.
+    #[error("conflict: {0}")]
+    Conflict(&'static str),
+    #[error("already initialized")]
+    AlreadyInitialized,
+    /// The change would leave the business without an active owner.
+    #[error("the change would leave no active owner")]
+    LastOwner,
+    /// The input is domain-invalid, for example an unbalanced journal entry. The message names
+    /// the broken rule and carries no stored data.
+    #[error("invalid input: {0}")]
+    Invalid(String),
+    #[error("storage backend error: {0}")]
+    Backend(String),
+}
+
+/// Persistent storage for GridFlow, implemented once per database engine.
+///
+/// Each implementation must pass `contract::run_all` (cargo feature `contract`). The contract
+/// only compares timestamps at whole-second precision, because engines store them differently.
+#[async_trait]
+pub trait Store: Send + Sync {
+    /// Writes the settings, as given, the first user and the starting `categories` in one
+    /// transaction. New installs pass [`BusinessSettings::new`].
+    ///
+    /// Fails with [`StoreError::AlreadyInitialized`] if any user exists. Of two concurrent calls
+    /// on an empty store exactly one succeeds and the other fails with that error. The caller
+    /// passes [`Role::Owner`] in `owner.role`. A repeated (level, name) among `categories` fails
+    /// with `Conflict("name_taken")` and nothing is written.
+    async fn initialize(
+        &self,
+        settings: BusinessSettings,
+        owner: NewUser,
+        categories: Vec<NewCategory>,
+    ) -> Result<User, StoreError>;
+
+    /// Starts a write transaction. See [`StoreTx`].
+    ///
+    /// SQLite: `BEGIN IMMEDIATE`, which takes the database write lock now, so a second writer
+    /// waits here (up to the busy timeout). PostgreSQL: `BEGIN` at READ COMMITTED; writers
+    /// serialize on the row locks the [`StoreTx`] lock methods take.
+    async fn begin(&self) -> Result<Box<dyn StoreTx>, StoreError>;
+
+    /// Whether [`Store::initialize`] has succeeded.
+    async fn is_initialized(&self) -> Result<bool, StoreError>;
+
+    /// The highest applied migration number.
+    async fn schema_version(&self) -> Result<i64, StoreError>;
+
+    /// The business settings, or [`StoreError::NotFound`] before [`Store::initialize`].
+    async fn settings(&self) -> Result<BusinessSettings, StoreError>;
+
+    /// Changes the business name and/or the serial-number threshold and returns the settings
+    /// after the change.
+    ///
+    /// `None` leaves a value as it is. For the threshold, `Some(None)` turns the suggestion off
+    /// and `Some(Some(n))` sets it. Checking the values is the caller's job.
+    /// [`StoreError::NotFound`] before [`Store::initialize`].
+    async fn update_settings(
+        &self,
+        business_name: Option<String>,
+        serial_threshold: Option<Option<i64>>,
+    ) -> Result<BusinessSettings, StoreError>;
+
+    /// Creates an active user with a normalized username.
+    ///
+    /// Fails with `Conflict("username_taken")` if the normalized username exists. Rejecting an
+    /// empty username is the caller's job.
+    async fn create_user(&self, user: NewUser) -> Result<User, StoreError>;
+
+    /// [`StoreError::NotFound`] if there is no such user.
+    async fn user_by_id(&self, id: Uuid) -> Result<User, StoreError>;
+
+    /// The user and their password hash, looked up by normalized username.
+    async fn credentials_by_username(
+        &self,
+        username: &str,
+    ) -> Result<Option<(User, String)>, StoreError>;
+
+    async fn list_users(&self) -> Result<Vec<User>, StoreError>;
+
+    /// Changes a user's role and/or active flag in one transaction.
+    ///
+    /// [`StoreError::NotFound`] for an unknown id. Fails with [`StoreError::LastOwner`] if the
+    /// result would leave zero active owners, even when two such changes run concurrently.
+    /// Whenever the role or the active flag actually changes, all of that user's sessions are
+    /// revoked. Restating the current values, or passing both options as `None`, is not a
+    /// change: the user is returned as is and no session is touched.
+    async fn update_user(
+        &self,
+        id: Uuid,
+        role: Option<Role>,
+        active: Option<bool>,
+    ) -> Result<User, StoreError>;
+
+    /// Replaces a user's password hash and returns the user, in one transaction.
+    ///
+    /// Every session of the user is revoked, whatever their state, even the ones created while
+    /// the user was inactive, so none of them can come alive if `activate` makes the user active
+    /// again. With `activate` the user also becomes active; without it the active flag is left
+    /// as it is. Only the hash and the sessions change: the role never does. The caller hashes
+    /// the password and checks the password rules. [`StoreError::NotFound`] for an unknown id,
+    /// whatever the flag.
+    async fn set_password(
+        &self,
+        id: Uuid,
+        password_hash: &str,
+        activate: bool,
+    ) -> Result<User, StoreError>;
+
+    /// Stores a new session keyed by the hash of its token.
+    async fn create_session(
+        &self,
+        user_id: Uuid,
+        token_hash: [u8; 32],
+        expires_at: DateTime<Utc>,
+        user_agent: Option<String>,
+    ) -> Result<Session, StoreError>;
+
+    /// The session and its user, or `None` if the session is unknown, revoked, expired at `now`
+    /// or its user is inactive. On a hit the stored `last_seen_at` becomes `now`.
+    async fn session_by_token_hash(
+        &self,
+        token_hash: [u8; 32],
+        now: DateTime<Utc>,
+    ) -> Result<Option<(Session, User)>, StoreError>;
+
+    /// The sessions of `user_id` that are neither revoked nor expired at `now`.
+    async fn list_sessions(
+        &self,
+        user_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Session>, StoreError>;
+
+    /// Revokes a session of `user_id`. [`StoreError::NotFound`] if the session is not theirs.
+    async fn revoke_session(&self, user_id: Uuid, session_id: Uuid) -> Result<(), StoreError>;
+
+    /// Creates an active category. `Conflict("name_taken")` if the level already has one with
+    /// that name.
+    async fn create_category(&self, category: NewCategory) -> Result<Category, StoreError>;
+
+    /// Renames and/or (de)activates a category; `None` leaves a value as it is. The level never
+    /// changes. [`StoreError::NotFound`] for an unknown id, `Conflict("name_taken")` if the new
+    /// name is taken in the category's level.
+    async fn update_category(
+        &self,
+        id: Uuid,
+        name: Option<String>,
+        active: Option<bool>,
+    ) -> Result<Category, StoreError>;
+
+    /// Every category, inactive ones included, oldest first.
+    async fn list_categories(&self) -> Result<Vec<Category>, StoreError>;
+
+    /// Creates an active contact. Contact names need not be unique.
+    async fn create_contact(&self, contact: NewContact) -> Result<Contact, StoreError>;
+
+    /// Renames, changes the tax id of and/or (de)activates a contact. `None` leaves a value as
+    /// it is; for `tax_id`, `Some(None)` clears it. The kind never changes.
+    /// [`StoreError::NotFound`] for an unknown id.
+    async fn update_contact(
+        &self,
+        id: Uuid,
+        name: Option<String>,
+        tax_id: Option<Option<String>>,
+        active: Option<bool>,
+    ) -> Result<Contact, StoreError>;
+
+    /// Every contact, inactive ones included, oldest first.
+    async fn list_contacts(&self) -> Result<Vec<Contact>, StoreError>;
+
+    /// Creates an active money account. `Conflict("name_taken")` if the name exists.
+    async fn create_money_account(
+        &self,
+        account: NewMoneyAccount,
+    ) -> Result<MoneyAccount, StoreError>;
+
+    /// Renames and/or (de)activates a money account; `None` leaves a value as it is. Kind and
+    /// currency never change. [`StoreError::NotFound`] for an unknown id,
+    /// `Conflict("name_taken")` if the new name exists.
+    async fn update_money_account(
+        &self,
+        id: Uuid,
+        name: Option<String>,
+        active: Option<bool>,
+    ) -> Result<MoneyAccount, StoreError>;
+
+    /// Every money account, inactive ones included, oldest first.
+    async fn list_money_accounts(&self) -> Result<Vec<MoneyAccount>, StoreError>;
+
+    /// Creates an active product. `Conflict("sku_taken")` if the SKU exists.
+    ///
+    /// A service that is serial tracked, or a `revenue_category_id` that names no category, fails
+    /// with [`StoreError::Invalid`]. Whether the category is an active `revenue` one is the
+    /// caller's job.
+    async fn create_product(&self, product: NewProduct) -> Result<Product, StoreError>;
+
+    /// Renames, changes the SKU and revenue category of and/or (de)activates a product. `None`
+    /// leaves a value as it is; for `sku` and `revenue_category_id`, `Some(None)` clears it.
+    /// Kind, serial tracking and unit never change. [`StoreError::NotFound`] for an unknown id,
+    /// `Conflict("sku_taken")` if the new SKU exists, [`StoreError::Invalid`] if the new revenue
+    /// category does not exist.
+    async fn update_product(
+        &self,
+        id: Uuid,
+        name: Option<String>,
+        sku: Option<Option<String>>,
+        revenue_category_id: Option<Option<Uuid>>,
+        active: Option<bool>,
+    ) -> Result<Product, StoreError>;
+
+    /// Every product, inactive ones included, oldest first.
+    async fn list_products(&self) -> Result<Vec<Product>, StoreError>;
+
+    /// Posts one entry in its own transaction: [`Store::begin`], then
+    /// [`StoreTx::post_journal_entry`], then [`StoreTx::commit`].
+    ///
+    /// The entry is checked with [`JournalEntry::validate`] first, because its fields are public
+    /// and it can be built without `JournalEntry::new`; a broken entry, or one that reverses an
+    /// unknown entry, fails with [`StoreError::Invalid`] before anything is written. An id that
+    /// already exists is an error and leaves the store unchanged.
+    async fn post_journal_entry(&self, entry: &JournalEntry) -> Result<(), StoreError>;
+
+    /// [`StoreError::NotFound`] if there is no such entry.
+    async fn journal_entry(&self, id: Uuid) -> Result<JournalEntry, StoreError>;
+
+    /// An operation with its lines, settlements, money movements and journal entry.
+    /// [`StoreError::NotFound`] if there is no such operation.
+    async fn operation_detail(&self, id: Uuid) -> Result<OperationDetail, StoreError>;
+
+    /// The operations that match `filter`, newest first: by date descending, then id
+    /// descending. At most 500 are returned.
+    async fn list_operations(&self, filter: OperationFilter) -> Result<Vec<Operation>, StoreError>;
+
+    /// The open items of `kind`, by due date (those without one last) and then id. With
+    /// `only_open` set, only active items with something outstanding are returned.
+    async fn list_open_items(
+        &self,
+        kind: OpenItemKind,
+        only_open: bool,
+    ) -> Result<Vec<OpenItem>, StoreError>;
+
+    /// For every money account, inactive ones included, the sum of its movements' `amount` and
+    /// of their `amount_base`, as `(account id, amount, amount_base)`. An account without
+    /// movements is `(id, 0, 0)`. Oldest account first.
+    async fn money_account_balances(&self) -> Result<Vec<(Uuid, i64, i64)>, StoreError>;
+
+    /// Total debit minus total credit of `account` over entries dated `<= up_to`.
+    async fn account_balance(
+        &self,
+        account: &AccountRef,
+        up_to: NaiveDate,
+    ) -> Result<i64, StoreError>;
+
+    /// What is in stock, one row per product that has any layer or serial item, by product id.
+    /// A product without either is not listed: its stock is implicitly zero.
+    ///
+    /// For a product that is not serial tracked, `on_hand` and `value_base` sum `qty_remaining`
+    /// and `cost_remaining` over its active layers. For a serial-tracked product, `on_hand` is the
+    /// number of its `in_stock` items as whole units (one unit is 1000 thousandths) and
+    /// `value_base` the sum of their costs. A total that does not fit in an `i64` fails with
+    /// [`StoreError::Backend`] instead of wrapping.
+    async fn stock(&self) -> Result<Vec<StockRow>, StoreError>;
+
+    /// The serial items of a product, by serial (compared byte by byte), optionally only those
+    /// with `status`. [`StoreError::NotFound`] if there is no such product.
+    async fn serial_items_for_product(
+        &self,
+        product_id: Uuid,
+        status: Option<SerialStatus>,
+    ) -> Result<Vec<SerialItem>, StoreError>;
+
+    /// Every fixed asset, disposed and cancelled ones included, by ascending id (the order they
+    /// were bought in, as ids are time-ordered).
+    async fn list_fixed_assets(&self) -> Result<Vec<FixedAsset>, StoreError>;
+}
+
+const _: () = {
+    fn _store_is_object_safe(_: Arc<dyn Store>) {}
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ROLES: [Role; 3] = [Role::Owner, Role::Bookkeeper, Role::Viewer];
+
+    #[test]
+    fn usernames_are_trimmed_and_lowercased() {
+        assert_eq!(normalize_username(" Daniel "), "daniel");
+        assert_eq!(normalize_username("DANIEL"), "daniel");
+        assert_eq!(normalize_username("\tMaría Pérez\n"), "maría pérez");
+        assert_eq!(normalize_username("   "), "");
+        assert_eq!(normalize_username("daniel"), "daniel");
+    }
+
+    #[test]
+    fn normalization_is_idempotent() {
+        for raw in [" Daniel ", "ÁÉÍ", "a b", ""] {
+            let once = normalize_username(raw);
+            assert_eq!(normalize_username(&once), once);
+        }
+    }
+
+    #[test]
+    fn role_names_are_stable() {
+        assert_eq!(Role::Owner.as_str(), "owner");
+        assert_eq!(Role::Bookkeeper.as_str(), "bookkeeper");
+        assert_eq!(Role::Viewer.as_str(), "viewer");
+    }
+
+    #[test]
+    fn roles_round_trip_through_their_names() {
+        for role in ROLES {
+            assert_eq!(Role::parse(role.as_str()), Some(role));
+        }
+    }
+
+    #[test]
+    fn role_parse_accepts_only_exact_lowercase_names() {
+        for bad in [
+            "",
+            "Owner",
+            "OWNER",
+            " owner",
+            "owner ",
+            "admin",
+            "book keeper",
+        ] {
+            assert_eq!(Role::parse(bad), None, "{bad:?} must not parse");
+        }
+    }
+
+    #[test]
+    fn role_serde_form_equals_its_name() {
+        for role in ROLES {
+            let json = serde_json::to_string(&role).unwrap();
+            assert_eq!(json, format!("\"{}\"", role.as_str()));
+            assert_eq!(serde_json::from_str::<Role>(&json).unwrap(), role);
+        }
+    }
+
+    #[test]
+    fn rows_serialize_for_the_api_without_secrets() {
+        let user = User {
+            id: Uuid::from_u128(1),
+            username: "daniel".into(),
+            display_name: "Daniel".into(),
+            role: Role::Bookkeeper,
+            active: true,
+            created_at: DateTime::from_timestamp(0, 0).unwrap(),
+        };
+        let json = serde_json::to_value(&user).unwrap();
+        assert_eq!(json["role"], "bookkeeper");
+        assert_eq!(json["username"], "daniel");
+        assert!(json.get("password_hash").is_none());
+        let mut settings = BusinessSettings::new(
+            "Acme".into(),
+            gridflow_core::Currency::parse("MXN").unwrap(),
+        );
+        settings.closed_through = NaiveDate::from_ymd_opt(2027, 1, 31);
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["base_currency"], "MXN");
+        assert_eq!(json["closed_through"], "2027-01-31");
+        assert_eq!(json["serial_threshold"], 5_000_000);
+    }
+
+    #[test]
+    fn new_installs_suggest_serials_only_in_mxn() {
+        let currency = |code| gridflow_core::Currency::parse(code).unwrap();
+        let mxn = BusinessSettings::new("Acme".into(), currency("MXN"));
+        assert_eq!(mxn.serial_threshold, Some(DEFAULT_MXN_SERIAL_THRESHOLD));
+        assert_eq!(mxn.closed_through, None);
+        let usd = BusinessSettings::new("Acme".into(), currency("USD"));
+        assert_eq!(usd.serial_threshold, None);
+        assert_eq!(usd.closed_through, None);
+    }
+
+    #[test]
+    fn conflict_codes_are_comparable() {
+        assert_eq!(
+            StoreError::Conflict("username_taken"),
+            StoreError::Conflict("username_taken")
+        );
+        assert_ne!(StoreError::NotFound, StoreError::LastOwner);
+        assert_eq!(
+            StoreError::Invalid("x".to_owned()),
+            StoreError::Invalid("x".to_owned())
+        );
+        assert_ne!(
+            StoreError::Invalid("x".to_owned()),
+            StoreError::Backend("x".to_owned())
+        );
+    }
+
+    #[test]
+    fn invalid_names_the_rule_it_broke() {
+        assert_eq!(
+            StoreError::Invalid("a journal entry needs at least two lines".to_owned()).to_string(),
+            "invalid input: a journal entry needs at least two lines"
+        );
+    }
+}

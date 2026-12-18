@@ -1,0 +1,170 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: Hyphenated\", kind AS \"kind!\", op_date AS \"op_date!\",\n                  contact_id AS \"contact_id?: Hyphenated\", currency AS \"currency!\",\n                  rate_micro AS \"rate_micro?: i64\", memo AS \"memo!\", status AS \"status!\",\n                  related_id AS \"related_id?: Hyphenated\", cancels_id AS \"cancels_id?: Hyphenated\",\n                  journal_entry_id AS \"journal_entry_id!: Hyphenated\",\n                  created_by AS \"created_by!: Hyphenated\", created_at AS \"created_at!\"\n           FROM operations WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "kind!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "op_date!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "op_date"
+          }
+        }
+      },
+      {
+        "name": "contact_id?: Hyphenated",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "contact_id"
+          }
+        }
+      },
+      {
+        "name": "currency!",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "currency"
+          }
+        }
+      },
+      {
+        "name": "rate_micro?: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "rate_micro"
+          }
+        }
+      },
+      {
+        "name": "memo!",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "memo"
+          }
+        }
+      },
+      {
+        "name": "status!",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "related_id?: Hyphenated",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "related_id"
+          }
+        }
+      },
+      {
+        "name": "cancels_id?: Hyphenated",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "cancels_id"
+          }
+        }
+      },
+      {
+        "name": "journal_entry_id!: Hyphenated",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "journal_entry_id"
+          }
+        }
+      },
+      {
+        "name": "created_by!: Hyphenated",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "name": "created_at!",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "39e52fe13dcb65bc284b93ca5bf6a001a4151708a578ba6e0ea1b2ceeba752cd"
+}

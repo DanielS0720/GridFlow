@@ -1,0 +1,67 @@
+# GridFlow
+
+GridFlow es una herramienta de contabilidad empresarial de código abierto que cubre ventas, compras, gastos, inventario, producción y activos fijos, con reportes de estilo corporativo. Está en construcción: la API REST de compra-venta ya funciona (ver abajo), pero todavía no hay reportes ni una app de escritorio utilizable, así que aún no está lista para el uso diario. Ejecuta las pruebas con `cargo test --workspace`.
+
+Read in English: [README.md](README.md)
+
+## Ejecutar la API en local
+
+```sh
+cargo run -p gridflow-api
+```
+
+Después abre <http://127.0.0.1:8080/docs> para ver la documentación interactiva de la API. Por defecto la API guarda sus datos en `gridflow.db` (SQLite) dentro del directorio actual; define `GRIDFLOW_DATABASE_URL` con una URL `postgres://` para usar PostgreSQL y `GRIDFLOW_BIND` para cambiar la dirección.
+
+## Qué puede hacer la API hoy (Fase 2)
+
+Con la API REST bajo `/api/v1`, un negocio puede llevar sus libros de compra-venta. Cada operación registra un asiento contable balanceado en una sola transacción, en SQLite y PostgreSQL, y después nunca se edita ni se borra: un error se corrige con una cancelación más una operación nueva. El dinero es un entero en unidades menores (`150000` es 1,500.00), las cantidades son cadenas decimales con hasta 3 decimales (`"12.5"`) y cada endpoint está documentado, con ejemplos, en `/docs`. Para leer basta con haber iniciado sesión; para registrar hace falta ser dueño o auxiliar contable (rol `bookkeeper`); la configuración, el cierre de periodo y el cambio de contraseñas requieren ser dueño.
+
+| Grupo | Endpoints |
+|---|---|
+| Negocio y usuarios | `POST /setup`, `/auth/login`, `/auth/logout`, `/auth/me`, `/auth/sessions`, `/users`, `PUT /users/{id}/password`, `/settings` |
+| Catálogos | `/categories`, `/contacts`, `/money-accounts` (con saldos), `/products` (con existencias; `/products/{id}/serials` para las unidades con número de serie) |
+| Compra y venta | `POST /purchases`, `/sales`, `/expenses`, `/customer-returns`, `/supplier-returns`, `/sale-discounts`, `/purchase-discounts`, `/inventory-adjustments` |
+| Contado y crédito | `POST /collections`, `/payments` (parciales, varios documentos a la vez, con la diferencia cambiaria), `/transfers`, `/owner-contributions`, `/owner-withdrawals`; `GET /open-items` (cuentas por cobrar y por pagar) |
+| Activos fijos | `GET` y `POST /fixed-assets`, `POST /fixed-assets/{id}/disposal` |
+| Libros y periodos | `POST /opening` (saldos de apertura), `GET /operations`, `GET /operations/{id}` (líneas, cobros y pagos, movimientos de dinero y asiento), `POST /operations/{id}/cancel`, `POST /periods/close` (registra la depreciación mensual y después rechaza todo lo fechado en los meses cerrados) |
+| Tipo de cambio | `GET /exchange-rates/suggested` (FIX de Banxico para USD; requiere un token, ver [Sugerencia de tipo de cambio](#sugerencia-de-tipo-de-cambio-banxico)) |
+
+El inventario se valúa PEPS, o por unidad identificada en los productos con número de serie. Los documentos en moneda extranjera toman el `rate` que envías, y un cobro o pago a otro tipo de cambio registra la ganancia o pérdida cambiaria. El IVA queda pendiente hasta que se cobra o se paga. Si ningún dueño puede iniciar sesión, consulta [Olvidé la contraseña del dueño](#olvidé-la-contraseña-del-dueño).
+
+La prueba del escenario de la ferretería (`crates/api/tests/scenario_hardware_store.rs`) recorre un mes de un negocio así por la API HTTP, en ambos motores, y comprueba que el libro coincida con las cuentas por cobrar, las cuentas por pagar, el inventario y los saldos de dinero.
+
+Todavía no existe: reportes (Fase 3), una app de escritorio utilizable (Fase 4), producción (Fase 5) e instaladores (Fase 6). Aún no hay límite de intentos de inicio de sesión (está planeado antes del modo servidor), así que mantén la API en una red de confianza.
+
+## Olvidé la contraseña del dueño
+
+Si ningún dueño puede iniciar sesión, ejecuta esto en la máquina que guarda la base de datos, con la misma `GRIDFLOW_DATABASE_URL` que usa el servidor (el valor por defecto `sqlite://gridflow.db` es relativo al directorio actual):
+
+```sh
+cargo run -p gridflow-api -- reset-owner <usuario>
+```
+
+Con un binario instalado el comando es `gridflow-api reset-owner <usuario>`. Pide la contraseña nueva dos veces, sin mostrarla, y solo acepta el usuario de un dueño que exista. La contraseña sigue las reglas de la API (de 10 a 128 caracteres). El dueño vuelve a estar activo si estaba inactivo y se cierran todas sus sesiones. La contraseña nunca es un argumento del comando, porque otros usuarios de la máquina podrían leerla en la lista de procesos. En un script, envíala por la entrada estándar: `printf '%s\n' "$NUEVA_CONTRASENA" | gridflow-api reset-owner <usuario>` lee la primera línea de la entrada estándar en lugar de preguntarla.
+
+El comando abre la base de datos de `GRIDFLOW_DATABASE_URL` como lo hace el servidor, así que primero aplica las migraciones pendientes (un archivo SQLite se copia a un respaldo antes), pero nunca crea una base de datos: un archivo SQLite que no existe se informa como `database not found at <url>` y no se crea, y una base de datos donde el negocio aún no está configurado también muestra su URL, así que revisa `GRIDFLOW_DATABASE_URL` antes de hacer la configuración inicial. Las contraseñas de la URL se ocultan en estos mensajes. Un dueño que todavía puede iniciar sesión no lo necesita: `PUT /api/v1/users/{id}/password` pone una contraseña nueva a cualquier usuario, dueños incluidos.
+
+## Sugerencia de tipo de cambio (Banxico)
+
+`GET /api/v1/exchange-rates/suggested?currency=USD&date=AAAA-MM-DD` sugiere el tipo de cambio del dólar para un día: el FIX que Banxico publicó para ese día, o el último publicado antes de él cuando el día es inhábil. Solo funciona si la moneda principal del negocio es MXN y solo para USD. La sugerencia es opcional: las operaciones siempre toman el `rate` que tú envías, así que puedes capturarlo a mano.
+
+Para activarla necesitas un token gratuito de la API del SIE de Banxico:
+
+1. Solicítalo en <https://www.banxico.org.mx/SieAPIRest/service/v1/token> (la página te pide escribir un código de seguridad y luego te entrega el token).
+2. Defínelo en el entorno de la API: `GRIDFLOW_BANXICO_TOKEN=<tu token>`.
+3. Opcionalmente define `GRIDFLOW_BANXICO_URL` para usar otro servidor (por defecto es `https://www.banxico.org.mx/SieAPIRest/service/v1`).
+
+Sin token, el endpoint responde `409 fx_source_disabled`; si no se puede llegar a Banxico o este responde con un error, responde `502 fx_source_error`. El token nunca se escribe en los registros ni lo devuelve la API.
+
+## CI local (Docker)
+
+```sh
+docker compose -f docker-compose.ci.yml run --rm ci
+```
+
+Esto ejecuta las comprobaciones de Linux de GitHub Actions contra un contenedor PostgreSQL 17 desechable, y solo necesita Docker: formato, clippy y toda la suite de pruebas (`scripts/ci.sh`, el job `test-linux`), más la verificación de que los datos de consultas `.sqlx/` versionados estén al día (`scripts/sqlx-check.sh`, parte del job `lint`). No cubre las pruebas de Windows ni macOS (`test-desktop-os`). Úsalo cuando GitHub Actions no esté disponible. Al terminar, `docker compose -f docker-compose.ci.yml down` detiene la base de datos; agrega `-v` para borrar también los volúmenes de caché (compilación, dependencias, sqlx-cli y la toolchain de Rust, que se vuelve a instalar en la siguiente ejecución, así que también es la forma de obtener un Rust stable más nuevo).
+
+Licenciado bajo [MIT](LICENSE-MIT) o [Apache-2.0](LICENSE-APACHE), a tu elección.

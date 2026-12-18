@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE open_items\n         SET outstanding = ?, outstanding_base = ?, vat_pending_base = ?, active = ?\n         WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "740847a9be23a1138e48394b6bf1f807d8126f112e4cd4442e68aa5a3109bacb"
+}

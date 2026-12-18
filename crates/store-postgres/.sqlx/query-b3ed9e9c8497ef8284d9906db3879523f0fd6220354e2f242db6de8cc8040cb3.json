@@ -1,0 +1,172 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.id, o.kind, o.op_date, o.contact_id, o.currency, o.rate_micro, o.memo, o.status,\n                o.related_id, o.cancels_id, o.journal_entry_id, o.created_by, o.created_at\n         FROM operations o\n         WHERE o.status = 'active'\n           AND (o.related_id = $1\n                OR (o.id <> $1 AND EXISTS (\n                        SELECT 1 FROM settlements s\n                        JOIN open_items i ON i.id = s.open_item_id\n                        WHERE s.operation_id = o.id AND i.operation_id = $1)))\n         ORDER BY o.op_date, o.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "op_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "op_date"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "contact_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "contact_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "currency",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "currency"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "rate_micro",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "rate_micro"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "memo",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "memo"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "related_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "related_id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "cancels_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "cancels_id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "journal_entry_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "journal_entry_id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "created_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b3ed9e9c8497ef8284d9906db3879523f0fd6220354e2f242db6de8cc8040cb3"
+}

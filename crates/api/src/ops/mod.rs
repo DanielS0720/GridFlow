@@ -1,0 +1,309 @@
+//! Orchestration of operations: everything that posts a journal entry goes through a
+//! [`PostingContext`].
+//!
+//! Every operation follows the same order: validate the request → [`PostingContext::begin`]
+//! (which reads the settings and, on PostgreSQL, holds them for the rest of the transaction) →
+//! read and lock what it needs, in the lock order of [`StoreTx`] → compute everything with
+//! `gridflow-core`, adding lines to one [`EntryBuilder`] → [`PostingContext::record`] → write
+//! the kind-specific rows (layers, serial items, open items, settlements, money movements),
+//! which reference the operation → [`PostingContext::commit`]. Any error before `commit` drops
+//! the transaction, so nothing is written. Two transactions start with
+//! [`PostingContext::begin_locked`] instead: the period close of [`close`], which changes the
+//! settings, and the [`opening`] balance, which must run alone so that it is never recorded
+//! together with another opening or after another operation.
+
+use std::sync::Arc;
+
+use chrono::{NaiveDate, Utc};
+use gridflow_core::{
+    Currency, EntryBuilder, ExchangeRate, JournalEntry, Money, TaxLine, TaxTreatment, convert,
+};
+use gridflow_store::{
+    BusinessSettings, Operation, OperationDetail, OperationKind, OperationLine, OperationStatus,
+    Store, StoreTx,
+};
+use serde::Deserialize;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::error::ApiError;
+
+pub mod adjustment;
+pub mod asset;
+pub mod cancel;
+pub mod close;
+pub mod discount;
+pub mod document;
+pub mod expense;
+pub mod money;
+pub mod opening;
+pub mod purchase;
+pub mod returns;
+pub mod sale;
+pub mod settlement;
+pub mod stock;
+
+/// How a document is settled: left owing, or paid at once from a money account.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PaymentTerms {
+    /// Left owing as an open item, optionally with a due date on or after the document date.
+    Credit { due_date: Option<NaiveDate> },
+    /// Paid in full from `money_account_id`, an account in the document currency or the base
+    /// currency. `amount` is in the account's currency: it defaults to the document total when
+    /// the account is in the document currency and is required otherwise.
+    Cash {
+        money_account_id: Uuid,
+        amount: Option<i64>,
+    },
+}
+
+/// One line's money in the document currency and in the base currency, all in minor units.
+///
+/// `subtotal + tax == total`. The base amounts are converted line by line, never from a total
+/// (no phantom cents), so a document's base total is the sum of its lines'
+/// `subtotal_base + tax_base`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineMoney {
+    pub subtotal: i64,
+    pub tax: i64,
+    pub total: i64,
+    pub subtotal_base: i64,
+    pub tax_base: i64,
+}
+
+impl LineMoney {
+    /// `subtotal_base + tax_base`.
+    pub fn total_base(&self) -> Result<i64, ApiError> {
+        checked_sum([self.subtotal_base, self.tax_base])
+    }
+}
+
+/// Adds amounts, failing with `422 amount out of range` instead of overflowing.
+pub fn checked_sum(amounts: impl IntoIterator<Item = i64>) -> Result<i64, ApiError> {
+    amounts
+        .into_iter()
+        .try_fold(0_i64, i64::checked_add)
+        .ok_or_else(|| gridflow_core::CoreError::Overflow.into())
+}
+
+/// The open write transaction of one operation, with what every operation needs to know.
+pub struct PostingContext {
+    pub tx: Box<dyn StoreTx>,
+    /// Read with [`StoreTx::settings_for_posting`], or with [`StoreTx::lock_settings`] for a
+    /// [`PostingContext::begin_locked`] context: on PostgreSQL a period close waits until a
+    /// posting transaction ends, and a posting that starts after a close waits for it.
+    pub settings: BusinessSettings,
+    /// The signed-in user, recorded as `created_by`.
+    pub user_id: Uuid,
+    store: Arc<dyn Store>,
+    opening_date: Option<NaiveDate>,
+}
+
+impl PostingContext {
+    /// Begins the transaction and reads the settings and the date of the active opening, if any.
+    /// Before setup the settings do not exist: `409 not_initialized`.
+    pub async fn begin(store: &Arc<dyn Store>, user_id: Uuid) -> Result<Self, ApiError> {
+        let mut tx = store.begin().await?;
+        let settings = tx.settings_for_posting().await;
+        Self::with_settings(store, tx, settings, user_id).await
+    }
+
+    /// Like [`PostingContext::begin`], but takes the settings locked for change
+    /// ([`StoreTx::lock_settings`]), as a period close and an opening balance do: on PostgreSQL
+    /// it waits for every posting that holds the settings and blocks every later one until it
+    /// ends. The settings it holds, `closed_through` included, are the ones nobody can change
+    /// before this transaction ends.
+    ///
+    /// The settings lock must be the first one taken. A transaction that read the settings with
+    /// [`PostingContext::begin`] and then locked them for change would deadlock with another doing
+    /// the same, so a transaction that changes the settings never starts with `begin`.
+    pub async fn begin_locked(store: &Arc<dyn Store>, user_id: Uuid) -> Result<Self, ApiError> {
+        let mut tx = store.begin().await?;
+        let settings = tx.lock_settings().await;
+        Self::with_settings(store, tx, settings, user_id).await
+    }
+
+    async fn with_settings(
+        store: &Arc<dyn Store>,
+        mut tx: Box<dyn StoreTx>,
+        settings: Result<BusinessSettings, gridflow_store::StoreError>,
+        user_id: Uuid,
+    ) -> Result<Self, ApiError> {
+        let settings = match settings {
+            Err(gridflow_store::StoreError::NotFound) => return Err(ApiError::NotInitialized),
+            other => other?,
+        };
+        let opening_date = tx.active_opening().await?.map(|opening| opening.date);
+        Ok(PostingContext {
+            tx,
+            settings,
+            user_id,
+            store: Arc::clone(store),
+            opening_date,
+        })
+    }
+
+    /// The date of the active opening balance, if there is one.
+    pub fn opening_date(&self) -> Option<NaiveDate> {
+        self.opening_date
+    }
+
+    /// The business's base currency.
+    pub fn base(&self) -> Currency {
+        self.settings.base_currency
+    }
+
+    /// An operation may be dated after the last closed period (`409 period_closed`) and not
+    /// before the active opening (`422`).
+    pub fn check_date(&self, date: NaiveDate) -> Result<(), ApiError> {
+        if self
+            .settings
+            .closed_through
+            .is_some_and(|closed| date <= closed)
+        {
+            return Err(ApiError::Conflict("period_closed"));
+        }
+        if self.opening_date.is_some_and(|opening| date < opening) {
+            return Err(ApiError::Validation(
+                "date must not be before the opening balance".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The document's exchange rate: `None` in the base currency, where `rate` must be left out,
+    /// and the parsed `rate`, which is then required, in any other currency.
+    pub fn doc_currency(
+        &self,
+        currency: Currency,
+        rate: Option<&str>,
+    ) -> Result<Option<ExchangeRate>, ApiError> {
+        match (currency == self.base(), rate) {
+            (true, None) => Ok(None),
+            (true, Some(_)) => Err(ApiError::Validation(
+                "rate must be left out when the currency is the base currency".into(),
+            )),
+            (false, None) => Err(ApiError::Validation(
+                "rate is required when the currency is not the base currency".into(),
+            )),
+            (false, Some(text)) => parse_rate(text).map(Some),
+        }
+    }
+
+    /// Splits a line's net amount into subtotal, tax and total ([`TaxLine::from_subtotal`]) and
+    /// converts the subtotal and the tax to the base currency at `rate`, each rounded half away
+    /// from zero. `rate` is `None` exactly when `subtotal` is in the base currency.
+    pub fn money_line(
+        &self,
+        subtotal: Money,
+        treatment: TaxTreatment,
+        rate: Option<ExchangeRate>,
+    ) -> Result<LineMoney, ApiError> {
+        let line = TaxLine::from_subtotal(subtotal, treatment)?;
+        let in_base = subtotal.currency == self.base();
+        let (subtotal_base, tax_base) = match (in_base, rate) {
+            (true, None) => (line.subtotal.minor, line.tax.minor),
+            (false, Some(rate)) => (
+                convert(line.subtotal, rate, self.base())?.minor,
+                convert(line.tax, rate, self.base())?.minor,
+            ),
+            (true, Some(_)) => {
+                return Err(ApiError::Backend(
+                    "money_line: a base-currency amount with a rate".into(),
+                ));
+            }
+            (false, None) => {
+                return Err(ApiError::Backend(
+                    "money_line: a foreign amount without a rate".into(),
+                ));
+            }
+        };
+        Ok(LineMoney {
+            subtotal: line.subtotal.minor,
+            tax: line.tax.minor,
+            total: line.total.minor,
+            subtotal_base,
+            tax_base,
+        })
+    }
+
+    /// A new active operation header created by the signed-in user. Its `journal_entry_id` is
+    /// nil until [`PostingContext::record`] sets it.
+    pub fn new_operation(
+        &self,
+        kind: OperationKind,
+        date: NaiveDate,
+        contact_id: Option<Uuid>,
+        currency: Currency,
+        rate: Option<ExchangeRate>,
+        memo: String,
+    ) -> Operation {
+        Operation {
+            id: Uuid::now_v7(),
+            kind,
+            date,
+            contact_id,
+            currency,
+            rate,
+            memo,
+            status: OperationStatus::Active,
+            related_id: None,
+            cancels_id: None,
+            journal_entry_id: Uuid::nil(),
+            created_by: self.user_id,
+            created_at: Utc::now(),
+        }
+    }
+
+    /// Builds and posts the entry, sets `op.journal_entry_id`, and writes the operation and its
+    /// lines. Rows that reference the operation are written after this. Returns the posted
+    /// entry, for callers that report an operation before the transaction commits.
+    pub async fn record(
+        &mut self,
+        op: &mut Operation,
+        lines: &[OperationLine],
+        entry: EntryBuilder,
+    ) -> Result<JournalEntry, ApiError> {
+        let entry = entry.build()?;
+        self.tx.post_journal_entry(&entry).await?;
+        op.journal_entry_id = entry.id;
+        self.tx.insert_operation(op).await?;
+        if !lines.is_empty() {
+            self.tx.insert_lines(lines).await?;
+        }
+        Ok(entry)
+    }
+
+    /// Commits and reads the operation back with everything it wrote.
+    ///
+    /// If the commit succeeds but reading the detail back fails, the caller gets a `500` although
+    /// the operation was recorded; a client that retries should list operations first.
+    pub async fn commit(self, op_id: Uuid) -> Result<OperationDetail, ApiError> {
+        self.tx.commit().await?;
+        Ok(self.store.operation_detail(op_id).await?)
+    }
+}
+
+/// An exchange rate as a request states it: a positive decimal string with up to 6 decimals.
+pub fn parse_rate(text: &str) -> Result<ExchangeRate, ApiError> {
+    ExchangeRate::parse(text).map_err(|_| {
+        ApiError::Validation(
+            "rate must be a positive decimal number with at most 6 decimals".into(),
+        )
+    })
+}
+
+/// A reference to a row the request names, read from the store: an unknown id is a broken
+/// request (`422`), not a missing resource.
+pub fn referenced<T>(
+    result: Result<T, gridflow_store::StoreError>,
+    field: &str,
+) -> Result<T, ApiError> {
+    match result {
+        Err(gridflow_store::StoreError::NotFound) => {
+            Err(ApiError::Validation(format!("{field} does not exist")))
+        }
+        other => Ok(other?),
+    }
+}

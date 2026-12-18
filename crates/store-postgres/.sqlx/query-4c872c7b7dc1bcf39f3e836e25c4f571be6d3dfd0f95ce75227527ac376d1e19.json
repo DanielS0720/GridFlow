@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO categories (id, name, level, active, created_at) VALUES ($1, $2, $3, TRUE, $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4c872c7b7dc1bcf39f3e836e25c4f571be6d3dfd0f95ce75227527ac376d1e19"
+}

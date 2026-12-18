@@ -1,0 +1,86 @@
+//! The HTTP routes, all mounted under `/api/v1`.
+
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+
+use crate::AppState;
+
+pub mod auth;
+pub mod categories;
+pub mod contacts;
+pub mod discounts;
+pub mod exchange_rates;
+pub mod expenses;
+pub mod fixed_assets;
+pub mod health;
+pub mod inventory_adjustments;
+pub mod money_accounts;
+pub mod money_movements;
+pub mod open_items;
+pub mod opening;
+pub mod operations;
+pub mod periods;
+pub mod products;
+pub mod purchases;
+pub mod returns;
+pub mod sales;
+pub mod settings;
+pub mod settlements;
+pub mod setup;
+pub mod users;
+
+/// The routes of the v1 API, with paths relative to `/api/v1`.
+pub fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(health::health))
+        .routes(routes!(setup::setup))
+        .routes(routes!(auth::login))
+        .routes(routes!(auth::logout))
+        .routes(routes!(auth::me))
+        .routes(routes!(auth::list_sessions))
+        .routes(routes!(auth::revoke_session))
+        .routes(routes!(users::list_users, users::create_user))
+        .routes(routes!(users::update_user))
+        .routes(routes!(users::set_password))
+        .routes(routes!(settings::get_settings, settings::update_settings))
+        .routes(routes!(
+            categories::list_categories,
+            categories::create_category
+        ))
+        .routes(routes!(categories::update_category))
+        .routes(routes!(contacts::list_contacts, contacts::create_contact))
+        .routes(routes!(contacts::update_contact))
+        .routes(routes!(
+            money_accounts::list_money_accounts,
+            money_accounts::create_money_account
+        ))
+        .routes(routes!(money_accounts::update_money_account))
+        .routes(routes!(products::list_products, products::create_product))
+        .routes(routes!(products::update_product))
+        .routes(routes!(products::list_serials))
+        .routes(routes!(purchases::create_purchase))
+        .routes(routes!(sales::create_sale))
+        .routes(routes!(returns::create_customer_return))
+        .routes(routes!(returns::create_supplier_return))
+        .routes(routes!(discounts::create_sale_discount))
+        .routes(routes!(discounts::create_purchase_discount))
+        .routes(routes!(expenses::create_expense))
+        .routes(routes!(inventory_adjustments::create_inventory_adjustment))
+        .routes(routes!(
+            fixed_assets::list_fixed_assets,
+            fixed_assets::create_fixed_asset
+        ))
+        .routes(routes!(fixed_assets::dispose_fixed_asset))
+        .routes(routes!(settlements::create_collection))
+        .routes(routes!(settlements::create_payment))
+        .routes(routes!(money_movements::create_transfer))
+        .routes(routes!(money_movements::create_owner_contribution))
+        .routes(routes!(money_movements::create_owner_withdrawal))
+        .routes(routes!(operations::list_operations))
+        .routes(routes!(operations::get_operation))
+        .routes(routes!(operations::cancel_operation))
+        .routes(routes!(open_items::list_open_items))
+        .routes(routes!(periods::close_period))
+        .routes(routes!(opening::create_opening))
+        .routes(routes!(exchange_rates::suggested_exchange_rate))
+}

@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT entry_date AS \"entry_date!\", memo AS \"memo!\",\n                  reverses_id AS \"reverses_id?: Hyphenated\"\n           FROM journal_entries WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "entry_date!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "journal_entries",
+            "name": "entry_date"
+          }
+        }
+      },
+      {
+        "name": "memo!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "journal_entries",
+            "name": "memo"
+          }
+        }
+      },
+      {
+        "name": "reverses_id?: Hyphenated",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "journal_entries",
+            "name": "reverses_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "f35a48e96da42ce0b1e342f25f4db0930308a2186dde1877d2e19467ca58233b"
+}

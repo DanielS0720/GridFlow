@@ -1,0 +1,390 @@
+//! The API error type and its JSON representation.
+
+use axum::Json;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use gridflow_core::{CoreError, Quantity};
+use gridflow_store::StoreError;
+use serde::Serialize;
+use thiserror::Error;
+use utoipa::ToSchema;
+
+/// The JSON body of every error response.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ErrorBody {
+    /// A stable machine-readable error code such as `not_found`.
+    pub code: String,
+    /// A human-readable description in English.
+    pub message: String,
+}
+
+/// Every way a request can fail, with a fixed HTTP status and error code.
+#[derive(Debug, Error)]
+pub enum ApiError {
+    #[error("invalid username or password")]
+    InvalidCredentials,
+    #[error("authentication is required")]
+    Unauthenticated,
+    #[error("you do not have permission to perform this action")]
+    Forbidden,
+    #[error("resource not found")]
+    NotFound,
+    #[error("the method is not allowed for this resource")]
+    MethodNotAllowed,
+    #[error("the business is already initialized")]
+    AlreadyInitialized,
+    #[error("the change would leave no active owner")]
+    LastOwner,
+    /// `409` with a stable code. Besides the uniqueness codes of master data (`username_taken`,
+    /// `name_taken`, `sku_taken`), operations use: `period_closed` (dated in a closed period),
+    /// `insufficient_stock`, `serial_taken` (the serial number exists for the product on a
+    /// non-cancelled item),
+    /// `serial_unavailable` (unknown, sold or otherwise not in stock), `layer_consumed` (stock
+    /// it brought in was already used), `has_dependents` (other active operations depend on
+    /// it), `already_cancelled`, `not_cancellable`, `asset_not_active` (a disposed fixed asset
+    /// or one whose purchase was cancelled). `opening_exists` has its own variant,
+    /// [`ApiError::OpeningExists`].
+    #[error("the request conflicts with existing data ({0})")]
+    Conflict(&'static str),
+    /// `409 opening_exists`: an opening balance cannot be recorded now, either because one is
+    /// active or because other operations were recorded first. The message says which.
+    #[error("{0}")]
+    OpeningExists(&'static str),
+    /// `409 insufficient_stock`: a sale asked for more than the product has. It names the
+    /// product, which is the owner's own data, and the quantity that is available.
+    #[error("insufficient stock for {product}: {available} available")]
+    InsufficientStock {
+        product: String,
+        available: Quantity,
+    },
+    #[error("{0}")]
+    Validation(String),
+    #[error("the business has not been initialized yet")]
+    NotInitialized,
+    /// `409 fx_source_disabled`: no exchange-rate source is configured.
+    #[error("no exchange-rate source is configured")]
+    FxSourceDisabled,
+    /// `502 fx_source_error`: the exchange-rate source failed or answered with something
+    /// unreadable. The cause is logged, never returned: it must not reveal the source's
+    /// credentials or answer.
+    #[error("the exchange-rate source failed")]
+    FxSourceError,
+    /// The detail is logged, never returned to the client.
+    #[error("internal error")]
+    Backend(String),
+}
+
+impl From<StoreError> for ApiError {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::NotFound => ApiError::NotFound,
+            StoreError::Conflict(code) => ApiError::Conflict(code),
+            StoreError::AlreadyInitialized => ApiError::AlreadyInitialized,
+            StoreError::LastOwner => ApiError::LastOwner,
+            StoreError::Invalid(message) => ApiError::Validation(message),
+            StoreError::Backend(detail) => ApiError::Backend(detail),
+        }
+    }
+}
+
+/// Every core error is a rule the request broke, so it is a validation error, except
+/// `InsufficientStock`, which depends on the stock on hand and is a conflict. The messages are
+/// fixed text: nothing a client sent is echoed back, not even in `UnknownCurrency`.
+impl From<CoreError> for ApiError {
+    fn from(error: CoreError) -> Self {
+        let message = match error {
+            CoreError::UnknownCurrency(_) => "unknown currency code".to_owned(),
+            CoreError::CurrencyMismatch { .. } => "currencies do not match".to_owned(),
+            CoreError::Overflow => "amount out of range".to_owned(),
+            CoreError::InvalidRate => "invalid exchange rate".to_owned(),
+            CoreError::InvalidTaxRate => "invalid tax rate".to_owned(),
+            CoreError::UnbalancedEntry { .. } => {
+                "total debit must equal total credit in a journal entry".to_owned()
+            }
+            CoreError::InvalidLine(index) => format!(
+                "journal line {index} must have exactly one positive amount, either debit or credit"
+            ),
+            CoreError::TooFewLines => "a journal entry needs at least two lines".to_owned(),
+            CoreError::InvalidQuantity => "invalid quantity".to_owned(),
+            CoreError::InvalidAmount => "invalid amount".to_owned(),
+            CoreError::InvalidDepreciationRate => "invalid depreciation rate".to_owned(),
+            CoreError::InsufficientStock { .. } => {
+                return ApiError::Conflict("insufficient_stock");
+            }
+        };
+        ApiError::Validation(message)
+    }
+}
+
+impl ApiError {
+    fn status_and_code(&self) -> (StatusCode, &'static str) {
+        match self {
+            ApiError::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid_credentials"),
+            ApiError::Unauthenticated => (StatusCode::UNAUTHORIZED, "unauthenticated"),
+            ApiError::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+            ApiError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
+            ApiError::MethodNotAllowed => (StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed"),
+            ApiError::AlreadyInitialized => (StatusCode::CONFLICT, "already_initialized"),
+            ApiError::LastOwner => (StatusCode::CONFLICT, "last_owner"),
+            ApiError::Conflict(code) => (StatusCode::CONFLICT, code),
+            ApiError::OpeningExists(_) => (StatusCode::CONFLICT, "opening_exists"),
+            ApiError::InsufficientStock { .. } => (StatusCode::CONFLICT, "insufficient_stock"),
+            ApiError::Validation(_) => (StatusCode::UNPROCESSABLE_ENTITY, "validation_error"),
+            ApiError::NotInitialized => (StatusCode::CONFLICT, "not_initialized"),
+            ApiError::FxSourceDisabled => (StatusCode::CONFLICT, "fx_source_disabled"),
+            ApiError::FxSourceError => (StatusCode::BAD_GATEWAY, "fx_source_error"),
+            ApiError::Backend(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        if let ApiError::Backend(detail) = &self {
+            tracing::error!(%detail, "storage backend error");
+        }
+        let (status, code) = self.status_and_code();
+        let challenge = matches!(self, ApiError::Unauthenticated);
+        let body = ErrorBody {
+            code: code.to_owned(),
+            message: self.to_string(),
+        };
+        let mut response = (status, Json(body)).into_response();
+        if challenge {
+            response
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        }
+        response
+    }
+}
+
+/// The fallback for requests under `/api/v1` that match no route.
+pub async fn not_found() -> ApiError {
+    ApiError::NotFound
+}
+
+/// The fallback for requests under `/api/v1` whose path exists but not for their HTTP method.
+pub async fn method_not_allowed() -> ApiError {
+    ApiError::MethodNotAllowed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::to_bytes;
+    use gridflow_core::{Currency, Quantity};
+
+    async fn render(error: ApiError) -> (StatusCode, serde_json::Value) {
+        let (status, _, body) = render_with_headers(error).await;
+        (status, body)
+    }
+
+    async fn render_with_headers(
+        error: ApiError,
+    ) -> (StatusCode, axum::http::HeaderMap, serde_json::Value) {
+        let response = error.into_response();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, headers, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn every_variant_maps_to_its_status_and_code() {
+        let cases = [
+            (ApiError::InvalidCredentials, 401, "invalid_credentials"),
+            (ApiError::Unauthenticated, 401, "unauthenticated"),
+            (ApiError::Forbidden, 403, "forbidden"),
+            (ApiError::NotFound, 404, "not_found"),
+            (ApiError::MethodNotAllowed, 405, "method_not_allowed"),
+            (ApiError::AlreadyInitialized, 409, "already_initialized"),
+            (ApiError::LastOwner, 409, "last_owner"),
+            (ApiError::Conflict("username_taken"), 409, "username_taken"),
+            (
+                ApiError::OpeningExists("an opening balance already exists"),
+                409,
+                "opening_exists",
+            ),
+            (ApiError::Validation("bad".into()), 422, "validation_error"),
+            (ApiError::NotInitialized, 409, "not_initialized"),
+            (ApiError::FxSourceDisabled, 409, "fx_source_disabled"),
+            (ApiError::FxSourceError, 502, "fx_source_error"),
+            (ApiError::Backend("boom".into()), 500, "internal_error"),
+        ];
+        for (error, status, code) in cases {
+            let (actual_status, body) = render(error).await;
+            assert_eq!(actual_status.as_u16(), status, "{code}");
+            assert_eq!(body["code"], code);
+            assert!(body["message"].as_str().is_some_and(|m| !m.is_empty()));
+            assert_eq!(body.as_object().unwrap().len(), 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn insufficient_stock_names_the_product_and_the_quantity() {
+        let error = ApiError::InsufficientStock {
+            product: "USB cable".into(),
+            available: Quantity::from_milli(1500),
+        };
+        let (status, body) = render(error).await;
+        assert_eq!(status.as_u16(), 409);
+        assert_eq!(body["code"], "insufficient_stock");
+        assert_eq!(
+            body["message"],
+            "insufficient stock for USB cable: 1.5 available"
+        );
+    }
+
+    #[tokio::test]
+    async fn only_unauthenticated_carries_a_bearer_challenge() {
+        let (_, headers, _) = render_with_headers(ApiError::Unauthenticated).await;
+        assert_eq!(headers[header::WWW_AUTHENTICATE], "Bearer");
+        let others = [
+            ApiError::InvalidCredentials,
+            ApiError::Forbidden,
+            ApiError::NotFound,
+            ApiError::NotInitialized,
+            ApiError::Backend("x".into()),
+        ];
+        for error in others {
+            let (_, headers, _) = render_with_headers(error).await;
+            assert!(headers.get(header::WWW_AUTHENTICATE).is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn validation_returns_its_message() {
+        let (_, body) = render(ApiError::Validation("username must not be empty".into())).await;
+        assert_eq!(body["message"], "username must not be empty");
+    }
+
+    #[tokio::test]
+    async fn backend_detail_is_never_returned() {
+        let (_, body) = render(ApiError::Backend("password=hunter2 at /var/db".into())).await;
+        assert_eq!(body["message"], "internal error");
+        assert!(!body.to_string().contains("hunter2"));
+    }
+
+    #[tokio::test]
+    async fn store_errors_map_to_api_errors() {
+        let cases = [
+            (StoreError::NotFound, 404, "not_found"),
+            (
+                StoreError::Conflict("username_taken"),
+                409,
+                "username_taken",
+            ),
+            (StoreError::AlreadyInitialized, 409, "already_initialized"),
+            (StoreError::LastOwner, 409, "last_owner"),
+            (
+                StoreError::Invalid("unbalanced".into()),
+                422,
+                "validation_error",
+            ),
+            (StoreError::Backend("x".into()), 500, "internal_error"),
+        ];
+        for (error, status, code) in cases {
+            let (actual_status, body) = render(ApiError::from(error)).await;
+            assert_eq!(actual_status.as_u16(), status);
+            assert_eq!(body["code"], code);
+        }
+    }
+
+    fn core_error_position(error: &CoreError) -> usize {
+        match error {
+            CoreError::UnknownCurrency(_) => 0,
+            CoreError::CurrencyMismatch { .. } => 1,
+            CoreError::Overflow => 2,
+            CoreError::InvalidRate => 3,
+            CoreError::InvalidTaxRate => 4,
+            CoreError::UnbalancedEntry { .. } => 5,
+            CoreError::InvalidLine(_) => 6,
+            CoreError::TooFewLines => 7,
+            CoreError::InvalidQuantity => 8,
+            CoreError::InvalidAmount => 9,
+            CoreError::InvalidDepreciationRate => 10,
+            CoreError::InsufficientStock { .. } => 11,
+        }
+    }
+
+    #[tokio::test]
+    async fn every_core_error_maps_to_a_status_and_a_fixed_message() {
+        let mxn = Currency::parse("MXN").unwrap();
+        let usd = Currency::parse("USD").unwrap();
+        let cases = [
+            (
+                CoreError::UnknownCurrency("<b>hunter2</b>".into()),
+                "unknown currency code",
+            ),
+            (
+                CoreError::CurrencyMismatch {
+                    left: mxn,
+                    right: usd,
+                },
+                "currencies do not match",
+            ),
+            (CoreError::Overflow, "amount out of range"),
+            (CoreError::InvalidRate, "invalid exchange rate"),
+            (CoreError::InvalidTaxRate, "invalid tax rate"),
+            (
+                CoreError::UnbalancedEntry {
+                    debit: 100,
+                    credit: 99,
+                },
+                "total debit must equal total credit in a journal entry",
+            ),
+            (
+                CoreError::InvalidLine(2),
+                "journal line 2 must have exactly one positive amount, either debit or credit",
+            ),
+            (
+                CoreError::TooFewLines,
+                "a journal entry needs at least two lines",
+            ),
+            (CoreError::InvalidQuantity, "invalid quantity"),
+            (CoreError::InvalidAmount, "invalid amount"),
+            (
+                CoreError::InvalidDepreciationRate,
+                "invalid depreciation rate",
+            ),
+        ];
+        let out_of_stock = CoreError::InsufficientStock {
+            available: Quantity::from_milli(4500),
+        };
+        let mut positions: Vec<usize> = cases
+            .iter()
+            .map(|(error, _)| core_error_position(error))
+            .chain([core_error_position(&out_of_stock)])
+            .collect();
+        positions.sort_unstable();
+        assert_eq!(
+            positions,
+            (0..=cases.len()).collect::<Vec<_>>(),
+            "every CoreError variant needs exactly one case"
+        );
+        for (error, message) in cases {
+            let (status, body) = render(ApiError::from(error)).await;
+            assert_eq!(status.as_u16(), 422, "{message}");
+            assert_eq!(body["code"], "validation_error");
+            assert_eq!(body["message"], message);
+            assert!(!body.to_string().contains("hunter2"));
+        }
+        let (status, body) = render(ApiError::from(out_of_stock)).await;
+        assert_eq!(status.as_u16(), 409);
+        assert_eq!(body["code"], "insufficient_stock");
+        assert_eq!(
+            body["message"],
+            "the request conflicts with existing data (insufficient_stock)"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_invalid_store_input_returns_its_message() {
+        let (_, body) = render(ApiError::from(StoreError::Invalid(
+            "a journal entry needs at least two lines".into(),
+        )))
+        .await;
+        assert_eq!(body["message"], "a journal entry needs at least two lines");
+    }
+}

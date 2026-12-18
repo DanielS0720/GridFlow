@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO serial_movements (serial_item_id, operation_id, line_no, direction, cost)\n             VALUES (?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "247f8a034134edecb8e388c5edfab320516805ce8b06350219d685c3e56591f3"
+}

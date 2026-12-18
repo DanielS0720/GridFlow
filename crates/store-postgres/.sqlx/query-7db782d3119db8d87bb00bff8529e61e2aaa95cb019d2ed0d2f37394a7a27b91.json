@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO contacts (id, name, kind, tax_id, active, created_at)\n             VALUES ($1, $2, $3, $4, TRUE, $5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7db782d3119db8d87bb00bff8529e61e2aaa95cb019d2ed0d2f37394a7a27b91"
+}

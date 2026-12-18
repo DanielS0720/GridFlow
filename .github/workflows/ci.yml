@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  SQLX_OFFLINE: "true"
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: gridflow
+          POSTGRES_PASSWORD: gridflow
+          POSTGRES_DB: gridflow
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U gridflow -d gridflow"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - run: bash scripts/sqlx-check.sh
+
+  test-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GRIDFLOW_TEST_PG_URL: postgres://gridflow:gridflow@localhost:5432/postgres
+      GRIDFLOW_REQUIRE_PG: "1"
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: gridflow
+          POSTGRES_PASSWORD: gridflow
+          POSTGRES_DB: gridflow
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U gridflow -d gridflow"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: bash scripts/ci.sh
+
+  test-desktop-os:
+    name: test-desktop-os (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --exclude gridflow-store-postgres

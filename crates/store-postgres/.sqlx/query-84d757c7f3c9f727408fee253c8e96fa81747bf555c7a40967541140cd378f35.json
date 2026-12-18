@@ -1,0 +1,149 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, operation_id, kind, contact_id, currency, due_date, original, outstanding,\n                outstanding_base, vat_pending_base, active\n         FROM open_items\n         WHERE kind = $1 AND (NOT $2 OR (active AND outstanding > 0))\n         ORDER BY due_date NULLS LAST, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "operation_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "operation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "contact_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "contact_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "currency",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "currency"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "due_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "due_date"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "original",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "original"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "outstanding",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "outstanding"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "outstanding_base",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "outstanding_base"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "vat_pending_base",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "vat_pending_base"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "active",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "active"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "84d757c7f3c9f727408fee253c8e96fa81747bf555c7a40967541140cd378f35"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO settlements\n                 (id, operation_id, open_item_id, amount, carrying_base, paid_base, vat_base)\n             VALUES (?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "981590a5a01a83eceedba5bc23dac91dccb1abe2f41548f7060adf1c521aa7ad"
+}

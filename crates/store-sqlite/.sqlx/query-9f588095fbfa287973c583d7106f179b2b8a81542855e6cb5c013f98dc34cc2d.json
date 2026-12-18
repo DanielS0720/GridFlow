@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO contacts (id, name, kind, tax_id, active, created_at)\n             VALUES (?, ?, ?, ?, 1, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "9f588095fbfa287973c583d7106f179b2b8a81542855e6cb5c013f98dc34cc2d"
+}

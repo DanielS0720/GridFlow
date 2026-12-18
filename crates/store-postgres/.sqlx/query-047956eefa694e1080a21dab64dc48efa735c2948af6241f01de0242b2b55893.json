@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT account_kind, account_key, debit, credit, category_id\n         FROM journal_lines WHERE entry_id = $1 ORDER BY line_no",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "account_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "journal_lines",
+            "name": "account_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "account_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "journal_lines",
+            "name": "account_key"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "debit",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "journal_lines",
+            "name": "debit"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "credit",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "journal_lines",
+            "name": "credit"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "category_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "journal_lines",
+            "name": "category_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "047956eefa694e1080a21dab64dc48efa735c2948af6241f01de0242b2b55893"
+}

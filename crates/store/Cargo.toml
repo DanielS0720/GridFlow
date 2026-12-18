@@ -1,0 +1,26 @@
+[package]
+name = "gridflow-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "GridFlow storage contract and shared backend test suite."
+
+[lints]
+workspace = true
+
+[features]
+contract = ["dep:futures", "dep:tokio"]
+
+[dependencies]
+async-trait = { workspace = true }
+chrono = { workspace = true, features = ["clock"] }
+futures = { workspace = true, optional = true }
+gridflow-core = { path = "../core" }
+serde = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, optional = true, features = ["macros", "rt", "time"] }
+uuid = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

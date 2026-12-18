@@ -1,0 +1,94 @@
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use gridflow_api::cli::{self, Command};
+use gridflow_api::fx::{BanxicoFix, FxSource};
+use gridflow_api::{AppState, Config, open_store, serve};
+use tokio::net::TcpListener;
+use tracing_subscriber::EnvFilter;
+use tracing_subscriber::filter::LevelFilter;
+
+/// Exit code of a command line that is not understood.
+const EXIT_USAGE: u8 = 2;
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let args = std::env::args_os().map(|arg| arg.to_string_lossy().into_owned());
+    match cli::parse_args(args.skip(1)) {
+        Ok(Command::Serve) => {
+            tracing_subscriber::fmt()
+                .with_env_filter(
+                    EnvFilter::builder()
+                        .with_default_directive(LevelFilter::INFO.into())
+                        .from_env_lossy(),
+                )
+                .init();
+            finish(run().await.map(|()| None))
+        }
+        Ok(Command::ResetOwner { username }) => {
+            finish(cli::run_reset_owner(&username).await.map(Some))
+        }
+        Ok(Command::Help) => {
+            println!("{}", cli::USAGE);
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("gridflow-api: {error}\n\n{}", cli::USAGE);
+            ExitCode::from(EXIT_USAGE)
+        }
+    }
+}
+
+/// Prints the message of a command that succeeded, or the error of one that failed.
+fn finish(outcome: Result<Option<String>, String>) -> ExitCode {
+    match outcome {
+        Ok(message) => {
+            if let Some(message) = message {
+                println!("{message}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("gridflow-api: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<(), String> {
+    let config = Config::from_env().map_err(|error| error.to_string())?;
+    let store = open_store(&config.database_url)
+        .await
+        .map_err(|error| format!("cannot open the database: {error}"))?;
+    let fx = match &config.banxico_token {
+        Some(token) => {
+            let source = BanxicoFix::new(&config.banxico_url, token).map_err(|error| {
+                format!("cannot set up the Banxico exchange-rate source: {error}")
+            })?;
+            tracing::info!("Banxico exchange-rate suggestions are on");
+            Some(Arc::new(source) as Arc<dyn FxSource>)
+        }
+        None => {
+            tracing::info!("GRIDFLOW_BANXICO_TOKEN is not set: exchange-rate suggestions are off");
+            None
+        }
+    };
+    let listener = TcpListener::bind(config.bind)
+        .await
+        .map_err(|error| format!("cannot listen on {}: {error}", config.bind))?;
+    let address = listener
+        .local_addr()
+        .map_err(|error| format!("cannot read the bound address: {error}"))?;
+    tracing::info!(%address, "GridFlow API listening");
+    serve(listener, AppState { store, fx }, shutdown_signal())
+        .await
+        .map_err(|error| format!("server error: {error}"))
+}
+
+async fn shutdown_signal() {
+    if let Err(error) = tokio::signal::ctrl_c().await {
+        tracing::error!(%error, "cannot listen for Ctrl-C; the server will not shut down on it");
+        std::future::pending::<()>().await;
+    }
+    tracing::info!("shutting down");
+}

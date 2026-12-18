@@ -1,0 +1,170 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT o.id AS \"id!: Hyphenated\", o.kind AS \"kind!\", o.op_date AS \"op_date!\",\n                  o.contact_id AS \"contact_id?: Hyphenated\", o.currency AS \"currency!\",\n                  o.rate_micro AS \"rate_micro?: i64\", o.memo AS \"memo!\", o.status AS \"status!\",\n                  o.related_id AS \"related_id?: Hyphenated\",\n                  o.cancels_id AS \"cancels_id?: Hyphenated\",\n                  o.journal_entry_id AS \"journal_entry_id!: Hyphenated\",\n                  o.created_by AS \"created_by!: Hyphenated\", o.created_at AS \"created_at!\"\n           FROM operations o\n           WHERE o.status = 'active'\n             AND (o.related_id = ?1\n                  OR (o.id <> ?1 AND EXISTS (\n                          SELECT 1 FROM settlements s\n                          JOIN open_items i ON i.id = s.open_item_id\n                          WHERE s.operation_id = o.id AND i.operation_id = ?1)))\n           ORDER BY o.op_date, o.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "kind!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "op_date!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "op_date"
+          }
+        }
+      },
+      {
+        "name": "contact_id?: Hyphenated",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "contact_id"
+          }
+        }
+      },
+      {
+        "name": "currency!",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "currency"
+          }
+        }
+      },
+      {
+        "name": "rate_micro?: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "rate_micro"
+          }
+        }
+      },
+      {
+        "name": "memo!",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "memo"
+          }
+        }
+      },
+      {
+        "name": "status!",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "related_id?: Hyphenated",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "related_id"
+          }
+        }
+      },
+      {
+        "name": "cancels_id?: Hyphenated",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "cancels_id"
+          }
+        }
+      },
+      {
+        "name": "journal_entry_id!: Hyphenated",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "journal_entry_id"
+          }
+        }
+      },
+      {
+        "name": "created_by!: Hyphenated",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "name": "created_at!",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e49dfa2fff499d9fabf54ed0e3099bc3c53dbc6676fa0e9909e3e19e600a93ec"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO journal_lines\n                     (entry_id, line_no, account_kind, account_key, debit, credit, category_id)\n                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "b41e985ce52c13340b8176fab27da06657ef006bbdc2f91b16ef7e5c17a375a2"
+}

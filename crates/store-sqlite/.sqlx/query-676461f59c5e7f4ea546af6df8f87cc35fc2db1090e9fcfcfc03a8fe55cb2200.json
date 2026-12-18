@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT business_name AS \"business_name!\", base_currency AS \"base_currency!\",\n                  closed_through AS \"closed_through?\", serial_threshold AS \"serial_threshold?: i64\"\n           FROM settings WHERE id = 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "business_name!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "settings",
+            "name": "business_name"
+          }
+        }
+      },
+      {
+        "name": "base_currency!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "settings",
+            "name": "base_currency"
+          }
+        }
+      },
+      {
+        "name": "closed_through?",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "settings",
+            "name": "closed_through"
+          }
+        }
+      },
+      {
+        "name": "serial_threshold?: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "settings",
+            "name": "serial_threshold"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "676461f59c5e7f4ea546af6df8f87cc35fc2db1090e9fcfcfc03a8fe55cb2200"
+}

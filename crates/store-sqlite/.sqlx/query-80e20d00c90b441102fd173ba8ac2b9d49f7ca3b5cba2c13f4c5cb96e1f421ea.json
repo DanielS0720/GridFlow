@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE settings SET business_name = ?, serial_threshold = ? WHERE id = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "80e20d00c90b441102fd173ba8ac2b9d49f7ca3b5cba2c13f4c5cb96e1f421ea"
+}

@@ -1,0 +1,1115 @@
+#![doc = "PostgreSQL implementation of the GridFlow storage contract."]
+
+mod assets;
+mod inventory;
+mod operations;
+mod tx;
+
+use std::fmt::Display;
+
+use async_trait::async_trait;
+use chrono::{DateTime, NaiveDate, SubsecRound, Utc};
+use gridflow_core::{
+    AccountRef, CategoryLevel, Currency, JournalEntry, JournalLine, SystemAccount,
+};
+use gridflow_store::{
+    BusinessSettings, Category, Contact, ContactKind, FixedAsset, MoneyAccount, MoneyAccountKind,
+    NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser, OpenItem, OpenItemKind,
+    Operation, OperationDetail, OperationFilter, Product, ProductKind, Role, SerialItem,
+    SerialStatus, Session, StockRow, Store, StoreError, StoreTx, User, normalize_username,
+};
+use sqlx::error::ErrorKind;
+use sqlx::postgres::PgPoolOptions;
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use uuid::Uuid;
+
+use crate::tx::PgTx;
+
+/// The PostgreSQL implementation of [`Store`].
+///
+/// Timestamps are `TIMESTAMPTZ`, which keeps microseconds, so every timestamp is truncated to
+/// microseconds before it is written and what is returned equals what is stored.
+#[derive(Debug, Clone)]
+pub struct PgStore {
+    pool: PgPool,
+}
+
+impl PgStore {
+    /// Connects to the PostgreSQL database at `url` and applies the embedded migrations.
+    pub async fn connect(url: &str) -> Result<PgStore, StoreError> {
+        let pool = PgPoolOptions::new().connect(url).await.map_err(backend)?;
+        sqlx::migrate!()
+            .run(&pool)
+            .await
+            .map_err(|error| StoreError::Backend(error.to_string()))?;
+        Ok(PgStore { pool })
+    }
+
+    /// Starts a transaction that always runs at READ COMMITTED, whatever the server default is.
+    ///
+    /// The row and table locks taken by [`Store::initialize`], [`Store::update_user`] and the
+    /// [`StoreTx`] lock methods rely on READ COMMITTED: a statement that waits for a lock
+    /// re-reads the newest committed row instead of failing with a serialization error.
+    async fn begin_read_committed(&self) -> Result<Transaction<'static, Postgres>, StoreError> {
+        self.pool
+            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+            .await
+            .map_err(backend)
+    }
+}
+
+fn backend(error: sqlx::Error) -> StoreError {
+    StoreError::Backend(error.to_string())
+}
+
+fn corrupt(what: &str, value: &str, reason: impl Display) -> StoreError {
+    StoreError::Backend(format!("stored {what} {value:?} is invalid: {reason}"))
+}
+
+fn is_violation(error: &sqlx::Error, kind: ErrorKind) -> bool {
+    matches!(error, sqlx::Error::Database(db_error) if db_error.kind() == kind)
+}
+
+/// The current time at the precision the database keeps.
+fn now() -> DateTime<Utc> {
+    Utc::now().trunc_subsecs(6)
+}
+
+fn encode_account(account: &AccountRef) -> (&'static str, String) {
+    match account {
+        AccountRef::System(system) => ("system", system.key().to_owned()),
+        AccountRef::Money(id) => ("money", id.hyphenated().to_string()),
+    }
+}
+
+fn decode_account(kind: &str, key: &str) -> Result<AccountRef, StoreError> {
+    match kind {
+        "system" => SystemAccount::from_key(key)
+            .map(AccountRef::System)
+            .ok_or_else(|| corrupt("system account", key, "unknown key")),
+        "money" => Uuid::parse_str(key)
+            .map(AccountRef::Money)
+            .map_err(|error| corrupt("money account", key, error)),
+        _ => Err(corrupt("account kind", kind, "unknown kind")),
+    }
+}
+
+struct UserRow {
+    id: Uuid,
+    username: String,
+    display_name: String,
+    role: String,
+    active: bool,
+    created_at: DateTime<Utc>,
+}
+
+impl UserRow {
+    fn into_user(self) -> Result<User, StoreError> {
+        Ok(User {
+            id: self.id,
+            username: self.username,
+            display_name: self.display_name,
+            role: Role::parse(&self.role)
+                .ok_or_else(|| corrupt("role", &self.role, "unknown role"))?,
+            active: self.active,
+            created_at: self.created_at,
+        })
+    }
+}
+
+struct SettingsRow {
+    business_name: String,
+    base_currency: String,
+    closed_through: Option<NaiveDate>,
+    serial_threshold: Option<i64>,
+}
+
+impl SettingsRow {
+    fn into_settings(self) -> Result<BusinessSettings, StoreError> {
+        let base_currency = Currency::parse(&self.base_currency)
+            .map_err(|error| corrupt("currency", &self.base_currency, error))?;
+        Ok(BusinessSettings {
+            business_name: self.business_name,
+            base_currency,
+            closed_through: self.closed_through,
+            serial_threshold: self.serial_threshold,
+        })
+    }
+}
+
+/// Maps a unique violation to `Conflict(code)`; every other failure is a backend error.
+fn conflict_on_unique(code: &'static str) -> impl Fn(sqlx::Error) -> StoreError {
+    move |error| {
+        if is_violation(&error, ErrorKind::UniqueViolation) {
+            StoreError::Conflict(code)
+        } else {
+            backend(error)
+        }
+    }
+}
+
+/// A product write can break its unique SKU, its revenue category reference or the rule that a
+/// service is never serial tracked.
+fn product_write_error(error: sqlx::Error) -> StoreError {
+    if is_violation(&error, ErrorKind::UniqueViolation) {
+        StoreError::Conflict("sku_taken")
+    } else if is_violation(&error, ErrorKind::ForeignKeyViolation) {
+        StoreError::Invalid("revenue_category_id does not name a category".to_owned())
+    } else if is_violation(&error, ErrorKind::CheckViolation) {
+        StoreError::Invalid("a service cannot be serial tracked".to_owned())
+    } else {
+        backend(error)
+    }
+}
+
+pub(crate) struct CategoryRow {
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
+    pub(crate) level: String,
+    pub(crate) active: bool,
+}
+
+impl CategoryRow {
+    pub(crate) fn into_category(self) -> Result<Category, StoreError> {
+        Ok(Category {
+            id: self.id,
+            name: self.name,
+            level: CategoryLevel::from_key(&self.level)
+                .ok_or_else(|| corrupt("category level", &self.level, "unknown level"))?,
+            active: self.active,
+        })
+    }
+}
+
+pub(crate) struct ContactRow {
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
+    pub(crate) kind: String,
+    pub(crate) tax_id: Option<String>,
+    pub(crate) active: bool,
+}
+
+impl ContactRow {
+    pub(crate) fn into_contact(self) -> Result<Contact, StoreError> {
+        Ok(Contact {
+            id: self.id,
+            name: self.name,
+            kind: ContactKind::from_key(&self.kind)
+                .ok_or_else(|| corrupt("contact kind", &self.kind, "unknown kind"))?,
+            tax_id: self.tax_id,
+            active: self.active,
+        })
+    }
+}
+
+pub(crate) struct MoneyAccountRow {
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
+    pub(crate) kind: String,
+    pub(crate) currency: String,
+    pub(crate) active: bool,
+}
+
+impl MoneyAccountRow {
+    pub(crate) fn into_money_account(self) -> Result<MoneyAccount, StoreError> {
+        Ok(MoneyAccount {
+            id: self.id,
+            name: self.name,
+            kind: MoneyAccountKind::from_key(&self.kind)
+                .ok_or_else(|| corrupt("money account kind", &self.kind, "unknown kind"))?,
+            currency: Currency::parse(&self.currency)
+                .map_err(|error| corrupt("currency", &self.currency, error))?,
+            active: self.active,
+        })
+    }
+}
+
+pub(crate) struct ProductRow {
+    pub(crate) id: Uuid,
+    pub(crate) sku: Option<String>,
+    pub(crate) name: String,
+    pub(crate) kind: String,
+    pub(crate) serial_tracked: bool,
+    pub(crate) unit: String,
+    pub(crate) revenue_category_id: Option<Uuid>,
+    pub(crate) active: bool,
+}
+
+impl ProductRow {
+    pub(crate) fn into_product(self) -> Result<Product, StoreError> {
+        Ok(Product {
+            id: self.id,
+            sku: self.sku,
+            name: self.name,
+            kind: ProductKind::from_key(&self.kind)
+                .ok_or_else(|| corrupt("product kind", &self.kind, "unknown kind"))?,
+            serial_tracked: self.serial_tracked,
+            unit: self.unit,
+            revenue_category_id: self.revenue_category_id,
+            active: self.active,
+        })
+    }
+}
+
+struct SessionRow {
+    id: Uuid,
+    user_id: Uuid,
+    created_at: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+    last_seen_at: DateTime<Utc>,
+    user_agent: Option<String>,
+}
+
+impl SessionRow {
+    fn into_session(self) -> Session {
+        Session {
+            id: self.id,
+            user_id: self.user_id,
+            created_at: self.created_at,
+            expires_at: self.expires_at,
+            last_seen_at: self.last_seen_at,
+            user_agent: self.user_agent,
+        }
+    }
+}
+
+/// Inserts an active user with a normalized username. The only user-chosen unique value is the
+/// username, so a unique violation means it is taken.
+pub(crate) async fn fetch_journal_entry(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<JournalEntry, StoreError> {
+    let header = sqlx::query!(
+        "SELECT entry_date, memo, reverses_id FROM journal_entries WHERE id = $1",
+        id
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(backend)?
+    .ok_or(StoreError::NotFound)?;
+    let lines = sqlx::query!(
+        "SELECT account_kind, account_key, debit, credit, category_id
+         FROM journal_lines WHERE entry_id = $1 ORDER BY line_no",
+        id
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(backend)?
+    .into_iter()
+    .map(|row| {
+        Ok(JournalLine {
+            account: decode_account(&row.account_kind, &row.account_key)?,
+            debit: row.debit,
+            credit: row.credit,
+            category_id: row.category_id,
+        })
+    })
+    .collect::<Result<Vec<_>, StoreError>>()?;
+    Ok(JournalEntry {
+        id,
+        date: header.entry_date,
+        memo: header.memo,
+        reverses: header.reverses_id,
+        lines,
+    })
+}
+
+async fn insert_user(conn: &mut PgConnection, user: &NewUser) -> Result<User, StoreError> {
+    let id = Uuid::now_v7();
+    let username = normalize_username(&user.username);
+    let created_at = now();
+    sqlx::query!(
+        "INSERT INTO users (id, username, display_name, password_hash, role, active, created_at)
+         VALUES ($1, $2, $3, $4, $5, TRUE, $6)",
+        id,
+        username,
+        user.display_name,
+        user.password_hash,
+        user.role.as_str(),
+        created_at
+    )
+    .execute(conn)
+    .await
+    .map_err(|error| {
+        if is_violation(&error, ErrorKind::UniqueViolation) {
+            StoreError::Conflict("username_taken")
+        } else {
+            backend(error)
+        }
+    })?;
+    Ok(User {
+        id,
+        username,
+        display_name: user.display_name.clone(),
+        role: user.role,
+        active: true,
+        created_at,
+    })
+}
+
+/// Inserts an active category. The only user-chosen unique value is the name within its level.
+async fn insert_category(
+    conn: &mut PgConnection,
+    category: &NewCategory,
+) -> Result<Category, StoreError> {
+    let id = Uuid::now_v7();
+    sqlx::query!(
+        "INSERT INTO categories (id, name, level, active, created_at) VALUES ($1, $2, $3, TRUE, $4)",
+        id,
+        category.name,
+        category.level.key(),
+        now()
+    )
+    .execute(conn)
+    .await
+    .map_err(conflict_on_unique("name_taken"))?;
+    Ok(Category {
+        id,
+        name: category.name.clone(),
+        level: category.level,
+        active: true,
+    })
+}
+
+#[async_trait]
+impl Store for PgStore {
+    async fn initialize(
+        &self,
+        settings: BusinessSettings,
+        owner: NewUser,
+        categories: Vec<NewCategory>,
+    ) -> Result<User, StoreError> {
+        let mut tx = self.begin_read_committed().await?;
+        // Blocks every other `initialize` (and any concurrent user write) until this transaction
+        // ends. The existence check below then runs on a fresh snapshot that already contains
+        // whatever the previous holder committed. Plain reads are not blocked.
+        sqlx::query!("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE")
+            .execute(&mut *tx)
+            .await
+            .map_err(backend)?;
+        let has_users =
+            sqlx::query_scalar!(r#"SELECT EXISTS (SELECT 1 FROM users) AS "has_users!""#)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(backend)?;
+        if has_users {
+            return Err(StoreError::AlreadyInitialized);
+        }
+        sqlx::query!(
+            "INSERT INTO settings (id, business_name, base_currency, closed_through, serial_threshold)
+             VALUES (1, $1, $2, $3, $4)",
+            settings.business_name,
+            settings.base_currency.code(),
+            settings.closed_through,
+            settings.serial_threshold
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(backend)?;
+        let user = insert_user(&mut tx, &owner).await?;
+        for category in &categories {
+            insert_category(&mut tx, category).await?;
+        }
+        tx.commit().await.map_err(backend)?;
+        Ok(user)
+    }
+
+    async fn begin(&self) -> Result<Box<dyn StoreTx>, StoreError> {
+        Ok(Box::new(PgTx {
+            tx: self.begin_read_committed().await?,
+        }))
+    }
+
+    async fn is_initialized(&self) -> Result<bool, StoreError> {
+        sqlx::query_scalar!(r#"SELECT EXISTS (SELECT 1 FROM users) AS "has_users!""#)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(backend)
+    }
+
+    async fn schema_version(&self) -> Result<i64, StoreError> {
+        sqlx::query_scalar!(
+            r#"SELECT COALESCE(MAX(version), 0) AS "version!" FROM _sqlx_migrations WHERE success"#
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map_err(backend)
+    }
+
+    async fn settings(&self) -> Result<BusinessSettings, StoreError> {
+        sqlx::query_as!(
+            SettingsRow,
+            "SELECT business_name, base_currency, closed_through, serial_threshold
+             FROM settings WHERE id = 1"
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(backend)?
+        .ok_or(StoreError::NotFound)?
+        .into_settings()
+    }
+
+    async fn create_user(&self, user: NewUser) -> Result<User, StoreError> {
+        let mut conn = self.pool.acquire().await.map_err(backend)?;
+        insert_user(&mut conn, &user).await
+    }
+
+    async fn user_by_id(&self, id: Uuid) -> Result<User, StoreError> {
+        sqlx::query_as!(
+            UserRow,
+            r#"SELECT id, username, display_name, role, active, created_at
+               FROM users WHERE id = $1"#,
+            id
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(backend)?
+        .ok_or(StoreError::NotFound)?
+        .into_user()
+    }
+
+    async fn credentials_by_username(
+        &self,
+        username: &str,
+    ) -> Result<Option<(User, String)>, StoreError> {
+        let username = normalize_username(username);
+        let Some(row) = sqlx::query!(
+            r#"SELECT id, username, display_name, role, active, created_at, password_hash
+               FROM users WHERE username = $1"#,
+            username
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(backend)?
+        else {
+            return Ok(None);
+        };
+        let user = UserRow {
+            id: row.id,
+            username: row.username,
+            display_name: row.display_name,
+            role: row.role,
+            active: row.active,
+            created_at: row.created_at,
+        }
+        .into_user()?;
+        Ok(Some((user, row.password_hash)))
+    }
+
+    async fn list_users(&self) -> Result<Vec<User>, StoreError> {
+        sqlx::query_as!(
+            UserRow,
+            r#"SELECT id, username, display_name, role, active, created_at
+               FROM users ORDER BY created_at, id"#
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(backend)?
+        .into_iter()
+        .map(UserRow::into_user)
+        .collect()
+    }
+
+    async fn update_user(
+        &self,
+        id: Uuid,
+        role: Option<Role>,
+        active: Option<bool>,
+    ) -> Result<User, StoreError> {
+        let mut tx = self.begin_read_committed().await?;
+        // One statement locks the target and every active owner, in id order. A fixed order means
+        // two concurrent updates queue up instead of deadlocking. A locked row that another
+        // transaction changed while this one waited is re-checked against the filter and dropped
+        // if it no longer matches, so the owner count below only holds rows that stay active
+        // owners until this transaction ends. That is what makes two concurrent demotions of the
+        // last two owners resolve to one success and one `LastOwner`. `NO KEY UPDATE` conflicts
+        // with itself but not with the foreign-key checks of concurrent session inserts.
+        let rows = sqlx::query_as!(
+            UserRow,
+            r#"SELECT id, username, display_name, role, active, created_at
+               FROM users
+               WHERE (role = 'owner' AND active) OR id = $1
+               ORDER BY id
+               FOR NO KEY UPDATE"#,
+            id
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        let mut current = None;
+        let mut other_active_owners = 0_usize;
+        for row in rows {
+            if row.id == id {
+                current = Some(row.into_user()?);
+            } else {
+                other_active_owners += 1;
+            }
+        }
+        let current = current.ok_or(StoreError::NotFound)?;
+        let new_role = role.unwrap_or(current.role);
+        let new_active = active.unwrap_or(current.active);
+        if new_role == current.role && new_active == current.active {
+            return Ok(current);
+        }
+
+        let was_active_owner = current.role == Role::Owner && current.active;
+        let stays_active_owner = new_role == Role::Owner && new_active;
+        if was_active_owner && !stays_active_owner && other_active_owners == 0 {
+            return Err(StoreError::LastOwner);
+        }
+
+        sqlx::query!(
+            "UPDATE users SET role = $1, active = $2 WHERE id = $3",
+            new_role.as_str(),
+            new_active,
+            id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(backend)?;
+        let revoked_at = now();
+        sqlx::query!(
+            "UPDATE sessions SET revoked_at = $1 WHERE user_id = $2 AND revoked_at IS NULL",
+            revoked_at,
+            id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        Ok(User {
+            role: new_role,
+            active: new_active,
+            ..current
+        })
+    }
+
+    async fn set_password(
+        &self,
+        id: Uuid,
+        password_hash: &str,
+        activate: bool,
+    ) -> Result<User, StoreError> {
+        let mut tx = self.begin_read_committed().await?;
+        // The row lock of this statement is held until the commit, so a concurrent `update_user`
+        // of the same user waits and then sees the new state. Activating can only add an active
+        // owner, never remove one, so the last-owner rule needs no check here.
+        let user = sqlx::query_as!(
+            UserRow,
+            r#"UPDATE users SET password_hash = $1, active = (active OR $2) WHERE id = $3
+               RETURNING id, username, display_name, role, active, created_at"#,
+            password_hash,
+            activate,
+            id
+        )
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(backend)?
+        .ok_or(StoreError::NotFound)?
+        .into_user()?;
+        sqlx::query!(
+            "UPDATE sessions SET revoked_at = $1 WHERE user_id = $2 AND revoked_at IS NULL",
+            now(),
+            id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        Ok(user)
+    }
+
+    async fn create_session(
+        &self,
+        user_id: Uuid,
+        token_hash: [u8; 32],
+        expires_at: DateTime<Utc>,
+        user_agent: Option<String>,
+    ) -> Result<Session, StoreError> {
+        let id = Uuid::now_v7();
+        let created_at = now();
+        let expires_at = expires_at.trunc_subsecs(6);
+        sqlx::query!(
+            "INSERT INTO sessions (id, user_id, token_hash, created_at, expires_at, last_seen_at, user_agent)
+             VALUES ($1, $2, $3, $4, $5, $4, $6)",
+            id,
+            user_id,
+            &token_hash[..],
+            created_at,
+            expires_at,
+            user_agent
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(|error| {
+            if is_violation(&error, ErrorKind::ForeignKeyViolation) {
+                StoreError::NotFound
+            } else {
+                backend(error)
+            }
+        })?;
+        Ok(Session {
+            id,
+            user_id,
+            created_at,
+            expires_at,
+            last_seen_at: created_at,
+            user_agent,
+        })
+    }
+
+    async fn session_by_token_hash(
+        &self,
+        token_hash: [u8; 32],
+        now: DateTime<Utc>,
+    ) -> Result<Option<(Session, User)>, StoreError> {
+        let now = now.trunc_subsecs(6);
+        // One statement checks the session and its user and stamps `last_seen_at`, so a hit is
+        // atomic.
+        let Some(row) = sqlx::query!(
+            r#"UPDATE sessions s SET last_seen_at = $2
+               FROM users u
+               WHERE u.id = s.user_id AND s.token_hash = $1 AND s.revoked_at IS NULL
+                 AND s.expires_at > $2 AND u.active
+               RETURNING s.id AS "session_id!", s.user_id AS "user_id!",
+                         s.created_at AS "session_created_at!", s.expires_at AS "expires_at!",
+                         s.last_seen_at AS "last_seen_at!", s.user_agent AS "user_agent?",
+                         u.username AS "username!", u.display_name AS "display_name!",
+                         u.role AS "role!", u.active AS "active!",
+                         u.created_at AS "user_created_at!""#,
+            &token_hash[..],
+            now
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(backend)?
+        else {
+            return Ok(None);
+        };
+        let session = SessionRow {
+            id: row.session_id,
+            user_id: row.user_id,
+            created_at: row.session_created_at,
+            expires_at: row.expires_at,
+            last_seen_at: row.last_seen_at,
+            user_agent: row.user_agent,
+        }
+        .into_session();
+        let user = UserRow {
+            id: row.user_id,
+            username: row.username,
+            display_name: row.display_name,
+            role: row.role,
+            active: row.active,
+            created_at: row.user_created_at,
+        }
+        .into_user()?;
+        Ok(Some((session, user)))
+    }
+
+    async fn list_sessions(
+        &self,
+        user_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Session>, StoreError> {
+        let rows = sqlx::query_as!(
+            SessionRow,
+            r#"SELECT id, user_id, created_at, expires_at, last_seen_at, user_agent
+               FROM sessions
+               WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > $2
+               ORDER BY created_at, id"#,
+            user_id,
+            now.trunc_subsecs(6)
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(backend)?;
+        Ok(rows.into_iter().map(SessionRow::into_session).collect())
+    }
+
+    async fn revoke_session(&self, user_id: Uuid, session_id: Uuid) -> Result<(), StoreError> {
+        // Keeps the first revocation time, so revoking twice is harmless.
+        let result = sqlx::query!(
+            "UPDATE sessions SET revoked_at = COALESCE(revoked_at, $1) WHERE id = $2 AND user_id = $3",
+            now(),
+            session_id,
+            user_id
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(backend)?;
+        if result.rows_affected() == 0 {
+            return Err(StoreError::NotFound);
+        }
+        Ok(())
+    }
+
+    async fn update_settings(
+        &self,
+        business_name: Option<String>,
+        serial_threshold: Option<Option<i64>>,
+    ) -> Result<BusinessSettings, StoreError> {
+        let mut tx = self.begin_read_committed().await?;
+        // The settings row first, as the lock order of `StoreTx` requires: a period close or a
+        // posting in flight finishes before this change, and later ones see it.
+        let current = sqlx::query_as!(
+            SettingsRow,
+            "SELECT business_name, base_currency, closed_through, serial_threshold
+             FROM settings WHERE id = 1 FOR UPDATE"
+        )
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(backend)?
+        .ok_or(StoreError::NotFound)?
+        .into_settings()?;
+        let updated = BusinessSettings {
+            business_name: business_name.unwrap_or(current.business_name),
+            serial_threshold: serial_threshold.unwrap_or(current.serial_threshold),
+            ..current
+        };
+        sqlx::query!(
+            "UPDATE settings SET business_name = $1, serial_threshold = $2 WHERE id = 1",
+            updated.business_name,
+            updated.serial_threshold
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
+        Ok(updated)
+    }
+
+    async fn create_category(&self, category: NewCategory) -> Result<Category, StoreError> {
+        let mut conn = self.pool.acquire().await.map_err(backend)?;
+        insert_category(&mut conn, &category).await
+    }
+
+    async fn update_category(
+        &self,
+        id: Uuid,
+        name: Option<String>,
+        active: Option<bool>,
+    ) -> Result<Category, StoreError> {
+        sqlx::query_as!(
+            CategoryRow,
+            "UPDATE categories SET name = COALESCE($2, name), active = COALESCE($3, active)
+             WHERE id = $1
+             RETURNING id, name, level, active",
+            id,
+            name,
+            active
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(conflict_on_unique("name_taken"))?
+        .ok_or(StoreError::NotFound)?
+        .into_category()
+    }
+
+    async fn list_categories(&self) -> Result<Vec<Category>, StoreError> {
+        sqlx::query_as!(
+            CategoryRow,
+            "SELECT id, name, level, active FROM categories ORDER BY created_at, id"
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(backend)?
+        .into_iter()
+        .map(CategoryRow::into_category)
+        .collect()
+    }
+
+    async fn create_contact(&self, contact: NewContact) -> Result<Contact, StoreError> {
+        let id = Uuid::now_v7();
+        sqlx::query!(
+            "INSERT INTO contacts (id, name, kind, tax_id, active, created_at)
+             VALUES ($1, $2, $3, $4, TRUE, $5)",
+            id,
+            contact.name,
+            contact.kind.key(),
+            contact.tax_id,
+            now()
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(backend)?;
+        Ok(Contact {
+            id,
+            name: contact.name,
+            kind: contact.kind,
+            tax_id: contact.tax_id,
+            active: true,
+        })
+    }
+
+    async fn update_contact(
+        &self,
+        id: Uuid,
+        name: Option<String>,
+        tax_id: Option<Option<String>>,
+        active: Option<bool>,
+    ) -> Result<Contact, StoreError> {
+        let set_tax_id = tax_id.is_some();
+        let tax_id = tax_id.flatten();
+        sqlx::query_as!(
+            ContactRow,
+            "UPDATE contacts
+             SET name = COALESCE($2, name), tax_id = CASE WHEN $3 THEN $4 ELSE tax_id END,
+                 active = COALESCE($5, active)
+             WHERE id = $1
+             RETURNING id, name, kind, tax_id, active",
+            id,
+            name,
+            set_tax_id,
+            tax_id,
+            active
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(backend)?
+        .ok_or(StoreError::NotFound)?
+        .into_contact()
+    }
+
+    async fn list_contacts(&self) -> Result<Vec<Contact>, StoreError> {
+        sqlx::query_as!(
+            ContactRow,
+            "SELECT id, name, kind, tax_id, active FROM contacts ORDER BY created_at, id"
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(backend)?
+        .into_iter()
+        .map(ContactRow::into_contact)
+        .collect()
+    }
+
+    async fn create_money_account(
+        &self,
+        account: NewMoneyAccount,
+    ) -> Result<MoneyAccount, StoreError> {
+        let id = Uuid::now_v7();
+        sqlx::query!(
+            "INSERT INTO money_accounts (id, name, kind, currency, active, created_at)
+             VALUES ($1, $2, $3, $4, TRUE, $5)",
+            id,
+            account.name,
+            account.kind.key(),
+            account.currency.code(),
+            now()
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(conflict_on_unique("name_taken"))?;
+        Ok(MoneyAccount {
+            id,
+            name: account.name,
+            kind: account.kind,
+            currency: account.currency,
+            active: true,
+        })
+    }
+
+    async fn update_money_account(
+        &self,
+        id: Uuid,
+        name: Option<String>,
+        active: Option<bool>,
+    ) -> Result<MoneyAccount, StoreError> {
+        sqlx::query_as!(
+            MoneyAccountRow,
+            "UPDATE money_accounts SET name = COALESCE($2, name), active = COALESCE($3, active)
+             WHERE id = $1
+             RETURNING id, name, kind, currency, active",
+            id,
+            name,
+            active
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(conflict_on_unique("name_taken"))?
+        .ok_or(StoreError::NotFound)?
+        .into_money_account()
+    }
+
+    async fn list_money_accounts(&self) -> Result<Vec<MoneyAccount>, StoreError> {
+        sqlx::query_as!(
+            MoneyAccountRow,
+            "SELECT id, name, kind, currency, active FROM money_accounts ORDER BY created_at, id"
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(backend)?
+        .into_iter()
+        .map(MoneyAccountRow::into_money_account)
+        .collect()
+    }
+
+    async fn create_product(&self, product: NewProduct) -> Result<Product, StoreError> {
+        let id = Uuid::now_v7();
+        sqlx::query!(
+            "INSERT INTO products
+                 (id, sku, name, kind, serial_tracked, unit, revenue_category_id, active, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE, $8)",
+            id,
+            product.sku,
+            product.name,
+            product.kind.key(),
+            product.serial_tracked,
+            product.unit,
+            product.revenue_category_id,
+            now()
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(product_write_error)?;
+        Ok(Product {
+            id,
+            sku: product.sku,
+            name: product.name,
+            kind: product.kind,
+            serial_tracked: product.serial_tracked,
+            unit: product.unit,
+            revenue_category_id: product.revenue_category_id,
+            active: true,
+        })
+    }
+
+    async fn update_product(
+        &self,
+        id: Uuid,
+        name: Option<String>,
+        sku: Option<Option<String>>,
+        revenue_category_id: Option<Option<Uuid>>,
+        active: Option<bool>,
+    ) -> Result<Product, StoreError> {
+        let set_sku = sku.is_some();
+        let sku = sku.flatten();
+        let set_revenue_category = revenue_category_id.is_some();
+        let revenue_category_id = revenue_category_id.flatten();
+        sqlx::query_as!(
+            ProductRow,
+            "UPDATE products
+             SET name = COALESCE($2, name), sku = CASE WHEN $3 THEN $4 ELSE sku END,
+                 revenue_category_id = CASE WHEN $5 THEN $6 ELSE revenue_category_id END,
+                 active = COALESCE($7, active)
+             WHERE id = $1
+             RETURNING id, sku, name, kind, serial_tracked, unit, revenue_category_id, active",
+            id,
+            name,
+            set_sku,
+            sku,
+            set_revenue_category,
+            revenue_category_id,
+            active
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(product_write_error)?
+        .ok_or(StoreError::NotFound)?
+        .into_product()
+    }
+
+    async fn list_products(&self) -> Result<Vec<Product>, StoreError> {
+        sqlx::query_as!(
+            ProductRow,
+            "SELECT id, sku, name, kind, serial_tracked, unit, revenue_category_id, active
+             FROM products ORDER BY created_at, id"
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(backend)?
+        .into_iter()
+        .map(ProductRow::into_product)
+        .collect()
+    }
+
+    async fn post_journal_entry(&self, entry: &JournalEntry) -> Result<(), StoreError> {
+        let mut tx = Store::begin(self).await?;
+        tx.post_journal_entry(entry).await?;
+        tx.commit().await
+    }
+
+    async fn journal_entry(&self, id: Uuid) -> Result<JournalEntry, StoreError> {
+        let mut conn = self.pool.acquire().await.map_err(backend)?;
+        fetch_journal_entry(&mut conn, id).await
+    }
+
+    async fn operation_detail(&self, id: Uuid) -> Result<OperationDetail, StoreError> {
+        // One read-only snapshot, so the status, settlements and movements are from one moment.
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .await
+            .map_err(backend)?;
+        let operation = operations::fetch_operation(&mut *tx, id).await?;
+        let lines = operations::fetch_lines(&mut *tx, id).await?;
+        let settlements = operations::fetch_settlements_for_operation(&mut *tx, id).await?;
+        let movements = operations::fetch_money_movements(&mut *tx, id).await?;
+        tx.commit().await.map_err(backend)?;
+        let entry = self.journal_entry(operation.journal_entry_id).await?;
+        Ok(OperationDetail {
+            operation,
+            lines,
+            settlements,
+            movements,
+            entry,
+        })
+    }
+
+    async fn list_operations(&self, filter: OperationFilter) -> Result<Vec<Operation>, StoreError> {
+        operations::list_operations(&self.pool, &filter).await
+    }
+
+    async fn list_open_items(
+        &self,
+        kind: OpenItemKind,
+        only_open: bool,
+    ) -> Result<Vec<OpenItem>, StoreError> {
+        operations::list_open_items(&self.pool, kind, only_open).await
+    }
+
+    async fn money_account_balances(&self) -> Result<Vec<(Uuid, i64, i64)>, StoreError> {
+        operations::money_account_balances(&self.pool).await
+    }
+
+    async fn account_balance(
+        &self,
+        account: &AccountRef,
+        up_to: NaiveDate,
+    ) -> Result<i64, StoreError> {
+        let (account_kind, account_key) = encode_account(account);
+        // `SUM` of a BIGINT is a NUMERIC, so the totals are exact beyond 2^53. The difference is
+        // cast back to BIGINT, which fails loudly instead of wrapping if it does not fit.
+        sqlx::query_scalar!(
+            r#"SELECT COALESCE(SUM(l.debit) - SUM(l.credit), 0)::BIGINT AS "balance!"
+               FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
+               WHERE l.account_kind = $1 AND l.account_key = $2 AND e.entry_date <= $3"#,
+            account_kind,
+            account_key,
+            up_to
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map_err(backend)
+    }
+
+    async fn stock(&self) -> Result<Vec<StockRow>, StoreError> {
+        inventory::stock(&self.pool).await
+    }
+
+    async fn serial_items_for_product(
+        &self,
+        product_id: Uuid,
+        status: Option<SerialStatus>,
+    ) -> Result<Vec<SerialItem>, StoreError> {
+        if !inventory::product_exists(&self.pool, product_id).await? {
+            return Err(StoreError::NotFound);
+        }
+        inventory::serial_items_for_product(&self.pool, product_id, status).await
+    }
+
+    async fn list_fixed_assets(&self) -> Result<Vec<FixedAsset>, StoreError> {
+        assets::list_fixed_assets(&self.pool).await
+    }
+}

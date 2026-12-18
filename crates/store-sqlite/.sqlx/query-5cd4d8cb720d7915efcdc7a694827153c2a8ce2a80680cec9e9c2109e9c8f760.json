@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COALESCE(MAX(version), 0) AS \"version!: i64\" FROM _sqlx_migrations WHERE success = 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "version!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5cd4d8cb720d7915efcdc7a694827153c2a8ce2a80680cec9e9c2109e9c8f760"
+}

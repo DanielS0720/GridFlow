@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE serial_items SET status = $2, cost = COALESCE($3, cost) WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a2f245d6727bf8348b26b512e2efd826408dcbf0393880f3c4fb32c74c6da427"
+}

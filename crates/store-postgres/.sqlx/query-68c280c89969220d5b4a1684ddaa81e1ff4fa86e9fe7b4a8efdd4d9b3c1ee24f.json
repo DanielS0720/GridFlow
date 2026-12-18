@@ -1,0 +1,146 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, operation_id, name, category, cost_base, annual_rate_bp, in_service_date,\n                depreciated_through, accumulated_base, status, disposal_operation_id\n         FROM fixed_assets WHERE status = 'active' ORDER BY id FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "operation_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "operation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "category",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "category"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "cost_base",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "cost_base"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "annual_rate_bp",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "annual_rate_bp"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "in_service_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "in_service_date"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "depreciated_through",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "depreciated_through"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "accumulated_base",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "accumulated_base"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "disposal_operation_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "fixed_assets",
+            "name": "disposal_operation_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "68c280c89969220d5b4a1684ddaa81e1ff4fa86e9fe7b4a8efdd4d9b3c1ee24f"
+}

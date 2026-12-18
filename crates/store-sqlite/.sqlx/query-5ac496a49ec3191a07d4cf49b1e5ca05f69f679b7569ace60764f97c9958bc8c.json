@@ -1,0 +1,230 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT operation_id AS \"operation_id!: Hyphenated\", line_no AS \"line_no!\",\n                  product_id AS \"product_id?: Hyphenated\", category_id AS \"category_id?: Hyphenated\",\n                  fixed_asset_id AS \"fixed_asset_id?: Hyphenated\", description AS \"description!\",\n                  quantity AS \"quantity?: i64\", unit_price AS \"unit_price?: i64\",\n                  subtotal AS \"subtotal!: i64\", tax_kind AS \"tax_kind!\", tax_bp AS \"tax_bp?: i64\",\n                  tax AS \"tax!: i64\", total AS \"total!: i64\",\n                  subtotal_base AS \"subtotal_base!: i64\", tax_base AS \"tax_base!: i64\",\n                  cost_base AS \"cost_base!: i64\",\n                  source_operation_id AS \"source_operation_id?: Hyphenated\",\n                  source_line_no AS \"source_line_no?: i64\"\n           FROM operation_lines WHERE operation_id = ? ORDER BY line_no",
+  "describe": {
+    "columns": [
+      {
+        "name": "operation_id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "operation_id"
+          }
+        }
+      },
+      {
+        "name": "line_no!",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "line_no"
+          }
+        }
+      },
+      {
+        "name": "product_id?: Hyphenated",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "product_id"
+          }
+        }
+      },
+      {
+        "name": "category_id?: Hyphenated",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "category_id"
+          }
+        }
+      },
+      {
+        "name": "fixed_asset_id?: Hyphenated",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "fixed_asset_id"
+          }
+        }
+      },
+      {
+        "name": "description!",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "name": "quantity?: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "quantity"
+          }
+        }
+      },
+      {
+        "name": "unit_price?: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "unit_price"
+          }
+        }
+      },
+      {
+        "name": "subtotal!: i64",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "subtotal"
+          }
+        }
+      },
+      {
+        "name": "tax_kind!",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "tax_kind"
+          }
+        }
+      },
+      {
+        "name": "tax_bp?: i64",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "tax_bp"
+          }
+        }
+      },
+      {
+        "name": "tax!: i64",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "tax"
+          }
+        }
+      },
+      {
+        "name": "total!: i64",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "total"
+          }
+        }
+      },
+      {
+        "name": "subtotal_base!: i64",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "subtotal_base"
+          }
+        }
+      },
+      {
+        "name": "tax_base!: i64",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "tax_base"
+          }
+        }
+      },
+      {
+        "name": "cost_base!: i64",
+        "ordinal": 15,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "cost_base"
+          }
+        }
+      },
+      {
+        "name": "source_operation_id?: Hyphenated",
+        "ordinal": 16,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "source_operation_id"
+          }
+        }
+      },
+      {
+        "name": "source_line_no?: i64",
+        "ordinal": 17,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "source_line_no"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "5ac496a49ec3191a07d4cf49b1e5ca05f69f679b7569ace60764f97c9958bc8c"
+}

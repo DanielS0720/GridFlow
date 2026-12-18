@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO categories (id, name, level, active, created_at) VALUES (?, ?, ?, 1, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "24fc44222945e3b91509e108f6a0d4c0403f62cf17dc3260eb1173fcf0a1afb0"
+}
