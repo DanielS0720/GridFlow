@@ -19,7 +19,8 @@ use uuid::Uuid;
 
 use crate::error::ApiError;
 use crate::ops::document::invalid;
-use crate::ops::{Posted, PostingContext, checked_sum, parse_rate, referenced};
+use crate::ops::fx_check::{implied_rate, rate_warning};
+use crate::ops::{Posted, PostingContext, Warning, checked_sum, parse_rate, referenced};
 use crate::validate;
 
 /// The most open items one collection or payment may settle.
@@ -164,6 +165,19 @@ async fn settle_items(
             return invalid("date must not be before the date of the document it settles");
         }
     }
+    let document = items[0].0.currency;
+    let warning = rate_check(
+        &mut ctx,
+        request.date,
+        (&account, request.amount),
+        rate,
+        document,
+        &pending,
+    )
+    .await?;
+    if let Some(warning) = warning {
+        ctx.warn(warning);
+    }
     let contact_id = items[0].0.contact_id;
     let contact_id = items
         .iter()
@@ -181,6 +195,47 @@ async fn settle_items(
     ctx.record(&mut op, &[], entry).await?;
     write_settlement(&mut ctx, op.id, pending).await?;
     ctx.finish(op.id).await
+}
+
+/// The `rate_deviation` warning of a collection or payment of `document` items, if it has one.
+///
+/// The rate to check is the one the money account's currency says: `rate` when the account is
+/// in the foreign document currency, and the rate implied by `amount` of base currency paid for
+/// what the allocations settle when it is in the base currency. A base-currency document has no
+/// rate. If no rate was ever recorded for the currency, the reference is the rate the items are
+/// carried at. It must run before [`PostingContext::record`], so that the operation is not its own
+/// reference.
+async fn rate_check(
+    ctx: &mut PostingContext,
+    date: NaiveDate,
+    (account, amount): (&MoneyAccount, i64),
+    rate: Option<ExchangeRate>,
+    document: Currency,
+    pending: &PendingSettlement,
+) -> Result<Option<Warning>, ApiError> {
+    let base = ctx.base();
+    if document == base {
+        return Ok(None);
+    }
+    let allocated = checked_sum(
+        pending
+            .allocations
+            .iter()
+            .map(|allocation| allocation.amount),
+    )?;
+    let checked = match (account.currency == document, rate) {
+        (true, Some(rate)) => rate,
+        (false, None) => implied_rate(amount, base, allocated, document)?,
+        _ => return Ok(None),
+    };
+    let carried = checked_sum(
+        pending
+            .allocations
+            .iter()
+            .map(|allocation| allocation.carrying_base),
+    )?;
+    let carried_rate = implied_rate(carried, base, allocated, document).ok();
+    rate_warning(ctx, document, date, checked, carried_rate).await
 }
 
 /// One allocation, computed but not yet written.

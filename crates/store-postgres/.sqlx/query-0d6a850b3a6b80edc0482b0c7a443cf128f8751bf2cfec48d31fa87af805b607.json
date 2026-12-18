@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT rate_micro AS \"rate_micro!\" FROM operations\n           WHERE currency = $1 AND rate_micro IS NOT NULL AND status = $2 AND kind <> ALL($3)\n                 AND op_date <= $4\n           ORDER BY op_date DESC, id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "rate_micro!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "rate_micro"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "TextArray",
+        "Date"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "0d6a850b3a6b80edc0482b0c7a443cf128f8751bf2cfec48d31fa87af805b607"
+}

@@ -27,7 +27,10 @@ use crate::routes::purchases::PostedOperationResponse;
 /// receiving account's movement records `amount_received` in its own currency with base value
 /// `B`. The operation's currency is the sending account's, and it has a rate only when `rate`
 /// was given. `warnings` holds a `negative_balance` warning when the transfer leaves the sending
-/// account below zero; overdrafts exist, so the transfer is recorded anyway.
+/// account below zero, and a `rate_deviation` warning when the accounts are in different
+/// currencies and the rate of the foreign currency (the one the amounts imply, or `rate` when
+/// both are foreign) is more than 10 % away from the last rate recorded for it on or before the
+/// date, if any; overdrafts and odd rates exist, so the transfer is recorded anyway.
 #[utoipa::path(
     post,
     path = "/transfers",

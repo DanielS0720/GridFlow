@@ -1,6 +1,6 @@
 //! Warnings: things worth a look that did not stop an operation.
 
-use gridflow_core::Currency;
+use gridflow_core::{Currency, ExchangeRate};
 use gridflow_store::MoneyAccount;
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -13,6 +13,8 @@ pub struct Warning {
     /// settings, so tracking it by serial number is suggested (`product_id` is set).
     /// `negative_balance`: the operation left a money account below zero (`money_account_id` is
     /// set); overdrafts exist, so it is recorded anyway.
+    /// `rate_deviation`: the exchange rate of a settlement or transfer is more than 10 % away from
+    /// the last rate recorded for its currency; it is recorded anyway.
     #[schema(example = "negative_balance")]
     pub code: String,
     /// What happened, in plain words.
@@ -53,6 +55,27 @@ impl Warning {
             money_account_id: Some(account.id),
         }
     }
+
+    /// `rate_deviation`: `rate` is `basis_points` away from `reference`, the last recorded rate.
+    pub fn rate_deviation(rate: ExchangeRate, reference: ExchangeRate, basis_points: i64) -> Self {
+        Warning {
+            code: "rate_deviation".into(),
+            message: format!(
+                "the rate {} differs {}.{:02}% from the last recorded rate {}",
+                rate_text(rate),
+                basis_points / 100,
+                basis_points % 100,
+                rate_text(reference)
+            ),
+            product_id: None,
+            money_account_id: None,
+        }
+    }
+}
+
+/// A rate with its 6 decimals, as the API shows it.
+fn rate_text(rate: ExchangeRate) -> String {
+    format!("{}.{:06}", rate.micro / 1_000_000, rate.micro % 1_000_000)
 }
 
 /// `minor` units of `currency` as a decimal with the currency's number of decimals, computed
@@ -89,6 +112,25 @@ mod tests {
         assert_eq!(decimal(0, currency("MXN")), "0.00");
         assert_eq!(decimal(-5, currency("JPY")), "-5");
         assert_eq!(decimal(i64::MIN, currency("MXN")), "-92233720368547758.08");
+    }
+
+    #[test]
+    fn a_rate_deviation_names_both_rates_and_the_difference() {
+        let rate = |text| ExchangeRate::parse(text).unwrap();
+        let warning = Warning::rate_deviation(rate("1.7"), rate("17"), 9_000);
+        assert_eq!(warning.code, "rate_deviation");
+        assert_eq!(
+            warning.message,
+            "the rate 1.700000 differs 90.00% from the last recorded rate 17.000000"
+        );
+        let warning = Warning::rate_deviation(rate("20"), rate("17.5"), 1_429);
+        assert_eq!(
+            warning.message,
+            "the rate 20.000000 differs 14.29% from the last recorded rate 17.500000"
+        );
+        let json = serde_json::to_value(warning).unwrap();
+        assert!(json.get("product_id").is_none());
+        assert!(json.get("money_account_id").is_none());
     }
 
     #[test]

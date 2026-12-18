@@ -283,6 +283,35 @@ pub(crate) async fn fetch_operation_dates<'e>(
     )
 }
 
+pub(crate) async fn fetch_latest_rate<'e>(
+    executor: impl Executor<'e, Database = Postgres>,
+    currency: Currency,
+    on_or_before: NaiveDate,
+) -> Result<Option<ExchangeRate>, StoreError> {
+    let copying: Vec<String> = OperationKind::COPIES_SOURCE_RATE
+        .iter()
+        .map(|kind| kind.key().to_owned())
+        .collect();
+    sqlx::query!(
+        r#"SELECT rate_micro AS "rate_micro!" FROM operations
+           WHERE currency = $1 AND rate_micro IS NOT NULL AND status = $2 AND kind <> ALL($3)
+                 AND op_date <= $4
+           ORDER BY op_date DESC, id DESC LIMIT 1"#,
+        currency.code(),
+        OperationStatus::Active.key(),
+        &copying[..],
+        on_or_before
+    )
+    .fetch_optional(executor)
+    .await
+    .map_err(backend)?
+    .map(|row| {
+        ExchangeRate::from_micro(row.rate_micro)
+            .map_err(|error| corrupt("exchange rate", &row.rate_micro.to_string(), error))
+    })
+    .transpose()
+}
+
 pub(crate) async fn fetch_lines_sourced_from<'e>(
     executor: impl Executor<'e, Database = Postgres>,
     operation_id: Uuid,

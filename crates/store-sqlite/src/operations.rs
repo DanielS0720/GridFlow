@@ -263,6 +263,40 @@ pub(crate) async fn fetch_operation_dates(
     Ok(dates)
 }
 
+pub(crate) async fn fetch_latest_rate<'e>(
+    executor: impl Executor<'e, Database = Sqlite>,
+    currency: Currency,
+    on_or_before: NaiveDate,
+) -> Result<Option<ExchangeRate>, StoreError> {
+    // The keys are fixed snake_case words, so the JSON array needs no escaping.
+    let copying = format!(
+        "[{}]",
+        OperationKind::COPIES_SOURCE_RATE
+            .iter()
+            .map(|kind| format!("\"{}\"", kind.key()))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    sqlx::query!(
+        r#"SELECT rate_micro AS "rate_micro!" FROM operations
+           WHERE currency = ? AND rate_micro IS NOT NULL AND status = ?
+                 AND kind NOT IN (SELECT value FROM json_each(?)) AND op_date <= ?
+           ORDER BY op_date DESC, id DESC LIMIT 1"#,
+        currency.code(),
+        OperationStatus::Active.key(),
+        copying,
+        encode_date(on_or_before)?
+    )
+    .fetch_optional(executor)
+    .await
+    .map_err(backend)?
+    .map(|row| {
+        ExchangeRate::from_micro(row.rate_micro)
+            .map_err(|error| corrupt("exchange rate", &row.rate_micro.to_string(), error))
+    })
+    .transpose()
+}
+
 pub(crate) async fn fetch_lines_sourced_from<'e>(
     executor: impl Executor<'e, Database = Sqlite>,
     operation_id: Uuid,

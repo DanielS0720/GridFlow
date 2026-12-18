@@ -36,6 +36,7 @@ pub mod close;
 pub mod discount;
 pub mod document;
 pub mod expense;
+pub mod fx_check;
 pub mod money;
 pub mod opening;
 pub mod purchase;

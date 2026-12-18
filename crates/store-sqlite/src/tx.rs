@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use chrono::NaiveDate;
-use gridflow_core::{JournalEntry, Quantity};
+use gridflow_core::{Currency, ExchangeRate, JournalEntry, Quantity};
 use gridflow_store::{
     AssetStatus, BusinessSettings, Category, Consumption, Contact, CostAdjustment, FixedAsset,
     InventoryLayer, MoneyAccount, MoneyMovement, OpenItem, Operation, OperationKind, OperationLine,
@@ -97,6 +97,14 @@ impl StoreTx for SqliteTx {
         ids: &[Uuid],
     ) -> Result<BTreeMap<Uuid, NaiveDate>, StoreError> {
         operations::fetch_operation_dates(&mut self.tx, ids).await
+    }
+
+    async fn latest_rate(
+        &mut self,
+        currency: Currency,
+        on_or_before: NaiveDate,
+    ) -> Result<Option<ExchangeRate>, StoreError> {
+        operations::fetch_latest_rate(&mut *self.tx, currency, on_or_before).await
     }
 
     async fn operation_lines(&mut self, id: Uuid) -> Result<Vec<OperationLine>, StoreError> {

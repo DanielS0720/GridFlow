@@ -25,6 +25,7 @@ gridflow-store = { path = "../store" }
 gridflow-store-postgres = { path = "../store-postgres" }
 gridflow-store-sqlite = { path = "../store-sqlite" }
 reqwest = { workspace = true, features = ["rustls-no-provider"] }
+rust_decimal = { workspace = true }
 rpassword = { workspace = true }
 rustls = { workspace = true }
 serde = { workspace = true }

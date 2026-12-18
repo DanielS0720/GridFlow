@@ -634,3 +634,108 @@ async fn transfer_below_zero_warns_only_for_the_source() {
         assert_eq!(balance(&app, &token, &bank).await, (-20_000, -20_000));
     }
 }
+
+fn dated(mut body: Value, date: &str) -> Value {
+    body["date"] = json!(date);
+    body
+}
+
+async fn fund(app: &TestApp, token: &str, account_id: &str, amount: i64, rate: Option<&str>) {
+    let body = dated(owner(account_id, amount, rate), "2027-02-20");
+    created(app, "/owner-contributions", token, "operation", &body).await;
+}
+
+fn rate_deviation(message: &str) -> Value {
+    json!([{ "code": "rate_deviation", "message": message }])
+}
+
+const TYPO_WARNING: &str = "the rate 1.700000 differs 90.00% from the last recorded rate 17.000000";
+
+#[tokio::test]
+async fn cross_currency_transfer_warns() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let dollars = account(&app, &token, "Banco USD", "USD").await;
+        let pesos = account(&app, &token, "Banco MXN", "MXN").await;
+        fund(&app, &token, &dollars, 200_000, Some("17")).await;
+        fund(&app, &token, &pesos, 500_000, None).await;
+
+        let body = transfer(&dollars, &pesos, 100_000, Some(170_000), None);
+        let (status, response) = post(&app, "/transfers", &token, &body).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(
+            response["warnings"],
+            rate_deviation(TYPO_WARNING),
+            "{}",
+            app.engine
+        );
+        assert_eq!(movement(&response["operation"], &pesos), (170_000, 170_000));
+
+        let body = transfer(&pesos, &dollars, 170_000, Some(100_000), None);
+        let (status, response) = post(&app, "/transfers", &token, &body).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(
+            response["warnings"],
+            rate_deviation(TYPO_WARNING),
+            "{}",
+            app.engine
+        );
+    }
+}
+
+#[tokio::test]
+async fn cross_currency_transfer_at_a_normal_rate_has_no_warning() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let dollars = account(&app, &token, "Banco USD", "USD").await;
+        let pesos = account(&app, &token, "Banco MXN", "MXN").await;
+        fund(&app, &token, &dollars, 200_000, Some("17")).await;
+        fund(&app, &token, &pesos, 2_000_000, None).await;
+
+        let body = transfer(&dollars, &pesos, 100_000, Some(1_750_000), None);
+        let (status, response) = post(&app, "/transfers", &token, &body).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(response["warnings"], json!([]), "{}", app.engine);
+
+        let body = transfer(&pesos, &dollars, 1_700_000, Some(100_000), None);
+        let (status, response) = post(&app, "/transfers", &token, &body).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(response["warnings"], json!([]), "{}", app.engine);
+    }
+}
+
+#[tokio::test]
+async fn transfer_between_two_foreign_accounts_warns_on_the_sending_rate() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let dollars = account(&app, &token, "Banco USD", "USD").await;
+        let euros = account(&app, &token, "Banco EUR", "EUR").await;
+        fund(&app, &token, &dollars, 200_000, Some("17")).await;
+
+        let body = transfer(&dollars, &euros, 50_000, Some(42_000), Some("1.7"));
+        let (status, response) = post(&app, "/transfers", &token, &body).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(
+            response["warnings"],
+            rate_deviation(TYPO_WARNING),
+            "{}",
+            app.engine
+        );
+        assert_eq!(response["operation"]["rate"], "1.700000");
+    }
+}
+
+#[tokio::test]
+async fn transfer_without_a_recorded_rate_has_no_warning() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let dollars = account(&app, &token, "Banco USD", "USD").await;
+        let pesos = account(&app, &token, "Banco MXN", "MXN").await;
+        fund(&app, &token, &pesos, 500_000, None).await;
+
+        let body = transfer(&pesos, &dollars, 170_000, Some(100_000), None);
+        let (status, response) = post(&app, "/transfers", &token, &body).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(response["warnings"], json!([]), "{}", app.engine);
+    }
+}

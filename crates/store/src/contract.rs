@@ -83,6 +83,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(dependents_follow_related_and_settlements);
     run_check!(lines_sourced_from_follow_kind_and_status);
     run_check!(operation_dates_read_by_id);
+    run_check!(latest_rate_follows_date_status_and_currency);
     run_check!(tx_operation_locks_serialize);
     run_check!(layers_fifo_order);
     run_check!(consumption_updates_layer);
@@ -3232,6 +3233,143 @@ async fn operation_dates_read_by_id<S: Store>(store: &S) {
     );
     assert_eq!(tx.operation_dates(&[op_id(99)]).await, Ok(BTreeMap::new()));
     assert_eq!(tx.operation_dates(&[]).await, Ok(BTreeMap::new()));
+}
+
+async fn latest_rate_follows_date_status_and_currency<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let micro = |value: i64| Some(ExchangeRate::from_micro(value).expect("a positive rate"));
+    let priced = |n: u128, kind: OperationKind, on: NaiveDate, code: &str, rate: Option<i64>| {
+        let mut op = drafted(&owner, n, kind, on);
+        op.1.currency = currency(code);
+        op.1.rate = rate.and_then(micro);
+        op
+    };
+    let early = priced(
+        1,
+        OperationKind::Sale,
+        date(2027, 1, 5),
+        "USD",
+        Some(17_000_000),
+    );
+    let first_tie = priced(
+        2,
+        OperationKind::Purchase,
+        date(2027, 1, 10),
+        "USD",
+        Some(17_500_000),
+    );
+    let second_tie = priced(
+        3,
+        OperationKind::Expense,
+        date(2027, 1, 10),
+        "USD",
+        Some(17_600_000),
+    );
+    let cancelled = priced(
+        4,
+        OperationKind::Sale,
+        date(2027, 1, 12),
+        "USD",
+        Some(99_000_000),
+    );
+    let mut cancellation = priced(
+        5,
+        OperationKind::Cancellation,
+        date(2027, 1, 13),
+        "USD",
+        Some(99_000_000),
+    );
+    cancellation.1.cancels_id = Some(cancelled.1.id);
+    let without_rate = priced(6, OperationKind::Sale, date(2027, 1, 15), "USD", None);
+    let later = priced(
+        7,
+        OperationKind::Sale,
+        date(2027, 2, 1),
+        "USD",
+        Some(18_000_000),
+    );
+    let euros = priced(
+        8,
+        OperationKind::Sale,
+        date(2027, 1, 14),
+        "EUR",
+        Some(19_000_000),
+    );
+    let copies = [
+        OperationKind::CustomerReturn,
+        OperationKind::SupplierReturn,
+        OperationKind::SaleDiscount,
+        OperationKind::PurchaseDiscount,
+    ]
+    .into_iter()
+    .zip(9..)
+    .map(|(kind, n)| {
+        let on = date(2027, 1, 7 + n as u32);
+        priced(n, kind, on, "USD", Some(99_000_000))
+    })
+    .collect::<Vec<_>>();
+    for op in [
+        &early,
+        &first_tie,
+        &second_tie,
+        &cancelled,
+        &cancellation,
+        &without_rate,
+        &later,
+        &euros,
+    ]
+    .into_iter()
+    .chain(&copies)
+    {
+        write_operation(store, op, &[]).await;
+    }
+    let mut tx = begin(store).await;
+    tx.set_operation_status(cancelled.1.id, OperationStatus::Cancelled)
+        .await
+        .expect("set_operation_status");
+    tx.commit().await.expect("commit");
+
+    let mut tx = begin(store).await;
+    let usd = currency("USD");
+    assert_eq!(
+        tx.latest_rate(usd, date(2027, 1, 4)).await,
+        Ok(None),
+        "nothing is dated on or before"
+    );
+    assert_eq!(
+        tx.latest_rate(usd, date(2027, 1, 5)).await,
+        Ok(micro(17_000_000)),
+        "the date itself counts"
+    );
+    assert_eq!(
+        tx.latest_rate(usd, date(2027, 1, 10)).await,
+        Ok(micro(17_600_000)),
+        "newest by date, then by id"
+    );
+    assert_eq!(
+        tx.latest_rate(usd, date(2027, 1, 31)).await,
+        Ok(micro(17_600_000)),
+        "a cancelled operation, an operation without a rate and the operations that copy the rate \
+         of their source (a cancellation, a return, a discount) are ignored"
+    );
+    assert_eq!(
+        tx.latest_rate(usd, date(2027, 2, 1)).await,
+        Ok(micro(18_000_000))
+    );
+    assert_eq!(
+        tx.latest_rate(currency("EUR"), date(2027, 2, 1)).await,
+        Ok(micro(19_000_000)),
+        "one currency at a time"
+    );
+    assert_eq!(
+        tx.latest_rate(currency("EUR"), date(2027, 1, 13)).await,
+        Ok(None)
+    );
+    assert_eq!(
+        tx.latest_rate(currency("MXN"), date(2027, 2, 1)).await,
+        Ok(None),
+        "no operation in the currency has a rate"
+    );
 }
 
 async fn tx_operation_locks_serialize<S: Store>(store: &S) {
