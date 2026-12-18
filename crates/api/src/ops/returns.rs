@@ -27,8 +27,8 @@ use crate::validate;
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CustomerReturnRequest {
-    /// After the last closed period and not before the opening balance. The sale itself may be
-    /// in a closed period.
+    /// After the last closed period, not before the opening balance and not before the date of
+    /// the sale. The sale itself may be in a closed period.
     pub date: NaiveDate,
     /// An active sale.
     pub sale_id: Uuid,
@@ -45,8 +45,8 @@ pub struct CustomerReturnRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SupplierReturnRequest {
-    /// After the last closed period and not before the opening balance. The purchase itself may
-    /// be in a closed period.
+    /// After the last closed period, not before the opening balance and not before the date of
+    /// the purchase. The purchase itself may be in a closed period.
     pub date: NaiveDate,
     /// An active purchase.
     pub purchase_id: Uuid,
@@ -311,6 +311,12 @@ async fn record_return(
     }
     if source.status != OperationStatus::Active {
         return Err(ApiError::Conflict("already_cancelled"));
+    }
+    if header.date < source.date {
+        return invalid(&format!(
+            "date must not be before the date of the {}",
+            side.document()
+        ));
     }
     let source_lines = ctx.tx.operation_lines(source.id).await?;
     let previous = ctx

@@ -4,6 +4,8 @@
 //! and the plain reads of [`Store`](gridflow_store::Store). Reads take any executor; writes take
 //! the connection of the transaction they belong to.
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, NaiveDate, SubsecRound, Utc};
 use gridflow_core::{Currency, ExchangeRate, Quantity, TaxTreatment};
 use gridflow_store::{
@@ -264,6 +266,21 @@ pub(crate) async fn fetch_lines<'e>(
     .into_iter()
     .map(LineRow::into_line)
     .collect()
+}
+
+pub(crate) async fn fetch_operation_dates<'e>(
+    executor: impl Executor<'e, Database = Postgres>,
+    ids: &[Uuid],
+) -> Result<BTreeMap<Uuid, NaiveDate>, StoreError> {
+    Ok(
+        sqlx::query!("SELECT id, op_date FROM operations WHERE id = ANY($1)", ids)
+            .fetch_all(executor)
+            .await
+            .map_err(backend)?
+            .into_iter()
+            .map(|row| (row.id, row.op_date))
+            .collect(),
+    )
 }
 
 pub(crate) async fn fetch_lines_sourced_from<'e>(

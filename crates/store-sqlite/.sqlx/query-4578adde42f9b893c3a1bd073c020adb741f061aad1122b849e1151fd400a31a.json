@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT op_date AS \"op_date!\" FROM operations WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "op_date!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "op_date"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4578adde42f9b893c3a1bd073c020adb741f061aad1122b849e1151fd400a31a"
+}

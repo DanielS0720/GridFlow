@@ -4,6 +4,9 @@
 //! and the plain reads of [`Store`](gridflow_store::Store). Reads take any executor; writes take
 //! the connection of the transaction they belong to.
 
+use std::collections::BTreeMap;
+
+use chrono::NaiveDate;
 use gridflow_core::{Currency, ExchangeRate, Quantity, TaxTreatment};
 use gridflow_store::{
     MoneyMovement, OpenItem, OpenItemKind, Operation, OperationFilter, OperationKind,
@@ -235,6 +238,29 @@ pub(crate) async fn fetch_lines<'e>(
     .into_iter()
     .map(LineRow::into_line)
     .collect()
+}
+
+pub(crate) async fn fetch_operation_dates(
+    conn: &mut SqliteConnection,
+    ids: &[Uuid],
+) -> Result<BTreeMap<Uuid, NaiveDate>, StoreError> {
+    let mut dates = BTreeMap::new();
+    for &id in ids {
+        if dates.contains_key(&id) {
+            continue;
+        }
+        let row = sqlx::query!(
+            r#"SELECT op_date AS "op_date!" FROM operations WHERE id = ?"#,
+            id.hyphenated()
+        )
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(backend)?;
+        if let Some(row) = row {
+            dates.insert(id, decode_date(&row.op_date)?);
+        }
+    }
+    Ok(dates)
 }
 
 pub(crate) async fn fetch_lines_sourced_from<'e>(

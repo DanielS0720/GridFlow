@@ -34,7 +34,7 @@ use crate::routes::purchases::PostedOperationResponse;
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
         (status = 409, description = "The date is in a closed period (`period_closed`), or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
-        (status = 422, description = "A field is invalid: the allocations (count, repeated, over what is outstanding), an unknown, cancelled or settled open item or one that is not a receivable, items in different currencies, an unknown or inactive money account or one in a third currency, the amount, the rate, the memo, a date before the opening balance, or a body that is not the expected JSON (`validation_error`)", body = ErrorBody),
+        (status = 422, description = "A field is invalid: the allocations (count, repeated, over what is outstanding), an unknown, cancelled or settled open item or one that is not a receivable, items in different currencies, an unknown or inactive money account or one in a third currency, the amount, the rate, the memo, a date before the opening balance or before the date of any document it settles, or a body that is not the expected JSON (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )
 )]
@@ -73,7 +73,7 @@ pub async fn create_collection(
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
         (status = 409, description = "The date is in a closed period (`period_closed`), or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
-        (status = 422, description = "A field is invalid: the allocations (count, repeated, over what is outstanding), an unknown, cancelled or settled open item or one that is not a payable, items in different currencies, an unknown or inactive money account or one in a third currency, the amount, the rate, the memo, a date before the opening balance, or a body that is not the expected JSON (`validation_error`)", body = ErrorBody),
+        (status = 422, description = "A field is invalid: the allocations (count, repeated, over what is outstanding), an unknown, cancelled or settled open item or one that is not a payable, items in different currencies, an unknown or inactive money account or one in a third currency, the amount, the rate, the memo, a date before the opening balance or before the date of any document it settles, or a body that is not the expected JSON (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )
 )]

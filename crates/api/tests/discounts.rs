@@ -683,3 +683,81 @@ async fn discount_over_line_rejected() {
         assert_eq!(snapshot(&app, &token).await, before);
     }
 }
+
+#[tokio::test]
+async fn discount_before_purchase_rejected() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let category = revenue_category(&app, &token).await;
+        let cable = cable(&app, &token, &category).await;
+        let bought = purchase(
+            &app,
+            &token,
+            "2027-02-10",
+            credit(),
+            json!([line(&cable, "5", 10_000, json!("exempt"))]),
+        )
+        .await;
+
+        let before = snapshot(&app, &token).await;
+        let early = discount("2027-02-09", &bought, json!([discounted(0, 1_000)]));
+        let (status, body) = post(&app, "/purchase-discounts", &token, &early).await;
+        assert_eq!(status, 422, "{}: {body}", app.engine);
+        assert_eq!(body["code"], "validation_error", "{}", app.engine);
+        assert_eq!(
+            body["message"], "date must not be before the date of the purchase",
+            "{}",
+            app.engine
+        );
+        assert_eq!(snapshot(&app, &token).await, before, "{}", app.engine);
+
+        let same_day = discount("2027-02-10", &bought, json!([discounted(0, 1_000)]));
+        let operation = created(&app, "/purchase-discounts", &token, "operation", &same_day).await;
+        assert_eq!(operation["date"], "2027-02-10");
+        assert_eq!(
+            open_item(&app, &token, "payable", &bought).await,
+            (49_000, 49_000, 0)
+        );
+    }
+}
+
+#[tokio::test]
+async fn sale_discount_before_sale_rejected() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let category = revenue_category(&app, &token).await;
+        let cable = cable(&app, &token, &category).await;
+        purchase(
+            &app,
+            &token,
+            "2027-01-10",
+            credit(),
+            json!([line(&cable, "5", 10_000, json!("exempt"))]),
+        )
+        .await;
+        let sold = sale(
+            &app,
+            &token,
+            "2027-02-10",
+            credit(),
+            json!([line(&cable, "2", 20_000, vat16())]),
+        )
+        .await;
+
+        let before = snapshot(&app, &token).await;
+        let early = discount("2027-02-09", &sold, json!([discounted(0, 1_000)]));
+        let (status, body) = post(&app, "/sale-discounts", &token, &early).await;
+        assert_eq!(status, 422, "{}: {body}", app.engine);
+        assert_eq!(body["code"], "validation_error", "{}", app.engine);
+        assert_eq!(
+            body["message"], "date must not be before the date of the sale",
+            "{}",
+            app.engine
+        );
+        assert_eq!(snapshot(&app, &token).await, before, "{}", app.engine);
+
+        let same_day = discount("2027-02-10", &sold, json!([discounted(0, 1_000)]));
+        let operation = created(&app, "/sale-discounts", &token, "operation", &same_day).await;
+        assert_eq!(operation["date"], "2027-02-10");
+    }
+}

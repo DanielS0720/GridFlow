@@ -769,3 +769,124 @@ async fn payment_within_balance_has_no_warning() {
         assert_eq!(balance(&app, &token, &cash).await, (0, 0));
     }
 }
+
+const BEFORE_DOCUMENT: &str = "date must not be before the date of the document it settles";
+
+async fn credit_sale_on(app: &TestApp, token: &str, service_id: &str, date: &str) -> Value {
+    let body = json!({
+        "date": date,
+        "currency": "MXN",
+        "payment": { "type": "credit" },
+        "lines": [{ "product_id": service_id, "quantity": "1", "unit_price": 100_000, "tax": vat16() }],
+    });
+    created(app, "/sales", token, "operation", &body).await
+}
+
+fn dated(mut body: Value, date: &str) -> Value {
+    body["date"] = json!(date);
+    body
+}
+
+#[tokio::test]
+async fn collection_before_invoice_rejected() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let repair = service(&app, &token).await;
+        let bank = account(&app, &token, "Banco", "MXN").await;
+        let sale = credit_sale_on(&app, &token, &repair, "2027-02-10").await;
+        let item = item_of(&app, &token, "receivable", &sale).await;
+        let body = settlement(&bank, 116_000, None, &[(id(&item), 116_000)]);
+
+        let before = snapshot(&app, &token).await;
+        let early = dated(body.clone(), "2027-02-09");
+        assert_message(
+            &app,
+            post(&app, "/collections", &token, &early).await,
+            BEFORE_DOCUMENT,
+        );
+        assert_eq!(snapshot(&app, &token).await, before, "{}", app.engine);
+
+        let same_day = dated(body, "2027-02-10");
+        let (status, response) = post(&app, "/collections", &token, &same_day).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(response["operation"]["date"], "2027-02-10");
+        let settled = item_of(&app, &token, "receivable", &sale).await;
+        assert_eq!(settled["outstanding"], 0, "{}", app.engine);
+    }
+}
+
+#[tokio::test]
+async fn payment_before_purchase_rejected() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cable = product(&app, &token, "Cable", false).await;
+        let bank = account(&app, &token, "Banco", "MXN").await;
+        let purchase = json!({
+            "date": "2027-02-10",
+            "currency": "MXN",
+            "payment": { "type": "credit" },
+            "lines": [{ "product_id": cable, "quantity": "4", "unit_price": 2_500, "tax": "exempt" }],
+        });
+        let bought = created(&app, "/purchases", &token, "operation", &purchase).await;
+        let item = item_of(&app, &token, "payable", &bought).await;
+        let body = settlement(&bank, 10_000, None, &[(id(&item), 10_000)]);
+
+        let before = snapshot(&app, &token).await;
+        let early = dated(body.clone(), "2027-02-09");
+        assert_message(
+            &app,
+            post(&app, "/payments", &token, &early).await,
+            BEFORE_DOCUMENT,
+        );
+        assert_eq!(snapshot(&app, &token).await, before, "{}", app.engine);
+
+        let same_day = dated(body, "2027-02-10");
+        let (status, response) = post(&app, "/payments", &token, &same_day).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(response["operation"]["date"], "2027-02-10");
+        let settled = item_of(&app, &token, "payable", &bought).await;
+        assert_eq!(settled["outstanding"], 0, "{}", app.engine);
+    }
+}
+
+#[tokio::test]
+async fn collection_is_checked_against_every_invoice_it_settles() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let repair = service(&app, &token).await;
+        let bank = account(&app, &token, "Banco", "MXN").await;
+        let first = credit_sale_on(&app, &token, &repair, "2027-02-10").await;
+        let second = credit_sale_on(&app, &token, &repair, "2027-02-12").await;
+        let a = item_of(&app, &token, "receivable", &first).await;
+        let b = item_of(&app, &token, "receivable", &second).await;
+        let both = settlement(
+            &bank,
+            232_000,
+            None,
+            &[(id(&a), 116_000), (id(&b), 116_000)],
+        );
+
+        let before = snapshot(&app, &token).await;
+        let early = dated(both.clone(), "2027-02-11");
+        assert_message(
+            &app,
+            post(&app, "/collections", &token, &early).await,
+            BEFORE_DOCUMENT,
+        );
+        assert_eq!(snapshot(&app, &token).await, before, "{}", app.engine);
+
+        let only_first = dated(
+            settlement(&bank, 116_000, None, &[(id(&a), 116_000)]),
+            "2027-02-11",
+        );
+        let (status, response) = post(&app, "/collections", &token, &only_first).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+
+        let late = dated(
+            settlement(&bank, 116_000, None, &[(id(&b), 116_000)]),
+            "2027-02-12",
+        );
+        let (status, response) = post(&app, "/collections", &token, &late).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+    }
+}

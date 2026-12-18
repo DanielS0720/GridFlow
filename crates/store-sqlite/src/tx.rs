@@ -3,6 +3,8 @@
 //! The transaction starts with `BEGIN IMMEDIATE`, so it holds the database write lock from the
 //! start and the lock methods are plain reads.
 
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use chrono::NaiveDate;
 use gridflow_core::{JournalEntry, Quantity};
@@ -88,6 +90,13 @@ impl StoreTx for SqliteTx {
 
     async fn lock_operation(&mut self, id: Uuid) -> Result<Operation, StoreError> {
         operations::fetch_operation(&mut *self.tx, id).await
+    }
+
+    async fn operation_dates(
+        &mut self,
+        ids: &[Uuid],
+    ) -> Result<BTreeMap<Uuid, NaiveDate>, StoreError> {
+        operations::fetch_operation_dates(&mut self.tx, ids).await
     }
 
     async fn operation_lines(&mut self, id: Uuid) -> Result<Vec<OperationLine>, StoreError> {

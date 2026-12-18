@@ -27,8 +27,8 @@ use crate::ops::{Posted, PostingContext, checked_sum, referenced};
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DiscountRequest {
-    /// After the last closed period and not before the opening balance. The discounted document
-    /// itself may be in a closed period.
+    /// After the last closed period, not before the opening balance and not before the date of
+    /// the discounted document, which itself may be in a closed period.
     pub date: NaiveDate,
     /// An active sale (`/sale-discounts`) or purchase (`/purchase-discounts`).
     pub operation_id: Uuid,
@@ -114,6 +114,12 @@ async fn record_discount(
     }
     if source.status != OperationStatus::Active {
         return Err(ApiError::Conflict("already_cancelled"));
+    }
+    if request.date < source.date {
+        return invalid(&format!(
+            "date must not be before the date of the {}",
+            side.document()
+        ));
     }
     let source_lines = ctx.tx.operation_lines(source.id).await?;
     let returned = taken_by_line(

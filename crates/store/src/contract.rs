@@ -6,7 +6,7 @@
 //! compared by their stable fields, because engines store `created_at` with different precision.
 
 use std::any::Any;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::panic::AssertUnwindSafe;
 
 use chrono::{DateTime, Duration, Months, NaiveDate, Utc};
@@ -82,6 +82,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(active_operation_queries);
     run_check!(dependents_follow_related_and_settlements);
     run_check!(lines_sourced_from_follow_kind_and_status);
+    run_check!(operation_dates_read_by_id);
     run_check!(tx_operation_locks_serialize);
     run_check!(layers_fifo_order);
     run_check!(consumption_updates_layer);
@@ -3196,6 +3197,40 @@ async fn lines_sourced_from_follow_kind_and_status<S: Store>(store: &S) {
             .await,
         Ok(Vec::new())
     );
+}
+
+async fn operation_dates_read_by_id<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let sale = drafted(&owner, 1, OperationKind::Sale, date(2027, 1, 1));
+    let purchase = drafted(&owner, 2, OperationKind::Purchase, date(2027, 3, 15));
+    let cancelled = drafted(&owner, 3, OperationKind::Expense, date(2027, 2, 10));
+    write_operation(store, &sale, &[]).await;
+    write_operation(store, &purchase, &[]).await;
+    write_operation(store, &cancelled, &[]).await;
+    let mut tx = begin(store).await;
+    tx.set_operation_status(cancelled.1.id, OperationStatus::Cancelled)
+        .await
+        .expect("set_operation_status");
+    tx.commit().await.expect("commit");
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.operation_dates(&[purchase.1.id, sale.1.id, purchase.1.id, cancelled.1.id])
+            .await,
+        Ok(BTreeMap::from([
+            (sale.1.id, date(2027, 1, 1)),
+            (purchase.1.id, date(2027, 3, 15)),
+            (cancelled.1.id, date(2027, 2, 10)),
+        ])),
+        "each distinct id once, whatever the status, in any order"
+    );
+    assert_eq!(
+        tx.operation_dates(&[sale.1.id, op_id(99)]).await,
+        Ok(BTreeMap::from([(sale.1.id, date(2027, 1, 1))])),
+        "unknown ids are absent, not an error"
+    );
+    assert_eq!(tx.operation_dates(&[op_id(99)]).await, Ok(BTreeMap::new()));
+    assert_eq!(tx.operation_dates(&[]).await, Ok(BTreeMap::new()));
 }
 
 async fn tx_operation_locks_serialize<S: Store>(store: &S) {

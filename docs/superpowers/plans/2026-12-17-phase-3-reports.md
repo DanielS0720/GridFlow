@@ -281,9 +281,9 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
   - `StoreTx::operation_dates(&mut self, ids: &[Uuid]) -> Result<BTreeMap<Uuid, NaiveDate>, StoreError>`.
   - Rules (all `422 validation_error`): a collection or payment dated before the date of the document of any open item it settles (`"date must not be before the date of the document it settles"`); a customer or supplier return, or a sale or purchase discount, dated before its source document. This extends Q2 to the same mistake; the owner accepted it on 2026-12-18.
 
-- [ ] **Step 1: Write the failing tests:** `collection_before_invoice_rejected` (sale 2027-02-10, collection 2027-02-09 → 422; on 2027-02-10 → 201); `payment_before_purchase_rejected`; `return_before_sale_rejected`; `discount_before_purchase_rejected`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass (both engines).
-- [ ] **Step 5:** Commit `feat(api): date rules for settlements, returns and discounts`.
+- [x] **Step 1: Write the failing tests:** `collection_before_invoice_rejected` (sale 2027-02-10, collection 2027-02-09 → 422; on 2027-02-10 → 201); `payment_before_purchase_rejected`; `return_before_sale_rejected`; `discount_before_purchase_rejected`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass (both engines).
+- [x] **Step 5:** Commit `feat(api): date rules for settlements, returns and discounts`.
 
 ---
 
