@@ -2,6 +2,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use gridflow_api::cli::{self, Command};
+use gridflow_api::clock::SystemClock;
 use gridflow_api::fx::{BanxicoFix, FxSource};
 use gridflow_api::{AppState, Config, open_store, serve};
 use tokio::net::TcpListener;
@@ -80,7 +81,8 @@ async fn run() -> Result<(), String> {
         .local_addr()
         .map_err(|error| format!("cannot read the bound address: {error}"))?;
     tracing::info!(%address, "GridFlow API listening");
-    serve(listener, AppState { store, fx }, shutdown_signal())
+    let clock = Arc::new(SystemClock);
+    serve(listener, AppState { store, fx, clock }, shutdown_signal())
         .await
         .map_err(|error| format!("server error: {error}"))
 }

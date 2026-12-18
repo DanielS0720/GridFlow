@@ -24,6 +24,7 @@ pub mod operations;
 pub mod periods;
 pub mod products;
 pub mod purchases;
+pub mod reports;
 pub mod returns;
 pub mod sales;
 pub mod settings;
@@ -97,4 +98,5 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(periods::close_period))
         .routes(routes!(opening::create_opening))
         .routes(routes!(exchange_rates::suggested_exchange_rate))
+        .routes(routes!(reports::income_statement))
 }

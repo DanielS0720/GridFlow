@@ -47,6 +47,7 @@ use crate::AppState;
         (name = "periods", description = "Closing accounting periods, posting the depreciation due: owners only"),
         (name = "opening", description = "The opening balance of money, stock, receivables, payables and fixed assets, recorded before any other operation: owners only"),
         (name = "exchange-rates", description = "Exchange rates suggested by Banxico's FIX series, only a suggestion: any signed-in user reads"),
+        (name = "reports", description = "Reports computed on request from the ledger, in Spanish or English, with comparatives: any signed-in user reads"),
     ),
     modifiers(&BearerAuth)
 )]
