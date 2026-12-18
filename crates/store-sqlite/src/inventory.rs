@@ -557,7 +557,7 @@ pub(crate) async fn serial_items_for_product<'e>(
                   serial AS "serial!", cost AS "cost!: i64", status AS "status!"
            FROM serial_items
            WHERE product_id = ?1 AND (?2 IS NULL OR status = ?2)
-           ORDER BY serial"#,
+           ORDER BY serial, id"#,
         product_id.hyphenated(),
         status.map(|status| status.key())
     )

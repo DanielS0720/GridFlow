@@ -548,7 +548,7 @@ pub(crate) async fn serial_items_for_product<'e>(
         r#"SELECT id, product_id, serial, cost, status
            FROM serial_items
            WHERE product_id = $1 AND ($2::TEXT IS NULL OR status = $2)
-           ORDER BY serial COLLATE "C""#,
+           ORDER BY serial COLLATE "C", id"#,
         product_id,
         status.map(|status| status.key())
     )

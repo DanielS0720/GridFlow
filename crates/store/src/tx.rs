@@ -21,7 +21,10 @@
 //! and before writing them, so no method locks layers. A layer or serial item read before its
 //! product was locked may already be stale and must be read again after the lock before a rule
 //! is checked on it. Serial items are locked by [`StoreTx::serial_items`] and
-//! [`StoreTx::lock_serial_items`], always after their products.
+//! [`StoreTx::lock_serial_items`], always after their products. Each call takes its rows in
+//! ascending id, but a cancellation may call `serial_items` after `lock_serial_items` and so lock
+//! units with lower ids after higher ones; that cannot deadlock because the product lock, taken
+//! first, already serializes every transaction that touches that product's serial items.
 
 use std::collections::BTreeMap;
 

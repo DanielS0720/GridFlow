@@ -4510,15 +4510,10 @@ async fn returned_and_written_off_serials_are_free<S: Store>(store: &S) {
         Ok(vec![third.clone()])
     );
     tx.commit().await.expect("commit");
-    let mut stored = store
-        .serial_items_for_product(phones.id, None)
-        .await
-        .expect("serial_items_for_product");
-    stored.sort_by_key(|item| item.id);
     assert_eq!(
-        stored,
-        vec![returned_first, written_off_again, third.clone()],
-        "every item of the serial is kept"
+        store.serial_items_for_product(phones.id, None).await,
+        Ok(vec![returned_first, written_off_again, third.clone()]),
+        "every item of the serial is kept, units sharing a serial by id"
     );
 
     let mut tx = begin(store).await;

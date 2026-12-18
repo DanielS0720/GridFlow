@@ -298,8 +298,8 @@ pub trait Store: Send + Sync {
     /// [`StoreError::Backend`] instead of wrapping.
     async fn stock(&self) -> Result<Vec<StockRow>, StoreError>;
 
-    /// The serial items of a product, by serial (compared byte by byte), optionally only those
-    /// with `status`. [`StoreError::NotFound`] if there is no such product.
+    /// The serial items of a product, by serial (compared byte by byte) and then by id (units
+    /// that share a serial, one after another), optionally only those with `status`. [`StoreError::NotFound`] if there is no such product.
     async fn serial_items_for_product(
         &self,
         product_id: Uuid,
