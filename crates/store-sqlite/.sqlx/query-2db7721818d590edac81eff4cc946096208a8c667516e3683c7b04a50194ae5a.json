@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT MAX(o.op_date) AS \"op_date?: String\"\n               FROM serial_movements m JOIN operations o ON o.id = m.operation_id\n               WHERE m.serial_item_id = ? AND m.direction = 'in' AND o.status = 'active'",
+  "describe": {
+    "columns": [
+      {
+        "name": "op_date?: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "2db7721818d590edac81eff4cc946096208a8c667516e3683c7b04a50194ae5a"
+}

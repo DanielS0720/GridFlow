@@ -113,7 +113,14 @@ pub async fn sale(
             .extend(line.serials.iter().cloned());
     }
     let units = read_units(&mut ctx, &serials_by_product).await?;
-    let mut out = StockOut::read(&mut ctx, &products, ids.iter().copied()).await?;
+    let mut out = StockOut::read(
+        &mut ctx,
+        &products,
+        ids.iter().copied(),
+        &units,
+        request.date,
+    )
+    .await?;
     let cash_account = cash_account(&mut ctx, &request.payment).await?;
 
     let mut op = ctx.new_operation(

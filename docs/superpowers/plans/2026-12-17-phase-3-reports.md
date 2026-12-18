@@ -300,7 +300,7 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
   - `ApiError::InsufficientStockAtDate { product: String, date: NaiveDate, available: Quantity }` → `409 insufficient_stock_at_date`, message `"insufficient stock for <product> on <date>: <available> available"`. It is raised when the FIFO take at the date fails but the product's total open stock would cover it. Otherwise the existing `insufficient_stock` applies. A serial item whose latest `in` date is after the operation date → `409 serial_unavailable_at_date`.
   - The invariant this keeps (doc comment on `StockTake::take`): every consumption takes only from layers dated on or before it, so the running stock is never negative on any date.
 
-- [ ] **Step 1: Write the failing tests** (both engines):
+- [x] **Step 1: Write the failing tests** (both engines):
   - `backdated_sale_before_purchase_rejected`: purchase 5 on 2027-01-10, sale of 1 dated 2027-01-05 → 409 `insufficient_stock_at_date`; dated 2027-01-10 → 201.
   - `backdated_sale_cannot_take_stock_used_later` (the D1 example): buy 5 on 01-01 and 5 on 01-10, sell 5 on 01-20, then sell 3 dated 01-05 → 409; the 01-20 sale's consumptions and cost are unchanged.
   - `backdated_sale_takes_only_older_layers`: buy 5 at 100 on 01-01, buy 5 at 200 on 01-10, sell 2 dated 01-05 → cost 200 (2 × 100).
@@ -308,8 +308,8 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
   - `serial_sold_before_it_arrived_rejected` → 409 `serial_unavailable_at_date`.
   - `out_adjustment_before_stock_rejected`; `supplier_return_dated_before_purchase_rejected` (422, from Task 3's rule).
   - `error_maps_to_409_with_date` in `error.rs`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): stock-outs only take stock that existed on their date`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): stock-outs only take stock that existed on their date`.
 
 ---
 

@@ -813,3 +813,50 @@ async fn viewer_cannot_adjust() {
         assert_eq!(status, 201, "{}", app.engine);
     }
 }
+
+#[tokio::test]
+async fn out_adjustment_before_stock_rejected() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cable = product(&app, &token, "Cable", false).await;
+        let laptop = product(&app, &token, "Laptop", true).await;
+        buy(&app, &token, &cable, "5", 500, "2027-01-10").await;
+        buy_serials(&app, &token, &laptop, 1000, json!(["SN-1"])).await;
+
+        let early = json!({ "date": "2027-01-05", "lines": [out_line(&cable, "shrinkage", "1")] });
+        let response = post(&app, "/inventory-adjustments", &token, &early).await;
+        assert_eq!(
+            response.1["message"], "insufficient stock for Cable on 2027-01-05: 0 available",
+            "{}",
+            app.engine
+        );
+        assert_error(&app, response, 409, "insufficient_stock_at_date");
+
+        let early_unit = json!({
+            "date": "2027-01-05",
+            "lines": [serial_out(&laptop, "shrinkage", json!(["SN-1"]))],
+        });
+        let response = post(&app, "/inventory-adjustments", &token, &early_unit).await;
+        assert_eq!(
+            response.1["message"], "serial SN-1 was not in stock on 2027-01-05",
+            "{}",
+            app.engine
+        );
+        assert_error(&app, response, 409, "serial_unavailable_at_date");
+        assert_eq!(adjustments_count(&app, &token).await, 0);
+        assert_eq!(stock(&app, &token, &cable).await, ("5".to_owned(), 2_500));
+        assert_eq!(stock(&app, &token, &laptop).await, ("1".to_owned(), 1_000));
+
+        let same_day = json!({
+            "date": "2027-01-10",
+            "lines": [
+                out_line(&cable, "shrinkage", "1"),
+                serial_out(&laptop, "count", json!(["SN-1"])),
+            ],
+        });
+        let (status, body) = post(&app, "/inventory-adjustments", &token, &same_day).await;
+        assert_eq!(status, 201, "{}: {body}", app.engine);
+        assert_eq!(stock(&app, &token, &cable).await, ("4".to_owned(), 2_000));
+        assert_eq!(stock(&app, &token, &laptop).await, ("0".to_owned(), 0));
+    }
+}

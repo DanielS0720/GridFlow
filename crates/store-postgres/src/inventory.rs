@@ -13,7 +13,7 @@
 //! what serializes them. Reading serial items also locks them `FOR UPDATE`, after their product,
 //! as defence in depth.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use chrono::NaiveDate;
 use gridflow_core::Quantity;
@@ -102,15 +102,17 @@ impl SerialItemRow {
 pub(crate) async fn open_layers<'e>(
     executor: impl Executor<'e, Database = Postgres>,
     product_id: Uuid,
+    through: NaiveDate,
 ) -> Result<Vec<InventoryLayer>, StoreError> {
     Ok(sqlx::query_as!(
         LayerRow,
         "SELECT id, product_id, operation_id, line_no, layer_date, qty_in, cost_in, qty_remaining,
                 cost_remaining, active
          FROM inventory_layers
-         WHERE product_id = $1 AND active AND qty_remaining > 0
+         WHERE product_id = $1 AND active AND qty_remaining > 0 AND layer_date <= $2
          ORDER BY layer_date, id",
-        product_id
+        product_id,
+        through
     )
     .fetch_all(executor)
     .await
@@ -428,6 +430,29 @@ pub(crate) async fn serial_movements_for_operation<'e>(
         })
     })
     .collect()
+}
+
+pub(crate) async fn serial_stock_dates(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> Result<BTreeMap<Uuid, NaiveDate>, StoreError> {
+    if ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let rows = sqlx::query!(
+        r#"SELECT m.serial_item_id, MAX(o.op_date) AS "op_date!"
+           FROM serial_movements m JOIN operations o ON o.id = m.operation_id
+           WHERE m.serial_item_id = ANY($1) AND m.direction = 'in' AND o.status = 'active'
+           GROUP BY m.serial_item_id"#,
+        ids
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(backend)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.serial_item_id, row.op_date))
+        .collect())
 }
 
 pub(crate) async fn insert_cost_adjustments(

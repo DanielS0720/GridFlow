@@ -15,7 +15,7 @@ use crate::AppState;
 #[openapi(
     info(
         title = "GridFlow API",
-        description = "REST API of GridFlow, an open-source accounting tool for small businesses.\n\nEvery error is a JSON `{\"code\", \"message\"}`. The `409` codes of operations are `period_closed`, `insufficient_stock`, `serial_taken`, `serial_unavailable`, `layer_consumed`, `has_dependents`, `already_cancelled`, `not_cancellable`, `asset_not_active` and `opening_exists`. Exchange-rate suggestions add `409 fx_source_disabled` (no source is configured) and `502 fx_source_error` (the source failed)."
+        description = "REST API of GridFlow, an open-source accounting tool for small businesses.\n\nEvery error is a JSON `{\"code\", \"message\"}`. The `409` codes of operations are `period_closed`, `insufficient_stock`, `insufficient_stock_at_date`, `serial_taken`, `serial_unavailable`, `serial_unavailable_at_date`, `layer_consumed`, `has_dependents`, `already_cancelled`, `not_cancellable`, `asset_not_active` and `opening_exists`. Exchange-rate suggestions add `409 fx_source_disabled` (no source is configured) and `502 fx_source_error` (the source failed)."
     ),
     tags(
         (name = "health", description = "Server liveness and compatibility"),

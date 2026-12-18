@@ -4,6 +4,9 @@
 //! and the plain reads of [`Store`](gridflow_store::Store). Reads take any executor; writes take
 //! the connection of the transaction they belong to.
 
+use std::collections::BTreeMap;
+
+use chrono::NaiveDate;
 use gridflow_core::Quantity;
 use gridflow_store::{
     Consumption, CostAdjustment, CostTarget, Direction, InventoryLayer, SerialItem, SerialMovement,
@@ -15,7 +18,7 @@ use uuid::Uuid;
 use uuid::fmt::Hyphenated;
 
 use crate::operations::decode_line_no;
-use crate::{backend, corrupt, decode_date, encode_date, is_violation};
+use crate::{MAX_YEAR, backend, corrupt, decode_date, encode_date, is_violation};
 
 /// One serial unit is this many thousandths.
 const UNIT_MILLI: i64 = 1_000;
@@ -89,10 +92,15 @@ impl SerialItemRow {
     }
 }
 
+/// `through` beyond the last storable day reads every open layer, as every stored date is on or
+/// before that day.
 pub(crate) async fn open_layers<'e>(
     executor: impl Executor<'e, Database = Sqlite>,
     product_id: Uuid,
+    through: NaiveDate,
 ) -> Result<Vec<InventoryLayer>, StoreError> {
+    let last_day = NaiveDate::from_ymd_opt(MAX_YEAR, 12, 31).expect("a valid last day");
+    let through = encode_date(through.min(last_day))?;
     sqlx::query_as!(
         LayerRow,
         r#"SELECT id AS "id!: Hyphenated", product_id AS "product_id!: Hyphenated",
@@ -101,9 +109,10 @@ pub(crate) async fn open_layers<'e>(
                   qty_remaining AS "qty_remaining!: i64",
                   cost_remaining AS "cost_remaining!: i64", active AS "active!: bool"
            FROM inventory_layers
-           WHERE product_id = ? AND active = 1 AND qty_remaining > 0
+           WHERE product_id = ? AND active = 1 AND qty_remaining > 0 AND layer_date <= ?
            ORDER BY layer_date, id"#,
-        product_id.hyphenated()
+        product_id.hyphenated(),
+        through
     )
     .fetch_all(executor)
     .await
@@ -434,6 +443,32 @@ pub(crate) async fn serial_movements_for_operation<'e>(
             })
         })
         .collect()
+}
+
+/// One read per distinct id, in ascending order.
+pub(crate) async fn serial_stock_dates(
+    conn: &mut SqliteConnection,
+    ids: &[Uuid],
+) -> Result<BTreeMap<Uuid, NaiveDate>, StoreError> {
+    let mut ids = ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut dates = BTreeMap::new();
+    for id in ids {
+        let latest = sqlx::query_scalar!(
+            r#"SELECT MAX(o.op_date) AS "op_date?: String"
+               FROM serial_movements m JOIN operations o ON o.id = m.operation_id
+               WHERE m.serial_item_id = ? AND m.direction = 'in' AND o.status = 'active'"#,
+            id.hyphenated()
+        )
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(backend)?;
+        if let Some(text) = latest.as_deref() {
+            dates.insert(id, decode_date(text)?);
+        }
+    }
+    Ok(dates)
 }
 
 pub(crate) async fn insert_cost_adjustments(

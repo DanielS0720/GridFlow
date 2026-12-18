@@ -81,7 +81,7 @@ pub async fn create_customer_return(
         (status = 201, description = "The return was recorded", body = PostedOperationResponse),
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
-        (status = 409, description = "The date is in a closed period (`period_closed`), the purchase is cancelled (`already_cancelled`), the purchase line's layer has less left than the return (`layer_consumed`), a serial-tracked unit is not in stock (`serial_unavailable`), or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 409, description = "The date is in a closed period (`period_closed`), the purchase is cancelled (`already_cancelled`), the purchase line's layer has less left than the return (`layer_consumed`), a serial-tracked unit is not in stock (`serial_unavailable`) or came back into stock only after the return's date (`serial_unavailable_at_date`), or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
         (status = 422, description = "A field is invalid: lines, quantities above what is left to return, serial numbers that are not units of the line, an unknown purchase or one that is not a purchase, an unknown, inactive or other-currency refund account or a missing one when a refund is due, a date before the opening balance or before the purchase, or a body that is not the expected JSON (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )

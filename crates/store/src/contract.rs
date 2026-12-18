@@ -93,6 +93,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(serial_items_unique_per_product);
     run_check!(serial_items_lookup_and_status);
     run_check!(serial_movements_round_trip);
+    run_check!(serial_stock_dates_follow_the_latest_active_arrival);
     run_check!(tx_serial_item_locks_serialize);
     run_check!(stock_sums_layers_and_serials);
     run_check!(stock_layer_cost_overflow_fails_loudly);
@@ -3484,7 +3485,7 @@ async fn layers_fifo_order<S: Store>(store: &S) {
 
     let mut tx = begin(store).await;
     assert_eq!(
-        tx.open_layers(bolts.id).await,
+        tx.open_layers(bolts.id, NaiveDate::MAX).await,
         Ok(vec![
             oldest.clone(),
             tie_low.clone(),
@@ -3494,14 +3495,30 @@ async fn layers_fifo_order<S: Store>(store: &S) {
         "active layers with goods left, by date and then id, whatever the insertion order"
     );
     assert_eq!(
-        tx.open_layers(nuts.id).await,
+        tx.open_layers(nuts.id, NaiveDate::MAX).await,
         Ok(vec![other_product.clone()]),
         "only the layers of the product"
     );
     assert_eq!(
-        tx.open_layers(Uuid::from_u128(0x6057)).await,
+        tx.open_layers(Uuid::from_u128(0x6057), NaiveDate::MAX)
+            .await,
         Ok(Vec::new()),
         "an unknown product has no layers"
+    );
+    assert_eq!(
+        tx.open_layers(bolts.id, date(2026, 12, 3)).await,
+        Ok(vec![oldest.clone(), tie_low.clone(), tie_high.clone()]),
+        "a layer dated exactly on `through` is included, a later one is not"
+    );
+    assert_eq!(
+        tx.open_layers(bolts.id, date(2026, 12, 2)).await,
+        Ok(vec![oldest.clone()]),
+        "only the layers dated on or before `through`"
+    );
+    assert_eq!(
+        tx.open_layers(bolts.id, date(2026, 11, 30)).await,
+        Ok(Vec::new()),
+        "nothing is open before the oldest open layer"
     );
     assert_eq!(
         tx.layers_for_operation(first.1.id).await,
@@ -3583,7 +3600,7 @@ async fn consumption_updates_layer<S: Store>(store: &S) {
         .await
         .expect("insert_consumptions");
     assert_eq!(
-        tx.open_layers(bolts.id).await,
+        tx.open_layers(bolts.id, NaiveDate::MAX).await,
         Ok(vec![reduced.clone()]),
         "the transaction sees its own writes: a layer with nothing left is not open"
     );
@@ -3597,7 +3614,7 @@ async fn consumption_updates_layer<S: Store>(store: &S) {
 
     let mut tx = begin(store).await;
     assert_eq!(
-        tx.open_layers(bolts.id).await,
+        tx.open_layers(bolts.id, NaiveDate::MAX).await,
         Ok(vec![big.clone(), small.clone()]),
         "a dropped transaction leaves the layers as they were"
     );
@@ -3619,7 +3636,7 @@ async fn consumption_updates_layer<S: Store>(store: &S) {
 
     let mut tx = begin(store).await;
     assert_eq!(
-        tx.open_layers(bolts.id).await,
+        tx.open_layers(bolts.id, NaiveDate::MAX).await,
         Ok(vec![reduced.clone()]),
         "only the layer with goods left is open"
     );
@@ -3659,7 +3676,10 @@ async fn consumption_updates_layer<S: Store>(store: &S) {
         ..small.clone()
     };
     let mut tx = begin(store).await;
-    assert_eq!(tx.open_layers(bolts.id).await, Ok(Vec::new()));
+    assert_eq!(
+        tx.open_layers(bolts.id, NaiveDate::MAX).await,
+        Ok(Vec::new())
+    );
     assert_eq!(
         tx.layers_for_operation(purchase.1.id).await,
         Ok(vec![emptied.clone(), retired]),
@@ -3684,7 +3704,10 @@ async fn consumption_updates_layer<S: Store>(store: &S) {
         .expect("a layer can be restored, as a cancellation does");
     tx.commit().await.expect("commit");
     let mut tx = begin(store).await;
-    assert_eq!(tx.open_layers(bolts.id).await, Ok(vec![big]));
+    assert_eq!(
+        tx.open_layers(bolts.id, NaiveDate::MAX).await,
+        Ok(vec![big])
+    );
 }
 
 async fn layer_costs_can_be_lowered<S: Store>(store: &S) {
@@ -3746,7 +3769,10 @@ async fn layer_costs_can_be_lowered<S: Store>(store: &S) {
         Ok(vec![repriced.clone()]),
         "only the costs change"
     );
-    assert_eq!(tx.open_layers(bolts.id).await, Ok(vec![repriced]));
+    assert_eq!(
+        tx.open_layers(bolts.id, NaiveDate::MAX).await,
+        Ok(vec![repriced])
+    );
 }
 
 async fn layers_read_by_id<S: Store>(store: &S) {
@@ -4394,6 +4420,69 @@ async fn serial_movements_round_trip<S: Store>(store: &S) {
     );
 }
 
+async fn serial_stock_dates_follow_the_latest_active_arrival<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let phones = stocked_product(store, "PHONE", true).await;
+    let purchase = drafted(&owner, 1, OperationKind::Purchase, date(2026, 12, 1));
+    let sale = drafted(&owner, 2, OperationKind::Sale, date(2026, 12, 5));
+    let comeback = drafted(&owner, 3, OperationKind::CustomerReturn, date(2026, 12, 20));
+    let (entry, cancelled) = drafted(&owner, 4, OperationKind::CustomerReturn, date(2026, 12, 28));
+    let cancelled = (
+        entry,
+        Operation {
+            status: OperationStatus::Cancelled,
+            ..cancelled
+        },
+    );
+    let later_sale = drafted(&owner, 5, OperationKind::Sale, date(2026, 12, 31));
+    for operation in [&purchase, &sale, &comeback, &cancelled, &later_sale] {
+        write_operation(store, operation, &[]).await;
+    }
+    let items = [
+        serial_item(0x10, phones.id, "SN-1", 100, SerialStatus::InStock),
+        serial_item(0x20, phones.id, "SN-2", 200, SerialStatus::InStock),
+        serial_item(0x30, phones.id, "SN-3", 300, SerialStatus::InStock),
+    ];
+    commit_serial_items(store, &items).await;
+    let moved = |item: &SerialItem, operation: &Operation, direction| SerialMovement {
+        serial_item_id: item.id,
+        operation_id: operation.id,
+        line_no: 0,
+        direction,
+        cost: item.cost,
+    };
+    let mut tx = begin(store).await;
+    tx.insert_serial_movements(&[
+        moved(&items[0], &purchase.1, Direction::In),
+        moved(&items[1], &purchase.1, Direction::In),
+        moved(&items[0], &sale.1, Direction::Out),
+        moved(&items[0], &comeback.1, Direction::In),
+        moved(&items[1], &cancelled.1, Direction::In),
+        moved(&items[1], &later_sale.1, Direction::Out),
+    ])
+    .await
+    .expect("insert_serial_movements");
+    tx.commit().await.expect("commit");
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.serial_stock_dates(&[
+            items[1].id,
+            items[0].id,
+            items[2].id,
+            Uuid::from_u128(0x6057)
+        ])
+        .await,
+        Ok(BTreeMap::from([
+            (items[0].id, date(2026, 12, 20)),
+            (items[1].id, date(2026, 12, 1)),
+        ])),
+        "the latest `in` of an active operation; `out` movements, cancelled operations, items \
+         without movements and unknown ids do not count"
+    );
+    assert_eq!(tx.serial_stock_dates(&[]).await, Ok(BTreeMap::new()));
+}
+
 async fn tx_serial_item_locks_serialize<S: Store>(store: &S) {
     init_owner(store).await;
     let phones = stocked_product(store, "PHONE", true).await;
@@ -4627,7 +4716,10 @@ async fn concurrent_layer_consumption<S: Store>(store: &S) {
         tx.lock_products(&[product.id])
             .await
             .expect("lock_products");
-        let layers = tx.open_layers(product.id).await.expect("open_layers");
+        let layers = tx
+            .open_layers(product.id, NaiveDate::MAX)
+            .await
+            .expect("open_layers");
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         match layers.first() {
             Some(layer) if layer.qty_remaining >= milli(1_000) => {
@@ -4655,7 +4747,10 @@ async fn concurrent_layer_consumption<S: Store>(store: &S) {
         Ok(vec![Quantity::ZERO]),
         "nothing is left"
     );
-    assert_eq!(tx.open_layers(product.id).await, Ok(Vec::new()));
+    assert_eq!(
+        tx.open_layers(product.id, NaiveDate::MAX).await,
+        Ok(Vec::new())
+    );
 }
 
 fn fixed_asset(id: u128, operation_id: Uuid, name: &str, cost_base: i64) -> FixedAsset {
