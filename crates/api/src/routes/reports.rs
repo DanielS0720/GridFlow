@@ -962,11 +962,11 @@ fn statement_table(report: &IncomeStatementReport, currency: Currency) -> MoneyT
         text(lang, Label::ColumnAmount).to_owned(),
         text(lang, Label::ColumnShare).to_owned(),
     ];
-    let mut widths = vec![26, 18];
+    let mut widths = vec![30, 18];
     let mut others = Vec::new();
     for comparison in [&report.previous, &report.last_year].into_iter().flatten() {
         header.push(comparison.period.label.clone());
-        widths.push(26);
+        widths.push(30);
         others.push(&comparison.statement);
     }
     let mut table = StatementTable {

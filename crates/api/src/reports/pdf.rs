@@ -357,7 +357,9 @@ pub struct DocumentSummary {
     pub images: usize,
     /// Runs of text drawn over one another: two runs on the same line of a page whose
     /// horizontal extents overlap, such as an amount too wide for its table column running
-    /// into the next one. Each entry names both runs. Empty when nothing collides.
+    /// into the next one. Each entry names both runs. Also every run that reaches past the
+    /// left or right page margin (`base.typ` keeps 16 mm on each side), such as an amount too
+    /// wide for the last KPI card. Empty when nothing collides.
     pub overlaps: Vec<String>,
 }
 
@@ -400,7 +402,9 @@ fn walk(
     }
 }
 
-/// The pairs of runs of one page that share a baseline and overlap by more than a hair.
+/// The pairs of runs of one page that share a baseline and overlap by more than a hair. Every
+/// pair is compared: runs on lines a hair apart (side-by-side cards whose lines do not quite
+/// align) would otherwise interleave when sorted.
 fn overlapping(mut runs: Vec<PlacedRun>) -> Vec<String> {
     const TOLERANCE: f64 = 0.25;
     runs.sort_by(|a, b| {
@@ -408,12 +412,36 @@ fn overlapping(mut runs: Vec<PlacedRun>) -> Vec<String> {
             .total_cmp(&b.baseline)
             .then(a.left.total_cmp(&b.left))
     });
-    runs.windows(2)
-        .filter(|pair| {
-            (pair[0].baseline - pair[1].baseline).abs() < TOLERANCE
-                && pair[1].left < pair[0].right - TOLERANCE
+    let mut found = Vec::new();
+    for (index, first) in runs.iter().enumerate() {
+        for second in &runs[index + 1..] {
+            if second.baseline - first.baseline >= TOLERANCE {
+                break;
+            }
+            if first.left < second.right - TOLERANCE && second.left < first.right - TOLERANCE {
+                let (left, right) = if first.left <= second.left {
+                    (first, second)
+                } else {
+                    (second, first)
+                };
+                found.push(format!("{:?} runs into {:?}", left.text, right.text));
+            }
+        }
+    }
+    found
+}
+
+/// The left and right page margin of `base.typ`, in points (16 mm).
+const MARGIN_X_PT: f64 = 16.0 * 72.0 / 25.4;
+
+/// The runs of one page `width` points wide that reach past its left or right margin.
+fn past_margins(runs: &[PlacedRun], width: f64) -> Vec<String> {
+    const TOLERANCE: f64 = 0.25;
+    runs.iter()
+        .filter(|run| {
+            run.left < MARGIN_X_PT - TOLERANCE || run.right > width - MARGIN_X_PT + TOLERANCE
         })
-        .map(|pair| format!("{:?} runs into {:?}", pair[0].text, pair[1].text))
+        .map(|run| format!("{:?} runs past the page margin", run.text))
         .collect()
 }
 
@@ -439,6 +467,8 @@ fn summarise(document: &PagedDocument) -> DocumentSummary {
             &mut summary.images,
             &mut runs,
         );
+        summary.overlaps.extend(past_margins(&runs, size.x.to_pt()));
+
         summary.overlaps.extend(overlapping(runs));
         summary.text.push_str(&text);
         summary.page_texts.push(text);

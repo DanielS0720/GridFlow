@@ -852,9 +852,9 @@ impl<'a> PdfPage<'a> {
 
         let mut columns = vec![column(self.text(Label::ColumnContact), 0, Align::Left)];
         for bucket in &report.buckets {
-            columns.push(column(bucket.label.clone(), 20, Align::Right));
+            columns.push(column(bucket.label.clone(), 22, Align::Right));
         }
-        columns.push(column(self.text(Label::TotalOutstanding), 21, Align::Right));
+        columns.push(column(self.text(Label::TotalOutstanding), 25, Align::Right));
         let mut rows: Vec<TableRow> = report
             .contacts
             .iter()

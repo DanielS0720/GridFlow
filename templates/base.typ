@@ -103,7 +103,12 @@
   {
     text(size: 8pt, weight: "medium", fill: rgb(data.brand.secondary), kpi.label)
     v(1pt)
-    block(text(size: 15pt, weight: "bold", fill: if kpi.negative { loss-colour } else { ink }, kpi.amount))
+    // An amount never breaks, so a long one is set smaller until it fits the card.
+    block(layout(size => {
+      let amount(points) = text(size: points, weight: "bold", fill: if kpi.negative { loss-colour } else { ink }, kpi.amount)
+      let wide = measure(amount(15pt)).width
+      if wide <= size.width { amount(15pt) } else { amount(15pt * (size.width / wide) * 0.98) }
+    }))
     if kpi.margin != none {
       v(-3pt)
       text(size: 8pt, fill: muted, kpi.margin)
