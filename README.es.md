@@ -1,6 +1,6 @@
 # GridFlow
 
-GridFlow es una herramienta de contabilidad empresarial de código abierto que cubre ventas, compras, gastos, inventario, producción y activos fijos, con reportes de estilo corporativo. Está en construcción: la API REST de compra-venta ya funciona (ver abajo), pero todavía no hay reportes ni una app de escritorio utilizable, así que aún no está lista para el uso diario. Ejecuta las pruebas con `cargo test --workspace`.
+GridFlow es una herramienta de contabilidad empresarial de código abierto que cubre ventas, compras, gastos, inventario, producción y activos fijos, con reportes de estilo corporativo. Está en construcción: la API REST de compra-venta y sus reportes ya funcionan (ver abajo), pero todavía no hay una app de escritorio utilizable, así que aún no está lista para el uso diario. Ejecuta las pruebas con `cargo test --workspace`.
 
 Read in English: [README.md](README.md)
 
@@ -12,7 +12,7 @@ cargo run -p gridflow-api
 
 Después abre <http://127.0.0.1:8080/docs> para ver la documentación interactiva de la API. Por defecto la API guarda sus datos en `gridflow.db` (SQLite) dentro del directorio actual; define `GRIDFLOW_DATABASE_URL` con una URL `postgres://` para usar PostgreSQL y `GRIDFLOW_BIND` para cambiar la dirección.
 
-## Qué puede hacer la API hoy (Fase 2)
+## Qué puede hacer la API hoy (Fase 3)
 
 Con la API REST bajo `/api/v1`, un negocio puede llevar sus libros de compra-venta. Cada operación registra un asiento contable balanceado en una sola transacción, en SQLite y PostgreSQL, y después nunca se edita ni se borra: un error se corrige con una cancelación más una operación nueva. El dinero es un entero en unidades menores (`150000` es 1,500.00), las cantidades son cadenas decimales con hasta 3 decimales (`"12.5"`) y cada endpoint está documentado, con ejemplos, en `/docs`. Para leer basta con haber iniciado sesión; para registrar hace falta ser dueño o auxiliar contable (rol `bookkeeper`); la configuración, el cierre de periodo y el cambio de contraseñas requieren ser dueño.
 
@@ -25,12 +25,48 @@ Con la API REST bajo `/api/v1`, un negocio puede llevar sus libros de compra-ven
 | Activos fijos | `GET` y `POST /fixed-assets`, `POST /fixed-assets/{id}/disposal` |
 | Libros y periodos | `POST /opening` (saldos de apertura), `GET /operations` (por páginas con `limit` y `cursor`), `GET /operations/{id}` (líneas, cobros y pagos, movimientos de dinero y asiento), `POST /operations/{id}/cancel`, `POST /periods/close` (registra la depreciación mensual y después rechaza todo lo fechado en los meses cerrados) |
 | Tipo de cambio | `GET /exchange-rates/suggested` (FIX de Banxico para USD; requiere un token, ver [Sugerencia de tipo de cambio](#sugerencia-de-tipo-de-cambio-banxico)) |
+| Reportes | `GET /reports/...` en JSON, PDF, Sankey en SVG y PNG, y el paquete completo en un solo PDF (ver [Reportes](#reportes)); `/business-profile` y `/business-profile/logo` para los datos del negocio, los colores de marca y el logo que imprimen |
 
 El inventario se valúa PEPS, o por unidad identificada en los productos con número de serie. Los documentos en moneda extranjera toman el `rate` que envías, y un cobro o pago a otro tipo de cambio registra la ganancia o pérdida cambiaria. El IVA queda pendiente hasta que se cobra o se paga. Si ningún dueño puede iniciar sesión, consulta [Olvidé la contraseña del dueño](#olvidé-la-contraseña-del-dueño).
 
-La prueba del escenario de la ferretería (`crates/api/tests/scenario_hardware_store.rs`) recorre un mes de un negocio así por la API HTTP, en ambos motores, y comprueba que el libro coincida con las cuentas por cobrar, las cuentas por pagar, el inventario y los saldos de dinero.
+La prueba del escenario de la ferretería (`crates/api/tests/scenario_hardware_store.rs`) recorre un mes de un negocio así por la API HTTP, en ambos motores, y comprueba que el libro coincida con las cuentas por cobrar, las cuentas por pagar, el inventario y los saldos de dinero. La prueba del escenario de un trimestre (`crates/api/tests/scenario_quarter_reports.rs`) recorre un trimestre, cierra enero, cancela en febrero una venta de enero, y comprueba que cada reporte coincida con el libro al centavo y que los reportes del mes cerrado no cambien.
 
-Todavía no existe: reportes (Fase 3), una app de escritorio utilizable (Fase 4), producción (Fase 5) e instaladores (Fase 6). Aún no hay límite de intentos de inicio de sesión (está planeado antes del modo servidor), así que mantén la API en una red de confianza.
+Todavía no existe: una app de escritorio utilizable (Fase 4), producción (Fase 5) e instaladores (Fase 6). Aún no hay límite de intentos de inicio de sesión (está planeado antes del modo servidor), así que mantén la API en una red de confianza.
+
+## Reportes
+
+Cualquier usuario con sesión iniciada puede leer los ocho reportes del diseño, en JSON y en PDF:
+
+| Reporte | JSON | PDF |
+|---|---|---|
+| Estado de resultados, con KPIs, comparativos y el modelo del Sankey | `GET /reports/income-statement` | `/reports/income-statement/pdf` |
+| Desglose de gastos por nivel y categoría | `GET /reports/expenses` | `/reports/expenses/pdf` |
+| Ventas por categoría y producto | `GET /reports/sales` | `/reports/sales/pdf` |
+| Existencias del inventario y su valor, mermas del periodo | `GET /reports/inventory` | `/reports/inventory/pdf` |
+| IVA cobrado y pagado (flujo de efectivo), mes por mes | `GET /reports/vat` | `/reports/vat/pdf` |
+| Cuentas por cobrar y por pagar, por antigüedad y vencimiento | `GET /reports/receivables`, `/reports/payables` | `/reports/receivables/pdf`, `/reports/payables/pdf` |
+| Cuentas de dinero: saldos y movimientos | `GET /reports/money-accounts` | `/reports/money-accounts/pdf` |
+| Activos fijos: costo, depreciación acumulada y valor en libros | `GET /reports/fixed-assets` | `/reports/fixed-assets/pdf` |
+
+El diagrama Sankey del estado de resultados también se entrega como imagen: `GET /reports/income-statement/sankey.svg` y `/reports/income-statement/sankey.png` (`width`, `height`, y `scale` para el PNG). `GET /reports/package/pdf` junta todos los reportes en un solo PDF, después de una portada con el logo del negocio.
+
+Todos los reportes aceptan la misma consulta: `period=month&year=2027&month=3`, `period=quarter&year=2027&quarter=1` (trimestres fiscales), `period=year&year=2027` (el año fiscal que empieza ese año) o `period=custom&from=…&to=…` (hasta cinco años); `compare=none|previous|last_year|both` (por defecto `both`) agrega el periodo anterior y el mismo periodo del año anterior; `lang=es|en` elige el idioma (por defecto, el `report_language` de la configuración). Los reportes a una fecha (inventario, por cobrar, por pagar, cuentas de dinero, activos fijos) aceptan también `as_of`; si no, leen los saldos al final del periodo, o a hoy cuando el periodo termina después. El año fiscal empieza en enero, salvo que `fiscal_year_start_month` en `/settings` diga otra cosa.
+
+Los reportes se calculan desde el libro en cada petición y nunca se guardan en caché. Una operación cancelada en un mes posterior cuenta en su propia fecha y de vuelta en la fecha de la cancelación, así que el reporte de un mes cerrado nunca cambia. Los PDF se componen con Typst desde `templates/`, con los colores de marca del negocio; el verde siempre es utilidad y el rojo, costo o pérdida.
+
+### Régimen fiscal e ISR estimado
+
+`tax_regime` en `PATCH /settings` elige cómo estima el estado de resultados el impuesto sobre la renta (ISR):
+
+| `regime` | Estimación |
+|---|---|
+| `none` (por defecto, "sin régimen", para quien no está inscrito ante el SAT) | Sin estimación; la utilidad neta resta el ISR registrado como gasto |
+| `resico_pf` | RESICO de personas físicas: la tasa de la tabla mensual de cada mes sobre los ingresos efectivamente cobrados ese mes, sin IVA (requiere MXN como moneda base) |
+| `actividad_empresarial` | `rate_bp` (obligatoria) sobre la utilidad de operación |
+| `persona_moral_general` | `rate_bp` (30 % si se omite) sobre la utilidad de operación |
+| `custom` | `rate_bp` y `basis` (`income` u `operating_profit`), ambas obligatorias |
+
+**El ISR estimado es solo una estimación** para información del dueño: está claramente etiquetado, nunca se registra en el libro y no es un cálculo de impuestos para declarar. Con estimación, la utilidad neta del reporte resta el estimado, y el ISR registrado en el periodo se muestra aparte como dato informativo, con una nota que explica por qué la utilidad neta del reporte puede diferir de la del libro.
 
 ## Olvidé la contraseña del dueño
 
@@ -62,7 +98,7 @@ Sin token, el endpoint responde `409 fx_source_disabled`; si no se puede llegar 
 docker compose -f docker-compose.ci.yml run --rm ci
 ```
 
-Esto ejecuta las comprobaciones de Linux de GitHub Actions contra un contenedor PostgreSQL 17 desechable, y solo necesita Docker: formato, clippy y toda la suite de pruebas (`scripts/ci.sh`, el job `test-linux`), más la verificación de que los datos de consultas `.sqlx/` versionados estén al día (`scripts/sqlx-check.sh`, parte del job `lint`). No cubre las pruebas de Windows ni macOS (`test-desktop-os`). Úsalo cuando GitHub Actions no esté disponible. Al terminar, `docker compose -f docker-compose.ci.yml down` detiene la base de datos; agrega `-v` para borrar también los volúmenes de caché (compilación, dependencias, sqlx-cli y la toolchain de Rust, que se vuelve a instalar en la siguiente ejecución, así que también es la forma de obtener un Rust stable más nuevo).
+Esto ejecuta las comprobaciones de Linux de GitHub Actions contra un contenedor PostgreSQL 17 desechable, y solo necesita Docker: formato, clippy y toda la suite de pruebas (`scripts/ci.sh`, que aquí ejecuta `all`; en GitHub el job `lint` ejecuta `scripts/ci.sh lint` y el job `test-linux`, `scripts/ci.sh test`), más la verificación de que los datos de consultas `.sqlx/` versionados estén al día (`scripts/sqlx-check.sh`, parte del job `lint`). No cubre las pruebas de Windows ni macOS (`test-desktop-os`). Úsalo cuando GitHub Actions no esté disponible. Al terminar, `docker compose -f docker-compose.ci.yml down` detiene la base de datos; agrega `-v` para borrar también los volúmenes de caché (compilación, dependencias, sqlx-cli y la toolchain de Rust, que se vuelve a instalar en la siguiente ejecución, así que también es la forma de obtener un Rust stable más nuevo).
 
 Licenciado bajo [MIT](LICENSE-MIT) o [Apache-2.0](LICENSE-APACHE), a tu elección.
 

@@ -806,7 +806,7 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
 **Interfaces:**
 - Consumes: everything above.
 
-- [ ] **Step 1: Write the scenario test** (both engines, no comments). It runs these steps:
+- [x] **Step 1: Write the scenario test** (both engines, no comments). It runs these steps:
   1. Setup with an MXN base, regime `resico_pf` and fiscal start 1.
   2. Opening with stock, a bank balance and a receivable.
   3. A USD credit purchase, paid in February with a typo rate → `rate_deviation` warning.
@@ -826,10 +826,10 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
   - the RESICO estimate equals Σ of the monthly brackets;
   - the Sankey SVG and PNG render;
   - the package PDF renders in Spanish and English.
-- [ ] **Step 2:** `cargo test --workspace` (PG URL set) → pass.
-- [ ] **Step 3:** Docker CI `docker compose -f docker-compose.ci.yml run --rm ci` → exit 0. Note in the PR the warm run time (must stay under 15 minutes, target 10) and the time of one package PDF in a release build (D7: if over 2 s, report it to the owner).
-- [ ] **Step 4:** Update the READMEs (report endpoints, regimes and "the ISR estimate is an estimate", Inter OFL notice) and the ROADMAP.
-- [ ] **Step 5:** Commit `test(api): quarter report scenario and phase 3 docs`.
+- [x] **Step 2:** `cargo test --workspace` (PG URL set) → pass.
+- [x] **Step 3:** Docker CI `docker compose -f docker-compose.ci.yml run --rm ci` → exit 0. Note in the PR the warm run time (must stay under 15 minutes, target 10) and the time of one package PDF in a release build (D7: if over 2 s, report it to the owner).
+- [x] **Step 4:** Update the READMEs (report endpoints, regimes and "the ISR estimate is an estimate", Inter OFL notice) and the ROADMAP.
+- [x] **Step 5:** Commit `test(api): quarter report scenario and phase 3 docs`.
 
 ---
 
