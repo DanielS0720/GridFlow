@@ -1,6 +1,6 @@
 # GridFlow
 
-GridFlow es una herramienta de contabilidad empresarial de código abierto que cubre ventas, compras, gastos, inventario, producción y activos fijos, con reportes de estilo corporativo. Está en construcción y todavía no está lista para usarse. Ejecuta las pruebas con `cargo test --workspace`.
+GridFlow es una herramienta de contabilidad empresarial de código abierto que cubre ventas, compras, gastos, inventario, producción y activos fijos, con reportes de estilo corporativo. Está en construcción: la API REST de compra-venta ya funciona (ver abajo), pero todavía no hay reportes ni una app de escritorio utilizable, así que aún no está lista para el uso diario. Ejecuta las pruebas con `cargo test --workspace`.
 
 Read in English: [README.md](README.md)
 
@@ -11,6 +11,26 @@ cargo run -p gridflow-api
 ```
 
 Después abre <http://127.0.0.1:8080/docs> para ver la documentación interactiva de la API. Por defecto la API guarda sus datos en `gridflow.db` (SQLite) dentro del directorio actual; define `GRIDFLOW_DATABASE_URL` con una URL `postgres://` para usar PostgreSQL y `GRIDFLOW_BIND` para cambiar la dirección.
+
+## Qué puede hacer la API hoy (Fase 2)
+
+Con la API REST bajo `/api/v1`, un negocio puede llevar sus libros de compra-venta. Cada operación registra un asiento contable balanceado en una sola transacción, en SQLite y PostgreSQL, y después nunca se edita ni se borra: un error se corrige con una cancelación más una operación nueva. El dinero es un entero en unidades menores (`150000` es 1,500.00), las cantidades son cadenas decimales con hasta 3 decimales (`"12.5"`) y cada endpoint está documentado, con ejemplos, en `/docs`. Para leer basta con haber iniciado sesión; para registrar hace falta ser dueño o auxiliar contable (rol `bookkeeper`); la configuración, el cierre de periodo y el cambio de contraseñas requieren ser dueño.
+
+| Grupo | Endpoints |
+|---|---|
+| Negocio y usuarios | `POST /setup`, `/auth/login`, `/auth/logout`, `/auth/me`, `/auth/sessions`, `/users`, `PUT /users/{id}/password`, `/settings` |
+| Catálogos | `/categories`, `/contacts`, `/money-accounts` (con saldos), `/products` (con existencias; `/products/{id}/serials` para las unidades con número de serie) |
+| Compra y venta | `POST /purchases`, `/sales`, `/expenses`, `/customer-returns`, `/supplier-returns`, `/sale-discounts`, `/purchase-discounts`, `/inventory-adjustments` |
+| Contado y crédito | `POST /collections`, `/payments` (parciales, varios documentos a la vez, con la diferencia cambiaria), `/transfers`, `/owner-contributions`, `/owner-withdrawals`; `GET /open-items` (cuentas por cobrar y por pagar) |
+| Activos fijos | `GET` y `POST /fixed-assets`, `POST /fixed-assets/{id}/disposal` |
+| Libros y periodos | `POST /opening` (saldos de apertura), `GET /operations`, `GET /operations/{id}` (líneas, cobros y pagos, movimientos de dinero y asiento), `POST /operations/{id}/cancel`, `POST /periods/close` (registra la depreciación mensual y después rechaza todo lo fechado en los meses cerrados) |
+| Tipo de cambio | `GET /exchange-rates/suggested` (FIX de Banxico para USD; requiere un token, ver [Sugerencia de tipo de cambio](#sugerencia-de-tipo-de-cambio-banxico)) |
+
+El inventario se valúa PEPS, o por unidad identificada en los productos con número de serie. Los documentos en moneda extranjera toman el `rate` que envías, y un cobro o pago a otro tipo de cambio registra la ganancia o pérdida cambiaria. El IVA queda pendiente hasta que se cobra o se paga. Si ningún dueño puede iniciar sesión, consulta [Olvidé la contraseña del dueño](#olvidé-la-contraseña-del-dueño).
+
+La prueba del escenario de la ferretería (`crates/api/tests/scenario_hardware_store.rs`) recorre un mes de un negocio así por la API HTTP, en ambos motores, y comprueba que el libro coincida con las cuentas por cobrar, las cuentas por pagar, el inventario y los saldos de dinero.
+
+Todavía no existe: reportes (Fase 3), una app de escritorio utilizable (Fase 4), producción (Fase 5) e instaladores (Fase 6). Aún no hay límite de intentos de inicio de sesión (está planeado antes del modo servidor), así que mantén la API en una red de confianza.
 
 ## Olvidé la contraseña del dueño
 

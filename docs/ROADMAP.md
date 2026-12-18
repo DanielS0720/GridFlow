@@ -6,7 +6,7 @@ Vista rápida del avance. El diseño completo está en [`specs/2026-12-16-gridfl
 
 ```mermaid
 flowchart LR
-    F1["1 · Fundaciones<br/>✅"]:::done --> F2["2 · Compra-venta<br/>🔄"]:::doing
+    F1["1 · Fundaciones<br/>✅"]:::done --> F2["2 · Compra-venta<br/>✅"]:::done
     F2 --> F3["3 · Reportes<br/>📝"]:::todo
     F3 --> F4["4 · App de escritorio<br/>📝"]:::todo
     F4 --> F5["5 · Producción<br/>📝"]:::todo
@@ -21,7 +21,7 @@ flowchart LR
 | # | Fase | Qué incluye | Plan | Estado |
 |---|------|-------------|------|--------|
 | 1 | **Fundaciones** | Dinero, monedas, tipo de cambio, IVA, libro de partida doble, almacenamiento SQLite + PostgreSQL, API con configuración inicial, login y usuarios, CI | [phase-1-foundations](superpowers/plans/2026-12-16-phase-1-foundations.md) | ✅ 13/13 tareas |
-| 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | [phase-2-buy-sell](superpowers/plans/2026-12-17-phase-2-buy-sell.md) | 🔄 22/23 tareas |
+| 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | [phase-2-buy-sell](superpowers/plans/2026-12-17-phase-2-buy-sell.md) | ✅ 23/23 tareas |
 | 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA | — | 📝 |
 | 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés | — | 📝 |
 | 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida | — | 📝 |
@@ -73,7 +73,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T20 | Cierre de periodo | [#39](https://github.com/DanielS0720/GridFlow/pull/39) | ✅ |
 | T21 | Saldos de apertura | [#40](https://github.com/DanielS0720/GridFlow/pull/40) | ✅ |
 | T22 | Recuperar contraseña del dueño (decisión 3C) | [#41](https://github.com/DanielS0720/GridFlow/pull/41) | ✅ |
-| T23 | Escenario completo de la ferretería + documentación | — | 📝 |
+| T23 | Escenario completo de la ferretería + documentación | [#42](https://github.com/DanielS0720/GridFlow/pull/42) | ✅ |
 
 ## Decisiones pendientes del dueño
 
@@ -81,9 +81,10 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 |------|-----------------|----------------|
 | ~~Límite de intentos de login~~ | **Decidido (2A):** por IP y por usuario, con bloqueo temporal y respuesta 429 | Se implementa antes del modo servidor (Fase 6) |
 | Documentación `/docs` sin internet | Hoy la pantalla de `/docs` descarga su código de un CDN; en la app de escritorio sin internet no cargaría | Fase 4 |
-| Checks obligatorios en `develop` | Que GitHub no deje unir un PR si el CI falla | Al terminar la Fase 1 |
+| Checks obligatorios en `develop` | Que GitHub no deje unir un PR si el CI falla | Pendiente (se planeó para el final de la Fase 1) |
 | Cuenta bot para los agentes | Hoy los agentes usan tu cuenta de GitHub | Opcional |
 | Régimen fiscal | Afecta el cálculo estimado de ISR (Constancia de Situación Fiscal) | Antes de la Fase 3 |
+| Plan de la Fase 3 (Reportes) | El loop se detiene al terminar una fase: el plan se escribe con la Fase 2 ya en `develop` y hay que aprobarlo | Al unir el PR de la T23 |
 
 ## Cómo funciona el loop
 

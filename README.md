@@ -1,6 +1,6 @@
 # GridFlow
 
-GridFlow is an open-source business accounting tool covering sales, purchases, expenses, inventory, production and fixed assets, with corporate-style reports. It is under construction and not ready for use yet. Run the test suite with `cargo test --workspace`.
+GridFlow is an open-source business accounting tool covering sales, purchases, expenses, inventory, production and fixed assets, with corporate-style reports. It is under construction: the REST API for buying and selling works (see below), but there are no reports and no usable desktop app yet, so it is not ready for everyday use. Run the test suite with `cargo test --workspace`.
 
 Leer en español: [README.es.md](README.es.md)
 
@@ -11,6 +11,26 @@ cargo run -p gridflow-api
 ```
 
 Then open <http://127.0.0.1:8080/docs> for the interactive API documentation. By default the API stores its data in `gridflow.db` (SQLite) in the current directory; set `GRIDFLOW_DATABASE_URL` to a `postgres://` URL to use PostgreSQL and `GRIDFLOW_BIND` to change the address.
+
+## What the API can do now (Phase 2)
+
+Through the REST API under `/api/v1`, a business can keep its buy-and-sell books. Every operation posts a balanced journal entry in one transaction, on SQLite and PostgreSQL, and is never edited or deleted afterwards: a mistake is fixed with a cancellation plus a new operation. Money is an integer in minor units (`150000` is 1,500.00), quantities are decimal strings with up to 3 decimals (`"12.5"`), and every endpoint is documented, with examples, at `/docs`. Reads need any signed-in user; recording needs an owner or a bookkeeper; settings, closing a period and password resets need an owner.
+
+| Group | Endpoints |
+|---|---|
+| Business and users | `POST /setup`, `/auth/login`, `/auth/logout`, `/auth/me`, `/auth/sessions`, `/users`, `PUT /users/{id}/password`, `/settings` |
+| Master data | `/categories`, `/contacts`, `/money-accounts` (with balances), `/products` (with stock; `/products/{id}/serials` for serial-numbered units) |
+| Buying and selling | `POST /purchases`, `/sales`, `/expenses`, `/customer-returns`, `/supplier-returns`, `/sale-discounts`, `/purchase-discounts`, `/inventory-adjustments` |
+| Cash and credit | `POST /collections`, `/payments` (partial, several documents at once, with the exchange difference), `/transfers`, `/owner-contributions`, `/owner-withdrawals`; `GET /open-items` (receivables and payables) |
+| Fixed assets | `GET` and `POST /fixed-assets`, `POST /fixed-assets/{id}/disposal` |
+| Books and periods | `POST /opening` (opening balances), `GET /operations`, `GET /operations/{id}` (lines, settlements, money movements and journal entry), `POST /operations/{id}/cancel`, `POST /periods/close` (posts monthly depreciation, then refuses anything dated in the closed months) |
+| Exchange rates | `GET /exchange-rates/suggested` (Banxico FIX for USD; needs a token, see [Exchange-rate suggestions](#exchange-rate-suggestions-banxico)) |
+
+Inventory is valued FIFO, or by the specific unit for serial-numbered products. Foreign-currency documents take the `rate` you send, and a collection or payment at another rate posts the exchange gain or loss. VAT stays pending until it is collected or paid. If no owner can sign in, see [Forgot the owner password](#forgot-the-owner-password).
+
+The hardware-store scenario test (`crates/api/tests/scenario_hardware_store.rs`) runs a month of such a business through the HTTP API on both engines and checks that the ledger agrees with the receivables, payables, inventory and money balances.
+
+Not available yet: reports (Phase 3), a usable desktop app (Phase 4), production (Phase 5) and installers (Phase 6). There is no login-attempt limit yet (planned before server mode), so keep the API on a trusted network.
 
 ## Forgot the owner password
 
