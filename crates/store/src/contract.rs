@@ -13,19 +13,20 @@ use chrono::{DateTime, Duration, Months, NaiveDate, Utc};
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use gridflow_core::{
-    AccountRef, AssetCategory, CategoryLevel, Currency, ExchangeRate, IsrBasis, IsrConfig,
-    JournalEntry, JournalLine, Quantity, SystemAccount, TaxRegime, TaxTreatment,
+    AccountRef, AccountTotal, AssetCategory, CategoryLevel, Currency, DateRange, ExchangeRate,
+    IsrBasis, IsrConfig, JournalEntry, JournalLine, Quantity, SystemAccount, TaxRegime,
+    TaxTreatment,
 };
 use uuid::Uuid;
 
 use crate::{
-    AssetStatus, BusinessProfile, BusinessSettings, Category, Consumption, Contact, ContactKind,
-    CostAdjustment, CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD, Direction, FixedAsset,
+    AdjustmentKind, AssetStatus, BusinessProfile, BusinessSettings, Category, Consumption, Contact,
+    ContactKind, CostAdjustment, CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD, Direction, FixedAsset,
     InventoryLayer, Logo, MoneyAccount, MoneyAccountKind, MoneyMovement, NewCategory, NewContact,
     NewMoneyAccount, NewProduct, NewUser, OpenItem, OpenItemKind, Operation, OperationDetail,
     OperationFilter, OperationKind, OperationLine, OperationStatus, Product, ProductKind,
-    REVERSED_ENTRY_NOT_FOUND, Role, SerialItem, SerialMovement, SerialStatus, Session,
-    SettlementRow, StockRow, Store, StoreError, StoreTx, User,
+    REVERSED_ENTRY_NOT_FOUND, ReportLine, ReportReader, Role, SerialItem, SerialMovement,
+    SerialStatus, Session, SettlementRow, StockRow, Store, StoreError, StoreTx, User,
 };
 
 /// Runs every contract check, each against a fresh empty store from `make`.
@@ -109,6 +110,11 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(fixed_asset_round_trip);
     run_check!(fixed_asset_writes_are_checked);
     run_check!(tx_fixed_asset_locks_serialize);
+    run_check!(adjustment_kind_written);
+    run_check!(reports_account_totals_by_category_and_range);
+    run_check!(reports_lines_count_cancellations_on_their_date);
+    run_check!(reports_cancel_same_day_nets_zero);
+    run_check!(reports_cash_income_excludes_vat_and_refunds);
 
     assert!(
         failures.is_empty(),
@@ -116,6 +122,30 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
         failures.len(),
         failures.join("\n")
     );
+}
+
+/// Runs the checks that need a reader and a writer on separate connections at the same time,
+/// each against a fresh empty store from `make`.
+///
+/// Only stores with more than one connection can pass them: run this for a file-backed SQLite
+/// store and for PostgreSQL, not for `SqliteStore::in_memory`, whose single connection the open
+/// snapshot would hold while the writer waits for it.
+pub async fn run_concurrent<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S>) {
+    let store = make().await;
+    let outcome = AssertUnwindSafe(tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        reports_snapshot_ignores_later_writes(&store),
+    ))
+    .catch_unwind()
+    .await;
+    match outcome {
+        Ok(Ok(())) => {}
+        Ok(Err(_)) => panic!("reports_snapshot_ignores_later_writes: timed out"),
+        Err(payload) => panic!(
+            "reports_snapshot_ignores_later_writes: {}",
+            panic_message(payload.as_ref())
+        ),
+    }
 }
 
 fn panic_message(payload: &(dyn Any + Send)) -> String {
@@ -259,7 +289,7 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
         Ok(Vec::new()),
         "fresh store users"
     );
-    assert_eq!(store.schema_version().await, Ok(7), "schema_version");
+    assert_eq!(store.schema_version().await, Ok(8), "schema_version");
     assert_eq!(
         store
             .account_balance(
@@ -293,7 +323,7 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
     assert_eq!(store.settings().await, Ok(settings), "stored settings");
     assert_eq!(
         store.schema_version().await,
-        Ok(7),
+        Ok(8),
         "schema_version after use"
     );
 
@@ -2560,6 +2590,7 @@ fn plain_line(operation_id: Uuid, line_no: i32, subtotal: i64) -> OperationLine 
         tax_base: 0,
         cost_base: 0,
         source: None,
+        adjustment_kind: None,
     }
 }
 
@@ -5836,4 +5867,596 @@ async fn tx_fixed_asset_locks_serialize<S: Store>(store: &S) {
             "the change is kept"
         );
     }
+}
+
+fn range(from: NaiveDate, to: NaiveDate) -> DateRange {
+    DateRange::new(from, to).expect("from <= to")
+}
+
+fn january() -> DateRange {
+    range(date(2027, 1, 1), date(2027, 1, 31))
+}
+
+fn february() -> DateRange {
+    range(date(2027, 2, 1), date(2027, 2, 28))
+}
+
+/// Opens a snapshot. Callers drop it before their next call on `store`: with a single
+/// connection, a store call made while a snapshot is open waits forever.
+async fn snapshot<S: Store>(store: &S) -> Box<dyn ReportReader> {
+    store
+        .read_snapshot()
+        .await
+        .unwrap_or_else(|error| panic!("read_snapshot failed: {error}"))
+}
+
+async fn totals_in<S: Store>(store: &S, period: DateRange) -> Vec<AccountTotal> {
+    let mut reader = snapshot(store).await;
+    reader
+        .account_totals(period)
+        .await
+        .unwrap_or_else(|error| panic!("account_totals({period:?}) failed: {error}"))
+}
+
+async fn lines_in<S: Store>(
+    store: &S,
+    period: DateRange,
+    kinds: &[OperationKind],
+) -> Vec<ReportLine> {
+    let mut reader = snapshot(store).await;
+    reader
+        .report_lines(period, kinds)
+        .await
+        .unwrap_or_else(|error| panic!("report_lines({period:?}) failed: {error}"))
+}
+
+async fn cash_income_in<S: Store>(store: &S, period: DateRange) -> Vec<(NaiveDate, i64)> {
+    let mut reader = snapshot(store).await;
+    reader
+        .cash_income(period)
+        .await
+        .unwrap_or_else(|error| panic!("cash_income({period:?}) failed: {error}"))
+}
+
+fn total(account: &AccountRef, category_id: Option<Uuid>, debit: i64, credit: i64) -> AccountTotal {
+    AccountTotal {
+        account: account.clone(),
+        category_id,
+        debit,
+        credit,
+    }
+}
+
+fn report_line(
+    date: NaiveDate,
+    operation: &Operation,
+    sign: i8,
+    line: &OperationLine,
+) -> ReportLine {
+    ReportLine {
+        date,
+        operation_id: operation.id,
+        kind: operation.kind,
+        sign,
+        line: line.clone(),
+    }
+}
+
+/// A cancellation of `cancelled` dated `on`, not yet written.
+fn cancellation_of(
+    owner: &User,
+    n: u128,
+    cancelled: &Operation,
+    on: NaiveDate,
+) -> (JournalEntry, Operation) {
+    let (posted, mut operation) = drafted(owner, n, OperationKind::Cancellation, on);
+    operation.cancels_id = Some(cancelled.id);
+    (posted, operation)
+}
+
+async fn adjustment_kind_written<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let adjusted = drafted(
+        &owner,
+        1,
+        OperationKind::InventoryAdjustment,
+        date(2027, 1, 10),
+    );
+    let lines = vec![
+        OperationLine {
+            adjustment_kind: Some(AdjustmentKind::Shrinkage),
+            ..plain_line(adjusted.1.id, 0, 0)
+        },
+        OperationLine {
+            adjustment_kind: Some(AdjustmentKind::Count),
+            ..plain_line(adjusted.1.id, 1, 500)
+        },
+        plain_line(adjusted.1.id, 2, 700),
+    ];
+    write_operation(store, &adjusted, &lines).await;
+
+    assert_eq!(
+        store
+            .operation_detail(adjusted.1.id)
+            .await
+            .map(|detail| detail.lines),
+        Ok(lines.clone()),
+        "operation_detail keeps each line's adjustment kind"
+    );
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.operation_lines(adjusted.1.id).await,
+        Ok(lines.clone()),
+        "operation_lines keeps each line's adjustment kind"
+    );
+    drop(tx);
+    assert_eq!(
+        lines_in(store, january(), &[OperationKind::InventoryAdjustment]).await,
+        lines
+            .iter()
+            .map(|line| report_line(date(2027, 1, 10), &adjusted.1, 1, line))
+            .collect::<Vec<_>>(),
+        "report_lines keeps each line's adjustment kind"
+    );
+    for kind in AdjustmentKind::ALL {
+        assert_eq!(AdjustmentKind::from_key(kind.key()), Some(*kind));
+    }
+    assert_eq!(AdjustmentKind::Shrinkage.key(), "shrinkage");
+    assert_eq!(AdjustmentKind::Count.key(), "count");
+}
+
+async fn reports_account_totals_by_category_and_range<S: Store>(store: &S) {
+    init_owner(store).await;
+    let goods = store
+        .create_category(new_category("Goods", CategoryLevel::Revenue))
+        .await
+        .expect("create_category")
+        .id;
+    let cash = AccountRef::Money(Uuid::from_u128(0xCA5B));
+    let revenue = AccountRef::System(SystemAccount::Revenue);
+    for (on, lines) in [
+        (
+            date(2026, 12, 31),
+            vec![
+                line(&cash, 700, 0, None),
+                line(&revenue, 0, 700, Some(goods)),
+            ],
+        ),
+        (
+            date(2027, 1, 1),
+            vec![
+                line(&revenue, 200, 0, Some(goods)),
+                line(&cash, 0, 200, None),
+            ],
+        ),
+        (
+            date(2027, 1, 31),
+            vec![
+                line(&cash, 1_000, 0, None),
+                line(&revenue, 0, 1_000, Some(goods)),
+            ],
+        ),
+        (
+            date(2027, 1, 31),
+            vec![line(&cash, 300, 0, None), line(&revenue, 0, 300, None)],
+        ),
+        (
+            date(2027, 2, 1),
+            vec![
+                line(&cash, 500, 0, None),
+                line(&revenue, 0, 500, Some(goods)),
+            ],
+        ),
+    ] {
+        post(store, &entry(on, "sale", lines)).await;
+    }
+
+    assert_eq!(
+        totals_in(store, january()).await,
+        vec![
+            total(&cash, None, 1_300, 200),
+            total(&revenue, None, 0, 300),
+            total(&revenue, Some(goods), 200, 1_000),
+        ],
+        "January: both ends of the range are included, December and February are not"
+    );
+    assert_eq!(
+        totals_in(store, range(date(2027, 1, 31), date(2027, 1, 31))).await,
+        vec![
+            total(&cash, None, 1_300, 0),
+            total(&revenue, None, 0, 300),
+            total(&revenue, Some(goods), 0, 1_000),
+        ],
+        "a single day"
+    );
+    assert_eq!(
+        totals_in(store, february()).await,
+        vec![
+            total(&cash, None, 500, 0),
+            total(&revenue, Some(goods), 0, 500),
+        ],
+        "February sees only 2027-02-01"
+    );
+    assert_eq!(
+        totals_in(store, range(date(2027, 3, 1), date(2027, 3, 31))).await,
+        Vec::new(),
+        "a range without entries"
+    );
+    let mut reader = snapshot(store).await;
+    assert_eq!(
+        reader.account_balance(&cash, date(2027, 1, 31)).await,
+        Ok(1_800)
+    );
+    assert_eq!(
+        reader.account_balance(&cash, date(2027, 2, 1)).await,
+        Ok(2_300)
+    );
+    assert_eq!(
+        reader.account_balance(&revenue, date(2026, 12, 30)).await,
+        Ok(0)
+    );
+}
+
+async fn reports_lines_count_cancellations_on_their_date<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let sale = drafted(&owner, 1, OperationKind::Sale, date(2027, 1, 10));
+    let sale_lines = vec![
+        plain_line(sale.1.id, 0, 1_000),
+        plain_line(sale.1.id, 1, 2_000),
+    ];
+    write_operation(store, &sale, &sale_lines).await;
+    let purchase = drafted(&owner, 2, OperationKind::Purchase, date(2027, 1, 15));
+    let purchase_lines = vec![plain_line(purchase.1.id, 0, 400)];
+    write_operation(store, &purchase, &purchase_lines).await;
+    let cancellation = cancellation_of(&owner, 3, &sale.1, date(2027, 2, 3));
+    write_operation(store, &cancellation, &[]).await;
+
+    let plus = |line: &OperationLine| report_line(date(2027, 1, 10), &sale.1, 1, line);
+    let minus = |line: &OperationLine| report_line(date(2027, 2, 3), &sale.1, -1, line);
+    assert_eq!(
+        lines_in(store, january(), &[OperationKind::Sale]).await,
+        sale_lines.iter().map(plus).collect::<Vec<_>>(),
+        "January counts the sale on its date"
+    );
+    assert_eq!(
+        lines_in(store, february(), &[OperationKind::Sale]).await,
+        sale_lines.iter().map(minus).collect::<Vec<_>>(),
+        "February takes it back on the cancellation's date"
+    );
+    assert_eq!(
+        lines_in(
+            store,
+            range(date(2027, 1, 1), date(2027, 2, 28)),
+            &[OperationKind::Sale]
+        )
+        .await,
+        sale_lines
+            .iter()
+            .map(plus)
+            .chain(sale_lines.iter().map(minus))
+            .collect::<Vec<_>>(),
+        "January to February has both"
+    );
+    assert_eq!(
+        lines_in(
+            store,
+            january(),
+            &[OperationKind::Purchase, OperationKind::Sale]
+        )
+        .await,
+        sale_lines
+            .iter()
+            .map(plus)
+            .chain(purchase_lines.iter().map(|line| report_line(
+                date(2027, 1, 15),
+                &purchase.1,
+                1,
+                line
+            )))
+            .collect::<Vec<_>>(),
+        "several kinds, by date"
+    );
+    assert_eq!(
+        lines_in(store, january(), &[]).await,
+        Vec::new(),
+        "no kinds, no lines"
+    );
+    assert_eq!(
+        lines_in(store, february(), &[OperationKind::Cancellation]).await,
+        Vec::new(),
+        "a cancellation has no lines of its own"
+    );
+}
+
+async fn reports_cancel_same_day_nets_zero<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let cash = money_account(store, "Caja", "MXN").await;
+    let sale = drafted(&owner, 1, OperationKind::Sale, date(2027, 1, 10));
+    let sale_lines = vec![
+        plain_line(sale.1.id, 0, 1_000),
+        plain_line(sale.1.id, 1, 2_000),
+    ];
+    let receivable = open_item(0x10, sale.1.id, OpenItemKind::Receivable, 3_480);
+    let collected = SettlementRow {
+        vat_base: 480,
+        ..settlement(0x20, sale.1.id, receivable.id, 3_480)
+    };
+    let mut tx = begin(store).await;
+    tx.post_journal_entry(&sale.0)
+        .await
+        .expect("post_journal_entry");
+    tx.insert_operation(&sale.1)
+        .await
+        .expect("insert_operation");
+    tx.insert_lines(&sale_lines).await.expect("insert_lines");
+    tx.insert_open_item(&receivable)
+        .await
+        .expect("insert_open_item");
+    tx.insert_settlements(&[collected])
+        .await
+        .expect("insert_settlements");
+    tx.insert_money_movements(&[movement(0x30, sale.1.id, cash.id, 3_480, 3_480)])
+        .await
+        .expect("insert_money_movements");
+    tx.commit().await.expect("commit");
+    let cancellation = cancellation_of(&owner, 2, &sale.1, date(2027, 1, 10));
+    write_operation(store, &cancellation, &[]).await;
+
+    let lines = lines_in(store, january(), &[OperationKind::Sale]).await;
+    let on = date(2027, 1, 10);
+    assert_eq!(
+        lines,
+        vec![
+            report_line(on, &sale.1, 1, &sale_lines[0]),
+            report_line(on, &sale.1, -1, &sale_lines[0]),
+            report_line(on, &sale.1, 1, &sale_lines[1]),
+            report_line(on, &sale.1, -1, &sale_lines[1]),
+        ],
+        "both counts land on the same day"
+    );
+    assert_eq!(
+        lines
+            .iter()
+            .map(|row| i64::from(row.sign) * row.line.subtotal_base)
+            .sum::<i64>(),
+        0,
+        "and net to zero"
+    );
+    assert_eq!(
+        cash_income_in(store, january()).await,
+        Vec::new(),
+        "a day whose cash income nets to zero is not listed"
+    );
+}
+
+/// An operation with the open items, settlements and money movements written with it.
+type CashWrite<'a> = (
+    &'a (JournalEntry, Operation),
+    Vec<OpenItem>,
+    Vec<SettlementRow>,
+    Vec<MoneyMovement>,
+);
+
+async fn reports_cash_income_excludes_vat_and_refunds<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let cash = money_account(store, "Caja", "MXN").await;
+    let till = AccountRef::Money(cash.id);
+    let vat_collected = AccountRef::System(SystemAccount::VatOutputCollected);
+    let revenue = AccountRef::System(SystemAccount::Revenue);
+
+    // A cash sale: its own settlement of its receivable brings in 11 600, 1 600 of it VAT.
+    let cash_sale = drafted(&owner, 1, OperationKind::Sale, date(2027, 1, 5));
+    let paid_at_once = open_item(0x10, cash_sale.1.id, OpenItemKind::Receivable, 11_600);
+    // A sale on credit: nothing comes in until it is collected.
+    let credit_sale = drafted(&owner, 2, OperationKind::Sale, date(2027, 1, 6));
+    let on_credit = open_item(0x11, credit_sale.1.id, OpenItemKind::Receivable, 23_200);
+    // A purchase on credit, paid later: money going out is not income.
+    let purchase = drafted(&owner, 3, OperationKind::Purchase, date(2027, 1, 7));
+    let payable = open_item(0x12, purchase.1.id, OpenItemKind::Payable, 5_800);
+    let first_collection = drafted(&owner, 4, OperationKind::Collection, date(2027, 1, 20));
+    let payment = drafted(&owner, 5, OperationKind::Payment, date(2027, 1, 20));
+    let second_collection = drafted(&owner, 6, OperationKind::Collection, date(2027, 1, 28));
+    // A refund of 2 320 that gives back 320 of VAT collected takes 2 000 of income back.
+    let refund_entry = entry(
+        date(2027, 1, 25),
+        "customer_return 7",
+        vec![
+            line(&revenue, 2_000, 0, None),
+            line(&vat_collected, 320, 0, None),
+            line(&till, 0, 2_320, None),
+        ],
+    );
+    let (_, mut refund) = drafted(&owner, 7, OperationKind::CustomerReturn, date(2027, 1, 25));
+    refund.journal_entry_id = refund_entry.id;
+    let discount_entry = entry(
+        date(2027, 2, 2),
+        "sale_discount 8",
+        vec![
+            line(&revenue, 1_000, 0, None),
+            line(&vat_collected, 160, 0, None),
+            line(&till, 0, 1_160, None),
+        ],
+    );
+    let (_, mut discount) = drafted(&owner, 8, OperationKind::SaleDiscount, date(2027, 2, 2));
+    discount.journal_entry_id = discount_entry.id;
+    let expense = drafted(&owner, 9, OperationKind::Expense, date(2027, 1, 22));
+
+    let writes: Vec<CashWrite> = vec![
+        (
+            &cash_sale,
+            vec![paid_at_once.clone()],
+            vec![SettlementRow {
+                vat_base: 1_600,
+                ..settlement(0x20, cash_sale.1.id, paid_at_once.id, 11_600)
+            }],
+            vec![movement(0x30, cash_sale.1.id, cash.id, 11_600, 11_600)],
+        ),
+        (
+            &credit_sale,
+            vec![on_credit.clone()],
+            Vec::new(),
+            Vec::new(),
+        ),
+        (&purchase, vec![payable.clone()], Vec::new(), Vec::new()),
+        (
+            &first_collection,
+            Vec::new(),
+            vec![SettlementRow {
+                vat_base: 1_600,
+                ..settlement(0x21, first_collection.1.id, on_credit.id, 11_600)
+            }],
+            vec![movement(
+                0x31,
+                first_collection.1.id,
+                cash.id,
+                11_600,
+                11_600,
+            )],
+        ),
+        (
+            &payment,
+            Vec::new(),
+            vec![SettlementRow {
+                vat_base: 800,
+                ..settlement(0x22, payment.1.id, payable.id, 5_800)
+            }],
+            vec![movement(0x32, payment.1.id, cash.id, -5_800, -5_800)],
+        ),
+        (
+            &second_collection,
+            Vec::new(),
+            vec![SettlementRow {
+                vat_base: 1_600,
+                ..settlement(0x23, second_collection.1.id, on_credit.id, 11_600)
+            }],
+            vec![movement(
+                0x33,
+                second_collection.1.id,
+                cash.id,
+                11_600,
+                11_600,
+            )],
+        ),
+        (
+            &expense,
+            Vec::new(),
+            Vec::new(),
+            vec![movement(0x34, expense.1.id, cash.id, -900, -900)],
+        ),
+    ];
+    for (drafted, open_items, settlements, movements) in writes {
+        let mut tx = begin(store).await;
+        tx.post_journal_entry(&drafted.0)
+            .await
+            .expect("post_journal_entry");
+        tx.insert_operation(&drafted.1)
+            .await
+            .expect("insert_operation");
+        for item in &open_items {
+            tx.insert_open_item(item).await.expect("insert_open_item");
+        }
+        tx.insert_settlements(&settlements)
+            .await
+            .expect("insert_settlements");
+        tx.insert_money_movements(&movements)
+            .await
+            .expect("insert_money_movements");
+        tx.commit().await.expect("commit");
+    }
+    for (posted, operation, paid_out) in [
+        (
+            &refund_entry,
+            &refund,
+            movement(0x35, refund.id, cash.id, -2_320, -2_320),
+        ),
+        (
+            &discount_entry,
+            &discount,
+            movement(0x36, discount.id, cash.id, -1_160, -1_160),
+        ),
+    ] {
+        let mut tx = begin(store).await;
+        tx.post_journal_entry(posted)
+            .await
+            .expect("post_journal_entry");
+        tx.insert_operation(operation)
+            .await
+            .expect("insert_operation");
+        tx.insert_money_movements(&[paid_out])
+            .await
+            .expect("insert_money_movements");
+        tx.commit().await.expect("commit");
+    }
+    let cancellation = cancellation_of(&owner, 10, &second_collection.1, date(2027, 2, 5));
+    write_operation(store, &cancellation, &[]).await;
+
+    assert_eq!(
+        cash_income_in(store, january()).await,
+        vec![
+            (date(2027, 1, 5), 10_000),
+            (date(2027, 1, 20), 10_000),
+            (date(2027, 1, 25), -2_000),
+            (date(2027, 1, 28), 10_000),
+        ],
+        "January: collected income without VAT, less the refund without its VAT"
+    );
+    assert_eq!(
+        cash_income_in(store, february()).await,
+        vec![(date(2027, 2, 2), -1_000), (date(2027, 2, 5), -10_000)],
+        "February: the discount refund, and the cancelled collection taken back on its date"
+    );
+    assert_eq!(
+        cash_income_in(store, range(date(2027, 1, 20), date(2027, 1, 20))).await,
+        vec![(date(2027, 1, 20), 10_000)],
+        "the payment of the same day is not income"
+    );
+}
+
+/// The snapshot is fixed by its first read: a write committed afterwards, through another
+/// connection, is not seen until a new snapshot is opened.
+async fn reports_snapshot_ignores_later_writes<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let cash = AccountRef::Money(Uuid::from_u128(0xC0FFEE));
+    let first = drafted(&owner, 1, OperationKind::Sale, date(2027, 1, 10));
+    let first_lines = vec![plain_line(first.1.id, 0, 100)];
+    write_operation(store, &first, &first_lines).await;
+    let before_totals = vec![
+        total(&cash, None, 100, 0),
+        total(&AccountRef::System(SystemAccount::Revenue), None, 0, 100),
+    ];
+    let before_lines = vec![report_line(date(2027, 1, 10), &first.1, 1, &first_lines[0])];
+
+    let mut reader = snapshot(store).await;
+    assert_eq!(
+        reader.account_totals(january()).await,
+        Ok(before_totals.clone())
+    );
+
+    let second = drafted(&owner, 2, OperationKind::Sale, date(2027, 1, 11));
+    write_operation(store, &second, &[plain_line(second.1.id, 0, 100)]).await;
+
+    assert_eq!(
+        reader.account_totals(january()).await,
+        Ok(before_totals.clone()),
+        "the open snapshot does not see the committed write"
+    );
+    assert_eq!(
+        reader.report_lines(january(), &[OperationKind::Sale]).await,
+        Ok(before_lines),
+        "nor do its other reads"
+    );
+    assert_eq!(
+        reader.account_balance(&cash, date(2027, 1, 31)).await,
+        Ok(100)
+    );
+    drop(reader);
+
+    assert_eq!(
+        totals_in(store, january()).await,
+        vec![
+            total(&cash, None, 200, 0),
+            total(&AccountRef::System(SystemAccount::Revenue), None, 0, 200),
+        ],
+        "a new snapshot sees it"
+    );
 }

@@ -5,6 +5,7 @@ pub mod backup;
 mod inventory;
 mod keys;
 mod operations;
+mod report;
 mod tx;
 
 use std::fmt::Display;
@@ -20,8 +21,8 @@ use gridflow_store::{
     BusinessProfile, BusinessSettings, Category, Contact, ContactKind, FixedAsset, Logo,
     MoneyAccount, MoneyAccountKind, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser,
     OpenItem, OpenItemKind, Operation, OperationDetail, OperationFilter, Product, ProductKind,
-    Role, SerialItem, SerialStatus, Session, StockRow, Store, StoreError, StoreTx, User,
-    isr_columns, isr_from_columns, normalize_username, product_key,
+    ReportReader, Role, SerialItem, SerialStatus, Session, StockRow, Store, StoreError, StoreTx,
+    User, isr_columns, isr_from_columns, normalize_username, product_key,
 };
 use sqlx::error::ErrorKind;
 use sqlx::migrate::Migrator;
@@ -30,6 +31,7 @@ use sqlx::{Executor, Sqlite, SqliteConnection, SqlitePool, Transaction};
 use uuid::Uuid;
 use uuid::fmt::Hyphenated;
 
+use crate::report::SqliteReader;
 use crate::tx::SqliteTx;
 
 static MIGRATOR: Migrator = sqlx::migrate!();
@@ -638,6 +640,12 @@ impl Store for SqliteStore {
         Ok(Box::new(SqliteTx {
             tx: self.begin_write().await?,
         }))
+    }
+
+    async fn read_snapshot(&self) -> Result<Box<dyn ReportReader>, StoreError> {
+        // A deferred BEGIN takes no lock until the first read, which fixes the WAL snapshot.
+        let tx = self.pool.begin_with("BEGIN").await.map_err(backend)?;
+        Ok(Box::new(SqliteReader { tx }))
     }
 
     async fn is_initialized(&self) -> Result<bool, StoreError> {
@@ -1399,20 +1407,7 @@ impl Store for SqliteStore {
         account: &AccountRef,
         up_to: NaiveDate,
     ) -> Result<i64, StoreError> {
-        let (account_kind, account_key) = encode_account(account);
-        let up_to = encode_date(up_to)?;
-        // Each line has one zero side, so `debit - credit` stays inside i64 and the sum is exact.
-        sqlx::query_scalar!(
-            r#"SELECT COALESCE(SUM(l.debit - l.credit), 0) AS "balance!: i64"
-               FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
-               WHERE l.account_kind = ? AND l.account_key = ? AND e.entry_date <= ?"#,
-            account_kind,
-            account_key,
-            up_to
-        )
-        .fetch_one(&self.pool)
-        .await
-        .map_err(backend)
+        report::account_balance(&self.pool, account, up_to).await
     }
 
     async fn stock(&self) -> Result<Vec<StockRow>, StoreError> {

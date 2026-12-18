@@ -6,7 +6,7 @@ use futures::FutureExt;
 use gridflow_core::{
     AccountRef, Currency, IsrBasis, IsrConfig, JournalEntry, JournalLine, SystemAccount, TaxRegime,
 };
-use gridflow_store::{BusinessSettings, NewUser, Role, Store, StoreError};
+use gridflow_store::{AdjustmentKind, BusinessSettings, NewUser, Role, Store, StoreError};
 use gridflow_store_postgres::PgStore;
 use sqlx::migrate::Migrator;
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
@@ -71,6 +71,32 @@ async fn postgres_satisfies_contract() {
     let factory_url = admin_url.clone();
     let factory_created = Arc::clone(&created);
     let outcome = AssertUnwindSafe(gridflow_store::contract::run_all(move || {
+        let admin_url = factory_url.clone();
+        let created = Arc::clone(&factory_created);
+        Box::pin(async move { fresh_store(&admin_url, &created).await })
+    }))
+    .catch_unwind()
+    .await;
+    drop_databases(&admin_url, &created).await;
+    if let Err(payload) = outcome {
+        resume_unwind(payload);
+    }
+}
+
+#[tokio::test]
+async fn postgres_satisfies_concurrent_contract() {
+    let Ok(admin_url) = std::env::var(URL_VAR) else {
+        assert!(
+            std::env::var("CI").as_deref() != Ok("true"),
+            "{URL_VAR} must be set when CI=true"
+        );
+        println!("skipping: {URL_VAR} not set");
+        return;
+    };
+    let created = Arc::new(Mutex::new(Vec::new()));
+    let factory_url = admin_url.clone();
+    let factory_created = Arc::clone(&created);
+    let outcome = AssertUnwindSafe(gridflow_store::contract::run_concurrent(move || {
         let admin_url = factory_url.clone();
         let created = Arc::clone(&factory_created);
         Box::pin(async move { fresh_store(&admin_url, &created).await })
@@ -499,39 +525,56 @@ fn default_profile() -> Vec<ProfileRow> {
     )]
 }
 
-async fn v6_database(url: &str, populated: bool) {
-    let dir = std::env::temp_dir().join(format!("gridflow-pg-v6-{}", Uuid::now_v7()));
+/// The migrations before 0008, in order, to build databases from older versions.
+const MIGRATIONS_THROUGH_7: [(&str, &str); 7] = [
+    ("0001_init.sql", include_str!("../migrations/0001_init.sql")),
+    (
+        "0002_buy_sell.sql",
+        include_str!("../migrations/0002_buy_sell.sql"),
+    ),
+    (
+        "0003_cancellations.sql",
+        include_str!("../migrations/0003_cancellations.sql"),
+    ),
+    (
+        "0004_serial_reuse.sql",
+        include_str!("../migrations/0004_serial_reuse.sql"),
+    ),
+    (
+        "0005_product_keys.sql",
+        include_str!("../migrations/0005_product_keys.sql"),
+    ),
+    (
+        "0006_serial_reuse_live.sql",
+        include_str!("../migrations/0006_serial_reuse_live.sql"),
+    ),
+    (
+        "0007_report_settings.sql",
+        include_str!("../migrations/0007_report_settings.sql"),
+    ),
+];
+
+/// Applies the first `through` migrations to the database at `url` and returns a connection to it.
+async fn older_database(url: &str, through: usize) -> PgConnection {
+    let dir = std::env::temp_dir().join(format!("gridflow-pg-v{through}-{}", Uuid::now_v7()));
     std::fs::create_dir_all(&dir).expect("create the scratch directory");
-    for (name, sql) in [
-        ("0001_init.sql", include_str!("../migrations/0001_init.sql")),
-        (
-            "0002_buy_sell.sql",
-            include_str!("../migrations/0002_buy_sell.sql"),
-        ),
-        (
-            "0003_cancellations.sql",
-            include_str!("../migrations/0003_cancellations.sql"),
-        ),
-        (
-            "0004_serial_reuse.sql",
-            include_str!("../migrations/0004_serial_reuse.sql"),
-        ),
-        (
-            "0005_product_keys.sql",
-            include_str!("../migrations/0005_product_keys.sql"),
-        ),
-        (
-            "0006_serial_reuse_live.sql",
-            include_str!("../migrations/0006_serial_reuse_live.sql"),
-        ),
-    ] {
+    for (name, sql) in &MIGRATIONS_THROUGH_7[..through] {
         std::fs::write(dir.join(name), sql).expect("write a migration");
     }
     let migrator = Migrator::new(dir.as_path()).await.expect("read migrations");
     let mut conn = PgConnection::connect(url)
         .await
         .expect("connect to the test database");
-    migrator.run(&mut conn).await.expect("apply migrations 1-6");
+    migrator
+        .run(&mut conn)
+        .await
+        .expect("apply the older migrations");
+    std::fs::remove_dir_all(&dir).ok();
+    conn
+}
+
+async fn v6_database(url: &str, populated: bool) {
+    let mut conn = older_database(url, 6).await;
     if populated {
         sqlx::raw_sql(
             "INSERT INTO settings (id, business_name, base_currency, closed_through, serial_threshold)
@@ -545,7 +588,6 @@ async fn v6_database(url: &str, populated: bool) {
         .expect("insert a v6 installation");
     }
     conn.close().await.expect("close the connection");
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 async fn with_database<F, Fut>(check: F)
@@ -577,7 +619,7 @@ async fn migration_7_gives_a_populated_database_a_profile_and_default_report_set
         let store = PgStore::connect(&url)
             .await
             .expect("connect to the test database");
-        assert_eq!(store.schema_version().await, Ok(7));
+        assert_eq!(store.schema_version().await, Ok(8));
         let settings = store.settings().await.expect("settings");
         assert_eq!(settings.business_name, "Old Acme");
         assert_eq!(settings.serial_threshold, Some(777));
@@ -793,6 +835,140 @@ async fn report_settings_and_identity_tables_enforce_their_checks() {
         }
         conn.close().await.expect("close the connection");
         drop(store);
+    })
+    .await;
+}
+
+/// An operation of [`v7_adjustment_rows`]: its number, kind, journal lines as (system account
+/// key, debit, credit) and number of operation lines.
+type OldOperation = (u32, &'static str, &'static [(&'static str, i64, i64)], u32);
+
+/// Inventory adjustments as a version 7 database holds them, before lines recorded their kind:
+/// one per way the ledger can classify them, plus a sale. `true_` and `now` are the engine's
+/// spellings of a true flag and of the current time.
+fn v7_adjustment_rows(true_: &str, now: &str) -> String {
+    let id = |prefix: &str, n: u32| format!("'00000000-0000-7000-8000-00000000{prefix}{n:03}'");
+    let mut sql = format!(
+        "INSERT INTO settings (id, business_name, base_currency) VALUES (1, 'Acme', 'MXN');
+         INSERT INTO users (id, username, display_name, password_hash, role, active, created_at)
+         VALUES ({}, 'boss', 'Boss', 'hash', 'owner', {true_}, {now});",
+        id("b", 1)
+    );
+    let operations: [OldOperation; 5] = [
+        (
+            1,
+            "inventory_adjustment",
+            &[("shrinkage", 100, 0), ("inventory", 0, 100)],
+            2,
+        ),
+        (
+            2,
+            "inventory_adjustment",
+            &[("other_expenses", 50, 0), ("inventory", 0, 50)],
+            1,
+        ),
+        (
+            3,
+            "inventory_adjustment",
+            &[("inventory", 70, 0), ("other_income", 0, 70)],
+            1,
+        ),
+        (
+            4,
+            "inventory_adjustment",
+            &[
+                ("shrinkage", 10, 0),
+                ("other_expenses", 20, 0),
+                ("inventory", 0, 30),
+            ],
+            2,
+        ),
+        (
+            5,
+            "sale",
+            &[("inventory", 90, 0), ("other_income", 0, 90)],
+            1,
+        ),
+    ];
+    for (n, kind, entry_lines, line_count) in operations {
+        sql.push_str(&format!(
+            "INSERT INTO journal_entries (id, entry_date, memo, created_at)
+             VALUES ({}, '2027-01-10', 'old', {now});",
+            id("e", n)
+        ));
+        for (line_no, (key, debit, credit)) in entry_lines.iter().enumerate() {
+            sql.push_str(&format!(
+                "INSERT INTO journal_lines (entry_id, line_no, account_kind, account_key, debit, credit)
+                 VALUES ({}, {line_no}, 'system', '{key}', {debit}, {credit});",
+                id("e", n)
+            ));
+        }
+        sql.push_str(&format!(
+            "INSERT INTO operations (id, kind, op_date, currency, memo, status, journal_entry_id,
+                                     created_by, created_at)
+             VALUES ({}, '{kind}', '2027-01-10', 'MXN', 'old', 'active', {}, {}, {now});",
+            id("a", n),
+            id("e", n),
+            id("b", 1)
+        ));
+        for line_no in 0..line_count {
+            sql.push_str(&format!(
+                "INSERT INTO operation_lines (operation_id, line_no, description, subtotal, tax_kind,
+                                              tax, total, subtotal_base, tax_base, cost_base)
+                 VALUES ({}, {line_no}, 'old', 0, 'exempt', 0, 0, 0, 0, 0);",
+                id("a", n)
+            ));
+        }
+    }
+    sql
+}
+
+/// The adjustment kinds migration 8 derives for [`v7_adjustment_rows`], per operation and line.
+fn expected_backfill() -> Vec<(u128, Vec<Option<AdjustmentKind>>)> {
+    let shrinkage = Some(AdjustmentKind::Shrinkage);
+    let count = Some(AdjustmentKind::Count);
+    vec![
+        (1, vec![shrinkage, shrinkage]),
+        (2, vec![count]),
+        (3, vec![count]),
+        (4, vec![None, None]),
+        (5, vec![None]),
+    ]
+}
+
+async fn backfilled_kinds(store: &impl Store) -> Vec<(u128, Vec<Option<AdjustmentKind>>)> {
+    let mut found = Vec::new();
+    for (n, _) in expected_backfill() {
+        let id = Uuid::parse_str(&format!("00000000-0000-7000-8000-00000000a{n:03}"))
+            .expect("a valid id");
+        let detail = store.operation_detail(id).await.expect("operation_detail");
+        found.push((
+            n,
+            detail
+                .lines
+                .iter()
+                .map(|line| line.adjustment_kind)
+                .collect(),
+        ));
+    }
+    found
+}
+
+#[tokio::test]
+async fn migration_8_backfills_adjustment_kind() {
+    with_database(|url| async move {
+        let mut conn = older_database(&url, 7).await;
+        sqlx::raw_sql(AssertSqlSafe(v7_adjustment_rows("TRUE", "now()")))
+            .execute(&mut conn)
+            .await
+            .expect("insert version 7 adjustments");
+        conn.close().await.expect("close the connection");
+
+        let store = PgStore::connect(&url)
+            .await
+            .expect("connect to the test database");
+        assert_eq!(store.schema_version().await, Ok(8));
+        assert_eq!(backfilled_kinds(&store).await, expected_backfill());
     })
     .await;
 }

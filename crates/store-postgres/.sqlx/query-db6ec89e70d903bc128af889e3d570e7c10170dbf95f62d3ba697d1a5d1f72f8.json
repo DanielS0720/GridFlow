@@ -1,10 +1,43 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT l.operation_id, l.line_no, l.product_id, l.category_id, l.fixed_asset_id,\n                l.description, l.quantity, l.unit_price, l.subtotal, l.tax_kind, l.tax_bp, l.tax,\n                l.total, l.subtotal_base, l.tax_base, l.cost_base, l.source_operation_id,\n                l.source_line_no\n         FROM operation_lines l JOIN operations o ON o.id = l.operation_id\n         WHERE l.source_operation_id = $1 AND o.kind = $2 AND o.status = 'active'\n         ORDER BY l.operation_id, l.line_no",
+  "query": "SELECT o.kind, o.op_date, s.effective_until AS \"effective_until?\",\n                      l.operation_id, l.line_no, l.product_id, l.category_id, l.fixed_asset_id,\n                      l.description, l.quantity, l.unit_price, l.subtotal, l.tax_kind, l.tax_bp,\n                      l.tax, l.total, l.subtotal_base, l.tax_base, l.cost_base,\n                      l.source_operation_id, l.source_line_no, l.adjustment_kind\n               FROM operation_lines l\n               JOIN operations o ON o.id = l.operation_id\n               JOIN operation_spans s ON s.id = o.id\n               WHERE o.kind = ANY($1)\n                     AND (o.op_date BETWEEN $2 AND $3 OR s.effective_until BETWEEN $2 AND $3)",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "op_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "op_date"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "effective_until?",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "operation_spans",
+            "name": "effective_until"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "operation_id",
         "type_info": "Uuid",
         "origin": {
@@ -15,7 +48,7 @@
         }
       },
       {
-        "ordinal": 1,
+        "ordinal": 4,
         "name": "line_no",
         "type_info": "Int4",
         "origin": {
@@ -26,7 +59,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 5,
         "name": "product_id",
         "type_info": "Uuid",
         "origin": {
@@ -37,7 +70,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 6,
         "name": "category_id",
         "type_info": "Uuid",
         "origin": {
@@ -48,7 +81,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 7,
         "name": "fixed_asset_id",
         "type_info": "Uuid",
         "origin": {
@@ -59,7 +92,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 8,
         "name": "description",
         "type_info": "Text",
         "origin": {
@@ -70,7 +103,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 9,
         "name": "quantity",
         "type_info": "Int8",
         "origin": {
@@ -81,7 +114,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 10,
         "name": "unit_price",
         "type_info": "Int8",
         "origin": {
@@ -92,7 +125,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 11,
         "name": "subtotal",
         "type_info": "Int8",
         "origin": {
@@ -103,7 +136,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 12,
         "name": "tax_kind",
         "type_info": "Text",
         "origin": {
@@ -114,7 +147,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 13,
         "name": "tax_bp",
         "type_info": "Int4",
         "origin": {
@@ -125,7 +158,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 14,
         "name": "tax",
         "type_info": "Int8",
         "origin": {
@@ -136,7 +169,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 15,
         "name": "total",
         "type_info": "Int8",
         "origin": {
@@ -147,7 +180,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 16,
         "name": "subtotal_base",
         "type_info": "Int8",
         "origin": {
@@ -158,7 +191,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 17,
         "name": "tax_base",
         "type_info": "Int8",
         "origin": {
@@ -169,7 +202,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 18,
         "name": "cost_base",
         "type_info": "Int8",
         "origin": {
@@ -180,7 +213,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 19,
         "name": "source_operation_id",
         "type_info": "Uuid",
         "origin": {
@@ -191,7 +224,7 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 20,
         "name": "source_line_no",
         "type_info": "Int4",
         "origin": {
@@ -200,18 +233,33 @@
             "name": "source_line_no"
           }
         }
+      },
+      {
+        "ordinal": 21,
+        "name": "adjustment_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "adjustment_kind"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Text"
+        "TextArray",
+        "Date",
+        "Date"
       ]
     },
     "nullable": [
       false,
       false,
       true,
+      false,
+      false,
+      true,
       true,
       true,
       false,
@@ -225,9 +273,10 @@
       false,
       false,
       false,
+      true,
       true,
       true
     ]
   },
-  "hash": "715c01576475dead27ee52580c596689a099d4fd70c4e99e4d3d1b95f4277df6"
+  "hash": "db6ec89e70d903bc128af889e3d570e7c10170dbf95f62d3ba697d1a5d1f72f8"
 }

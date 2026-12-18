@@ -11,17 +11,22 @@ use uuid::Uuid;
 #[cfg(feature = "contract")]
 pub mod contract;
 mod model;
+mod report;
 mod tx;
 
 pub use model::{
-    AssetStatus, BusinessProfile, BusinessSettings, Category, Consumption, Contact, ContactKind,
-    CostAdjustment, CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD, Direction, FixedAsset,
+    AdjustmentKind, AssetStatus, BusinessProfile, BusinessSettings, Category, Consumption, Contact,
+    ContactKind, CostAdjustment, CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD, Direction, FixedAsset,
     InventoryLayer, Logo, MoneyAccount, MoneyAccountKind, MoneyMovement, NewCategory, NewContact,
     NewMoneyAccount, NewProduct, NewUser, OpenItem, OpenItemKind, Operation, OperationDetail,
     OperationFilter, OperationKind, OperationLine, OperationStatus, Product, ProductKeyFix,
     ProductKeyRow, ProductKind, Role, SerialItem, SerialMovement, SerialStatus, Session,
     SettlementRow, StockRow, User, isr_columns, isr_from_columns, normalize_username,
     plan_product_key_backfill, product_key,
+};
+pub use report::{
+    ReportLine, ReportReader, cash_income_of, counted_on, sort_account_totals, sort_report_lines,
+    sum_by_day,
 };
 pub use tx::{REVERSED_ENTRY_NOT_FOUND, StoreTx, validate_entry};
 
@@ -73,6 +78,17 @@ pub trait Store: Send + Sync {
     /// waits here (up to the busy timeout). PostgreSQL: `BEGIN` at READ COMMITTED; writers
     /// serialize on the row locks the [`StoreTx`] lock methods take.
     async fn begin(&self) -> Result<Box<dyn StoreTx>, StoreError>;
+
+    /// Opens a read-only snapshot for one report. See [`ReportReader`].
+    ///
+    /// SQLite: a deferred `BEGIN` on a pooled connection, so the snapshot is fixed by its first
+    /// read (with WAL, readers and the writer do not block each other). PostgreSQL: `BEGIN
+    /// ISOLATION LEVEL REPEATABLE READ READ ONLY`. Dropping the reader rolls it back.
+    ///
+    /// The snapshot holds a pooled connection until it is dropped. Never call another method of
+    /// the store while one is open in the same task: on a store with a single connection, such
+    /// as `SqliteStore::in_memory`, that call waits for the connection forever.
+    async fn read_snapshot(&self) -> Result<Box<dyn ReportReader>, StoreError>;
 
     /// Whether [`Store::initialize`] has succeeded.
     async fn is_initialized(&self) -> Result<bool, StoreError>;

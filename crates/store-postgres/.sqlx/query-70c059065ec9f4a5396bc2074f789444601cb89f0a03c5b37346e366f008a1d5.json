@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT operation_id, line_no, product_id, category_id, fixed_asset_id, description,\n                quantity, unit_price, subtotal, tax_kind, tax_bp, tax, total, subtotal_base,\n                tax_base, cost_base, source_operation_id, source_line_no\n         FROM operation_lines WHERE operation_id = $1 ORDER BY line_no",
+  "query": "SELECT operation_id, line_no, product_id, category_id, fixed_asset_id, description,\n                quantity, unit_price, subtotal, tax_kind, tax_bp, tax, total, subtotal_base,\n                tax_base, cost_base, source_operation_id, source_line_no, adjustment_kind\n         FROM operation_lines WHERE operation_id = $1 ORDER BY line_no",
   "describe": {
     "columns": [
       {
@@ -200,6 +200,17 @@
             "name": "source_line_no"
           }
         }
+      },
+      {
+        "ordinal": 18,
+        "name": "adjustment_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "adjustment_kind"
+          }
+        }
       }
     ],
     "parameters": {
@@ -225,8 +236,9 @@
       false,
       false,
       true,
+      true,
       true
     ]
   },
-  "hash": "6d3fe8b0c1997c49245833331971ab5923c3f6b317f364165961f5c6b23a2a32"
+  "hash": "70c059065ec9f4a5396bc2074f789444601cb89f0a03c5b37346e366f008a1d5"
 }

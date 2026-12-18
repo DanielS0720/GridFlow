@@ -165,6 +165,7 @@ pub async fn expense(
             tax_base: amounts.tax_base,
             cost_base: 0,
             source: None,
+            adjustment_kind: None,
         });
         money.push(amounts);
     }

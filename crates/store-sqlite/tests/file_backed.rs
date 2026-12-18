@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use chrono::{NaiveDate, TimeDelta, Utc};
 use gridflow_core::{AccountRef, Currency, JournalEntry, JournalLine, SystemAccount};
-use gridflow_store::{BusinessSettings, NewUser, Role, Store, StoreError};
+use gridflow_store::{AdjustmentKind, BusinessSettings, NewUser, Role, Store, StoreError};
 use gridflow_store_sqlite::SqliteStore;
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
@@ -80,6 +80,18 @@ async fn file_backed_sqlite_satisfies_contract() {
 }
 
 #[tokio::test]
+async fn file_backed_sqlite_satisfies_concurrent_contract() {
+    let dir = scratch_dir();
+    let next = AtomicUsize::new(0);
+    gridflow_store::contract::run_concurrent(|| {
+        let path = dir.join(format!("{}.db", next.fetch_add(1, Ordering::SeqCst)));
+        Box::pin(async move { SqliteStore::connect(&url(&path)).await.unwrap() })
+    })
+    .await;
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
 async fn file_backed_data_survives_reconnect() {
     let dir = scratch_dir();
     let path = dir.join("books.db");
@@ -103,7 +115,7 @@ async fn file_backed_data_survives_reconnect() {
 
     let second = SqliteStore::connect(&url(&path)).await.unwrap();
     assert_eq!(second.is_initialized().await, Ok(true));
-    assert_eq!(second.schema_version().await, Ok(7));
+    assert_eq!(second.schema_version().await, Ok(8));
     assert_eq!(second.settings().await, Ok(settings));
     assert_eq!(second.user_by_id(created.id).await.unwrap(), created);
     drop(second);
@@ -210,7 +222,7 @@ async fn backs_up_before_a_pending_migration() {
     assert_eq!(phase_2_tables, 0, "the backup predates migration 2");
     backup.close().await.unwrap();
 
-    assert_eq!(store.schema_version().await, Ok(7));
+    assert_eq!(store.schema_version().await, Ok(8));
     assert_eq!(
         store.settings().await.unwrap().business_name,
         "Acme",
@@ -252,7 +264,7 @@ async fn no_backup_for_a_new_file_or_an_up_to_date_file() {
     drop(first);
 
     let second = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(second.schema_version().await, Ok(7));
+    assert_eq!(second.schema_version().await, Ok(8));
     assert_eq!(backups_in(&dir), Vec::<PathBuf>::new(), "up-to-date file");
     drop(second);
     std::fs::remove_dir_all(&dir).ok();
@@ -381,7 +393,7 @@ async fn migration_4_frees_cancelled_serials_and_keeps_references() {
     phase_2_database(&path).await;
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(7));
+    assert_eq!(store.schema_version().await, Ok(8));
     drop(store);
 
     let options = SqliteConnectOptions::from_str(&url(&path))
@@ -572,7 +584,7 @@ async fn backfill_renames_existing_duplicates() {
     v4_database_with_products(&path, &[(1, "Cable", None), (2, "CABLE", None)]).await;
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(7));
+    assert_eq!(store.schema_version().await, Ok(8));
     let names: Vec<String> = store
         .list_products()
         .await
@@ -797,7 +809,7 @@ async fn migration_6_frees_returned_and_written_off_serials() {
     }
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(7));
+    assert_eq!(store.schema_version().await, Ok(8));
     drop(store);
 
     let options = SqliteConnectOptions::from_str(&url(&path))
@@ -849,32 +861,40 @@ async fn migration_6_frees_returned_and_written_off_serials() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-async fn v6_database(path: &Path, populated: bool) {
-    let migrations = path.with_extension("v6-migrations");
+/// The migrations before 0008, in order, to build databases from older versions.
+const MIGRATIONS_THROUGH_7: [(&str, &str); 7] = [
+    ("0001_init.sql", include_str!("../migrations/0001_init.sql")),
+    (
+        "0002_buy_sell.sql",
+        include_str!("../migrations/0002_buy_sell.sql"),
+    ),
+    (
+        "0003_cancellations.sql",
+        include_str!("../migrations/0003_cancellations.sql"),
+    ),
+    (
+        "0004_serial_reuse.sql",
+        include_str!("../migrations/0004_serial_reuse.sql"),
+    ),
+    (
+        "0005_product_keys.sql",
+        include_str!("../migrations/0005_product_keys.sql"),
+    ),
+    (
+        "0006_serial_reuse_live.sql",
+        include_str!("../migrations/0006_serial_reuse_live.sql"),
+    ),
+    (
+        "0007_report_settings.sql",
+        include_str!("../migrations/0007_report_settings.sql"),
+    ),
+];
+
+/// A database file at `path` with the first `through` migrations applied, and a connection to it.
+async fn older_database(path: &Path, through: usize) -> SqliteConnection {
+    let migrations = path.with_extension(format!("v{through}-migrations"));
     std::fs::create_dir_all(&migrations).unwrap();
-    for (name, sql) in [
-        ("0001_init.sql", include_str!("../migrations/0001_init.sql")),
-        (
-            "0002_buy_sell.sql",
-            include_str!("../migrations/0002_buy_sell.sql"),
-        ),
-        (
-            "0003_cancellations.sql",
-            include_str!("../migrations/0003_cancellations.sql"),
-        ),
-        (
-            "0004_serial_reuse.sql",
-            include_str!("../migrations/0004_serial_reuse.sql"),
-        ),
-        (
-            "0005_product_keys.sql",
-            include_str!("../migrations/0005_product_keys.sql"),
-        ),
-        (
-            "0006_serial_reuse_live.sql",
-            include_str!("../migrations/0006_serial_reuse_live.sql"),
-        ),
-    ] {
+    for (name, sql) in &MIGRATIONS_THROUGH_7[..through] {
         std::fs::write(migrations.join(name), sql).unwrap();
     }
     let migrator = Migrator::new(migrations.as_path()).await.unwrap();
@@ -885,6 +905,12 @@ async fn v6_database(path: &Path, populated: bool) {
         .journal_mode(SqliteJournalMode::Wal);
     let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
     migrator.run(&mut conn).await.unwrap();
+    std::fs::remove_dir_all(&migrations).unwrap();
+    conn
+}
+
+async fn v6_database(path: &Path, populated: bool) {
+    let mut conn = older_database(path, 6).await;
     if populated {
         sqlx::raw_sql(
             "INSERT INTO settings (id, business_name, base_currency, closed_through, serial_threshold)
@@ -898,7 +924,6 @@ async fn v6_database(path: &Path, populated: bool) {
         .unwrap();
     }
     conn.close().await.unwrap();
-    std::fs::remove_dir_all(&migrations).unwrap();
 }
 
 async fn profile_rows(conn: &mut SqliteConnection) -> Vec<(i64, String, String, String)> {
@@ -917,7 +942,7 @@ async fn migration_7_gives_a_populated_database_a_profile_and_default_report_set
     v6_database(&path, true).await;
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(7));
+    assert_eq!(store.schema_version().await, Ok(8));
     let settings = store.settings().await.unwrap();
     assert_eq!(settings.business_name, "Old Acme");
     assert_eq!(settings.serial_threshold, Some(777));
@@ -955,7 +980,7 @@ async fn migration_7_leaves_an_empty_database_without_a_profile_until_initialize
     v6_database(&path, false).await;
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(7));
+    assert_eq!(store.schema_version().await, Ok(8));
     let mut conn = open_read_only(&path).await;
     assert!(profile_rows(&mut conn).await.is_empty());
     store
@@ -1258,5 +1283,141 @@ async fn connect_existing_never_creates_the_file() {
     let reopened = SqliteStore::connect_existing(&url(&path)).await.unwrap();
     assert_eq!(reopened.is_initialized().await, Ok(false));
     drop(reopened);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// An operation of [`v7_adjustment_rows`]: its number, kind, journal lines as (system account
+/// key, debit, credit) and number of operation lines.
+type OldOperation = (u32, &'static str, &'static [(&'static str, i64, i64)], u32);
+
+/// Inventory adjustments as a version 7 database holds them, before lines recorded their kind:
+/// one per way the ledger can classify them, plus a sale. `true_` and `now` are the engine's
+/// spellings of a true flag and of the current time.
+fn v7_adjustment_rows(true_: &str, now: &str) -> String {
+    let id = |prefix: &str, n: u32| format!("'00000000-0000-7000-8000-00000000{prefix}{n:03}'");
+    let mut sql = format!(
+        "INSERT INTO settings (id, business_name, base_currency) VALUES (1, 'Acme', 'MXN');
+         INSERT INTO users (id, username, display_name, password_hash, role, active, created_at)
+         VALUES ({}, 'boss', 'Boss', 'hash', 'owner', {true_}, {now});",
+        id("b", 1)
+    );
+    let operations: [OldOperation; 5] = [
+        (
+            1,
+            "inventory_adjustment",
+            &[("shrinkage", 100, 0), ("inventory", 0, 100)],
+            2,
+        ),
+        (
+            2,
+            "inventory_adjustment",
+            &[("other_expenses", 50, 0), ("inventory", 0, 50)],
+            1,
+        ),
+        (
+            3,
+            "inventory_adjustment",
+            &[("inventory", 70, 0), ("other_income", 0, 70)],
+            1,
+        ),
+        (
+            4,
+            "inventory_adjustment",
+            &[
+                ("shrinkage", 10, 0),
+                ("other_expenses", 20, 0),
+                ("inventory", 0, 30),
+            ],
+            2,
+        ),
+        (
+            5,
+            "sale",
+            &[("inventory", 90, 0), ("other_income", 0, 90)],
+            1,
+        ),
+    ];
+    for (n, kind, entry_lines, line_count) in operations {
+        sql.push_str(&format!(
+            "INSERT INTO journal_entries (id, entry_date, memo, created_at)
+             VALUES ({}, '2027-01-10', 'old', {now});",
+            id("e", n)
+        ));
+        for (line_no, (key, debit, credit)) in entry_lines.iter().enumerate() {
+            sql.push_str(&format!(
+                "INSERT INTO journal_lines (entry_id, line_no, account_kind, account_key, debit, credit)
+                 VALUES ({}, {line_no}, 'system', '{key}', {debit}, {credit});",
+                id("e", n)
+            ));
+        }
+        sql.push_str(&format!(
+            "INSERT INTO operations (id, kind, op_date, currency, memo, status, journal_entry_id,
+                                     created_by, created_at)
+             VALUES ({}, '{kind}', '2027-01-10', 'MXN', 'old', 'active', {}, {}, {now});",
+            id("a", n),
+            id("e", n),
+            id("b", 1)
+        ));
+        for line_no in 0..line_count {
+            sql.push_str(&format!(
+                "INSERT INTO operation_lines (operation_id, line_no, description, subtotal, tax_kind,
+                                              tax, total, subtotal_base, tax_base, cost_base)
+                 VALUES ({}, {line_no}, 'old', 0, 'exempt', 0, 0, 0, 0, 0);",
+                id("a", n)
+            ));
+        }
+    }
+    sql
+}
+
+/// The adjustment kinds migration 8 derives for [`v7_adjustment_rows`], per operation and line.
+fn expected_backfill() -> Vec<(u128, Vec<Option<AdjustmentKind>>)> {
+    let shrinkage = Some(AdjustmentKind::Shrinkage);
+    let count = Some(AdjustmentKind::Count);
+    vec![
+        (1, vec![shrinkage, shrinkage]),
+        (2, vec![count]),
+        (3, vec![count]),
+        (4, vec![None, None]),
+        (5, vec![None]),
+    ]
+}
+
+async fn backfilled_kinds(store: &impl Store) -> Vec<(u128, Vec<Option<AdjustmentKind>>)> {
+    let mut found = Vec::new();
+    for (n, _) in expected_backfill() {
+        let id = Uuid::parse_str(&format!("00000000-0000-7000-8000-00000000a{n:03}"))
+            .expect("a valid id");
+        let detail = store.operation_detail(id).await.expect("operation_detail");
+        found.push((
+            n,
+            detail
+                .lines
+                .iter()
+                .map(|line| line.adjustment_kind)
+                .collect(),
+        ));
+    }
+    found
+}
+
+#[tokio::test]
+async fn migration_8_backfills_adjustment_kind() {
+    let dir = scratch_dir();
+    let path = dir.join("books.db");
+    let mut conn = older_database(&path, 7).await;
+    sqlx::raw_sql(AssertSqlSafe(v7_adjustment_rows(
+        "1",
+        "'2027-01-10T00:00:00Z'",
+    )))
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    conn.close().await.unwrap();
+
+    let store = SqliteStore::connect(&url(&path)).await.unwrap();
+    assert_eq!(store.schema_version().await, Ok(8));
+    assert_eq!(backfilled_kinds(&store).await, expected_backfill());
+    drop(store);
     std::fs::remove_dir_all(&dir).ok();
 }

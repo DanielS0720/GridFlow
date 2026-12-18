@@ -175,6 +175,7 @@ pub async fn sale(
             tax_base: amounts.tax_base,
             cost_base: cost,
             source: None,
+            adjustment_kind: None,
         });
         money.push(amounts);
     }
