@@ -409,7 +409,7 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
   - `pub enum Trend { Up, Down, Flat }`; `pub fn change_bp(current: i64, previous: i64) -> Option<i64>` = `round((current − previous) × 10 000 / |previous|)`, `None` when `previous == 0`; `pub fn trend(current, previous) -> Trend`; `pub fn margin_bp(amount: i64, revenue: i64) -> Option<i64>` (`None` when `revenue <= 0`).
   - `pub fn projected_depreciation(cost: i64, accumulated: i64, rate_bp: u32, in_service: NaiveDate, depreciated_through: Option<NaiveDate>, range: DateRange) -> Result<Vec<(NaiveDate, i64)>, CoreError>`: walks `months_due(in_service, depreciated_through, range.to)` with `depreciation_for`, carrying the running accumulation, and keeps the month ends inside `range`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `calendar_year_quarters`: start 1, Q1 2027 → 2027-01-01..2027-03-31; Year 2027 → 2027-01-01..2027-12-31.
   - `fiscal_year_starting_april`: start 4, Q1 2027 → 2027-04-01..2027-06-30; Q4 2027 → 2028-01-01..2028-03-31; Year 2027 → 2027-04-01..2028-03-31.
   - `previous_periods`: Month 2027-01 → Month 2026-12; Quarter 2027 Q1 → Quarter 2026 Q4; Custom 2027-03-10..2027-03-19 → 2027-02-28..2027-03-09 (same 10 days).
@@ -417,8 +417,8 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
   - `invalid_specs`: month 13, quarter 5, start month 0, `from > to` → `InvalidPeriod`.
   - `change_and_margin`: `change_bp(1000, 800)` = 2500; `(800, 1000)` = −2000; `(−50, −100)` = 5000; `(5, 0)` = None; `margin_bp(250, 1000)` = 2500; `(1, 3)` = 3333; `(2, 3)` = 6667; `(5, 0)` = None; `trend(5, 5)` = Flat.
   - `projected_depreciation_inside_range`: cost 2 000 000, 3000 bp, in service 2027-01-10, none posted, range 2027-03-01..2027-04-30 → [(2027-03-31, 50 000), (2027-04-30, 50 000)]; with `depreciated_through` 2027-03-31 → [(2027-04-30, 50 000)]; the last month only takes what is left.
-- [ ] **Step 2:** `cargo test -p gridflow-core` → fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(core): report periods, comparatives and projected depreciation`.
+- [x] **Step 2:** `cargo test -p gridflow-core` → fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(core): report periods, comparatives and projected depreciation`.
 
 ---
 

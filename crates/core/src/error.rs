@@ -25,6 +25,8 @@ pub enum CoreError {
     InvalidAmount,
     #[error("invalid depreciation rate")]
     InvalidDepreciationRate,
+    #[error("invalid period")]
+    InvalidPeriod,
     #[error("insufficient stock: {available} available")]
     InsufficientStock { available: Quantity },
 }
@@ -69,6 +71,7 @@ mod tests {
             CoreError::InvalidDepreciationRate.to_string(),
             "invalid depreciation rate"
         );
+        assert_eq!(CoreError::InvalidPeriod.to_string(), "invalid period");
         assert_eq!(
             CoreError::InsufficientStock {
                 available: Quantity::from_milli(4500)
