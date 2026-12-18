@@ -443,6 +443,24 @@ pub(crate) async fn money_account_balances<'e>(
         .collect())
 }
 
+pub(crate) async fn money_account_balance<'e>(
+    executor: impl Executor<'e, Database = Postgres>,
+    id: Uuid,
+) -> Result<(i64, i64), StoreError> {
+    // As in `money_account_balances`: exact NUMERIC sums, cast back to BIGINT, which fails
+    // loudly instead of wrapping.
+    let row = sqlx::query!(
+        r#"SELECT COALESCE(SUM(amount), 0)::BIGINT AS "amount!",
+                  COALESCE(SUM(amount_base), 0)::BIGINT AS "amount_base!"
+           FROM money_movements WHERE account_id = $1"#,
+        id
+    )
+    .fetch_one(executor)
+    .await
+    .map_err(backend)?;
+    Ok((row.amount, row.amount_base))
+}
+
 pub(crate) async fn insert_operation(
     conn: &mut PgConnection,
     operation: &Operation,

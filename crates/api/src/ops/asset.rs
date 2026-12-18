@@ -26,7 +26,7 @@ use crate::ops::document::{
     plan_full_settlement,
 };
 use crate::ops::settlement::write_settlement;
-use crate::ops::{PaymentTerms, PostingContext, referenced};
+use crate::ops::{PaymentTerms, Posted, PostingContext, Warning, referenced};
 use crate::validate;
 
 /// The highest annual depreciation rate: 100 % a year.
@@ -121,7 +121,7 @@ pub async fn asset_purchase(
     store: &Arc<dyn Store>,
     user_id: Uuid,
     request: AssetPurchaseRequest,
-) -> Result<OperationDetail, ApiError> {
+) -> Result<Posted, ApiError> {
     let memo = check_header(
         "asset purchase",
         request.memo.as_deref(),
@@ -240,7 +240,7 @@ pub async fn asset_purchase(
     if let Some(pending) = payment {
         write_settlement(&mut ctx, op.id, pending).await?;
     }
-    ctx.commit(op.id).await
+    ctx.finish(op.id).await
 }
 
 /// Posts the depreciation `asset` still needs through `through`: one `depreciation` operation per
@@ -365,6 +365,7 @@ pub async fn post_depreciation(
 pub struct Disposal {
     pub detail: OperationDetail,
     pub depreciation_ids: Vec<Uuid>,
+    pub warnings: Vec<Warning>,
 }
 
 /// Disposes of fixed asset `asset_id`: validate → begin → read the asset, lock its purchase,
@@ -515,15 +516,14 @@ pub async fn dispose(
     if let Some(account) = &account
         && total_base != 0
     {
-        ctx.tx
-            .insert_money_movements(&[MoneyMovement {
-                id: Uuid::now_v7(),
-                operation_id: op.id,
-                account_id: account.id,
-                amount: amounts.total,
-                amount_base: total_base,
-            }])
-            .await?;
+        ctx.write_money_movements(&[MoneyMovement {
+            id: Uuid::now_v7(),
+            operation_id: op.id,
+            account_id: account.id,
+            amount: amounts.total,
+            amount_base: total_base,
+        }])
+        .await?;
     }
     ctx.tx
         .update_fixed_asset(
@@ -538,10 +538,11 @@ pub async fn dispose(
         .iter()
         .map(|detail| detail.operation.id)
         .collect();
-    let detail = ctx.commit(op.id).await?;
+    let (detail, warnings) = ctx.finish(op.id).await?;
     Ok(Disposal {
         detail,
         depreciation_ids,
+        warnings,
     })
 }
 

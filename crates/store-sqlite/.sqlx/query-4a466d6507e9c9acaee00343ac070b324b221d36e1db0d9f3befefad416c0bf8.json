@@ -1,0 +1,28 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COALESCE(SUM(amount), 0) AS \"amount!: i64\",\n                  COALESCE(SUM(amount_base), 0) AS \"amount_base!: i64\"\n           FROM money_movements WHERE account_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "amount!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "amount_base!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "4a466d6507e9c9acaee00343ac070b324b221d36e1db0d9f3befefad416c0bf8"
+}

@@ -41,12 +41,12 @@ pub async fn create_sale(
     Writer(user): Writer,
     ApiJson(request): ApiJson<SaleRequest>,
 ) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let detail = sale(&state.store, user.user.id, request).await?;
+    let (detail, warnings) = sale(&state.store, user.user.id, request).await?;
     Ok((
         StatusCode::CREATED,
         Json(PostedOperationResponse {
             operation: detail.into(),
-            warnings: Vec::new(),
+            warnings,
         }),
     ))
 }

@@ -226,6 +226,10 @@ impl StoreTx for PgTx {
         operations::insert_money_movements(&mut self.tx, rows).await
     }
 
+    async fn money_account_balance(&mut self, id: Uuid) -> Result<(i64, i64), StoreError> {
+        operations::money_account_balance(&mut *self.tx, id).await
+    }
+
     async fn money_movements_for_operation(
         &mut self,
         operation_id: Uuid,

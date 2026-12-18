@@ -23,8 +23,8 @@ use gridflow_core::{
 };
 use gridflow_store::{
     AssetStatus, Direction, FixedAsset, InventoryLayer, MoneyAccount, MoneyMovement, OpenItem,
-    OpenItemKind, OperationDetail, OperationKind, OperationLine, Product, ProductKind, SerialItem,
-    SerialMovement, SerialStatus, Store,
+    OpenItemKind, OperationKind, OperationLine, Product, ProductKind, SerialItem, SerialMovement,
+    SerialStatus, Store,
 };
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -35,7 +35,7 @@ use crate::ops::asset::annual_rate;
 use crate::ops::document::{check_active, check_serials, invalid, parse_currency};
 use crate::ops::money::base_value;
 use crate::ops::stock::read_units;
-use crate::ops::{PostingContext, checked_sum, referenced};
+use crate::ops::{Posted, PostingContext, checked_sum, referenced};
 use crate::validate;
 
 /// The most entries each list of an opening may hold.
@@ -384,7 +384,7 @@ pub async fn opening(
     store: &Arc<dyn Store>,
     user_id: Uuid,
     request: OpeningRequest,
-) -> Result<OperationDetail, ApiError> {
+) -> Result<Posted, ApiError> {
     let (memo, stock, names) = check_request(&request)?;
 
     let mut ctx = PostingContext::begin_locked(store, user_id).await?;
@@ -611,12 +611,12 @@ pub async fn opening(
         })
         .collect();
     if !money_rows.is_empty() {
-        ctx.tx.insert_money_movements(&money_rows).await?;
+        ctx.write_money_movements(&money_rows).await?;
     }
     for asset in &assets {
         ctx.tx.insert_fixed_asset(asset).await?;
     }
-    ctx.commit(op.id).await
+    ctx.finish(op.id).await
 }
 
 #[cfg(test)]

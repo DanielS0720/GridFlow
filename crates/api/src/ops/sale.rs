@@ -6,8 +6,7 @@ use std::sync::Arc;
 use chrono::NaiveDate;
 use gridflow_core::{AccountRef, EntryBuilder, Money, Quantity, SystemAccount, TaxTreatment};
 use gridflow_store::{
-    OpenItem, OpenItemKind, OperationDetail, OperationKind, OperationLine, Product, SerialStatus,
-    Store,
+    OpenItem, OpenItemKind, OperationKind, OperationLine, Product, SerialStatus, Store,
 };
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -20,7 +19,7 @@ use crate::ops::document::{
 };
 use crate::ops::settlement::write_settlement;
 use crate::ops::stock::{StockOut, read_units};
-use crate::ops::{LineMoney, PaymentTerms, PostingContext, referenced};
+use crate::ops::{LineMoney, PaymentTerms, Posted, PostingContext, referenced};
 
 /// A sale of goods or services.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -83,7 +82,7 @@ pub async fn sale(
     store: &Arc<dyn Store>,
     user_id: Uuid,
     request: SaleRequest,
-) -> Result<OperationDetail, ApiError> {
+) -> Result<Posted, ApiError> {
     let inputs: Vec<LineInput<'_>> = request.lines.iter().map(LineInput::from).collect();
     let (memo, lines) = check_document(
         "sale",
@@ -218,7 +217,7 @@ pub async fn sale(
     if let Some(pending) = collection {
         write_settlement(&mut ctx, op.id, pending).await?;
     }
-    ctx.commit(op.id).await
+    ctx.finish(op.id).await
 }
 
 fn check_product(product: &Product, line: &CheckedLine) -> Result<(), ApiError> {

@@ -1,15 +1,14 @@
 //! Purchases of goods for stock, on credit or for cash.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use chrono::NaiveDate;
 use gridflow_core::{AccountRef, EntryBuilder, Money, Quantity, SystemAccount, TaxTreatment};
 use gridflow_store::{
-    OpenItem, OpenItemKind, OperationDetail, OperationKind, OperationLine, Product, ProductKind,
-    Store,
+    OpenItem, OpenItemKind, OperationKind, OperationLine, Product, ProductKind, Store,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -20,7 +19,7 @@ use crate::ops::document::{
 };
 use crate::ops::settlement::write_settlement;
 use crate::ops::stock::{add_stock, read_units};
-use crate::ops::{LineMoney, PaymentTerms, PostingContext, referenced};
+use crate::ops::{LineMoney, PaymentTerms, Posted, PostingContext, Warning, referenced};
 
 /// A purchase of goods for stock.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -64,16 +63,6 @@ pub struct PurchaseLine {
     pub serials: Option<Vec<String>>,
 }
 
-/// Something worth a look that did not stop the operation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-pub struct Warning {
-    /// `serial_suggested`: the product's unit cost is above the serial-number threshold of the
-    /// settings, so tracking it by serial number is suggested.
-    #[schema(example = "serial_suggested")]
-    pub code: String,
-    pub product_id: Uuid,
-}
-
 impl<'a> From<&'a PurchaseLine> for LineInput<'a> {
     fn from(line: &'a PurchaseLine) -> Self {
         LineInput {
@@ -106,7 +95,7 @@ pub async fn purchase(
     store: &Arc<dyn Store>,
     user_id: Uuid,
     request: PurchaseRequest,
-) -> Result<(OperationDetail, Vec<Warning>), ApiError> {
+) -> Result<Posted, ApiError> {
     let inputs: Vec<LineInput<'_>> = request.lines.iter().map(LineInput::from).collect();
     let (memo, lines) = check_document(
         "purchase",
@@ -152,7 +141,7 @@ pub async fn purchase(
     let mut entry = EntryBuilder::new(request.date, memo);
     let mut op_lines = Vec::with_capacity(lines.len());
     let mut money = Vec::with_capacity(lines.len());
-    let mut warnings: Vec<Warning> = Vec::new();
+    let mut warned: HashSet<Uuid> = HashSet::new();
     for (line_no, line) in lines.iter().enumerate() {
         let product = &products[&line.product_id];
         let subtotal = line.quantity.times_price(line.unit_price)?;
@@ -169,12 +158,9 @@ pub async fn purchase(
             && ctx.settings.serial_threshold.is_some_and(|threshold| {
                 above_threshold(amounts.subtotal_base, line.quantity, threshold)
             })
-            && !warnings.iter().any(|w| w.product_id == product.id)
+            && warned.insert(product.id)
         {
-            warnings.push(Warning {
-                code: "serial_suggested".into(),
-                product_id: product.id,
-            });
+            ctx.warn(Warning::serial_suggested(product.id, &product.name));
         }
         op_lines.push(OperationLine {
             operation_id: op.id,
@@ -259,8 +245,7 @@ pub async fn purchase(
     if let Some(pending) = payment {
         write_settlement(&mut ctx, op.id, pending).await?;
     }
-    let detail = ctx.commit(op.id).await?;
-    Ok((detail, warnings))
+    ctx.finish(op.id).await
 }
 
 #[cfg(test)]

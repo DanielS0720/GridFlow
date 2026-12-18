@@ -75,6 +75,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(operations_round_trip);
     run_check!(open_item_settlement_round_trip);
     run_check!(money_balances_sum_movements);
+    run_check!(money_account_balance_sees_own_writes);
     run_check!(uncommitted_operation_leaves_nothing);
     run_check!(list_operations_filters);
     run_check!(list_operations_is_capped);
@@ -2700,6 +2701,62 @@ async fn money_balances_sum_movements<S: Store>(store: &S) {
             .map(|balances| balances[2]),
         Ok((idle.id, -900, -900)),
         "a balance can be negative"
+    );
+}
+
+async fn money_account_balance_sees_own_writes<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let dollars = money_account(store, "Dollars", "USD").await;
+    let pesos = money_account(store, "Pesos", "MXN").await;
+    let contribution = drafted(
+        &owner,
+        1,
+        OperationKind::OwnerContribution,
+        date(2026, 12, 1),
+    );
+    let withdrawal = drafted(&owner, 2, OperationKind::OwnerWithdrawal, date(2026, 12, 2));
+    write_operation(store, &contribution, &[]).await;
+    write_operation(store, &withdrawal, &[]).await;
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.money_account_balance(dollars.id).await,
+        Ok((0, 0)),
+        "an account without movements is at zero"
+    );
+    tx.insert_money_movements(&[
+        movement(1, contribution.1.id, dollars.id, 10_000, 175_000),
+        movement(2, contribution.1.id, pesos.id, 99_000, 99_000),
+    ])
+    .await
+    .expect("insert_money_movements");
+    tx.commit().await.expect("commit");
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.money_account_balance(dollars.id).await,
+        Ok((10_000, 175_000)),
+        "committed movements of that account only"
+    );
+    tx.insert_money_movements(&[movement(3, withdrawal.1.id, dollars.id, -15_000, -270_000)])
+        .await
+        .expect("insert_money_movements");
+    assert_eq!(
+        tx.money_account_balance(dollars.id).await,
+        Ok((-5_000, -95_000)),
+        "the transaction sees its own writes, and a balance can be negative"
+    );
+    assert_eq!(
+        tx.money_account_balance(pesos.id).await,
+        Ok((99_000, 99_000))
+    );
+    drop(tx);
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.money_account_balance(dollars.id).await,
+        Ok((10_000, 175_000)),
+        "a dropped transaction leaves the balance as it was"
     );
 }
 

@@ -9,8 +9,8 @@ use std::sync::Arc;
 use chrono::NaiveDate;
 use gridflow_core::{AccountRef, EntryBuilder, Money, SystemAccount, split_paid};
 use gridflow_store::{
-    CostAdjustment, InventoryLayer, MoneyAccount, OperationDetail, OperationLine, OperationStatus,
-    Product, SerialItem, SerialStatus, Store,
+    CostAdjustment, InventoryLayer, MoneyAccount, OperationLine, OperationStatus, Product,
+    SerialItem, SerialStatus, Store,
 };
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -21,7 +21,7 @@ use crate::ops::document::{check_memo_and_lines, invalid};
 use crate::ops::returns::{Side, Taken, taken_by_line};
 use crate::ops::settlement::{plan_reduction, write_settlement};
 use crate::ops::stock::moves_stock;
-use crate::ops::{PostingContext, checked_sum, referenced};
+use crate::ops::{Posted, PostingContext, checked_sum, referenced};
 
 /// A discount (credit note) on a sale or a purchase, with no goods moving.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -60,7 +60,7 @@ pub async fn sale_discount(
     store: &Arc<dyn Store>,
     user_id: Uuid,
     request: DiscountRequest,
-) -> Result<OperationDetail, ApiError> {
+) -> Result<Posted, ApiError> {
     record_discount(store, user_id, Side::Customer, request).await
 }
 
@@ -71,7 +71,7 @@ pub async fn purchase_discount(
     store: &Arc<dyn Store>,
     user_id: Uuid,
     request: DiscountRequest,
-) -> Result<OperationDetail, ApiError> {
+) -> Result<Posted, ApiError> {
     record_discount(store, user_id, Side::Supplier, request).await
 }
 
@@ -91,7 +91,7 @@ async fn record_discount(
     user_id: Uuid,
     side: Side,
     request: DiscountRequest,
-) -> Result<OperationDetail, ApiError> {
+) -> Result<Posted, ApiError> {
     let memo = check_memo_and_lines("discount", request.memo.as_deref(), request.lines.len())?;
     let mut seen_lines = HashSet::with_capacity(request.lines.len());
     for line in &request.lines {
@@ -382,7 +382,7 @@ async fn record_discount(
         ctx.tx.insert_cost_adjustments(&adjustments).await?;
     }
     write_settlement(&mut ctx, op.id, pending).await?;
-    ctx.commit(op.id).await
+    ctx.finish(op.id).await
 }
 
 /// Where a purchase discount worth `amount` (base currency) on one line goes (§7.7): goods that

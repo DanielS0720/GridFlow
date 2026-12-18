@@ -368,7 +368,8 @@ pub async fn get_operation(
 /// Operations that depend on it (returns, discounts, payments and collections of its open items,
 /// and an asset's depreciation and disposal) must be cancelled first; depreciation cannot be
 /// cancelled, so an asset purchase can only be cancelled before any depreciation was posted.
-/// `warnings` is always empty.
+/// `warnings` holds a `negative_balance` warning for each money account the reversed movements
+/// leave below zero.
 #[utoipa::path(
     post,
     path = "/operations/{id}/cancel",
@@ -392,12 +393,12 @@ pub async fn cancel_operation(
     ApiPath(id): ApiPath<Uuid>,
     ApiJson(request): ApiJson<CancelRequest>,
 ) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let detail = cancel(&state.store, user.user.id, id, request).await?;
+    let (detail, warnings) = cancel(&state.store, user.user.id, id, request).await?;
     Ok((
         StatusCode::CREATED,
         Json(PostedOperationResponse {
             operation: detail.into(),
-            warnings: Vec::new(),
+            warnings,
         }),
     ))
 }

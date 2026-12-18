@@ -14,8 +14,8 @@ use crate::AppState;
 use crate::auth::extract::{AuthUser, Writer};
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::{ApiJson, ApiPath};
+use crate::ops::Warning;
 use crate::ops::asset::{AssetPurchaseRequest, DisposalRequest, asset_purchase, dispose};
-use crate::ops::purchase::Warning;
 use crate::routes::operations::OperationDetailDto;
 use crate::routes::purchases::PostedOperationResponse;
 
@@ -81,7 +81,7 @@ pub struct DisposalResponse {
     /// The `depreciation` operations posted before the disposal for the months still due, oldest
     /// first; each can be read at `GET /operations/{id}`.
     pub depreciation_operation_ids: Vec<Uuid>,
-    /// Always empty.
+    /// Empty when there is nothing to point out.
     pub warnings: Vec<Warning>,
 }
 
@@ -115,7 +115,8 @@ pub async fn list_fixed_assets(
 /// a payable open item is created. A cash purchase also pays that item in full from the money
 /// account in the same entry, as a cash expense does. `annual_rate_bp` defaults to the
 /// category's LISR art. 34 rate. Depreciation starts the month after `in_service_date` and is
-/// posted by a disposal or a period close. `warnings` is always empty.
+/// posted by a disposal or a period close. `warnings` holds a `negative_balance` warning when a
+/// cash purchase leaves the money account below zero.
 #[utoipa::path(
     post,
     path = "/fixed-assets",
@@ -136,12 +137,12 @@ pub async fn create_fixed_asset(
     Writer(user): Writer,
     ApiJson(request): ApiJson<AssetPurchaseRequest>,
 ) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let detail = asset_purchase(&state.store, user.user.id, request).await?;
+    let (detail, warnings) = asset_purchase(&state.store, user.user.id, request).await?;
     Ok((
         StatusCode::CREATED,
         Json(PostedOperationResponse {
             operation: detail.into(),
-            warnings: Vec::new(),
+            warnings,
         }),
     ))
 }
@@ -185,7 +186,7 @@ pub async fn dispose_fixed_asset(
         Json(DisposalResponse {
             operation: disposal.detail.into(),
             depreciation_operation_ids: disposal.depreciation_ids,
-            warnings: Vec::new(),
+            warnings: disposal.warnings,
         }),
     ))
 }

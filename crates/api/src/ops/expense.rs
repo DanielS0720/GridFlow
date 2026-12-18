@@ -5,9 +5,7 @@ use std::sync::Arc;
 
 use chrono::NaiveDate;
 use gridflow_core::{AccountRef, EntryBuilder, Money, SystemAccount, TaxTreatment};
-use gridflow_store::{
-    Category, OpenItem, OpenItemKind, OperationDetail, OperationKind, OperationLine, Store,
-};
+use gridflow_store::{Category, OpenItem, OpenItemKind, OperationKind, OperationLine, Store};
 use serde::Deserialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -18,7 +16,7 @@ use crate::ops::document::{
     plan_full_settlement,
 };
 use crate::ops::settlement::write_settlement;
-use crate::ops::{LineMoney, PaymentTerms, PostingContext, referenced};
+use crate::ops::{LineMoney, PaymentTerms, Posted, PostingContext, referenced};
 use crate::validate;
 
 /// An expense: what the business spent on services, taxes, fees and the like.
@@ -112,7 +110,7 @@ pub async fn expense(
     store: &Arc<dyn Store>,
     user_id: Uuid,
     request: ExpenseRequest,
-) -> Result<OperationDetail, ApiError> {
+) -> Result<Posted, ApiError> {
     let (memo, lines) = check_request(&request)?;
     let currency = parse_currency(&request.currency)?;
 
@@ -215,5 +213,5 @@ pub async fn expense(
     if let Some(pending) = payment {
         write_settlement(&mut ctx, op.id, pending).await?;
     }
-    ctx.commit(op.id).await
+    ctx.finish(op.id).await
 }

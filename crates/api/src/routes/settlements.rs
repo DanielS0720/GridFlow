@@ -43,12 +43,12 @@ pub async fn create_collection(
     Writer(user): Writer,
     ApiJson(request): ApiJson<SettlementRequest>,
 ) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let detail = collection(&state.store, user.user.id, request).await?;
+    let (detail, warnings) = collection(&state.store, user.user.id, request).await?;
     Ok((
         StatusCode::CREATED,
         Json(PostedOperationResponse {
             operation: detail.into(),
-            warnings: Vec::new(),
+            warnings,
         }),
     ))
 }
@@ -60,7 +60,8 @@ pub async fn create_collection(
 /// allocation was carried at; the difference is a realized exchange gain (paid less than
 /// carried) or loss, and the VAT moves from pending to paid input VAT. Paying a foreign-currency
 /// payable from a base-currency account takes `amount` as the base value paid and refuses `rate`.
-/// `warnings` is always empty.
+/// `warnings` holds a `negative_balance` warning when the payment leaves the money account below
+/// zero; overdrafts exist, so the payment is recorded anyway.
 #[utoipa::path(
     post,
     path = "/payments",
@@ -81,12 +82,12 @@ pub async fn create_payment(
     Writer(user): Writer,
     ApiJson(request): ApiJson<SettlementRequest>,
 ) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let detail = payment(&state.store, user.user.id, request).await?;
+    let (detail, warnings) = payment(&state.store, user.user.id, request).await?;
     Ok((
         StatusCode::CREATED,
         Json(PostedOperationResponse {
             operation: detail.into(),
-            warnings: Vec::new(),
+            warnings,
         }),
     ))
 }

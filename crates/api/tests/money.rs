@@ -113,7 +113,14 @@ async fn mxn_transfer_moves_balance() {
         body["memo"] = json!("  Deposito de la caja  ");
         let (status, response) = post(&app, "/transfers", &token, &body).await;
         assert_eq!(status, 201, "{}: {response}", app.engine);
-        assert_eq!(response["warnings"], json!([]));
+        assert_eq!(
+            response["warnings"],
+            json!([{
+                "code": "negative_balance",
+                "message": "money account Caja is at -1000.00 MXN",
+                "money_account_id": cash,
+            }])
+        );
         let operation = &response["operation"];
         assert_eq!(operation["kind"], "transfer");
         assert_eq!(operation["status"], "active");
@@ -549,5 +556,81 @@ async fn viewer_cannot_move_money() {
             assert_eq!(anonymous.status().as_u16(), 401, "{}", app.engine);
         }
         assert_eq!(snapshot(&app, &owner_token).await, before, "{}", app.engine);
+    }
+}
+
+#[tokio::test]
+async fn withdrawal_below_zero_warns() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cash = account(&app, &token, "Caja", "MXN").await;
+        created(
+            &app,
+            "/owner-contributions",
+            &token,
+            "operation",
+            &owner(&cash, 10_000, None),
+        )
+        .await;
+        let (status, response) = post(
+            &app,
+            "/owner-withdrawals",
+            &token,
+            &owner(&cash, 15_000, None),
+        )
+        .await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(
+            response["warnings"],
+            json!([{
+                "code": "negative_balance",
+                "message": "money account Caja is at -50.00 MXN",
+                "money_account_id": cash,
+            }]),
+            "{}",
+            app.engine
+        );
+        assert_eq!(balance(&app, &token, &cash).await, (-5_000, -5_000));
+    }
+}
+
+#[tokio::test]
+async fn transfer_below_zero_warns_only_for_the_source() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cash = account(&app, &token, "Caja", "MXN").await;
+        let bank = account(&app, &token, "Banco", "MXN").await;
+        created(
+            &app,
+            "/owner-contributions",
+            &token,
+            "operation",
+            &owner(&cash, 10_000, None),
+        )
+        .await;
+        let (status, response) = post(
+            &app,
+            "/owner-withdrawals",
+            &token,
+            &owner(&bank, 50_000, None),
+        )
+        .await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(response["warnings"][0]["money_account_id"], bank);
+        let body = transfer(&cash, &bank, 30_000, None, None);
+        let (status, response) = post(&app, "/transfers", &token, &body).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(
+            response["warnings"],
+            json!([{
+                "code": "negative_balance",
+                "message": "money account Caja is at -200.00 MXN",
+                "money_account_id": cash,
+            }]),
+            "{}",
+            app.engine
+        );
+        assert_eq!(balance(&app, &token, &cash).await, (-20_000, -20_000));
+        assert_eq!(balance(&app, &token, &bank).await, (-20_000, -20_000));
     }
 }

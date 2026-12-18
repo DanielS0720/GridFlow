@@ -26,7 +26,8 @@ use crate::routes::purchases::PostedOperationResponse;
 /// layer dated on the return at their original cost, serial-tracked units come back in stock at
 /// the cost they left with, and services move no stock. The sale's receivable is reduced first,
 /// taking its pending VAT off pending output VAT; whatever exceeds what is still owed is refunded
-/// from `refund_account_id`, taking its VAT off collected output VAT. `warnings` is always empty.
+/// from `refund_account_id`, taking its VAT off collected output VAT. `warnings` holds a
+/// `negative_balance` warning when the refund leaves `refund_account_id` below zero.
 #[utoipa::path(
     post,
     path = "/customer-returns",
@@ -47,12 +48,12 @@ pub async fn create_customer_return(
     Writer(user): Writer,
     ApiJson(request): ApiJson<CustomerReturnRequest>,
 ) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let detail = customer_return(&state.store, user.user.id, request).await?;
+    let (detail, warnings) = customer_return(&state.store, user.user.id, request).await?;
     Ok((
         StatusCode::CREATED,
         Json(PostedOperationResponse {
             operation: detail.into(),
-            warnings: Vec::new(),
+            warnings,
         }),
     ))
 }
@@ -90,12 +91,12 @@ pub async fn create_supplier_return(
     Writer(user): Writer,
     ApiJson(request): ApiJson<SupplierReturnRequest>,
 ) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let detail = supplier_return(&state.store, user.user.id, request).await?;
+    let (detail, warnings) = supplier_return(&state.store, user.user.id, request).await?;
     Ok((
         StatusCode::CREATED,
         Json(PostedOperationResponse {
             operation: detail.into(),
-            warnings: Vec::new(),
+            warnings,
         }),
     ))
 }

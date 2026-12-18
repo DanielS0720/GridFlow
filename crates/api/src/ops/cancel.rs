@@ -28,15 +28,15 @@ use chrono::NaiveDate;
 use gridflow_core::{CoreError, depreciation_for, months_due};
 use gridflow_store::{
     AssetStatus, CostTarget, Direction, InventoryLayer, MoneyMovement, OpenItem, Operation,
-    OperationDetail, OperationKind, OperationStatus, SerialItem, SerialStatus, Store,
+    OperationKind, OperationStatus, SerialItem, SerialStatus, Store,
 };
 use serde::Deserialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::error::ApiError;
-use crate::ops::PostingContext;
 use crate::ops::opening::month_end;
+use crate::ops::{Posted, PostingContext};
 use crate::validate;
 
 /// A cancellation of an operation.
@@ -119,7 +119,7 @@ pub async fn cancel(
     user_id: Uuid,
     id: Uuid,
     request: CancelRequest,
-) -> Result<OperationDetail, ApiError> {
+) -> Result<Posted, ApiError> {
     let memo = validate::memo(request.memo.as_deref())?;
 
     let mut ctx = PostingContext::begin(store, user_id).await?;
@@ -461,7 +461,7 @@ pub async fn cancel(
         })
         .collect::<Result<_, ApiError>>()?;
     if !negated.is_empty() {
-        ctx.tx.insert_money_movements(&negated).await?;
+        ctx.write_money_movements(&negated).await?;
     }
     for (asset_id, (through, accumulated, status, disposal)) in &asset_states {
         ctx.tx
@@ -471,7 +471,7 @@ pub async fn cancel(
     ctx.tx
         .set_operation_status(id, OperationStatus::Cancelled)
         .await?;
-    ctx.commit(op.id).await
+    ctx.finish(op.id).await
 }
 
 #[cfg(test)]
