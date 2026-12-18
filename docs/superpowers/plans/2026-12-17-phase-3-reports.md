@@ -730,9 +730,9 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
     - Labels are left of the node in the last column and right of it elsewhere. Text over 40 characters is cut with `…`.
     - All text is XML-escaped. An empty model renders a centred "Sin datos para este periodo / No data for this period".
 
-- [ ] **Step 1: Write the failing tests:** `svg_matches_golden` (the Task 12 reference model; byte-equal to `tests/golden/sankey_reference.svg`; `GRIDFLOW_BLESS=1` rewrites it); `names_are_xml_escaped` (category `<b>"A&B"</b>` → `&lt;b&gt;&quot;A&amp;B&quot;&lt;/b&gt;`, no raw `<b>`); `long_names_are_cut`; `empty_model_says_no_data` (both languages); `loss_node_is_red`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): bundled fonts and sankey svg`.
+- [x] **Step 1: Write the failing tests:** `svg_matches_golden` (the Task 12 reference model; byte-equal to `tests/golden/sankey_reference.svg`; `GRIDFLOW_BLESS=1` rewrites it); `names_are_xml_escaped` (category `<b>"A&B"</b>` → `&lt;b&gt;&quot;A&amp;B&quot;&lt;/b&gt;`, no raw `<b>`); `long_names_are_cut`; `empty_model_says_no_data` (both languages); `loss_node_is_red`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): bundled fonts and sankey svg`.
 
 ---
 

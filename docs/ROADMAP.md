@@ -22,7 +22,7 @@ flowchart LR
 |---|------|-------------|------|--------|
 | 1 | **Fundaciones** | Dinero, monedas, tipo de cambio, IVA, libro de partida doble, almacenamiento SQLite + PostgreSQL, API con configuración inicial, login y usuarios, CI | [phase-1-foundations](superpowers/plans/2026-12-16-phase-1-foundations.md) | ✅ 13/13 tareas |
 | 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | [phase-2-buy-sell](superpowers/plans/2026-12-17-phase-2-buy-sell.md) | ✅ 23/23 tareas |
-| 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA, régimen fiscal con ISR estimado, y los pendientes de la Fase 2 (fechas de salidas de inventario, avisos, series reutilizables, paginación) | [phase-3-reports](superpowers/plans/2026-12-17-phase-3-reports.md) | 🔄 20/25 tareas |
+| 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA, régimen fiscal con ISR estimado, y los pendientes de la Fase 2 (fechas de salidas de inventario, avisos, series reutilizables, paginación) | [phase-3-reports](superpowers/plans/2026-12-17-phase-3-reports.md) | 🔄 21/25 tareas |
 | 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés | — | 📝 |
 | 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida | — | 📝 |
 | 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue, README | — | 📝 |
@@ -99,7 +99,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T18 | Consulta de reportes, textos en español/inglés y endpoint del estado de resultados | [#65](https://github.com/DanielS0720/GridFlow/pull/65) | ✅ |
 | T19 | Reportes de gastos, ventas e IVA | [#66](https://github.com/DanielS0720/GridFlow/pull/66) | ✅ |
 | T20 | Reportes de inventario, por cobrar/por pagar, cuentas de dinero y activos fijos | [#67](https://github.com/DanielS0720/GridFlow/pull/67) | ✅ |
-| T21 | Fuentes incluidas, Inter (D5-A), y SVG del Sankey | — | 📝 |
+| T21 | Fuentes incluidas, Inter (D5-A), y SVG del Sankey | — | ✅ |
 | T22 | Endpoints del Sankey en SVG y PNG | — | 📝 |
 | T23 | Motor de PDF con Typst y PDF del estado de resultados | — | 📝 |
 | T24 | PDF de los otros siete reportes y el paquete completo | — | 📝 |

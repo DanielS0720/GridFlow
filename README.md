@@ -65,3 +65,7 @@ docker compose -f docker-compose.ci.yml run --rm ci
 This runs the Linux checks of GitHub Actions against a throwaway PostgreSQL 17 container, and needs only Docker: format check, clippy and the full test suite (`scripts/ci.sh`, the `test-linux` job), plus the freshness check of the committed `.sqlx/` query data (`scripts/sqlx-check.sh`, part of the `lint` job). It does not cover the Windows and macOS legs (`test-desktop-os`). Use it when GitHub Actions is unavailable. When you are done, `docker compose -f docker-compose.ci.yml down` stops the database; add `-v` to also drop the cached volumes (build output, dependencies, sqlx-cli and the Rust toolchain, which is installed again on the next run, so that is also how you pick up a newer stable Rust).
 
 Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+
+## Third-party licences
+
+- **Inter** (font used in the reports and the Sankey diagram), version 4.1, © The Inter Project Authors, <https://github.com/rsms/inter>. Licensed under the [SIL Open Font License 1.1](assets/fonts/OFL.txt). The bundled files, their source and checksums are listed in [assets/fonts/README.md](assets/fonts/README.md).

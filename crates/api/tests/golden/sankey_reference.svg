@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="600" viewBox="0 0 1200 600">
+<rect x="0" y="0" width="1200" height="600" fill="#FFFFFF"/>
+<g fill-opacity="0.35">
+<path d="M 18.00 16.00 C 127.20 16.00, 127.20 14.62, 236.40 14.62 L 236.40 401.02 C 127.20 401.02, 127.20 402.40, 18.00 402.40 Z" fill="#546E7A"/>
+<path d="M 18.00 418.40 C 127.20 418.40, 127.20 401.02, 236.40 401.02 L 236.40 566.62 C 127.20 566.62, 127.20 584.00, 18.00 584.00 Z" fill="#546E7A"/>
+<path d="M 254.40 246.46 C 363.60 246.46, 363.60 263.84, 472.80 263.84 L 472.80 584.00 C 363.60 584.00, 363.60 566.62, 254.40 566.62 Z" fill="#546E7A"/>
+<path d="M 254.40 14.62 C 363.60 14.62, 363.60 16.00, 472.80 16.00 L 472.80 247.84 C 363.60 247.84, 363.60 246.46, 254.40 246.46 Z" fill="#546E7A"/>
+<path d="M 490.80 16.00 C 600.00 16.00, 600.00 0.00, 709.20 0.00 L 709.20 220.80 C 600.00 220.80, 600.00 236.80, 490.80 236.80 Z" fill="#C62828"/>
+<path d="M 490.80 236.80 C 600.00 236.80, 600.00 236.80, 709.20 236.80 L 709.20 247.84 C 600.00 247.84, 600.00 247.84, 490.80 247.84 Z" fill="#C62828"/>
+<path d="M 490.80 379.76 C 600.00 379.76, 600.00 395.76, 709.20 395.76 L 709.20 600.00 C 600.00 600.00, 600.00 584.00, 490.80 584.00 Z" fill="#2E7D32"/>
+<path d="M 490.80 263.84 C 600.00 263.84, 600.00 263.84, 709.20 263.84 L 709.20 379.76 C 600.00 379.76, 600.00 379.76, 490.80 379.76 Z" fill="#2E7D32"/>
+<path d="M 727.20 263.84 C 836.40 263.84, 836.40 114.54, 945.60 114.54 L 945.60 197.34 C 836.40 197.34, 836.40 346.64, 727.20 346.64 Z" fill="#C62828"/>
+<path d="M 727.20 346.64 C 836.40 346.64, 836.40 213.34, 945.60 213.34 L 945.60 246.46 C 836.40 246.46, 836.40 379.76, 727.20 379.76 Z" fill="#C62828"/>
+<path d="M 727.20 395.76 C 836.40 395.76, 836.40 281.22, 945.60 281.22 L 945.60 485.46 C 836.40 485.46, 836.40 600.00, 727.20 600.00 Z" fill="#2E7D32"/>
+<path d="M 254.40 582.62 C 600.00 582.62, 600.00 262.46, 945.60 262.46 L 945.60 265.22 C 600.00 265.22, 600.00 585.38, 254.40 585.38 Z" fill="#546E7A"/>
+<path d="M 963.60 297.78 C 1072.80 297.78, 1072.80 222.44, 1182.00 222.44 L 1182.00 410.12 C 1072.80 410.12, 1072.80 485.46, 963.60 485.46 Z" fill="#2E7D32"/>
+<path d="M 963.60 281.22 C 1072.80 281.22, 1072.80 189.88, 1182.00 189.88 L 1182.00 206.44 C 1072.80 206.44, 1072.80 297.78, 963.60 297.78 Z" fill="#2E7D32"/>
+</g>
+<g>
+<rect x="0.00" y="16.00" width="18.00" height="386.40" fill="#546E7A"/>
+<rect x="0.00" y="418.40" width="18.00" height="165.60" fill="#546E7A"/>
+<rect x="236.40" y="14.62" width="18.00" height="552.00" fill="#546E7A"/>
+<rect x="236.40" y="582.62" width="18.00" height="2.76" fill="#546E7A"/>
+<rect x="472.80" y="16.00" width="18.00" height="231.84" fill="#C62828"/>
+<rect x="472.80" y="263.84" width="18.00" height="320.16" fill="#2E7D32"/>
+<rect x="709.20" y="0.00" width="18.00" height="220.80" fill="#C62828"/>
+<rect x="709.20" y="236.80" width="18.00" height="11.04" fill="#C62828"/>
+<rect x="709.20" y="263.84" width="18.00" height="115.92" fill="#C62828"/>
+<rect x="709.20" y="395.76" width="18.00" height="204.24" fill="#2E7D32"/>
+<rect x="945.60" y="114.54" width="18.00" height="82.80" fill="#C62828"/>
+<rect x="945.60" y="213.34" width="18.00" height="33.12" fill="#C62828"/>
+<rect x="945.60" y="262.46" width="18.00" height="2.76" fill="#C62828"/>
+<rect x="945.60" y="281.22" width="18.00" height="204.24" fill="#2E7D32"/>
+<rect x="1182.00" y="189.88" width="18.00" height="16.56" fill="#C62828"/>
+<rect x="1182.00" y="222.44" width="18.00" height="187.68" fill="#2E7D32"/>
+</g>
+<g font-family="Inter" font-size="12">
+<text x="24.00" y="208.20" text-anchor="start" font-weight="600" fill="#1F2937">Ferretería</text>
+<text x="24.00" y="221.20" text-anchor="start" font-size="11" fill="#4B5563">$7,000.00</text>
+<text x="24.00" y="500.20" text-anchor="start" font-weight="600" fill="#1F2937">Plomería &amp; Gas</text>
+<text x="24.00" y="513.20" text-anchor="start" font-size="11" fill="#4B5563">$3,000.00</text>
+<text x="260.40" y="289.62" text-anchor="start" font-weight="600" fill="#1F2937">Ingresos</text>
+<text x="260.40" y="302.62" text-anchor="start" font-size="11" fill="#4B5563">$10,000.00</text>
+<text x="260.40" y="583.00" text-anchor="start" font-weight="600" fill="#1F2937">Otros ingresos</text>
+<text x="260.40" y="596.00" text-anchor="start" font-size="11" fill="#4B5563">$50.00</text>
+<text x="496.80" y="130.92" text-anchor="start" font-weight="600" fill="#1F2937">Costo de ventas</text>
+<text x="496.80" y="143.92" text-anchor="start" font-size="11" fill="#4B5563">$4,200.00</text>
+<text x="496.80" y="422.92" text-anchor="start" font-weight="600" fill="#1F2937">Utilidad bruta</text>
+<text x="496.80" y="435.92" text-anchor="start" font-size="11" fill="#4B5563">$5,800.00</text>
+<text x="733.20" y="109.40" text-anchor="start" font-weight="600" fill="#1F2937">Mercancía</text>
+<text x="733.20" y="122.40" text-anchor="start" font-size="11" fill="#4B5563">$4,000.00</text>
+<text x="733.20" y="241.32" text-anchor="start" font-weight="600" fill="#1F2937">Mermas</text>
+<text x="733.20" y="254.32" text-anchor="start" font-size="11" fill="#4B5563">$200.00</text>
+<text x="733.20" y="320.80" text-anchor="start" font-weight="600" fill="#1F2937">Gastos de operación</text>
+<text x="733.20" y="333.80" text-anchor="start" font-size="11" fill="#4B5563">$2,100.00</text>
+<text x="733.20" y="496.88" text-anchor="start" font-weight="600" fill="#1F2937">Utilidad de operación</text>
+<text x="733.20" y="509.88" text-anchor="start" font-size="11" fill="#4B5563">$3,700.00</text>
+<text x="969.60" y="154.94" text-anchor="start" font-weight="600" fill="#1F2937">Renta del local</text>
+<text x="969.60" y="167.94" text-anchor="start" font-size="11" fill="#4B5563">$1,500.00</text>
+<text x="969.60" y="228.90" text-anchor="start" font-weight="600" fill="#1F2937">Depreciación</text>
+<text x="969.60" y="241.90" text-anchor="start" font-size="11" fill="#4B5563">$600.00</text>
+<text x="969.60" y="262.84" text-anchor="start" font-weight="600" fill="#1F2937">Otros gastos</text>
+<text x="969.60" y="275.84" text-anchor="start" font-size="11" fill="#4B5563">$50.00</text>
+<text x="969.60" y="382.34" text-anchor="start" font-weight="600" fill="#1F2937">Utilidad antes de impuestos</text>
+<text x="969.60" y="395.34" text-anchor="start" font-size="11" fill="#4B5563">$3,700.00</text>
+<text x="1176.00" y="197.16" text-anchor="end" font-weight="600" fill="#1F2937">ISR</text>
+<text x="1176.00" y="210.16" text-anchor="end" font-size="11" fill="#4B5563">$300.00</text>
+<text x="1176.00" y="315.28" text-anchor="end" font-weight="600" fill="#1F2937">Utilidad neta</text>
+<text x="1176.00" y="328.28" text-anchor="end" font-size="11" fill="#4B5563">$3,400.00</text>
+</g>
+</svg>
