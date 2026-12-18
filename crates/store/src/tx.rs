@@ -334,9 +334,10 @@ pub trait StoreTx: Send {
 
     /// Changes the status of a serial item and, with `Some`, its cost. [`StoreError::NotFound`]
     /// for an unknown id; a negative cost fails with [`StoreError::Invalid`]. Making an item live
-    /// while another live item of the same product has its serial breaks the (product, serial)
-    /// rule and fails with [`StoreError::Backend`]; callers check first (cancelling a supplier
-    /// return or a write-off does).
+    /// (`in_stock` or `sold`) while another live item of the same product has its serial fails
+    /// with `Conflict("serial_taken")`; callers check first (cancelling a supplier return or a
+    /// write-off does), so this is a second guard. On PostgreSQL that failure aborts the
+    /// transaction, so the caller rolls it back.
     async fn set_serial_status(
         &mut self,
         id: Uuid,

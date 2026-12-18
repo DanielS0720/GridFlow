@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::error::ApiError;
 use crate::ops::document::{check_memo_and_lines, check_serials, distinct_serials, invalid};
 use crate::ops::settlement::{plan_reduction, write_settlement};
-use crate::ops::stock::{Units, check_arrival, moves_stock, read_units};
+use crate::ops::stock::{Units, check_arrival, moves_stock};
 use crate::ops::{Posted, PostingContext, checked_sum, referenced};
 use crate::validate;
 
@@ -377,17 +377,12 @@ async fn record_return(
         .into_iter()
         .map(|product| (product.id, product))
         .collect();
-    let mut serials_by_product: BTreeMap<Uuid, Vec<String>> = BTreeMap::new();
     for line in &matched {
         let product = product_of(&products, line.product_id)?;
         check_serials(product, line.quantity, &line.serials)?;
-        serials_by_product
-            .entry(line.product_id)
-            .or_default()
-            .extend(line.serials.iter().cloned());
     }
-    let units = read_units(&mut ctx, &serials_by_product).await?;
     let source_units = source_units(&mut ctx, side, &source, &previous).await?;
+    let units = lock_line_units(&mut ctx, &source_units, &matched).await?;
     let arrivals = match side {
         Side::Customer => BTreeMap::new(),
         Side::Supplier => {
@@ -592,6 +587,37 @@ async fn source_units(
         }
     }
     Ok(SourceUnits { moved, returned })
+}
+
+/// Reads and locks the units the source document moved on the lines that name serial numbers,
+/// by product and serial number. A serial number can belong to several units (one returned to
+/// the supplier and a newer one bought later), so the units are taken from what the source
+/// moved, never by looking the serial up in the product: the unit named is the one on the
+/// returned line. The products must be locked first.
+async fn lock_line_units(
+    ctx: &mut PostingContext,
+    source: &SourceUnits,
+    matched: &[Matched],
+) -> Result<Units, ApiError> {
+    let lines: HashSet<i32> = matched
+        .iter()
+        .filter(|line| !line.serials.is_empty())
+        .map(|line| line.source.line_no)
+        .collect();
+    let ids: Vec<Uuid> = source
+        .moved
+        .iter()
+        .filter(|(_, (line_no, _))| lines.contains(line_no))
+        .map(|(id, _)| *id)
+        .collect();
+    let mut units = Units::new();
+    for item in ctx.tx.lock_serial_items(&ids).await? {
+        units
+            .entry(item.product_id)
+            .or_default()
+            .insert(item.serial.clone(), item);
+    }
+    Ok(units)
 }
 
 /// The unit named `serial` and the cost it moved at in the source document; a serial that is

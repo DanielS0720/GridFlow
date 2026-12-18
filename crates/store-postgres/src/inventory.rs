@@ -375,6 +375,18 @@ pub(crate) async fn insert_serial_item(
     Ok(())
 }
 
+/// The error of changing a serial item's status or cost. The only unique rule an update can
+/// break is the (product, serial) rule of the live items: making an item live while another live
+/// item has its serial is `Conflict("serial_taken")`. On PostgreSQL the failed statement aborts
+/// the transaction, so the caller rolls it back.
+fn serial_status_error(error: sqlx::Error) -> StoreError {
+    if is_violation(&error, ErrorKind::UniqueViolation) {
+        StoreError::Conflict("serial_taken")
+    } else {
+        range_write_error(SERIAL_COST)(error)
+    }
+}
+
 pub(crate) async fn set_serial_status(
     conn: &mut PgConnection,
     id: Uuid,
@@ -389,7 +401,7 @@ pub(crate) async fn set_serial_status(
     )
     .execute(conn)
     .await
-    .map_err(range_write_error(SERIAL_COST))?;
+    .map_err(serial_status_error)?;
     if result.rows_affected() == 0 {
         return Err(StoreError::NotFound);
     }

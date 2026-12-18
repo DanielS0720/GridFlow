@@ -4521,6 +4521,38 @@ async fn returned_and_written_off_serials_are_free<S: Store>(store: &S) {
         "every item of the serial is kept"
     );
 
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.set_serial_status(first.id, SerialStatus::InStock, None)
+            .await,
+        Err(StoreError::Conflict("serial_taken")),
+        "a returned item cannot come back while a live item has its serial"
+    );
+    drop(tx);
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.set_serial_status(again.id, SerialStatus::Sold, Some(1))
+            .await,
+        Err(StoreError::Conflict("serial_taken")),
+        "nor can a written-off item be sold"
+    );
+    drop(tx);
+    let mut tx = begin(store).await;
+    tx.set_serial_status(third.id, SerialStatus::Sold, Some(150))
+        .await
+        .expect("a live item changes between live statuses");
+    tx.set_serial_status(first.id, SerialStatus::WrittenOff, None)
+        .await
+        .expect("an item that is not live changes freely");
+    drop(tx);
+    assert_eq!(
+        store
+            .serial_items_for_product(phones.id, Some(SerialStatus::InStock))
+            .await,
+        Ok(vec![third.clone()]),
+        "the refused and dropped changes left nothing"
+    );
+
     let old_returned = serial_item(0x20, phones.id, "SN-2", 200, SerialStatus::Returned);
     let new_written_off = serial_item(0x21, phones.id, "SN-2", 210, SerialStatus::WrittenOff);
     let cancelled = serial_item(0x22, phones.id, "SN-2", 220, SerialStatus::Cancelled);
