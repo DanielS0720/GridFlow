@@ -4,7 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use gridflow_core::{
-    AssetCategory, CategoryLevel, Currency, ExchangeRate, JournalEntry, Quantity, TaxTreatment,
+    AssetCategory, CategoryLevel, Currency, ExchangeRate, IsrBasis, IsrConfig, JournalEntry,
+    Quantity, TaxRegime, TaxTreatment,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -85,11 +86,19 @@ pub struct BusinessSettings {
     /// A unit cost, in base-currency minor units, above which GridFlow suggests tracking a
     /// product by serial number. `None` turns the suggestion off.
     pub serial_threshold: Option<i64>,
+    /// The month (1 = January, 12 = December) in which the fiscal year starts.
+    pub fiscal_year_start_month: u32,
+    /// The tax regime and, for the rate-based ones, its rate and basis. The API stores the
+    /// normalised result of [`IsrConfig::validate`].
+    pub isr: IsrConfig,
+    /// The language reports use unless the request asks for another: `es` or `en`.
+    pub report_language: String,
 }
 
 impl BusinessSettings {
-    /// The settings of a new install: no period closed, and the serial-number suggestion at
-    /// [`DEFAULT_MXN_SERIAL_THRESHOLD`] when the base currency is MXN, off otherwise.
+    /// The settings of a new install: no period closed, the serial-number suggestion at
+    /// [`DEFAULT_MXN_SERIAL_THRESHOLD`] when the base currency is MXN and off otherwise, a fiscal
+    /// year that starts in January, no tax regime and reports in Spanish.
     pub fn new(business_name: String, base_currency: Currency) -> BusinessSettings {
         let serial_threshold =
             (base_currency.code() == "MXN").then_some(DEFAULT_MXN_SERIAL_THRESHOLD);
@@ -98,8 +107,47 @@ impl BusinessSettings {
             base_currency,
             closed_through: None,
             serial_threshold,
+            fiscal_year_start_month: 1,
+            isr: IsrConfig {
+                regime: TaxRegime::None,
+                rate_bp: None,
+                basis: None,
+            },
+            report_language: "es".to_owned(),
         }
     }
+}
+
+/// The stored form of an [`IsrConfig`]: the regime key, the rate and the basis key, as the
+/// `tax_regime`, `isr_rate_bp` and `isr_basis` columns hold them.
+pub fn isr_columns(isr: &IsrConfig) -> (&'static str, Option<u32>, Option<&'static str>) {
+    (
+        isr.regime.key(),
+        isr.rate_bp,
+        isr.basis.as_ref().map(IsrBasis::key),
+    )
+}
+
+/// The inverse of [`isr_columns`]. A regime or basis key GridFlow does not know, or a rate that
+/// is not a `u32`, is a corrupt row and gives the reason.
+pub fn isr_from_columns(
+    regime: &str,
+    rate_bp: Option<i64>,
+    basis: Option<&str>,
+) -> Result<IsrConfig, String> {
+    let regime =
+        TaxRegime::from_key(regime).ok_or_else(|| format!("unknown tax regime {regime:?}"))?;
+    let rate_bp = rate_bp
+        .map(|rate| u32::try_from(rate).map_err(|_| format!("tax rate {rate} is out of range")))
+        .transpose()?;
+    let basis = basis
+        .map(|key| IsrBasis::from_key(key).ok_or_else(|| format!("unknown tax basis {key:?}")))
+        .transpose()?;
+    Ok(IsrConfig {
+        regime,
+        rate_bp,
+        basis,
+    })
 }
 
 /// The canonical form of a username: surrounding whitespace removed, lower-cased.

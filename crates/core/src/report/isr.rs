@@ -57,6 +57,24 @@ pub enum IsrBasis {
     OperatingProfit,
 }
 
+impl IsrBasis {
+    /// Every basis, in declaration order.
+    pub const ALL: &'static [IsrBasis] = &[IsrBasis::Income, IsrBasis::OperatingProfit];
+
+    /// The stable snake_case string stored in the database. Never change an existing value.
+    pub fn key(&self) -> &'static str {
+        match self {
+            IsrBasis::Income => "income",
+            IsrBasis::OperatingProfit => "operating_profit",
+        }
+    }
+
+    /// The inverse of [`IsrBasis::key`].
+    pub fn from_key(key: &str) -> Option<IsrBasis> {
+        IsrBasis::ALL.iter().copied().find(|b| b.key() == key)
+    }
+}
+
 /// The tax regime setting of a business: the regime plus, for the rate-based ones, the rate
 /// (in basis points, 3000 = 30 %) and the amount it applies to.
 ///
@@ -529,6 +547,20 @@ mod tests {
         assert_eq!(TaxRegime::from_key("None"), None);
         assert_eq!(TaxRegime::from_key(""), None);
         assert_eq!(TaxRegime::from_key("resico"), None);
+    }
+
+    #[test]
+    fn basis_keys_are_stable_and_round_trip() {
+        let keys: Vec<&str> = IsrBasis::ALL.iter().map(IsrBasis::key).collect();
+        assert_eq!(keys, ["income", "operating_profit"]);
+        for basis in IsrBasis::ALL {
+            assert_eq!(IsrBasis::from_key(basis.key()), Some(*basis));
+            let json = serde_json::to_string(basis).unwrap();
+            assert_eq!(json, format!("\"{}\"", basis.key()));
+        }
+        assert_eq!(IsrBasis::from_key("Income"), None);
+        assert_eq!(IsrBasis::from_key(""), None);
+        assert_eq!(IsrBasis::from_key("profit"), None);
     }
 
     #[test]

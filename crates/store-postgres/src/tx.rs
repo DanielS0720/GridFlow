@@ -37,7 +37,8 @@ impl StoreTx for PgTx {
     async fn settings_for_posting(&mut self) -> Result<BusinessSettings, StoreError> {
         sqlx::query_as!(
             SettingsRow,
-            "SELECT business_name, base_currency, closed_through, serial_threshold
+            "SELECT business_name, base_currency, closed_through, serial_threshold,
+                    fiscal_year_start_month, tax_regime, isr_rate_bp, isr_basis, report_language
              FROM settings WHERE id = 1 FOR SHARE"
         )
         .fetch_optional(&mut *self.tx)
@@ -50,7 +51,8 @@ impl StoreTx for PgTx {
     async fn lock_settings(&mut self) -> Result<BusinessSettings, StoreError> {
         sqlx::query_as!(
             SettingsRow,
-            "SELECT business_name, base_currency, closed_through, serial_threshold
+            "SELECT business_name, base_currency, closed_through, serial_threshold,
+                    fiscal_year_start_month, tax_regime, isr_rate_bp, isr_basis, report_language
              FROM settings WHERE id = 1 FOR UPDATE"
         )
         .fetch_optional(&mut *self.tx)

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO business_profile (id) VALUES (1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "a2b3dda819488da20967a51c815000d10c80117205f76ada9faffe314ab9b64f"
+}

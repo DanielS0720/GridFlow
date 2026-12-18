@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT business_name AS \"business_name!\", base_currency AS \"base_currency!\",\n                  closed_through AS \"closed_through?\", serial_threshold AS \"serial_threshold?: i64\",\n                  fiscal_year_start_month AS \"fiscal_year_start_month!: i64\",\n                  tax_regime AS \"tax_regime!\", isr_rate_bp AS \"isr_rate_bp?: i64\",\n                  isr_basis AS \"isr_basis?\", report_language AS \"report_language!\"\n           FROM settings WHERE id = 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "business_name!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "settings",
+            "name": "business_name"
+          }
+        }
+      },
+      {
+        "name": "base_currency!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "settings",
+            "name": "base_currency"
+          }
+        }
+      },
+      {
+        "name": "closed_through?",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "settings",
+            "name": "closed_through"
+          }
+        }
+      },
+      {
+        "name": "serial_threshold?: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "settings",
+            "name": "serial_threshold"
+          }
+        }
+      },
+      {
+        "name": "fiscal_year_start_month!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "settings",
+            "name": "fiscal_year_start_month"
+          }
+        }
+      },
+      {
+        "name": "tax_regime!",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "settings",
+            "name": "tax_regime"
+          }
+        }
+      },
+      {
+        "name": "isr_rate_bp?: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "settings",
+            "name": "isr_rate_bp"
+          }
+        }
+      },
+      {
+        "name": "isr_basis?",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "settings",
+            "name": "isr_basis"
+          }
+        }
+      },
+      {
+        "name": "report_language!",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "settings",
+            "name": "report_language"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "8b341b9623fbfb6e1fd02d4cc234622d60a1ff41440ff4a9b16882377eb45fd3"
+}

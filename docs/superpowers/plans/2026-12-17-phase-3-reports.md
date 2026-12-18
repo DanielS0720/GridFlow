@@ -564,9 +564,9 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
   - `BusinessSettings` gains `fiscal_year_start_month: u32`, `isr: IsrConfig`, `report_language: String`. `Store::update_settings` takes the new optional fields.
   - `PATCH /settings` accepts `fiscal_year_start_month`, `tax_regime: { regime, rate_bp?, basis? }` (validated with `IsrConfig::validate(base)`, 422 with its message), and `report_language`. `GET /settings` returns them.
 
-- [ ] **Step 1: Write the failing tests:** contract `settings_report_fields_round_trip`, `fresh_store_is_empty` → schema version 7; API `defaults_are_january_none_spanish`; `set_resico_on_mxn_business`; `resico_on_usd_business_422`; `actividad_empresarial_without_rate_422`; `persona_moral_defaults_to_30_percent`; `custom_needs_rate_and_basis`; `fiscal_start_13_422`; `bookkeeper_cannot_change_regime_403`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass; `bash scripts/sqlx-check.sh`.
-- [ ] **Step 5:** Commit `feat(api): fiscal year, tax regime and report language settings`.
+- [x] **Step 1: Write the failing tests:** contract `settings_report_fields_round_trip`, `fresh_store_is_empty` → schema version 7; API `defaults_are_january_none_spanish`; `set_resico_on_mxn_business`; `resico_on_usd_business_422`; `actividad_empresarial_without_rate_422`; `persona_moral_defaults_to_30_percent`; `custom_needs_rate_and_basis`; `fiscal_start_13_422`; `bookkeeper_cannot_change_regime_403`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass; `bash scripts/sqlx-check.sh`.
+- [x] **Step 5:** Commit `feat(api): fiscal year, tax regime and report language settings`.
 
 ---
 
