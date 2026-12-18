@@ -22,7 +22,7 @@ flowchart LR
 |---|------|-------------|------|--------|
 | 1 | **Fundaciones** | Dinero, monedas, tipo de cambio, IVA, libro de partida doble, almacenamiento SQLite + PostgreSQL, API con configuración inicial, login y usuarios, CI | [phase-1-foundations](superpowers/plans/2026-12-16-phase-1-foundations.md) | ✅ 13/13 tareas |
 | 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | [phase-2-buy-sell](superpowers/plans/2026-12-17-phase-2-buy-sell.md) | ✅ 23/23 tareas |
-| 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA, régimen fiscal con ISR estimado, y los pendientes de la Fase 2 (fechas de salidas de inventario, avisos, series reutilizables, paginación) | [phase-3-reports](superpowers/plans/2026-12-17-phase-3-reports.md) | 🔄 11/25 tareas |
+| 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA, régimen fiscal con ISR estimado, y los pendientes de la Fase 2 (fechas de salidas de inventario, avisos, series reutilizables, paginación) | [phase-3-reports](superpowers/plans/2026-12-17-phase-3-reports.md) | 🔄 12/25 tareas |
 | 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés | — | 📝 |
 | 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida | — | 📝 |
 | 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue, README | — | 📝 |
@@ -90,7 +90,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T9 | Periodos, comparativos y depreciación proyectada | [#56](https://github.com/DanielS0720/GridFlow/pull/56) | ✅ |
 | T10 | Regímenes fiscales y estimado de ISR (D3-A) | [#57](https://github.com/DanielS0720/GridFlow/pull/57) | ✅ |
 | T11 | Estado de resultados | [#58](https://github.com/DanielS0720/GridFlow/pull/58) | ✅ |
-| T12 | Modelo del Sankey a partir del estado de resultados | — | 📝 |
+| T12 | Modelo del Sankey a partir del estado de resultados | — | ✅ |
 | T13 | Geometría del Sankey y detección de clics | — | 📝 |
 | T14 | Configuración de reportes: año fiscal, régimen fiscal e idioma | — | 📝 |
 | T15 | Identidad del negocio: perfil, colores y logo (D6-A) | — | 📝 |

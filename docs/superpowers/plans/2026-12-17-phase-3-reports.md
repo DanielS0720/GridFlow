@@ -487,25 +487,29 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
 - Produces:
   - `pub enum SankeyNodeId { RevenueCategory(Option<Uuid>), Revenue, OtherIncome, NetLoss, CostOfSales, GrossProfit, CostCategory(Option<Uuid>), Shrinkage, OperatingExpenses, OperatingProfit, OpexCategory(Option<Uuid>), Depreciation, ProfitBeforeTax, OtherExpenses, IncomeTax, EstimatedIncomeTax, NetProfit }` (stable string keys, e.g. `"revenue_category:<uuid>"`, `"revenue_category:none"`).
   - `pub enum SankeyNodeKind { Revenue, Cost, Profit, Loss, Tax }` (colour: Revenue → neutral, Cost/Tax/Loss → red, Profit → green).
-  - `pub struct SankeyNode { pub id: SankeyNodeId, pub kind: SankeyNodeKind, pub column: u8, pub value: i64 }`, `pub struct SankeyLink { pub source: usize, pub target: usize, pub value: i64 }`, `pub struct SankeyModel { pub nodes: Vec<SankeyNode>, pub links: Vec<SankeyLink> }` with `validate()`: every value > 0, `source.column < target.column`, and inflow = outflow for every node that has both.
-  - `pub fn from_statement(s: &IncomeStatement) -> Result<SankeyModel, CoreError>`. Columns follow §7.4:
+  - `pub struct SankeyNode { pub id: SankeyNodeId, pub kind: SankeyNodeKind, pub column: u8, pub value: i64 }`, `pub struct SankeyLink { pub source: usize, pub target: usize, pub value: i64 }`, `pub struct SankeyModel { pub nodes: Vec<SankeyNode>, pub links: Vec<SankeyLink> }` with `validate() -> Result<(), CoreError>`: unique node ids, every value > 0, link indices in range, `source.column < target.column`, and a node's inflow and outflow (when it has them) both equal its value, so inflow = outflow for every node that has both (`InvalidAmount`; `Overflow` on sums).
+  - `SankeyNodeId::{key, from_key, kind, column}`; the module is `gridflow_core::sankey` (`pub mod sankey`).
+  - `pub fn from_statement(s: &IncomeStatement) -> Result<SankeyModel, CoreError>`. Columns follow §7.4 (nodes are ordered by column, then in this order; category nodes in statement line order):
     - 0: revenue categories.
     - 1: Ingresos, Otros ingresos, Pérdida neta.
     - 2: Costo de ventas, Utilidad bruta.
     - 3: cost categories + Mermas, Gastos de operación, Utilidad de operación.
-    - 4: operating-expense categories + Depreciación, Utilidad antes de impuestos.
-    - 5: Otros gastos, ISR / ISR estimado, Utilidad neta.
+    - 4: operating-expense categories + Depreciación, Otros gastos, Utilidad antes de impuestos.
+    - 5: ISR / ISR estimado, Utilidad neta.
 
-    Funding stages in order (each stage's outflows in descending value):
+    Funding stages in order (each stage's outflows in descending value; ties keep the listed order):
     - A: Ingresos → {CoS, Utilidad bruta}.
     - B: Utilidad bruta → {Opex, Utilidad de operación}.
-    - C: Utilidad de operación + Otros ingresos → Utilidad antes de impuestos → {Otros gastos, ISR or ISR estimado (D3-A), Utilidad neta}.
+    - C1: Utilidad de operación + Otros ingresos (what is left of it) → {Otros gastos, Utilidad antes de impuestos}.
+    - C2: Utilidad antes de impuestos → {ISR or ISR estimado (D3-A: the estimate when `isr_estimate` is `Some`, else the recorded ISR), Utilidad neta}.
 
-    When a stage's inflow is short, the shortfall is funded first by Otros ingresos (whatever it has left), then by Pérdida neta. Zero-value nodes and links are omitted. Pérdida neta's value equals `max(0, −net_profit)`.
+    Every node carries its statement amount (a label never shows two numbers on one page; Utilidad antes de impuestos is `profit_before_tax`). When a stage's inflow is short, the shortfall is funded first by Otros ingresos (whatever it has left), then by Pérdida neta. Zero-value nodes and links are omitted. Pérdida neta's value equals `max(0, −net_profit)`. Other income, other expenses and ISR have no category nodes (`OtherUncategorized` lines are part of the Otros totals).
 
-- [ ] **Step 1: Write the failing tests:** `profitable_statement_flows` (the Task 11 reference statement: node values Revenue 1 000 000, CoS 420 000, GrossProfit 580 000, Opex 210 000, OperatingProfit 370 000, PBT 375 000, OtherExpenses 5 000, IncomeTax 30 000, NetProfit 340 000; `validate()` ok); `loss_node_equals_net_loss` (revenue 100 000, CoS 50 000, opex 150 000, other income 30 000, other expenses 10 000 → NetLoss 80 000, OtherIncome funds 30 000 of opex, no NetProfit node); `gross_loss` (CoS above revenue → NetLoss funds CoS; no GrossProfit node); `empty_statement_is_empty_model`; `every_link_flows_left_to_right`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(core): sankey model of the income statement`.
+    Category nodes are all or nothing per section: a negative (net-reversed) line, an unmappable key, or lines that do not add up to the total drop that section's children and only its total is drawn. A negative section total (revenue, CoS, opex, other income, other expenses, applied ISR) or a statement whose totals do not add up is `InvalidAmount`.
+
+- [x] **Step 1: Write the failing tests:** `profitable_statement_flows` (the Task 11 reference statement: node values Revenue 1 000 000, CoS 420 000, GrossProfit 580 000, Opex 210 000, OperatingProfit 370 000, PBT 370 000, OtherExpenses 5 000, IncomeTax 30 000, NetProfit 340 000; `validate()` ok); `loss_node_equals_net_loss` (revenue 100 000, CoS 50 000, opex 150 000, other income 30 000, other expenses 10 000 → NetLoss 80 000, OtherIncome funds 30 000 of opex, no NetProfit node); `gross_loss` (CoS above revenue → NetLoss funds CoS; no GrossProfit node); `empty_statement_is_empty_model`; `every_link_flows_left_to_right`; plus `estimate_replaces_the_recorded_tax_node`, `net_loss_funds_a_tax_larger_than_the_profit_before_tax`, `other_income_covers_an_operating_loss`, `a_negative_category_line_drops_that_breakdown_only`, `a_negative_section_total_is_invalid`, `an_inconsistent_statement_is_invalid`, `same_input_same_model`, `node_ids_have_stable_keys`, `kinds_follow_the_meaning_of_the_node`, `validate_rejects_broken_models`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(core): sankey model of the income statement`.
 
 ---
 
