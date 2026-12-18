@@ -111,7 +111,7 @@ pub fn normalize_username(username: &str) -> String {
 }
 
 /// The comparison key of a product SKU or name: surrounding whitespace removed, then lower-cased
-/// with full Unicode case folding, so `ÁRBOL` and `árbol` are the same key. Accents stay
+/// with Unicode lowercasing (`to_lowercase`, not full case folding: `ß` and `SS` differ), so `ÁRBOL` and `árbol` are the same key. Accents stay
 /// significant: `cafe` and `café` are different keys.
 ///
 /// Products are unique by key, not by the text as typed. The engines store the key next to the

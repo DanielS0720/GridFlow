@@ -346,7 +346,7 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
 **Interfaces:**
 - Produces:
   - `pub fn product_key(text: &str) -> String` in `gridflow-store`: trim, then Unicode `to_lowercase()` (so `"ÁRBOL"` = `"árbol"`; accents stay distinct: `"cafe"` ≠ `"café"`).
-  - Migration: `ALTER TABLE products ADD COLUMN sku_key TEXT; ADD COLUMN name_key TEXT; CREATE UNIQUE INDEX products_sku_key ON products (sku_key); CREATE UNIQUE INDEX products_name_key ON products (name_key);` (NULLs never collide). The keys are computed in Rust, because SQLite's `lower()` only folds ASCII.
+  - Migration: `ALTER TABLE products ADD COLUMN sku_key TEXT; ADD COLUMN name_key TEXT; CREATE UNIQUE INDEX products_sku_ci_unique ON products (sku_key); CREATE UNIQUE INDEX products_name_ci_unique ON products (name_key);` (NULLs never collide). The keys are computed in Rust, because SQLite's `lower()` only folds ASCII.
   - `backfill_product_keys(pool)`: runs in `connect` after migrating, in one transaction, over products with NULL keys in id order. On a collision it renames the newer product: name → `"<name> (2)"`, `"(3)"`…, SKU → `"<sku>-2"`…, and logs a WARN naming the product id (agent decision, vetoable: never fail to start, never merge products).
   - Writes set both keys. Conflicts: `sku_taken`, `name_taken` (409).
 
