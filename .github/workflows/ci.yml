@@ -70,15 +70,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-        with:
-          cache-on-failure: true
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
-      # fmt and clippy run in the lint job; this job only builds and tests.
-      # nextest runs the test binaries in parallel to stay under the 15-minute limit.
-      - run: cargo nextest run --workspace --no-fail-fast
+      - run: bash scripts/ci.sh
 
   test-desktop-os:
     name: test-desktop-os (${{ matrix.os }})
