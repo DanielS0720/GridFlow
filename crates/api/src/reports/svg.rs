@@ -157,21 +157,35 @@ fn wrap(message: &str, width: i64) -> Vec<String> {
     lines
 }
 
+/// Why a Sankey cannot be drawn, which decides what its picture says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unavailable {
+    /// A section total of the statement is below zero: the note `sankey_unavailable` of the
+    /// income statement.
+    NegativeTotal,
+    /// The model has more nodes in a column than the height holds.
+    TooManyCategories,
+}
+
 /// The picture of a Sankey that cannot be drawn: a white canvas of the size of `options` that
-/// says why, in the words of the income statement's note `sankey_unavailable` (in the report's
-/// language, wrapped to the canvas), centred in the brand's secondary colour. It is for a
-/// statement the Sankey cannot show (a section total below zero) and for a model that does not
-/// fit the canvas (too many nodes in a column for its height).
+/// says why (in the report's language, wrapped to the canvas), centred in the brand's secondary
+/// colour. For [`Unavailable::NegativeTotal`] it is the text of the income statement's note
+/// `sankey_unavailable`; for [`Unavailable::TooManyCategories`], that there are too many
+/// categories for the height and that the height can be raised.
 ///
 /// Unusable options are [`gridflow_core::CoreError::InvalidAmount`], which is
 /// `422 validation_error`.
 pub fn sankey_unavailable_svg(
+    why: Unavailable,
     style: &SankeyStyle,
     options: &LayoutOptions,
 ) -> Result<String, ApiError> {
     let geometry = layout(&SankeyModel::default(), options)?;
-    let message = text(style.lang, Label::NoteSankeyUnavailable);
-    let lines = wrap(message, geometry.width);
+    let label = match why {
+        Unavailable::NegativeTotal => Label::NoteSankeyUnavailable,
+        Unavailable::TooManyCategories => Label::SankeyTooLarge,
+    };
+    let lines = wrap(text(style.lang, label), geometry.width);
     Ok(message_svg(geometry.width, geometry.height, &lines, style))
 }
 
@@ -565,7 +579,12 @@ mod tests {
     #[test]
     fn unavailable_says_why_in_both_languages() {
         for (lang, message) in [(Lang::Es, UNAVAILABLE_ES), (Lang::En, UNAVAILABLE_EN)] {
-            let svg = sankey_unavailable_svg(&style(lang), &LayoutOptions::default()).unwrap();
+            let svg = sankey_unavailable_svg(
+                Unavailable::NegativeTotal,
+                &style(lang),
+                &LayoutOptions::default(),
+            )
+            .unwrap();
             let found = texts_of(&svg, message);
             assert_eq!(found.len(), 1, "{svg}");
             assert!(
@@ -582,13 +601,38 @@ mod tests {
     }
 
     #[test]
+    fn too_many_categories_say_so_in_both_languages() {
+        for (lang, message) in [
+            (
+                Lang::Es,
+                "El diagrama de flujo tiene demasiadas categorías para esta altura; \
+                 aumenta la altura.",
+            ),
+            (
+                Lang::En,
+                "The flow diagram has too many categories for this height; increase the height.",
+            ),
+        ] {
+            let svg = sankey_unavailable_svg(
+                Unavailable::TooManyCategories,
+                &style(lang),
+                &LayoutOptions::default(),
+            )
+            .unwrap();
+            assert_eq!(texts_of(&svg, message).len(), 1, "{svg}");
+            assert!(!svg.contains("negativ"));
+        }
+    }
+
+    #[test]
     fn unavailable_wraps_to_a_narrow_canvas() {
         let options = LayoutOptions {
             width: 40_000,
             height: 30_000,
             ..LayoutOptions::default()
         };
-        let svg = sankey_unavailable_svg(&style(Lang::Es), &options).unwrap();
+        let svg =
+            sankey_unavailable_svg(Unavailable::NegativeTotal, &style(Lang::Es), &options).unwrap();
         assert!(svg.contains(" viewBox=\"0 0 400 300\""));
         let lines: Vec<&str> = svg.lines().filter(|l| l.starts_with("<text ")).collect();
         let content: Vec<&str> = lines
@@ -617,7 +661,9 @@ mod tests {
                 ..LayoutOptions::default()
             },
         ] {
-            let error = sankey_unavailable_svg(&style(Lang::Es), &options).unwrap_err();
+            let error =
+                sankey_unavailable_svg(Unavailable::NegativeTotal, &style(Lang::Es), &options)
+                    .unwrap_err();
             assert!(matches!(error, ApiError::Validation(_)), "{error:?}");
         }
     }
@@ -722,7 +768,12 @@ mod tests {
             (render(&net_loss_model(), &reference_names(), Lang::Es), 20),
             (render(&SankeyModel::default(), &hostile, Lang::Es), 1),
             (
-                sankey_unavailable_svg(&style(Lang::En), &LayoutOptions::default()).unwrap(),
+                sankey_unavailable_svg(
+                    Unavailable::TooManyCategories,
+                    &style(Lang::En),
+                    &LayoutOptions::default(),
+                )
+                .unwrap(),
                 1,
             ),
         ];

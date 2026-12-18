@@ -357,6 +357,11 @@ const UNAVAILABLE_ES: &str =
 const UNAVAILABLE_EN: &str =
     "The flow diagram is not available for this period because a total is negative.";
 
+const TOO_MANY_ES: &str =
+    "El diagrama de flujo tiene demasiadas categorías para esta altura; aumenta la altura.";
+const TOO_MANY_EN: &str =
+    "The flow diagram has too many categories for this height; increase the height.";
+
 #[tokio::test]
 async fn negative_totals_say_why_the_sankey_is_unavailable() {
     for app in engines_at(today()).await {
@@ -430,7 +435,9 @@ async fn too_many_categories_render_the_unavailable_picture() {
         assert!(report["sankey"]["nodes"].as_array().unwrap().len() > 40);
 
         let text = svg(&app, &token, MARCH).await.text();
-        assert_eq!(texts(&text), vec![UNAVAILABLE_ES], "{}: {text}", app.engine);
+        assert_eq!(texts(&text), vec![TOO_MANY_ES], "{}: {text}", app.engine);
+        let english = svg(&app, &token, &format!("{MARCH}&lang=en")).await.text();
+        assert_eq!(texts(&english), vec![TOO_MANY_EN]);
         let picture = png(&app, &token, MARCH).await;
         assert_eq!(dimensions(&picture.body), (2400, 1200));
         assert!(image::load_from_memory(&picture.body).is_ok());
@@ -440,7 +447,7 @@ async fn too_many_categories_render_the_unavailable_picture() {
             .await
             .text();
         assert!(tall.contains(">Gasto 39</text>"), "{}", app.engine);
-        assert!(!tall.contains(UNAVAILABLE_ES));
+        assert!(!tall.contains(TOO_MANY_ES) && !tall.contains(UNAVAILABLE_ES));
         assert!(texts(&tall).len() > 80);
     }
 }
