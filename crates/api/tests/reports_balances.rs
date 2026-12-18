@@ -1,10 +1,17 @@
 mod common;
 
+use std::sync::Arc;
+
 use chrono::NaiveDate;
 use common::{
     TestApp, account, assert_error, category_id, created, engines_at, get, post, spawn_app_at,
 };
+use gridflow_api::AppState;
+use gridflow_api::clock::FixedClock;
 use gridflow_api::reports::build::money::money_accounts;
+use gridflow_api::reports::pdf::Template;
+use gridflow_api::reports::query::ReportQuery;
+use gridflow_api::routes::reports::pdf_document;
 use gridflow_core::{AccountRef, DateRange, SystemAccount};
 use serde_json::{Value, json};
 
@@ -753,7 +760,9 @@ async fn money_report_opening_plus_flows_equals_closing() {
 
         let march = DateRange::new(date("2027-03-01"), date("2027-03-31")).unwrap();
         let mut reader = app.store().read_snapshot().await.unwrap();
-        let cut = money_accounts(reader.as_mut(), march, 2).await.unwrap();
+        let cut = money_accounts(reader.as_mut(), march, date("2027-03-31"), 2)
+            .await
+            .unwrap();
         drop(reader);
         assert!(cut.truncated, "{}", app.engine);
         let shown: usize = cut.accounts.iter().map(|a| a.movements.len()).sum();
@@ -773,6 +782,192 @@ async fn money_report_opening_plus_flows_equals_closing() {
             (504_000, 15_000, 187_000, 332_000),
             "{}",
             app.engine
+        );
+    }
+}
+
+async fn package_cells(app: &TestApp, query: &str, section: &str, table: &str) -> Vec<Vec<String>> {
+    let state = AppState {
+        store: app.store().clone(),
+        fx: None,
+        clock: Arc::new(FixedClock(today())),
+    };
+    let request: ReportQuery = serde_urlencoded::from_str(query).unwrap();
+    let document = pdf_document(&state, Template::Package, request)
+        .await
+        .unwrap();
+    let table = &document.data["sections"][section][table];
+    table["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| serde_json::from_value(row["cells"].clone()).unwrap())
+        .collect()
+}
+
+async fn package_title(app: &TestApp, query: &str, section: &str, table: &str) -> String {
+    let state = AppState {
+        store: app.store().clone(),
+        fx: None,
+        clock: Arc::new(FixedClock(today())),
+    };
+    let request: ReportQuery = serde_urlencoded::from_str(query).unwrap();
+    let document = pdf_document(&state, Template::Package, request)
+        .await
+        .unwrap();
+    document.data["sections"][section][table]["title"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+async fn money_at(app: &TestApp, bank: &str, on: &str) -> i64 {
+    let account = AccountRef::Money(bank.parse().unwrap());
+    app.store()
+        .account_balance(&account, date(on))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn money_and_vat_pending_are_cut_at_as_of() {
+    for app in engines_at(today()).await {
+        let token = app.owner_token().await;
+        let repair = service(&app, &token).await;
+        let customer = contact(&app, &token, "Cliente", "customer").await;
+        let bank = account(&app, &token, "Banco", "MXN").await;
+        let contribution =
+            json!({ "date": "2027-04-02", "money_account_id": bank, "amount": 500_000 });
+        created(
+            &app,
+            "/owner-contributions",
+            &token,
+            "operation",
+            &contribution,
+        )
+        .await;
+        let credit = sell_on_credit(
+            &app,
+            &token,
+            "2027-04-05",
+            None,
+            Some(&customer),
+            json!([taxed(&repair, "1", 10_000)]),
+        )
+        .await;
+        let item = open_item(&app, &token, "receivable", &credit).await;
+        sell_cash(
+            &app,
+            &token,
+            "2027-04-08",
+            &bank,
+            json!([line(&repair, "1", 2_000)]),
+        )
+        .await;
+        settle(
+            &app,
+            &token,
+            "/collections",
+            "2027-04-25",
+            &bank,
+            &item,
+            11_600,
+        )
+        .await;
+        sell_cash(
+            &app,
+            &token,
+            "2027-04-20",
+            &bank,
+            json!([line(&repair, "1", 7_000)]),
+        )
+        .await;
+
+        let today_balance = money_at(&app, &bank, "2027-04-15").await;
+        assert_eq!(today_balance, 502_000, "{}", app.engine);
+        for query in ["", "period=month&year=2027&month=4"] {
+            let body = report(&app, &token, "money-accounts", query).await;
+            assert_eq!(body["as_of"], "2027-04-15", "{} {query}", app.engine);
+            let banco = find(&body["accounts"], "name", "Banco");
+            assert_eq!(banco["opening"], 0, "{} {query}", app.engine);
+            assert_eq!(banco["inflows"], 502_000, "{} {query}", app.engine);
+            assert_eq!(banco["outflows"], 0, "{} {query}", app.engine);
+            assert_eq!(banco["closing"], today_balance, "{} {query}", app.engine);
+            assert_eq!(
+                banco["closing_base"], today_balance,
+                "{} {query}",
+                app.engine
+            );
+            let dates: Vec<&str> = banco["movements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| m["date"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                dates,
+                ["2027-04-02", "2027-04-08"],
+                "{} {query}",
+                app.engine
+            );
+        }
+        let earlier = report(
+            &app,
+            &token,
+            "money-accounts",
+            "period=month&year=2027&month=4&as_of=2027-04-05",
+        )
+        .await;
+        assert_eq!(earlier["as_of"], "2027-04-05", "{}", app.engine);
+        let banco = find(&earlier["accounts"], "name", "Banco");
+        assert_eq!(banco["closing"], money_at(&app, &bank, "2027-04-05").await);
+        assert_eq!(banco["closing"], 500_000, "{}", app.engine);
+        assert_eq!(banco["movements"].as_array().unwrap().len(), 1);
+        let future = report(
+            &app,
+            &token,
+            "money-accounts",
+            "period=month&year=2027&month=5",
+        )
+        .await;
+        assert_eq!(future["as_of"], "2027-04-15", "{}", app.engine);
+        let banco = find(&future["accounts"], "name", "Banco");
+        assert_eq!(banco["opening"], today_balance, "{}", app.engine);
+        assert_eq!(banco["inflows"], 0, "{}", app.engine);
+        assert_eq!(banco["outflows"], 0, "{}", app.engine);
+        assert_eq!(banco["closing"], today_balance, "{}", app.engine);
+        assert!(banco["movements"].as_array().unwrap().is_empty());
+
+        let april = "period=month&year=2027&month=4";
+        let vat = report(&app, &token, "vat", april).await;
+        assert_eq!(vat["output_pending"], 1_600, "{}", app.engine);
+        assert_eq!(
+            vat["output_pending"],
+            -ledger(&app, SystemAccount::VatOutputPending, "2027-04-15").await,
+            "{}",
+            app.engine
+        );
+        assert_eq!(
+            vat["input_pending"],
+            ledger(&app, SystemAccount::VatInputPending, "2027-04-15").await,
+            "{}",
+            app.engine
+        );
+        let receivables = report(&app, &token, "receivables", april).await;
+        assert_eq!(receivables["total"], 11_600, "{}", app.engine);
+
+        let balances = package_cells(&app, april, "money_accounts", "balances").await;
+        let banco = balances.iter().find(|cells| cells[0] == "Banco").unwrap();
+        assert_eq!(banco[5], "$5,020.00", "{}", app.engine);
+        assert_eq!(
+            package_title(&app, april, "money_accounts", "balances").await,
+            "Saldos al 15 de abril de 2027"
+        );
+        let pending = package_cells(&app, april, "vat", "pending").await;
+        assert_eq!(pending[0][1], "$16.00", "{}", app.engine);
+        assert_eq!(
+            package_title(&app, april, "vat", "pending").await,
+            "Pendiente al 15 de abril de 2027"
         );
     }
 }
@@ -1012,6 +1207,8 @@ async fn balance_reports_take_an_optional_period_and_refuse_bad_queries() {
             "year=2027",
             "period=month&year=2027",
             "as_of=2027-02-30",
+            "period=month&year=2027&month=3&as_of=2027-04-01",
+            "period=month&year=2027&month=3&as_of=2027-02-28",
             "page=1",
         ] {
             let response = get(&app, &format!("/reports/{name}?{query}"), &token).await;

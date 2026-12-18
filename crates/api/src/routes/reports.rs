@@ -1829,9 +1829,11 @@ pub struct VatReport {
     pub last_year: Option<ChangeDto>,
     /// Each calendar month of the period, clipped to it, oldest first.
     pub months: Vec<VatMonthDto>,
-    /// The VAT of sales not collected yet at the period's end.
+    /// The VAT of sales not collected yet at the period's end, or today when the period ends
+    /// later.
     pub output_pending: i64,
-    /// The VAT of purchases and expenses not paid yet at the period's end.
+    /// The VAT of purchases and expenses not paid yet at the period's end, or today when the
+    /// period ends later.
     pub input_pending: i64,
     /// The previous period, when asked for.
     pub previous_period: Option<PeriodDto>,
@@ -1854,8 +1856,8 @@ fn net_label(status: NetStatus) -> Label {
 /// collection, in proportion to it; the same goes for the VAT of purchases and expenses with each
 /// payment. `net` is the VAT collected less the VAT paid: positive is payable ("IVA a pagar"),
 /// negative is in favour ("IVA a favor"). Months are calendar months clipped to the period.
-/// `output_pending` and `input_pending` are the VAT still pending at the period's end.
-/// Comparatives are on `net`.
+/// `output_pending` and `input_pending` are the VAT still pending at the period's end, or today
+/// when the period ends later, as every point-in-time value. Comparatives are on `net`.
 #[utoipa::path(
     get,
     path = "/reports/vat",
@@ -1889,7 +1891,7 @@ async fn vat_report(
     reader: &mut dyn ReportReader,
     prepared: &Prepared,
 ) -> Result<VatReport, ApiError> {
-    let current = build_vat(reader, prepared.resolved.range).await?;
+    let current = build_vat(reader, prepared.resolved.range, prepared.resolved.as_of).await?;
     let mut previous = None;
     if let Some((_, range)) = prepared.previous {
         previous = Some(vat_flow(reader, range).await?);
@@ -1954,7 +1956,7 @@ fn currency_code(currency: Currency) -> String {
 /// What a point-in-time report answers with besides `200`.
 macro_rules! point_in_time_errors {
     () => {
-        "The period is incomplete, has fields its kind does not take, is not a valid date range, is longer than five years, or a parameter is invalid or unknown (`validation_error`)"
+        "The period is incomplete, has fields its kind does not take, is not a valid date range, is longer than five years, `as_of` falls outside the period, or a parameter is invalid or unknown (`validation_error`)"
     };
 }
 
@@ -2419,7 +2421,7 @@ pub struct MoneyAccountDto {
     pub opening: i64,
     pub inflows: i64,
     pub outflows: i64,
-    /// `opening + inflows − outflows`: the balance at the period's end.
+    /// `opening + inflows − outflows`: the balance at the report's `as_of`.
     pub closing: i64,
     /// The closing balance in the base currency.
     pub closing_base: i64,
@@ -2434,6 +2436,9 @@ pub struct MoneyAccountDto {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct MoneyAccountsReport {
     pub period: PeriodDto,
+    /// The date the balances are read at (end of the day): the period's end, or today when the
+    /// period ends later. Flows and movements cover the period up to it.
+    pub as_of: NaiveDate,
     /// The base currency of `closing_base`.
     #[schema(example = "MXN")]
     pub currency: String,
@@ -2450,10 +2455,14 @@ pub struct MoneyAccountsReport {
 /// with its movements. Any signed-in user can read it.
 ///
 /// `period` is optional; without one the period is the month of `as_of` (today by default).
-/// The opening balance is the one at the end of the day before the period and the closing
-/// balance the one at its end. A cancellation counts on its own date with the opposite sign: a
-/// cancelled receipt is an outflow then. `opening + inflows − outflows = closing` always holds,
-/// even when the movement lists are cut at 1000 movements (`movements_truncated`).
+/// `as_of` defaults to the period's end, or today when the period ends later; an explicit one
+/// must fall within the period. The opening balance is the one at the end of the day before the
+/// period, the closing balance the one at `as_of`, and the flows and movements those from the
+/// period's start to `as_of`, so a movement dated after `as_of` counts nowhere. A period that
+/// starts after today shows each account's balance today, with no flows. A cancellation counts
+/// on its own date with the opposite sign: a cancelled receipt is an outflow then.
+/// `opening + inflows − outflows = closing` always holds, even when the movement lists are cut
+/// at 1000 movements (`movements_truncated`).
 #[utoipa::path(
     get,
     path = "/reports/money-accounts",
@@ -2504,7 +2513,8 @@ async fn money_report(
     prepared: &Prepared,
     accounts: &AccountNames,
 ) -> Result<MoneyAccountsReport, ApiError> {
-    let figures = build_money(reader, prepared.resolved.range, MOVEMENT_LIMIT).await?;
+    let as_of = prepared.resolved.as_of;
+    let figures = build_money(reader, prepared.resolved.range, as_of, MOVEMENT_LIMIT).await?;
 
     let truncated = figures.truncated;
     let rows = figures
@@ -2541,6 +2551,7 @@ async fn money_report(
         .collect();
     Ok(MoneyAccountsReport {
         period: prepared.current_period(),
+        as_of,
         currency: prepared.currency(),
         lang: prepared.resolved.lang,
         accounts: rows,

@@ -773,7 +773,7 @@ impl<'a> PdfPage<'a> {
             compact: false,
         };
         let pending = DataTable {
-            title: self.text(Label::PdfPending),
+            title: format!("{} {}", self.text(Label::PdfPending), self.as_of_words()),
             columns: vec![
                 column(self.text(Label::ColumnItem), 0, Align::Left),
                 column(self.text(Label::ColumnAmount), 28, Align::Right),
@@ -1013,7 +1013,7 @@ impl<'a> PdfPage<'a> {
         Ok(MoneyAccountsPdfData {
             frame: self.period_frame(Label::MoneyAccountsTitle),
             balances: DataTable {
-                title: self.text(Label::PdfBalances),
+                title: format!("{} {}", self.text(Label::PdfBalances), self.as_of_words()),
                 columns,
                 rows,
                 compact: true,

@@ -238,8 +238,8 @@ impl ReportQuery {
     ///   when the period ends after today.
     /// - [`ReportKind::PointInTime`] (inventory, receivables, payables, money accounts, fixed
     ///   assets): `period` is optional. `as_of` defaults to the period's end cut at today, or to
-    ///   today without a period; an explicit `as_of` is taken as sent. Without a period the
-    ///   range is the calendar month of `as_of`.
+    ///   today without a period. An explicit `as_of` must fall within the period when one is
+    ///   given; without a period it is taken as sent and the range is its calendar month.
     ///
     /// `compare` defaults to `both` and `lang` to the settings' `report_language` (Spanish if
     /// that is somehow not a known code).
@@ -267,7 +267,13 @@ impl ReportQuery {
             }
             (Some(spec), ReportKind::PointInTime) => {
                 let range = resolve_spec(&calendar, &spec)?;
-                (spec, self.as_of.unwrap_or(range.to.min(today)))
+                match self.as_of {
+                    Some(as_of) if as_of < range.from || as_of > range.to => {
+                        return invalid("as_of must be within the period");
+                    }
+                    Some(as_of) => (spec, as_of),
+                    None => (spec, range.to.min(today)),
+                }
             }
             (None, ReportKind::PointInTime) => {
                 let as_of = self.as_of.unwrap_or(today);
@@ -579,6 +585,26 @@ mod tests {
             point("from=2027-01-01"),
             Err(ApiError::Validation(_))
         ));
+    }
+
+    #[test]
+    fn an_explicit_as_of_must_fall_within_the_period() {
+        let inside = point("period=month&year=2027&month=3&as_of=2027-03-15").unwrap();
+        assert_eq!(inside.as_of, day(2027, 3, 15));
+        let first = point("period=month&year=2027&month=3&as_of=2027-03-01").unwrap();
+        assert_eq!(first.as_of, day(2027, 3, 1));
+        let last = point("period=month&year=2027&month=3&as_of=2027-03-31").unwrap();
+        assert_eq!(last.as_of, day(2027, 3, 31));
+        for query in [
+            "period=month&year=2027&month=3&as_of=2025-01-01",
+            "period=month&year=2027&month=3&as_of=2027-02-28",
+            "period=month&year=2027&month=3&as_of=2027-04-01",
+        ] {
+            let Err(ApiError::Validation(message)) = point(query) else {
+                panic!("{query} was accepted");
+            };
+            assert_eq!(message, "as_of must be within the period", "{query}");
+        }
     }
 
     #[test]

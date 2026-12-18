@@ -1,7 +1,8 @@
 //! VAT on a cash basis (spec §7.3, LIVA): VAT counts when it is collected or paid, so the report
 //! reads the collected and paid VAT accounts of the range, month by month, and what is still
-//! pending at its end.
+//! pending at its end (or today, when it ends later).
 
+use chrono::NaiveDate;
 use gridflow_core::{AccountRef, AccountTotal, CoreError, DateRange, SystemAccount};
 use gridflow_store::ReportReader;
 
@@ -92,34 +93,32 @@ pub struct VatSummary {
     pub total: VatFlow,
     /// One per calendar month of the range, clipped to it.
     pub months: Vec<(DateRange, VatFlow)>,
-    /// The VAT of sales not collected yet at the range's end: minus the balance of VAT output
-    /// pending.
+    /// The VAT of sales not collected yet at `as_of`: minus the balance of VAT output pending.
     pub output_pending: i64,
-    /// The VAT of purchases and expenses not paid yet at the range's end: the balance of VAT
-    /// input pending.
+    /// The VAT of purchases and expenses not paid yet at `as_of`: the balance of VAT input
+    /// pending.
     pub input_pending: i64,
 }
 
-/// The VAT report of `range`, from one snapshot.
-pub async fn vat(reader: &mut dyn ReportReader, range: DateRange) -> Result<VatSummary, ApiError> {
+/// The VAT report of `range`, from one snapshot. The pending balances are point-in-time values,
+/// read at `as_of`: the range's end, or today when the range ends later.
+pub async fn vat(
+    reader: &mut dyn ReportReader,
+    range: DateRange,
+    as_of: NaiveDate,
+) -> Result<VatSummary, ApiError> {
     let total = vat_flow(reader, range).await?;
     let mut months = Vec::new();
     for month in range.months() {
         months.push((month, vat_flow(reader, month).await?));
     }
     let output_pending = reader
-        .account_balance(
-            &AccountRef::System(SystemAccount::VatOutputPending),
-            range.to,
-        )
+        .account_balance(&AccountRef::System(SystemAccount::VatOutputPending), as_of)
         .await?
         .checked_neg()
         .ok_or_else(|| data_error("vat output pending", CoreError::Overflow))?;
     let input_pending = reader
-        .account_balance(
-            &AccountRef::System(SystemAccount::VatInputPending),
-            range.to,
-        )
+        .account_balance(&AccountRef::System(SystemAccount::VatInputPending), as_of)
         .await?;
     Ok(VatSummary {
         total,

@@ -482,10 +482,7 @@ impl Label {
             Label::ColumnStatus => ("Estado", "Status"),
             Label::ColumnMonth => ("Mes", "Month"),
             Label::PdfByMonth => ("Por mes", "By month"),
-            Label::PdfPending => (
-                "Pendiente al cierre del periodo",
-                "Pending at the end of the period",
-            ),
+            Label::PdfPending => ("Pendiente", "Pending"),
             Label::VatOutputPending => (
                 "IVA de ventas pendiente de cobro",
                 "VAT on sales not collected yet",
@@ -515,7 +512,7 @@ impl Label {
                 "Saldo final en moneda base",
                 "Closing balance, base currency",
             ),
-            Label::PdfBalances => ("Saldos del periodo", "Balances of the period"),
+            Label::PdfBalances => ("Saldos", "Balances"),
             Label::PdfMovements => ("Movimientos", "Movements"),
             Label::ColumnKind => ("Tipo", "Kind"),
             Label::ColumnMemo => ("Descripción", "Description"),

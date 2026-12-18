@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use chrono::NaiveDate;
 use gridflow_core::{CoreError, DateRange};
 use gridflow_store::{MoneyMovementRow, ReportReader};
 use uuid::Uuid;
@@ -38,20 +39,30 @@ pub struct MoneyAccounts {
     pub truncated: bool,
 }
 
-/// Every money account over `range`, all from one snapshot:
+/// Every money account over `range` cut at `as_of` (the point-in-time rule: a period that ends
+/// after `as_of` is read up to `as_of`), all from one snapshot. With `cut` the earlier of
+/// `range.to` and `as_of`:
 ///
 /// - `opening` from [`ReportReader::money_balances_at`] on the day before `range.from`;
-/// - `closing` and `closing_base` from [`ReportReader::money_balances_at`] on `range.to`;
-/// - `inflows` and `outflows` from [`ReportReader::money_flows_in`];
-/// - `movements` from [`ReportReader::money_movements_in`] with `limit`, for display only.
+/// - `closing` and `closing_base` from [`ReportReader::money_balances_at`] on `cut`;
+/// - `inflows` and `outflows` from [`ReportReader::money_flows_in`] over `range.from..=cut`;
+/// - `movements` from [`ReportReader::money_movements_in`] over the same days with `limit`, for
+///   display only.
+///
+/// A period that starts after `as_of` has not begun: every account shows its balance at `as_of`
+/// as both opening and closing, with no flows or movements.
 ///
 /// So `opening + inflows − outflows = closing` however many movements are left out; a
 /// figure that breaks it means the books are inconsistent and is a server fault.
 pub async fn money_accounts(
     reader: &mut dyn ReportReader,
     range: DateRange,
+    as_of: NaiveDate,
     limit: u32,
 ) -> Result<MoneyAccounts, ApiError> {
+    let Ok(range) = DateRange::new(range.from, range.to.min(as_of)) else {
+        return not_begun(reader, as_of).await;
+    };
     let before = range.from.pred_opt().ok_or_else(|| {
         ApiError::Validation("the period starts on the first representable day".to_owned())
     })?;
@@ -103,5 +114,30 @@ pub async fn money_accounts(
     Ok(MoneyAccounts {
         accounts,
         truncated,
+    })
+}
+
+/// Every money account of a period that starts after `as_of`: its balance at `as_of`, unchanged.
+async fn not_begun(
+    reader: &mut dyn ReportReader,
+    as_of: NaiveDate,
+) -> Result<MoneyAccounts, ApiError> {
+    let accounts = reader
+        .money_balances_at(as_of)
+        .await?
+        .into_iter()
+        .map(|(id, closing, closing_base)| AccountFigures {
+            id,
+            opening: closing,
+            inflows: 0,
+            outflows: 0,
+            closing,
+            closing_base,
+            movements: Vec::new(),
+        })
+        .collect();
+    Ok(MoneyAccounts {
+        accounts,
+        truncated: false,
     })
 }
