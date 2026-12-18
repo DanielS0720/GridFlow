@@ -73,7 +73,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T20 | Cierre de periodo | [#39](https://github.com/DanielS0720/GridFlow/pull/39) | ✅ |
 | T21 | Saldos de apertura | [#40](https://github.com/DanielS0720/GridFlow/pull/40) | ✅ |
 | T22 | Recuperar contraseña del dueño (decisión 3C) | [#41](https://github.com/DanielS0720/GridFlow/pull/41) | ✅ |
-| T23 | Escenario completo de la ferretería + documentación | — | ✅ |
+| T23 | Escenario completo de la ferretería + documentación | [#42](https://github.com/DanielS0720/GridFlow/pull/42) | ✅ |
 
 ## Decisiones pendientes del dueño
 
@@ -81,7 +81,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 |------|-----------------|----------------|
 | ~~Límite de intentos de login~~ | **Decidido (2A):** por IP y por usuario, con bloqueo temporal y respuesta 429 | Se implementa antes del modo servidor (Fase 6) |
 | Documentación `/docs` sin internet | Hoy la pantalla de `/docs` descarga su código de un CDN; en la app de escritorio sin internet no cargaría | Fase 4 |
-| Checks obligatorios en `develop` | Que GitHub no deje unir un PR si el CI falla | Pendiente desde que terminó la Fase 1; antes de empezar la Fase 3 |
+| Checks obligatorios en `develop` | Que GitHub no deje unir un PR si el CI falla | Pendiente (se planeó para el final de la Fase 1) |
 | Cuenta bot para los agentes | Hoy los agentes usan tu cuenta de GitHub | Opcional |
 | Régimen fiscal | Afecta el cálculo estimado de ISR (Constancia de Situación Fiscal) | Antes de la Fase 3 |
 | Plan de la Fase 3 (Reportes) | El loop se detiene al terminar una fase: el plan se escribe con la Fase 2 ya en `develop` y hay que aprobarlo | Al unir el PR de la T23 |
