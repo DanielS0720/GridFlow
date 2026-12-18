@@ -20,9 +20,6 @@ use uuid::fmt::Hyphenated;
 use crate::is_violation;
 use crate::{backend, corrupt, decode_date, decode_timestamp, encode_date, encode_timestamp};
 
-/// The most operations [`list_operations`] returns.
-const LIST_LIMIT: i64 = 500;
-
 fn decode_currency(code: &str) -> Result<Currency, StoreError> {
     Currency::parse(code).map_err(|error| corrupt("currency", code, error))
 }
@@ -468,6 +465,14 @@ pub(crate) async fn list_operations<'e>(
     let to = filter.to.map(encode_date).transpose()?;
     let status = filter.status.map(|status| status.key());
     let contact_id = optional_hyphenated(filter.contact_id);
+    let after_date = filter
+        .after
+        .map(|(date, _)| encode_date(date))
+        .transpose()?;
+    let after_id = filter.after.map(|(_, id)| id.hyphenated());
+    let limit = i64::from(filter.limit);
+    // The ids are lowercase hyphenated text, which sorts like the UUID bytes PostgreSQL sorts by,
+    // so both engines walk the same order and the same cursor.
     sqlx::query_as!(
         OperationRow,
         r#"SELECT id AS "id!: Hyphenated", kind AS "kind!", op_date AS "op_date!",
@@ -480,13 +485,16 @@ pub(crate) async fn list_operations<'e>(
            WHERE (?1 IS NULL OR kind = ?1) AND (?2 IS NULL OR op_date >= ?2)
              AND (?3 IS NULL OR op_date <= ?3) AND (?4 IS NULL OR status = ?4)
              AND (?5 IS NULL OR contact_id = ?5)
-           ORDER BY op_date DESC, id DESC LIMIT ?6"#,
+             AND (?6 IS NULL OR (op_date, id) < (?6, ?7))
+           ORDER BY op_date DESC, id DESC LIMIT ?8"#,
         kind,
         from,
         to,
         status,
         contact_id,
-        LIST_LIMIT
+        after_date,
+        after_id,
+        limit
     )
     .fetch_all(executor)
     .await

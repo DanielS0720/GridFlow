@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use gridflow_core::{AccountRef, ExchangeRate, JournalEntry, Quantity, TaxTreatment};
 use gridflow_store::{
     MoneyMovement, Operation, OperationDetail, OperationFilter, OperationKind, OperationLine,
@@ -262,10 +262,39 @@ pub struct OperationResponse {
     pub operation: OperationDetailDto,
 }
 
-/// A list of operations, newest first.
+/// One page of operations, newest first.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct OperationsResponse {
     pub operations: Vec<OperationDto>,
+    /// Pass it as `cursor` to read the next page, or `null` on the last page. The text is
+    /// opaque: use it as it is.
+    #[schema(example = "2027-01-11_0192f5a0-0000-7000-8000-000000000001")]
+    pub next_cursor: Option<String>,
+}
+
+/// The most operations a page holds, and how many it holds when `limit` is left out.
+const MAX_PAGE: u32 = 500;
+
+/// The cursor that continues the list after `operation`: `<YYYY-MM-DD>_<uuid>`.
+fn encode_cursor(operation: &Operation) -> String {
+    format!("{}_{}", operation.date, operation.id)
+}
+
+/// The `(date, id)` a cursor stands for. Only the text [`encode_cursor`] writes is accepted:
+/// the lowercase hyphenated id, and a date of four digits.
+fn decode_cursor(text: &str) -> Result<(NaiveDate, Uuid), ApiError> {
+    let malformed = || ApiError::Validation("cursor is not valid".to_owned());
+    let (date_text, id_text) = text.split_once('_').ok_or_else(malformed)?;
+    let date = NaiveDate::parse_from_str(date_text, "%Y-%m-%d").map_err(|_| malformed())?;
+    let id = Uuid::parse_str(id_text).map_err(|_| malformed())?;
+    let canonical = (0..=9999).contains(&date.year())
+        && date.to_string() == date_text
+        && id.to_string() == id_text;
+    if canonical {
+        Ok((date, id))
+    } else {
+        Err(malformed())
+    }
 }
 
 /// Narrows the list of operations. Every parameter left out matches everything.
@@ -285,10 +314,16 @@ pub struct OperationsQuery {
     pub status: Option<OperationStatus>,
     /// Only operations with this contact.
     pub contact_id: Option<Uuid>,
+    /// How many operations to return, from 1 to 500. Defaults to 500.
+    pub limit: Option<u32>,
+    /// The `next_cursor` of the previous page: the list continues after it. Keep the other
+    /// parameters the same from page to page.
+    pub cursor: Option<String>,
 }
 
-/// Lists operations, newest first (by date, then id), at most 500. Any signed-in user can read
-/// them.
+/// Lists operations, newest first (by date, then id), a page at a time: at most `limit` (500 by
+/// default) come back with a `next_cursor` to pass as `cursor` for the next page, or `null` when
+/// there are no more. Any signed-in user can read them.
 #[utoipa::path(
     get,
     path = "/operations",
@@ -299,7 +334,7 @@ pub struct OperationsQuery {
         (status = 200, description = "The matching operations", body = OperationsResponse),
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
-        (status = 422, description = "A parameter is invalid or unknown (`validation_error`)", body = ErrorBody),
+        (status = 422, description = "A parameter is invalid or unknown, `limit` is outside 1 to 500 or `cursor` is not one this API gave (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )
 )]
@@ -308,7 +343,17 @@ pub async fn list_operations(
     _user: AuthUser,
     ApiQuery(query): ApiQuery<OperationsQuery>,
 ) -> Result<Json<OperationsResponse>, ApiError> {
-    let operations = state
+    let limit = match query.limit {
+        None => MAX_PAGE,
+        Some(limit) if (1..=MAX_PAGE).contains(&limit) => limit,
+        Some(_) => {
+            return Err(ApiError::Validation(format!(
+                "limit must be between 1 and {MAX_PAGE}"
+            )));
+        }
+    };
+    let after = query.cursor.as_deref().map(decode_cursor).transpose()?;
+    let mut operations = state
         .store
         .list_operations(OperationFilter {
             kind: query.kind,
@@ -316,10 +361,20 @@ pub async fn list_operations(
             to: query.to,
             status: query.status,
             contact_id: query.contact_id,
+            after,
+            limit: limit + 1,
         })
         .await?;
+    let has_more = operations.len() > limit as usize;
+    operations.truncate(limit as usize);
+    let next_cursor = if has_more {
+        operations.last().map(encode_cursor)
+    } else {
+        None
+    };
     Ok(Json(OperationsResponse {
         operations: operations.into_iter().map(Into::into).collect(),
+        next_cursor,
     }))
 }
 
@@ -415,5 +470,32 @@ mod tests {
         assert_eq!(rate("17.5"), "17.500000");
         assert_eq!(rate("0.000001"), "0.000001");
         assert_eq!(rate("20"), "20.000000");
+    }
+
+    #[test]
+    fn a_cursor_names_a_date_and_an_id() {
+        let id = Uuid::from_u128(0x0192_f5a0_0000_7000_8000_0000_0000_0001);
+        let date = NaiveDate::from_ymd_opt(2027, 1, 11).unwrap();
+        let text = "2027-01-11_0192f5a0-0000-7000-8000-000000000001";
+        assert_eq!(decode_cursor(text).unwrap(), (date, id));
+        assert_eq!(format!("{date}_{id}"), text);
+    }
+
+    #[test]
+    fn only_the_cursor_text_the_api_writes_is_accepted() {
+        let id = "0192f5a0-0000-7000-8000-000000000001";
+        for text in [
+            String::new(),
+            "_".to_owned(),
+            format!("2027-01-11{id}"),
+            format!("2027-1-11_{id}"),
+            format!("2027-01-11_{}", id.to_uppercase()),
+            format!("2027-01-11_{}", id.replace('-', "")),
+            format!("+12027-01-11_{id}"),
+            format!("2027-02-30_{id}"),
+            format!("2027-01-11_{id}_"),
+        ] {
+            assert!(decode_cursor(&text).is_err(), "{text}");
+        }
     }
 }

@@ -387,9 +387,9 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
   - `Store::list_operations` returns at most `limit` rows. The API asks for `limit + 1` to detect more.
   - `GET /operations?limit=&cursor=` → `{ operations, next_cursor: string | null }`. The cursor is opaque text `"<YYYY-MM-DD>_<uuid>"` (a malformed one → 422). `limit` outside 1..=500 → 422.
 
-- [ ] **Step 1: Write the failing tests:** contract `list_operations_pages_without_gaps_or_repeats` (7 operations on 3 dates, pages of 3 → 3+3+1, union equals the full list, same order); API `operations_next_cursor_walks_all_pages` (limit 2 over 5 operations → 3 pages, last `next_cursor: null`); `bad_cursor_422`; `limit_501_422`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): paginate the operations list`.
+- [x] **Step 1: Write the failing tests:** contract `list_operations_pages_without_gaps_or_repeats` (7 operations on 3 dates, pages of 3 → 3+3+1, union equals the full list, same order); API `operations_next_cursor_walks_all_pages` (limit 2 over 5 operations → 3 pages, last `next_cursor: null`); `bad_cursor_422`; `limit_501_422`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): paginate the operations list`.
 
 ---
 

@@ -1,12 +1,12 @@
 {
-  "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: Hyphenated\", kind AS \"kind!\", op_date AS \"op_date!\",\n                  contact_id AS \"contact_id?: Hyphenated\", currency AS \"currency!\",\n                  rate_micro AS \"rate_micro?: i64\", memo AS \"memo!\", status AS \"status!\",\n                  related_id AS \"related_id?: Hyphenated\", cancels_id AS \"cancels_id?: Hyphenated\",\n                  journal_entry_id AS \"journal_entry_id!: Hyphenated\",\n                  created_by AS \"created_by!: Hyphenated\", created_at AS \"created_at!\"\n           FROM operations\n           WHERE (?1 IS NULL OR kind = ?1) AND (?2 IS NULL OR op_date >= ?2)\n             AND (?3 IS NULL OR op_date <= ?3) AND (?4 IS NULL OR status = ?4)\n             AND (?5 IS NULL OR contact_id = ?5)\n           ORDER BY op_date DESC, id DESC LIMIT ?6",
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, kind, op_date, contact_id, currency, rate_micro, memo, status, related_id,\n                cancels_id, journal_entry_id, created_by, created_at\n         FROM operations\n         WHERE ($1::TEXT IS NULL OR kind = $1) AND ($2::DATE IS NULL OR op_date >= $2)\n           AND ($3::DATE IS NULL OR op_date <= $3) AND ($4::TEXT IS NULL OR status = $4)\n           AND ($5::UUID IS NULL OR contact_id = $5)\n           AND ($6::DATE IS NULL OR (op_date, id) < ($6, $7::UUID))\n         ORDER BY op_date DESC, id DESC LIMIT $8",
   "describe": {
     "columns": [
       {
-        "name": "id!: Hyphenated",
         "ordinal": 0,
-        "type_info": "Text",
+        "name": "id",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "operations",
@@ -15,8 +15,8 @@
         }
       },
       {
-        "name": "kind!",
         "ordinal": 1,
+        "name": "kind",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -26,9 +26,9 @@
         }
       },
       {
-        "name": "op_date!",
         "ordinal": 2,
-        "type_info": "Text",
+        "name": "op_date",
+        "type_info": "Date",
         "origin": {
           "Table": {
             "table": "operations",
@@ -37,9 +37,9 @@
         }
       },
       {
-        "name": "contact_id?: Hyphenated",
         "ordinal": 3,
-        "type_info": "Text",
+        "name": "contact_id",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "operations",
@@ -48,8 +48,8 @@
         }
       },
       {
-        "name": "currency!",
         "ordinal": 4,
+        "name": "currency",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -59,9 +59,9 @@
         }
       },
       {
-        "name": "rate_micro?: i64",
         "ordinal": 5,
-        "type_info": "Integer",
+        "name": "rate_micro",
+        "type_info": "Int8",
         "origin": {
           "Table": {
             "table": "operations",
@@ -70,8 +70,8 @@
         }
       },
       {
-        "name": "memo!",
         "ordinal": 6,
+        "name": "memo",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -81,8 +81,8 @@
         }
       },
       {
-        "name": "status!",
         "ordinal": 7,
+        "name": "status",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -92,9 +92,9 @@
         }
       },
       {
-        "name": "related_id?: Hyphenated",
         "ordinal": 8,
-        "type_info": "Text",
+        "name": "related_id",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "operations",
@@ -103,9 +103,9 @@
         }
       },
       {
-        "name": "cancels_id?: Hyphenated",
         "ordinal": 9,
-        "type_info": "Text",
+        "name": "cancels_id",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "operations",
@@ -114,9 +114,9 @@
         }
       },
       {
-        "name": "journal_entry_id!: Hyphenated",
         "ordinal": 10,
-        "type_info": "Text",
+        "name": "journal_entry_id",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "operations",
@@ -125,9 +125,9 @@
         }
       },
       {
-        "name": "created_by!: Hyphenated",
         "ordinal": 11,
-        "type_info": "Text",
+        "name": "created_by",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "operations",
@@ -136,9 +136,9 @@
         }
       },
       {
-        "name": "created_at!",
         "ordinal": 12,
-        "type_info": "Text",
+        "name": "created_at",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "operations",
@@ -148,7 +148,16 @@
       }
     ],
     "parameters": {
-      "Right": 6
+      "Left": [
+        "Text",
+        "Date",
+        "Date",
+        "Text",
+        "Uuid",
+        "Date",
+        "Uuid",
+        "Int8"
+      ]
     },
     "nullable": [
       false,
@@ -166,5 +175,5 @@
       false
     ]
   },
-  "hash": "dbaeb67ce86a3c66df17c34c5a0f8423e440df7b5b9a9f704836434289ac2d1f"
+  "hash": "224d1e5938606816280a026c0917e3915504e0231c26968763dc44c5d6403d0b"
 }

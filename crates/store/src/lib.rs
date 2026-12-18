@@ -265,7 +265,10 @@ pub trait Store: Send + Sync {
     async fn operation_detail(&self, id: Uuid) -> Result<OperationDetail, StoreError>;
 
     /// The operations that match `filter`, newest first: by date descending, then id
-    /// descending. At most 500 are returned.
+    /// descending. At most `filter.limit` are returned (500 by default), starting after
+    /// `filter.after` when it is set, so a long list is read page by page: each page's
+    /// `after` is the `(date, id)` of the last row of the previous one. The store takes any
+    /// `limit` as it is: the caller bounds it.
     async fn list_operations(&self, filter: OperationFilter) -> Result<Vec<Operation>, StoreError>;
 
     /// The open items of `kind`, by due date (those without one last) and then id. With

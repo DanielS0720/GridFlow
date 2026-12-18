@@ -617,7 +617,10 @@ async fn operation_and_open_item_reads_validate_their_input() {
             &token,
         )
         .await;
-        assert_eq!((status, body), (200, json!({ "operations": [] })));
+        assert_eq!(
+            (status, body),
+            (200, json!({ "operations": [], "next_cursor": null }))
+        );
     }
 }
 
