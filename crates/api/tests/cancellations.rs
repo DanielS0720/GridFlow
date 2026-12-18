@@ -1,10 +1,13 @@
 mod common;
 
+use std::time::Duration;
+
 use chrono::NaiveDate;
 use common::{
     TestApp, account, assert_error, category_id, created, engines, get, net, operation_id, post,
     product, stock, vat16,
 };
+use gridflow_core::{AccountRef, Quantity, SystemAccount};
 use serde_json::{Value, json};
 
 type LayerView = (i32, String, i64, String, i64, bool);
@@ -1221,5 +1224,198 @@ async fn the_openapi_document_describes_cancellations() {
         }
         let request = &document["components"]["schemas"]["CancelRequest"];
         assert_eq!(request["required"], json!(["date"]));
+    }
+}
+
+async fn ledger(app: &TestApp, account: SystemAccount) -> i64 {
+    app.store()
+        .account_balance(&AccountRef::System(account), day("2027-12-31"))
+        .await
+        .unwrap()
+}
+
+async fn open_base(app: &TestApp, token: &str, kind: &str) -> i64 {
+    let (status, body) = get(app, &format!("/open-items?kind={kind}&open=true"), token).await;
+    assert_eq!(status, 200, "{}: {body}", app.engine);
+    body["open_items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["outstanding_base"].as_i64().unwrap())
+        .sum()
+}
+
+async fn assert_books_agree(app: &TestApp, token: &str) {
+    let (status, body) = get(app, "/products", token).await;
+    assert_eq!(status, 200, "{}: {body}", app.engine);
+    let stock_value: i64 = body["products"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|product| product["stock_value_base"].as_i64().unwrap())
+        .sum();
+    assert_eq!(
+        ledger(app, SystemAccount::Inventory).await,
+        stock_value,
+        "{}",
+        app.engine
+    );
+    assert_eq!(
+        ledger(app, SystemAccount::AccountsPayable).await,
+        -open_base(app, token, "payable").await,
+        "{}",
+        app.engine
+    );
+    assert_eq!(
+        ledger(app, SystemAccount::AccountsReceivable).await,
+        open_base(app, token, "receivable").await,
+        "{}",
+        app.engine
+    );
+}
+
+fn code(body: &Value) -> &str {
+    body["code"].as_str().unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_sale_racing_the_cancel_of_its_purchase_leaves_the_books_agreeing() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        for round in 0..4 {
+            let cable = product(&app, &token, &format!("Cable {round}"), false).await;
+            let bought = purchase(
+                &app,
+                &token,
+                "2027-01-10",
+                json!([line(&cable, "2", 40_000, json!("exempt"))]),
+            )
+            .await;
+            let body = json!({
+                "date": "2027-01-12",
+                "currency": "MXN",
+                "payment": credit(),
+                "lines": [line(&cable, "2", 100_000, vat16())],
+            });
+            let (sold, cancelling) = tokio::join!(
+                post(&app, "/sales", &token, &body),
+                cancel(&app, &token, &bought, "2027-03-01")
+            );
+            match (sold.0, cancelling.0) {
+                (201, 409) => {
+                    assert_eq!(code(&cancelling.1), "layer_consumed", "{}", app.engine);
+                    assert_eq!(status_of(&app, &token, &bought).await, "active");
+                    assert_eq!(
+                        layers(&app, &bought).await,
+                        vec![layer("2", 80_000, "0", 0, true)]
+                    );
+                }
+                (409, 201) => {
+                    assert_eq!(code(&sold.1), "insufficient_stock", "{}", app.engine);
+                    assert_eq!(
+                        layers(&app, &bought).await,
+                        vec![layer("2", 80_000, "2", 80_000, false)]
+                    );
+                }
+                other => panic!("{}: {other:?} {sold:?} {cancelling:?}", app.engine),
+            }
+            assert_eq!(stock(&app, &token, &cable).await, ("0".to_owned(), 0));
+            assert_books_agree(&app, &token).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_cancel_rereads_the_layers_a_sale_took_while_it_waited() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cable = product(&app, &token, "Cable", false).await;
+        let bought = purchase(
+            &app,
+            &token,
+            "2027-01-10",
+            json!([line(&cable, "2", 40_000, json!("exempt"))]),
+        )
+        .await;
+        let mut selling = app.store().begin().await.unwrap();
+        selling
+            .lock_products(&[uuid::Uuid::parse_str(&cable).unwrap()])
+            .await
+            .unwrap();
+        let taken = selling
+            .layers_for_operation(operation_id(&bought))
+            .await
+            .unwrap();
+
+        let mut cancelling = Box::pin(cancel(&app, &token, &bought, "2027-03-01"));
+        let early = tokio::time::timeout(Duration::from_millis(500), &mut cancelling).await;
+        assert!(early.is_err(), "{}: {early:?}", app.engine);
+        selling
+            .update_layer(taken[0].id, Quantity::ZERO, 0, true)
+            .await
+            .unwrap();
+        selling.commit().await.unwrap();
+
+        assert_error(&app, cancelling.await, 409, "layer_consumed");
+        assert_eq!(status_of(&app, &token, &bought).await, "active");
+        assert_eq!(
+            layers(&app, &bought).await,
+            vec![layer("2", 80_000, "0", 0, true)]
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_collection_racing_the_cancel_of_its_invoice_leaves_the_books_agreeing() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let pesos = account(&app, &token, "Caja", "MXN").await;
+        for round in 0..4 {
+            let cable = product(&app, &token, &format!("Cable {round}"), false).await;
+            purchase(
+                &app,
+                &token,
+                "2027-01-05",
+                json!([line(&cable, "1", 40_000, json!("exempt"))]),
+            )
+            .await;
+            let sold = sale(
+                &app,
+                &token,
+                "2027-01-10",
+                json!([line(&cable, "1", 100_000, vat16())]),
+            )
+            .await;
+            let item = open_item(&app, &token, "receivable", &sold).await;
+            let body = json!({
+                "date": "2027-01-20",
+                "money_account_id": pesos,
+                "amount": 116_000,
+                "allocations": [{ "open_item_id": item["id"], "amount": 116_000 }],
+            });
+            let (collected, cancelling) = tokio::join!(
+                post(&app, "/collections", &token, &body),
+                cancel(&app, &token, &sold, "2027-03-01")
+            );
+            match (collected.0, cancelling.0) {
+                (201, 409) => {
+                    assert_eq!(code(&cancelling.1), "has_dependents", "{}", app.engine);
+                    assert_eq!(status_of(&app, &token, &sold).await, "active");
+                    assert_eq!(
+                        owed(&app, &token, "receivable", &sold).await,
+                        (0, 0, 0, true)
+                    );
+                }
+                (422, 201) => {
+                    assert_eq!(
+                        owed(&app, &token, "receivable", &sold).await,
+                        (0, 0, 0, false)
+                    );
+                    assert_eq!(status_of(&app, &token, &sold).await, "cancelled");
+                }
+                other => panic!("{}: {other:?} {collected:?} {cancelling:?}", app.engine),
+            }
+            assert_books_agree(&app, &token).await;
+        }
     }
 }

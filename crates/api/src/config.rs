@@ -164,6 +164,16 @@ pub async fn open_store(url: &str) -> Result<Arc<dyn Store>, StoreError> {
     }
 }
 
+/// Opens an existing store as [`open_store`] does, but never creates a SQLite database file: a
+/// missing file is [`StoreError::NotFound`]. PostgreSQL never creates databases anyway.
+pub async fn open_existing_store(url: &str) -> Result<Arc<dyn Store>, StoreError> {
+    if url.starts_with("sqlite:") {
+        Ok(Arc::new(SqliteStore::connect_existing(url).await?))
+    } else {
+        open_store(url).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

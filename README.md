@@ -42,7 +42,7 @@ cargo run -p gridflow-api -- reset-owner <username>
 
 With an installed binary the command is `gridflow-api reset-owner <username>`. It asks for the new password twice, without showing it, and only for the username of an existing owner. The password follows the API rules (10 to 128 characters). The owner becomes active again if they were inactive, and every session of theirs is closed. The password is never an argument of the command, because other users of the machine could read it in the process list. In a script, pipe it in: `printf '%s\n' "$NEW_PASSWORD" | gridflow-api reset-owner <username>` reads the first line of standard input instead of asking.
 
-The command opens the database like the server does, so pending migrations are applied first (a SQLite file is copied to a backup before that). An owner who can still sign in does not need it: `PUT /api/v1/users/{id}/password` sets a new password for any user, owners included.
+The command opens the database of `GRIDFLOW_DATABASE_URL` like the server does, so pending migrations are applied first (a SQLite file is copied to a backup before that), but it never creates a database: a SQLite file that does not exist is reported as `database not found at <url>` and left uncreated, and a database where the business is not set up yet names its URL too, so check `GRIDFLOW_DATABASE_URL` before running the first-run setup. Passwords in the URL are hidden in these messages. An owner who can still sign in does not need it: `PUT /api/v1/users/{id}/password` sets a new password for any user, owners included.
 
 ## Exchange-rate suggestions (Banxico)
 

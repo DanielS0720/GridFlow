@@ -111,7 +111,8 @@ fn posting_date(
 
 /// Cancels operation `id`: validate → begin → lock the operation and the document it reduces →
 /// check its status, kind and dependents → lock its products, serial units, open items and fixed
-/// assets → check every rule → post the reversal and record the cancellation → undo the rows →
+/// assets, reading every mutable row a rule checks only after the lock that guards it → check
+/// every rule → post the reversal and record the cancellation → undo the rows →
 /// mark the original `cancelled` → commit.
 pub async fn cancel(
     store: &Arc<dyn Store>,
@@ -150,6 +151,11 @@ pub async fn cancel(
     if !products.is_empty() {
         ctx.tx.lock_products(&products).await?;
     }
+    // Read the created layers again now that their products are locked: a sale, adjustment or
+    // supplier return that took from one of them may have committed while this waited for the
+    // lock, and the copy read before it would still look untouched. A layer's product never
+    // changes, so the products locked above are still the right ones.
+    let created = ctx.tx.layers_for_operation(id).await?;
     let layer_ids: Vec<Uuid> = consumptions
         .iter()
         .map(|row| row.layer_id)

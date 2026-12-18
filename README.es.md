@@ -42,7 +42,7 @@ cargo run -p gridflow-api -- reset-owner <usuario>
 
 Con un binario instalado el comando es `gridflow-api reset-owner <usuario>`. Pide la contraseña nueva dos veces, sin mostrarla, y solo acepta el usuario de un dueño que exista. La contraseña sigue las reglas de la API (de 10 a 128 caracteres). El dueño vuelve a estar activo si estaba inactivo y se cierran todas sus sesiones. La contraseña nunca es un argumento del comando, porque otros usuarios de la máquina podrían leerla en la lista de procesos. En un script, envíala por la entrada estándar: `printf '%s\n' "$NUEVA_CONTRASENA" | gridflow-api reset-owner <usuario>` lee la primera línea de la entrada estándar en lugar de preguntarla.
 
-El comando abre la base de datos como lo hace el servidor, así que primero aplica las migraciones pendientes (un archivo SQLite se copia a un respaldo antes). Un dueño que todavía puede iniciar sesión no lo necesita: `PUT /api/v1/users/{id}/password` pone una contraseña nueva a cualquier usuario, dueños incluidos.
+El comando abre la base de datos de `GRIDFLOW_DATABASE_URL` como lo hace el servidor, así que primero aplica las migraciones pendientes (un archivo SQLite se copia a un respaldo antes), pero nunca crea una base de datos: un archivo SQLite que no existe se informa como `database not found at <url>` y no se crea, y una base de datos donde el negocio aún no está configurado también muestra su URL, así que revisa `GRIDFLOW_DATABASE_URL` antes de hacer la configuración inicial. Las contraseñas de la URL se ocultan en estos mensajes. Un dueño que todavía puede iniciar sesión no lo necesita: `PUT /api/v1/users/{id}/password` pone una contraseña nueva a cualquier usuario, dueños incluidos.
 
 ## Sugerencia de tipo de cambio (Banxico)
 

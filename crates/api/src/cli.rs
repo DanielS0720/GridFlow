@@ -7,7 +7,7 @@ use gridflow_store::{Role, Store, StoreError, normalize_username};
 use thiserror::Error;
 
 use crate::auth::password::{MAX_PASSWORD_CHARS, hash_password_blocking, validate_password};
-use crate::config::{database_url_from_env, open_store};
+use crate::config::{database_url_from_env, open_existing_store, redact_url_password};
 use crate::error::ApiError;
 
 /// What `--help` prints, and what follows a usage error.
@@ -19,7 +19,7 @@ Usage:
 
 The server is configured through environment variables (see the README). reset-owner only
 reads GRIDFLOW_DATABASE_URL (default sqlite://gridflow.db) and opens that database like the
-server does, applying pending migrations first.
+server does, applying pending migrations first, but it never creates a missing SQLite file.
 
 reset-owner never takes the password as an argument, which other users of the machine could
 read. On a terminal it asks for the new password twice, without echoing it. When standard
@@ -206,12 +206,27 @@ pub async fn reset_owner(
 }
 
 /// `gridflow-api reset-owner <username>`: opens the database of `GRIDFLOW_DATABASE_URL` the way
-/// the server does and resets the owner's password, reading it from the terminal or standard
-/// input.
+/// the server does, without ever creating a SQLite file, and resets the owner's password,
+/// reading it from the terminal or standard input. Errors about the database name it by its URL
+/// with any password hidden.
 pub async fn run_reset_owner(username: &str) -> Result<String, String> {
-    let store = open_store(&database_url_from_env())
-        .await
-        .map_err(|error| format!("cannot open the database: {error}"))?;
+    let url = database_url_from_env();
+    let shown = redact_url_password(&url);
+    let store = match open_existing_store(&url).await {
+        Ok(store) => store,
+        Err(StoreError::NotFound) => {
+            return Err(format!(
+                "database not found at {shown}; check GRIDFLOW_DATABASE_URL"
+            ));
+        }
+        Err(error) => return Err(format!("cannot open the database at {shown}: {error}")),
+    };
+    if !store.is_initialized().await.map_err(store_error)? {
+        return Err(format!(
+            "the business at {shown} is not set up yet: check GRIDFLOW_DATABASE_URL, and if it \
+             is the right database, start the server and complete the first-run setup first"
+        ));
+    }
     reset_owner(&*store, username, read_new_password).await
 }
 

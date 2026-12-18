@@ -603,7 +603,43 @@ async fn reset_owner_on_a_business_that_is_not_set_up_fails_clearly() {
         assert_eq!(run.code, Some(1), "{}", app.engine);
         assert!(run.stdout.is_empty(), "{}", run.stdout);
         assert!(run.stderr.contains("not set up"), "{}", run.stderr);
+        assert!(
+            run.stderr.contains("check GRIDFLOW_DATABASE_URL"),
+            "{}",
+            run.stderr
+        );
+        let shown = if app.engine == "sqlite" {
+            app.database_url.clone()
+        } else {
+            let mut url = url::Url::parse(&app.database_url).unwrap();
+            url.set_password(Some("***")).unwrap();
+            url.to_string()
+        };
+        assert!(run.stderr.contains(&shown), "{shown}: {}", run.stderr);
     }
+}
+
+#[test]
+fn reset_owner_never_creates_a_missing_sqlite_database() {
+    let dir = TempDir::new().unwrap();
+    let (url, path) = unused_sqlite_url(dir.path());
+    let run = run_cli(
+        &url,
+        &["reset-owner", "daniel"],
+        Some(&format!("{NEW_PASSWORD}\n")),
+    );
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert!(run.stdout.is_empty(), "{}", run.stdout);
+    assert!(
+        run.stderr.contains(&format!(
+            "database not found at {url}; check GRIDFLOW_DATABASE_URL"
+        )),
+        "{}",
+        run.stderr
+    );
+    assert_never_printed(&run, NEW_PASSWORD);
+    assert!(!path.exists(), "reset-owner created the database");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
 fn unused_sqlite_url(dir: &Path) -> (String, std::path::PathBuf) {

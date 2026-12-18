@@ -152,3 +152,58 @@ async fn rolled_back_post(url: &str) {
     );
     admin.close().await.expect("close the connection");
 }
+
+const BROKEN_SOURCE_PAIRS: [&str; 4] = [
+    "INSERT INTO cost_adjustments (operation_id, layer_id, serial_item_id, amount)
+     VALUES ('00000000-0000-0000-0000-000000000001', NULL, NULL, 1)",
+    "INSERT INTO cost_adjustments (operation_id, layer_id, serial_item_id, amount)
+     VALUES ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002',
+             '00000000-0000-0000-0000-000000000003', 1)",
+    "INSERT INTO operation_lines (operation_id, line_no, description, subtotal, tax_kind, tax,
+     total, subtotal_base, tax_base, source_operation_id, source_line_no)
+     VALUES ('00000000-0000-0000-0000-000000000001', 0, 'x', 1, 'exempt', 0, 1, 1, 0,
+             '00000000-0000-0000-0000-000000000004', NULL)",
+    "INSERT INTO operation_lines (operation_id, line_no, description, subtotal, tax_kind, tax,
+     total, subtotal_base, tax_base, source_operation_id, source_line_no)
+     VALUES ('00000000-0000-0000-0000-000000000001', 0, 'x', 1, 'exempt', 0, 1, 1, 0, NULL, 0)",
+];
+
+#[tokio::test]
+async fn source_pair_checks_refuse_half_a_source() {
+    let Ok(admin_url) = std::env::var(URL_VAR) else {
+        assert!(
+            std::env::var("CI").as_deref() != Ok("true"),
+            "{URL_VAR} must be set when CI=true"
+        );
+        println!("skipping: {URL_VAR} not set");
+        return;
+    };
+    let created = Mutex::new(Vec::new());
+    let url = fresh_database(&admin_url, &created).await;
+    let outcome = AssertUnwindSafe(refused_source_pairs(&url))
+        .catch_unwind()
+        .await;
+    drop_databases(&admin_url, &created).await;
+    if let Err(payload) = outcome {
+        resume_unwind(payload);
+    }
+}
+
+async fn refused_source_pairs(url: &str) {
+    let store = PgStore::connect(url)
+        .await
+        .expect("connect to the test database");
+    let mut admin = PgConnection::connect(url)
+        .await
+        .expect("connect to the test database");
+    for sql in BROKEN_SOURCE_PAIRS {
+        let error = sqlx::raw_sql(sql).execute(&mut admin).await.unwrap_err();
+        let code = error
+            .as_database_error()
+            .and_then(|error| error.code())
+            .map(|code| code.into_owned());
+        assert_eq!(code.as_deref(), Some("23514"), "{sql}: {error}");
+    }
+    admin.close().await.expect("close the connection");
+    drop(store);
+}
