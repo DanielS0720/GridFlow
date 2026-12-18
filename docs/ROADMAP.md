@@ -97,7 +97,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T16 | Lecturas de reportes I: foto de solo lectura, totales del libro, líneas, ingresos en efectivo (D4-A) | [#63](https://github.com/DanielS0720/GridFlow/pull/63) | ✅ |
 | T17 | Lecturas de reportes II: saldos a una fecha | [#64](https://github.com/DanielS0720/GridFlow/pull/64) | ✅ |
 | T18 | Consulta de reportes, textos en español/inglés y endpoint del estado de resultados | [#65](https://github.com/DanielS0720/GridFlow/pull/65) | ✅ |
-| T19 | Reportes de gastos, ventas e IVA | — | ✅ |
+| T19 | Reportes de gastos, ventas e IVA | [#66](https://github.com/DanielS0720/GridFlow/pull/66) | ✅ |
 | T20 | Reportes de inventario, por cobrar/por pagar, cuentas de dinero y activos fijos | — | 📝 |
 | T21 | Fuentes incluidas, Inter (D5-A), y SVG del Sankey | — | 📝 |
 | T22 | Endpoints del Sankey en SVG y PNG | — | 📝 |
