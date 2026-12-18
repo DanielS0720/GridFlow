@@ -50,13 +50,27 @@ impl SqliteStore {
     /// and applies the embedded migrations. An existing file with pending migrations is copied to
     /// a `.backup-v<version>-<timestamp>.db` file next to it first (see [`backup`]).
     pub async fn connect(url: &str) -> Result<SqliteStore, StoreError> {
+        SqliteStore::open(url, true).await
+    }
+
+    /// Opens the database file at `url` as [`SqliteStore::connect`] does, but never creates it:
+    /// a file that does not exist is [`StoreError::NotFound`] and is left uncreated. For tools,
+    /// such as a password reset, that must act on an existing database only.
+    pub async fn connect_existing(url: &str) -> Result<SqliteStore, StoreError> {
+        SqliteStore::open(url, false).await
+    }
+
+    async fn open(url: &str, create: bool) -> Result<SqliteStore, StoreError> {
         let options = SqliteConnectOptions::from_str(url)
             .map_err(backend)?
-            .create_if_missing(true)
+            .create_if_missing(create)
             .foreign_keys(true)
             .journal_mode(SqliteJournalMode::Wal)
             .busy_timeout(Duration::from_secs(5));
         let filename = options.get_filename().to_owned();
+        if !create && !filename.is_file() {
+            return Err(StoreError::NotFound);
+        }
         let pool = SqlitePoolOptions::new()
             .connect_with(options)
             .await
