@@ -626,14 +626,41 @@ async fn serial_out_and_in() {
         );
         assert_eq!(stock(&app, &token, &laptop).await, ("3".to_owned(), 1_000));
 
-        let reenter = adjustment(json!([serial_in(&laptop, json!(["SN-1"]), 100)]));
+        let held = adjustment(json!([serial_in(&laptop, json!(["NEW-1"]), 100)]));
         assert_error(
             &app,
-            post(&app, "/inventory-adjustments", &token, &reenter).await,
+            post(&app, "/inventory-adjustments", &token, &held).await,
             409,
             "serial_taken",
         );
         assert_eq!(adjustments_count(&app, &token).await, 3);
+
+        let reenter = adjustment(json!([serial_in(&laptop, json!(["SN-1"]), 100)]));
+        created(
+            &app,
+            "/inventory-adjustments",
+            &token,
+            "operation",
+            &reenter,
+        )
+        .await;
+        let mut sn1: Vec<(String, String)> = serial_statuses(&app, &token, &laptop)
+            .await
+            .into_iter()
+            .filter(|(serial, _)| serial == "SN-1")
+            .collect();
+        sn1.sort();
+        assert_eq!(
+            sn1,
+            vec![
+                ("SN-1".to_owned(), "in_stock".to_owned()),
+                ("SN-1".to_owned(), "written_off".to_owned()),
+            ],
+            "{}",
+            app.engine
+        );
+        assert_eq!(adjustments_count(&app, &token).await, 4);
+        assert_eq!(stock(&app, &token, &laptop).await, ("4".to_owned(), 1_100));
     }
 }
 

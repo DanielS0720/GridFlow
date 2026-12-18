@@ -34,7 +34,7 @@ use crate::error::ApiError;
 use crate::ops::asset::annual_rate;
 use crate::ops::document::{check_active, check_serials, invalid, parse_currency};
 use crate::ops::money::base_value;
-use crate::ops::stock::read_units;
+use crate::ops::stock::{any_live, read_units};
 use crate::ops::{Posted, PostingContext, checked_sum, referenced};
 use crate::validate;
 
@@ -456,7 +456,7 @@ pub async fn opening(
     let units = read_units(&mut ctx, &serials_by_product).await?;
     // Defensive: a live serial item belongs to an active operation, which already made this
     // request `409 opening_exists`, so this cannot be reached through the API.
-    if units.values().any(|found| !found.is_empty()) {
+    if any_live(&units) {
         return Err(ApiError::Conflict("serial_taken"));
     }
     let depreciated_through = month_end(request.date)?;

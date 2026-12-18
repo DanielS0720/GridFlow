@@ -359,7 +359,9 @@ pub async fn get_operation(
 /// closed period it posts on `date`, which must be open. The original's status becomes
 /// `cancelled`, and its effects are undone: layers it created become inactive and serial units
 /// it brought in become `cancelled` (a customer return's go back to `sold`), which needs them
-/// untouched and in stock; goods it took out go back on their layers or back in stock; cost a
+/// untouched and in stock; goods it took out go back on their layers or back in stock, except
+/// that a unit returned to the supplier or written off stays out (`409 serial_taken`) when its
+/// serial number belongs to another unit in stock or sold by then; cost a
 /// purchase discount took off a layer or serial units is added back, which needs them untouched
 /// and in stock; its own open items stop counting; what it settled of other open items is owed
 /// again, base value and pending VAT included; and its money movements are reversed by negated
@@ -382,7 +384,7 @@ pub async fn get_operation(
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
         (status = 404, description = "There is no such operation (`not_found`)", body = ErrorBody),
-        (status = 409, description = "The operation is already cancelled (`already_cancelled`); it is a cancellation or a depreciation (`not_cancellable`); other active operations depend on it, including an asset's depreciation and disposal (`has_dependents`); stock it brought in was already used or its serial units left stock (`layer_consumed`); the reversal's date is in a closed period, or cancelling an asset disposal would leave its asset owing depreciation for a closed month (`period_closed`); or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 409, description = "The operation is already cancelled (`already_cancelled`); it is a cancellation or a depreciation (`not_cancellable`); other active operations depend on it, including an asset's depreciation and disposal (`has_dependents`); stock it brought in was already used or its serial units left stock (`layer_consumed`); cancelling a supplier return or a write-off would bring back a unit whose serial number belongs to another unit in stock or sold since (`serial_taken`); the reversal's date is in a closed period, or cancelling an asset disposal would leave its asset owing depreciation for a closed month (`period_closed`); or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
         (status = 422, description = "The id is not a UUID, the memo is too long, the date is before the opening balance, or the body is not the expected JSON (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )

@@ -39,8 +39,9 @@ pub enum ApiError {
     /// `409` with a stable code. Besides the uniqueness codes of master data (`username_taken`,
     /// `name_taken`, `sku_taken`), operations use: `period_closed` (dated in a closed period),
     /// `insufficient_stock` (see also [`ApiError::InsufficientStockAtDate`] and
-    /// [`ApiError::SerialUnavailableAtDate`]), `serial_taken` (the serial number exists for the product on a
-    /// non-cancelled item),
+    /// [`ApiError::SerialUnavailableAtDate`]), `serial_taken` (a unit in stock or sold already
+    /// has the serial number; also when cancelling a supplier return or a write-off would give
+    /// two live units the same serial),
     /// `serial_unavailable` (unknown, sold or otherwise not in stock), `layer_consumed` (stock
     /// it brought in was already used), `has_dependents` (other active operations depend on
     /// it), `already_cancelled`, `not_cancellable`, `asset_not_active` (a disposed fixed asset

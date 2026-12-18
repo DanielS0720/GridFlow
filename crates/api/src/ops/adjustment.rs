@@ -17,7 +17,7 @@ use crate::error::ApiError;
 use crate::ops::document::{
     check_active, check_memo_and_lines, check_serials, distinct_serials, invalid,
 };
-use crate::ops::stock::{StockOut, add_stock, moves_stock, read_units};
+use crate::ops::stock::{StockOut, add_stock, holds, moves_stock, read_units};
 use crate::ops::{PostingContext, checked_sum, referenced};
 
 /// Why stock changes.
@@ -222,11 +222,10 @@ pub async fn adjust(
                 (0, cost)
             }
             Change::CountSurplus { value_base } => {
-                let known = units.get(&product.id);
                 if line
                     .serials
                     .iter()
-                    .any(|serial| known.is_some_and(|found| found.contains_key(serial)))
+                    .any(|serial| holds(&units, product.id, serial))
                 {
                     return Err(ApiError::Conflict("serial_taken"));
                 }

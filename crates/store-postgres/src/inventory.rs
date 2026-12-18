@@ -282,8 +282,10 @@ pub(crate) async fn consumptions_for_operation<'e>(
     .collect())
 }
 
-/// The items of a product whose serial is in `serials`, in that order, once each. The rows are
-/// taken `FOR UPDATE` in ascending id order.
+/// The items of a product whose serial is in `serials`, in that order, once each: for each serial
+/// the live item (`in_stock` or `sold`) if there is one, else the newest item by id that is not
+/// cancelled. Every item of those serials that is not cancelled is taken `FOR UPDATE` in
+/// ascending id order, the ones that are not chosen included.
 pub(crate) async fn serial_items(
     conn: &mut PgConnection,
     product_id: Uuid,
@@ -304,9 +306,18 @@ pub(crate) async fn serial_items(
     .fetch_all(conn)
     .await
     .map_err(backend)?;
+    // The rows come in ascending id order, so a later item of the same serial is the newer one,
+    // and it replaces the one held so far unless that one is live. There is at most one live
+    // item per serial.
     let mut found: HashMap<String, SerialItem> = HashMap::with_capacity(rows.len());
     for row in rows {
         let item = row.into_item()?;
+        if found
+            .get(&item.serial)
+            .is_some_and(|held| held.status.is_live())
+        {
+            continue;
+        }
         found.insert(item.serial.clone(), item);
     }
     // Taking each item out of the map as it is found drops repeated serials.
@@ -342,13 +353,13 @@ pub(crate) async fn insert_serial_item(
     conn: &mut PgConnection,
     item: &SerialItem,
 ) -> Result<(), StoreError> {
-    // `ON CONFLICT DO NOTHING` names only the (product, serial) rule of the items that are not
-    // cancelled, so an id that already exists is still an error, and a taken serial is told
-    // apart without aborting the transaction.
+    // `ON CONFLICT DO NOTHING` names only the (product, serial) rule of the live items (in stock
+    // or sold), so an id that already exists is still an error, and a taken serial is told apart
+    // without aborting the transaction.
     let result = sqlx::query!(
         "INSERT INTO serial_items (id, product_id, serial, cost, status)
          VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (product_id, serial) WHERE status <> 'cancelled' DO NOTHING",
+         ON CONFLICT (product_id, serial) WHERE status IN ('in_stock', 'sold') DO NOTHING",
         item.id,
         item.product_id,
         item.serial,

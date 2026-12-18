@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO serial_items (id, product_id, serial, cost, status)\n         VALUES (?, ?, ?, ?, ?)\n         ON CONFLICT (product_id, serial) WHERE status IN ('in_stock', 'sold') DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "2d20839ee010091f9e4a9010f93a184b349d881567b741a4ad07c9654455480c"
+}

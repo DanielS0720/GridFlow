@@ -1024,6 +1024,192 @@ async fn cancel_supplier_return() {
 }
 
 #[tokio::test]
+async fn cancel_supplier_return_when_serial_reused() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let phone = product(&app, &token, "Phone", true).await;
+        let bought = purchase(
+            &app,
+            &token,
+            "2027-01-05",
+            json!([serial_line(&phone, 30_000, &["SN1", "SN2"])]),
+        )
+        .await;
+        let back = reduce(
+            &app,
+            &token,
+            "/supplier-returns",
+            "purchase_id",
+            &bought,
+            json!([{ "source_line_no": 0, "quantity": "1", "serials": ["SN1"] }]),
+        )
+        .await;
+        let again = purchase(
+            &app,
+            &token,
+            "2027-01-25",
+            json!([serial_line(&phone, 40_000, &["SN1"])]),
+        )
+        .await;
+        assert_eq!(
+            serials(&app, &token, &phone).await,
+            vec![
+                unit("SN1", 30_000, "returned"),
+                unit("SN1", 40_000, "in_stock"),
+                unit("SN2", 30_000, "in_stock")
+            ]
+        );
+
+        refused(&app, &token, &back, "2027-03-01", "serial_taken", &[&phone]).await;
+        assert_eq!(status_of(&app, &token, &back).await, "active");
+
+        cancelled(&app, &token, &again).await;
+        cancelled(&app, &token, &back).await;
+        assert_eq!(
+            serials(&app, &token, &phone).await,
+            vec![
+                unit("SN1", 30_000, "in_stock"),
+                unit("SN1", 40_000, "cancelled"),
+                unit("SN2", 30_000, "in_stock")
+            ],
+            "{}",
+            app.engine
+        );
+        assert_eq!(
+            stock(&app, &token, &phone).await,
+            ("2".to_owned(), 60_000),
+            "{}",
+            app.engine
+        );
+    }
+}
+
+#[tokio::test]
+async fn cancel_write_off_when_serial_reused() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let phone = product(&app, &token, "Phone", true).await;
+        purchase(
+            &app,
+            &token,
+            "2027-01-05",
+            json!([serial_line(&phone, 30_000, &["SN1", "SN2"])]),
+        )
+        .await;
+        let out = adjust(
+            &app,
+            &token,
+            json!([{ "product_id": phone, "kind": "shrinkage", "direction": "out", "quantity": "1", "serials": ["SN1"] }]),
+        )
+        .await;
+        let again = purchase(
+            &app,
+            &token,
+            "2027-02-05",
+            json!([serial_line(&phone, 40_000, &["SN1"])]),
+        )
+        .await;
+
+        refused(&app, &token, &out, "2027-03-01", "serial_taken", &[&phone]).await;
+
+        cancelled(&app, &token, &again).await;
+        cancelled(&app, &token, &out).await;
+        assert_eq!(
+            serials(&app, &token, &phone).await,
+            vec![
+                unit("SN1", 30_000, "in_stock"),
+                unit("SN1", 40_000, "cancelled"),
+                unit("SN2", 30_000, "in_stock")
+            ],
+            "{}",
+            app.engine
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_older_unit_brought_back_is_the_live_one() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let phone = product(&app, &token, "Phone", true).await;
+        let first = purchase(
+            &app,
+            &token,
+            "2027-01-05",
+            json!([serial_line(&phone, 30_000, &["SN1"])]),
+        )
+        .await;
+        let first_back = reduce(
+            &app,
+            &token,
+            "/supplier-returns",
+            "purchase_id",
+            &first,
+            json!([{ "source_line_no": 0, "quantity": "1", "serials": ["SN1"] }]),
+        )
+        .await;
+        let second = purchase(
+            &app,
+            &token,
+            "2027-01-25",
+            json!([serial_line(&phone, 40_000, &["SN1"])]),
+        )
+        .await;
+        let second_back = created(
+            &app,
+            "/supplier-returns",
+            &token,
+            "operation",
+            &json!({
+                "date": "2027-02-01",
+                "purchase_id": second["id"],
+                "lines": [{ "source_line_no": 0, "quantity": "1", "serials": ["SN1"] }],
+            }),
+        )
+        .await;
+        assert_eq!(
+            serials(&app, &token, &phone).await,
+            vec![
+                unit("SN1", 30_000, "returned"),
+                unit("SN1", 40_000, "returned")
+            ]
+        );
+
+        cancelled(&app, &token, &first_back).await;
+        assert_eq!(
+            serials(&app, &token, &phone).await,
+            vec![
+                unit("SN1", 30_000, "in_stock"),
+                unit("SN1", 40_000, "returned")
+            ],
+            "{}",
+            app.engine
+        );
+        let sold = sale(
+            &app,
+            &token,
+            "2027-02-10",
+            json!([serial_line(&phone, 50_000, &["SN1"])]),
+        )
+        .await;
+        assert_eq!(net(&sold, "cost_of_sales"), 30_000, "{}", app.engine);
+        assert_eq!(
+            serials(&app, &token, &phone).await,
+            vec![unit("SN1", 30_000, "sold"), unit("SN1", 40_000, "returned")]
+        );
+        refused(
+            &app,
+            &token,
+            &second_back,
+            "2027-03-01",
+            "serial_taken",
+            &[&phone],
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
 async fn cancel_sale_discount() {
     for app in engines().await {
         let token = app.owner_token().await;
@@ -1217,6 +1403,7 @@ async fn the_openapi_document_describes_cancellations() {
             "not_cancellable",
             "has_dependents",
             "layer_consumed",
+            "serial_taken",
             "period_closed",
             "not_initialized",
         ] {

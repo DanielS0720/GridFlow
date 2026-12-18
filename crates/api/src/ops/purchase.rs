@@ -18,7 +18,7 @@ use crate::ops::document::{
     check_document, check_serials, due_date, invalid, parse_currency, plan_full_settlement,
 };
 use crate::ops::settlement::write_settlement;
-use crate::ops::stock::{add_stock, read_units};
+use crate::ops::stock::{add_stock, any_live, read_units};
 use crate::ops::{LineMoney, PaymentTerms, Posted, PostingContext, Warning, referenced};
 
 /// A purchase of goods for stock.
@@ -125,7 +125,7 @@ pub async fn purchase(
             .extend(line.serials.iter().cloned());
     }
     let units = read_units(&mut ctx, &serials_by_product).await?;
-    if units.values().any(|found| !found.is_empty()) {
+    if any_live(&units) {
         return Err(ApiError::Conflict("serial_taken"));
     }
     let cash_account = cash_account(&mut ctx, &request.payment).await?;
