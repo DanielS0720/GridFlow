@@ -1,0 +1,597 @@
+//! The income-statement Sankey as an SVG document (spec §8.3, §8.4), drawn from the geometry
+//! that `gridflow_core::sankey::layout` computes once for the app, the PNG and the PDF. Every
+//! number is printed from integer centi-pixels, so the same input always gives the same bytes.
+
+use std::fmt::Write as _;
+
+use gridflow_core::Currency;
+use gridflow_core::sankey::{LayoutOptions, SankeyModel, SankeyNodeId, SankeyNodeKind, layout};
+
+use super::BrandColours;
+use super::fonts::FONT_FAMILY;
+use super::format;
+use super::i18n::{Label, Lang, text};
+use crate::error::ApiError;
+
+/// Profit is green (spec §8.4).
+const PROFIT: &str = "#2E7D32";
+/// Cost, tax and loss are red (spec §8.4).
+const COST_OR_LOSS: &str = "#C62828";
+/// Revenue is neutral.
+const NEUTRAL: &str = "#546E7A";
+/// The background, so that the PNG is never transparent.
+const BACKGROUND: &str = "#FFFFFF";
+/// The opacity of a link band.
+const LINK_OPACITY: &str = "0.35";
+/// The space between a node and its label, in centi-pixels.
+const LABEL_GAP: i64 = 600;
+/// Where the baselines of a label's two lines sit, from the centre of its node, in
+/// centi-pixels: the name just above the centre and the amount below it.
+const NAME_BASELINE: i64 = -100;
+const AMOUNT_BASELINE: i64 = 1_200;
+/// A node name longer than this many characters is cut, ending in `…`.
+const MAX_NAME_CHARS: usize = 40;
+
+/// How the Sankey is dressed: the business's colours, the language of the fixed texts and the
+/// currency the amounts are in (the base currency).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SankeyStyle {
+    pub brand: BrandColours,
+    pub lang: Lang,
+    pub currency: Currency,
+}
+
+/// The fixed colour of a node kind.
+fn kind_colour(kind: SankeyNodeKind) -> &'static str {
+    match kind {
+        SankeyNodeKind::Revenue => NEUTRAL,
+        SankeyNodeKind::Profit => PROFIT,
+        SankeyNodeKind::Cost | SankeyNodeKind::Loss | SankeyNodeKind::Tax => COST_OR_LOSS,
+    }
+}
+
+/// Whether XML 1.0 allows `c` in a document. Characters it forbids (most control characters)
+/// would make the whole SVG unreadable, so they are dropped.
+fn is_xml_char(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
+}
+
+/// `value` safe inside XML text or a double- or single-quoted attribute.
+fn escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c if is_xml_char(c) => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// `name` cut to [`MAX_NAME_CHARS`] characters (not bytes), the last one `…`, when it is
+/// longer.
+fn cut(name: &str) -> String {
+    if name.chars().count() <= MAX_NAME_CHARS {
+        return name.to_owned();
+    }
+    let mut out: String = name.chars().take(MAX_NAME_CHARS - 1).collect();
+    out.push('…');
+    out
+}
+
+/// A canvas size: whole pixels without decimals (`1200`), otherwise px with two decimals.
+fn size(centi: i64) -> String {
+    if centi % 100 == 0 {
+        (centi / 100).to_string()
+    } else {
+        px(centi)
+    }
+}
+
+/// Draws `model` as an SVG document on a canvas of `options` size (spec §8.3, §8.4).
+///
+/// The `viewBox` is the canvas in px, on a white background. Then come the link bands, each
+/// filled with the colour of its source node's kind at 35 % opacity; the node rectangles in
+/// their fixed colours (green profit, red cost, tax and loss, neutral revenue); and the labels,
+/// in Inter: the node's name (from `names`, cut to 40 characters) in the brand's primary colour
+/// and its amount in the brand's secondary colour. Labels sit left of the node in the last
+/// column and right of it elsewhere. All text is XML-escaped. A model with no nodes shows a
+/// centred "Sin datos para este periodo" / "No data for this period".
+///
+/// Unusable options or a broken model are [`gridflow_core::CoreError::InvalidAmount`] from the
+/// layout, which is `422 validation_error`.
+pub fn sankey_svg(
+    model: &SankeyModel,
+    names: &dyn Fn(&SankeyNodeId) -> String,
+    style: &SankeyStyle,
+    options: &LayoutOptions,
+) -> Result<String, ApiError> {
+    let geometry = layout(model, options)?;
+    let (width, height) = (size(geometry.width), size(geometry.height));
+    let primary = escape(&style.brand.primary);
+    let secondary = escape(&style.brand.secondary);
+    let mut svg = String::new();
+    // Writing to a `String` cannot fail.
+    let _ = writeln!(
+        svg,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" \
+         viewBox=\"0 0 {width} {height}\">"
+    );
+    let _ = writeln!(
+        svg,
+        "<rect x=\"0\" y=\"0\" width=\"{width}\" height=\"{height}\" fill=\"{BACKGROUND}\"/>"
+    );
+    if model.nodes.is_empty() {
+        let message = escape(text(style.lang, Label::NoData));
+        let _ = writeln!(
+            svg,
+            "<text x=\"{}\" y=\"{}\" text-anchor=\"middle\" font-family=\"{FONT_FAMILY}\" \
+             font-size=\"16\" fill=\"{secondary}\">{message}</text>",
+            px(geometry.width / 2),
+            px(geometry.height / 2),
+        );
+        svg.push_str("</svg>\n");
+        return Ok(svg);
+    }
+
+    let _ = writeln!(svg, "<g fill-opacity=\"{LINK_OPACITY}\">");
+    for (link, band) in model.links.iter().zip(&geometry.links) {
+        let colour = kind_colour(model.nodes[link.source].kind);
+        let _ = writeln!(svg, "<path d=\"{}\" fill=\"{colour}\"/>", band.path);
+    }
+    svg.push_str("</g>\n<g>\n");
+    for (node, b) in model.nodes.iter().zip(&geometry.nodes) {
+        let _ = writeln!(
+            svg,
+            "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\"/>",
+            px(b.x),
+            px(b.y),
+            px(b.w),
+            px(b.h),
+            kind_colour(node.kind)
+        );
+    }
+    let _ = writeln!(
+        svg,
+        "</g>\n<g font-family=\"{FONT_FAMILY}\" font-size=\"12\">"
+    );
+    let last = model.nodes.iter().map(|n| n.column).max().unwrap_or(0);
+    for (node, b) in model.nodes.iter().zip(&geometry.nodes) {
+        let (x, anchor) = if node.column == last && last > 0 {
+            (b.x.saturating_sub(LABEL_GAP), "end")
+        } else {
+            (b.x.saturating_add(b.w).saturating_add(LABEL_GAP), "start")
+        };
+        // Saturating: the layout already refused sizes it cannot compute.
+        let centre = b.y.saturating_add(b.h / 2);
+        let name = escape(&cut(&names(&node.id)));
+        let amount = escape(&format::money(node.value, style.currency, style.lang));
+        let _ = writeln!(
+            svg,
+            "<text x=\"{}\" y=\"{}\" text-anchor=\"{anchor}\" font-weight=\"600\" \
+             fill=\"{primary}\">{name}</text>",
+            px(x),
+            px(centre.saturating_add(NAME_BASELINE)),
+        );
+        let _ = writeln!(
+            svg,
+            "<text x=\"{}\" y=\"{}\" text-anchor=\"{anchor}\" font-size=\"11\" \
+             fill=\"{secondary}\">{amount}</text>",
+            px(x),
+            px(centre.saturating_add(AMOUNT_BASELINE)),
+        );
+    }
+    svg.push_str("</g>\n</svg>\n");
+    Ok(svg)
+}
+
+/// Centi-pixels as px with exactly two decimals, from the integer: `-5` is `"-0.05"`.
+fn px(centi: i64) -> String {
+    let sign = if centi < 0 { "-" } else { "" };
+    let magnitude = centi.unsigned_abs();
+    format!("{sign}{}.{:02}", magnitude / 100, magnitude % 100)
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::response::IntoResponse;
+    use chrono::NaiveDate;
+    use gridflow_core::sankey::{SankeyGeometry, from_statement, layout};
+    use gridflow_core::{AccountRef, AccountTotal, DateRange, IncomeStatement, SystemAccount};
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::reports::{CategoryNames, node_label};
+
+    const CAT_A: u128 = 0xa;
+    const CAT_B: u128 = 0xb;
+    const CAT_COST: u128 = 0xc;
+    const CAT_RENT: u128 = 0xd;
+
+    const GOLDEN: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/golden/sankey_reference.svg"
+    );
+
+    fn total(
+        account: SystemAccount,
+        category: Option<u128>,
+        debit: i64,
+        credit: i64,
+    ) -> AccountTotal {
+        AccountTotal {
+            account: AccountRef::System(account),
+            category_id: category.map(Uuid::from_u128),
+            debit,
+            credit,
+        }
+    }
+
+    fn statement(totals: &[AccountTotal], unposted_depreciation: i64) -> IncomeStatement {
+        let from = NaiveDate::from_ymd_opt(2027, 1, 1).unwrap();
+        let to = NaiveDate::from_ymd_opt(2027, 3, 31).unwrap();
+        IncomeStatement::build(
+            DateRange::new(from, to).unwrap(),
+            totals,
+            unposted_depreciation,
+        )
+        .unwrap()
+    }
+
+    /// The Task 12 reference model: the Sankey of the Task 11 reference statement, 16 nodes in
+    /// columns 0 to 5 and 14 links.
+    fn reference_model() -> SankeyModel {
+        let s = statement(
+            &[
+                total(SystemAccount::Revenue, Some(CAT_A), 0, 700_000),
+                total(SystemAccount::Revenue, Some(CAT_B), 0, 300_000),
+                total(SystemAccount::CostOfSales, Some(CAT_COST), 400_000, 0),
+                total(SystemAccount::Shrinkage, None, 20_000, 0),
+                total(SystemAccount::OperatingExpenses, Some(CAT_RENT), 150_000, 0),
+                total(SystemAccount::Depreciation, None, 50_000, 0),
+                total(SystemAccount::FxGain, None, 0, 5_000),
+                total(SystemAccount::FxLoss, None, 2_000, 0),
+                total(SystemAccount::OtherExpenses, None, 3_000, 0),
+                total(SystemAccount::IncomeTax, None, 30_000, 0),
+            ],
+            10_000,
+        );
+        let model = from_statement(&s).unwrap();
+        assert_eq!((model.nodes.len(), model.links.len()), (16, 14));
+        model
+    }
+
+    fn net_loss_model() -> SankeyModel {
+        let s = statement(
+            &[
+                total(SystemAccount::Revenue, Some(CAT_A), 0, 100_000),
+                total(SystemAccount::CostOfSales, None, 50_000, 0),
+                total(SystemAccount::OperatingExpenses, Some(CAT_RENT), 150_000, 0),
+                total(SystemAccount::OtherIncome, None, 0, 30_000),
+                total(SystemAccount::OtherExpenses, None, 10_000, 0),
+            ],
+            0,
+        );
+        from_statement(&s).unwrap()
+    }
+
+    fn names(pairs: &[(u128, &str)]) -> CategoryNames {
+        pairs
+            .iter()
+            .map(|(id, name)| (Uuid::from_u128(*id), (*name).to_owned()))
+            .collect()
+    }
+
+    fn reference_names() -> CategoryNames {
+        names(&[
+            (CAT_A, "Ferretería"),
+            (CAT_B, "Plomería & Gas"),
+            (CAT_COST, "Mercancía"),
+            (CAT_RENT, "Renta del local"),
+        ])
+    }
+
+    fn style(lang: Lang) -> SankeyStyle {
+        SankeyStyle {
+            brand: BrandColours::default(),
+            lang,
+            currency: Currency::parse("MXN").unwrap(),
+        }
+    }
+
+    fn render(model: &SankeyModel, categories: &CategoryNames, lang: Lang) -> String {
+        let names = |id: &SankeyNodeId| node_label(*id, categories, lang);
+        sankey_svg(model, &names, &style(lang), &LayoutOptions::default()).unwrap()
+    }
+
+    fn geometry(model: &SankeyModel) -> SankeyGeometry {
+        layout(model, &LayoutOptions::default()).unwrap()
+    }
+
+    /// The `<rect>` element drawn for the node `id`.
+    fn node_rect<'a>(svg: &'a str, model: &SankeyModel, id: SankeyNodeId) -> &'a str {
+        let index = model.nodes.iter().position(|n| n.id == id).unwrap();
+        let node = &geometry(model).nodes[index];
+        let start = format!(
+            "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"",
+            px(node.x),
+            px(node.y),
+            px(node.w),
+            px(node.h)
+        );
+        let matches: Vec<&str> = svg.lines().filter(|l| l.starts_with(&start)).collect();
+        assert_eq!(matches.len(), 1, "{start}");
+        matches[0]
+    }
+
+    /// The `<text>` elements whose content is `content`.
+    fn texts_of<'a>(svg: &'a str, content: &str) -> Vec<&'a str> {
+        let end = format!(">{content}</text>");
+        svg.lines().filter(|l| l.ends_with(&end)).collect()
+    }
+
+    #[test]
+    fn svg_matches_golden() {
+        let model = reference_model();
+        let svg = render(&model, &reference_names(), Lang::Es);
+        if std::env::var_os("GRIDFLOW_BLESS").is_some_and(|v| v == "1") {
+            std::fs::write(GOLDEN, &svg).unwrap();
+        }
+        let golden = std::fs::read_to_string(GOLDEN).unwrap();
+        assert_eq!(
+            svg, golden,
+            "run with GRIDFLOW_BLESS=1 to rewrite the golden"
+        );
+
+        assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
+        assert!(svg.contains(" viewBox=\"0 0 1200 600\""));
+        assert!(svg.contains(" width=\"1200\" height=\"600\""));
+        assert!(svg.ends_with("</svg>\n"));
+        assert_eq!(svg.matches("<path ").count(), model.links.len());
+        assert_eq!(svg.matches("<rect ").count(), model.nodes.len() + 1);
+        assert!(svg.contains("font-family=\"Inter\""));
+        let g = geometry(&model);
+        for band in &g.links {
+            assert!(
+                svg.contains(&format!("d=\"{}\"", band.path)),
+                "{}",
+                band.path
+            );
+        }
+        let profit = node_rect(&svg, &model, SankeyNodeId::NetProfit);
+        assert!(profit.contains("fill=\"#2E7D32\""), "{profit}");
+        let revenue = node_rect(&svg, &model, SankeyNodeId::Revenue);
+        assert!(revenue.contains("fill=\"#546E7A\""), "{revenue}");
+        let tax = node_rect(&svg, &model, SankeyNodeId::IncomeTax);
+        assert!(tax.contains("fill=\"#C62828\""), "{tax}");
+        let cost = node_rect(&svg, &model, SankeyNodeId::CostOfSales);
+        assert!(cost.contains("fill=\"#C62828\""), "{cost}");
+        assert_eq!(texts_of(&svg, "Plomería &amp; Gas").len(), 1);
+        assert!(!svg.contains("Plomería & Gas"));
+        assert_eq!(texts_of(&svg, "Utilidad neta").len(), 1);
+        assert_eq!(texts_of(&svg, "$3,400.00").len(), 1);
+        assert_eq!(texts_of(&svg, "$10,000.00").len(), 1);
+    }
+
+    #[test]
+    fn links_take_the_colour_of_their_source() {
+        let model = reference_model();
+        let svg = render(&model, &reference_names(), Lang::Es);
+        let g = geometry(&model);
+        for (link, band) in model.links.iter().zip(&g.links) {
+            let colour = match model.nodes[link.source].id {
+                SankeyNodeId::RevenueCategory(_) | SankeyNodeId::Revenue => "#546E7A",
+                SankeyNodeId::OtherIncome => "#546E7A",
+                SankeyNodeId::CostOfSales | SankeyNodeId::OperatingExpenses => "#C62828",
+                _ => "#2E7D32",
+            };
+            let line = svg
+                .lines()
+                .find(|l| l.contains(&format!("d=\"{}\"", band.path)))
+                .unwrap();
+            assert!(line.contains(&format!("fill=\"{colour}\"")), "{line}");
+        }
+        assert!(svg.contains("<g fill-opacity=\"0.35\">"));
+        let links_at = svg.find("<path ").unwrap();
+        let nodes_at = svg.find("<rect x=\"0.00\"").unwrap();
+        let labels_at = svg.find("<text ").unwrap();
+        assert!(links_at < nodes_at && nodes_at < labels_at);
+    }
+
+    #[test]
+    fn names_are_xml_escaped() {
+        let model = reference_model();
+        let hostile = names(&[(CAT_A, "<b>\"A&B\"</b>"), (CAT_B, "O'Brien")]);
+        let svg = render(&model, &hostile, Lang::En);
+        assert_eq!(
+            texts_of(&svg, "&lt;b&gt;&quot;A&amp;B&quot;&lt;/b&gt;").len(),
+            1
+        );
+        assert_eq!(texts_of(&svg, "O&apos;Brien").len(), 1);
+        assert!(!svg.contains("<b>"));
+        assert!(!svg.contains("\"A&B\""));
+    }
+
+    #[test]
+    fn control_characters_are_dropped() {
+        let model = reference_model();
+        let odd = names(&[(CAT_A, "Tab\u{0}Null\u{1b}Esc")]);
+        let svg = render(&model, &odd, Lang::En);
+        assert_eq!(texts_of(&svg, "TabNullEsc").len(), 1);
+        assert!(!svg.contains('\u{0}') && !svg.contains('\u{1b}'));
+    }
+
+    #[test]
+    fn long_names_are_cut() {
+        let model = reference_model();
+        let long = "ñ".repeat(41);
+        let exact = "é".repeat(40);
+        let categories = names(&[(CAT_A, &long), (CAT_B, &exact)]);
+        let svg = render(&model, &categories, Lang::Es);
+        let cut = format!("{}…", "ñ".repeat(39));
+        assert_eq!(cut.chars().count(), 40);
+        assert_eq!(texts_of(&svg, &cut).len(), 1);
+        assert!(!svg.contains(&"ñ".repeat(40)));
+        assert_eq!(texts_of(&svg, &exact).len(), 1);
+    }
+
+    #[test]
+    fn labels_sit_beside_their_node() {
+        let model = reference_model();
+        let svg = render(&model, &reference_names(), Lang::Es);
+        let g = geometry(&model);
+        let last = model.nodes.iter().map(|n| n.column).max().unwrap();
+        for (node, (index, b)) in model.nodes.iter().zip(g.nodes.iter().enumerate()) {
+            let name = node_label(node.id, &reference_names(), Lang::Es);
+            let name = name.replace('&', "&amp;");
+            let label = texts_of(&svg, &name);
+            assert_eq!(label.len(), 1, "{index} {name}");
+            let expected = if node.column == last {
+                format!("<text x=\"{}\" ", px(b.x - 600))
+            } else {
+                format!("<text x=\"{}\" ", px(b.x + b.w + 600))
+            };
+            assert!(label[0].starts_with(&expected), "{}", label[0]);
+            let anchor = if node.column == last { "end" } else { "start" };
+            assert!(
+                label[0].contains(&format!("text-anchor=\"{anchor}\"")),
+                "{}",
+                label[0]
+            );
+        }
+    }
+
+    #[test]
+    fn empty_model_says_no_data() {
+        for (lang, message) in [
+            (Lang::Es, "Sin datos para este periodo"),
+            (Lang::En, "No data for this period"),
+        ] {
+            let svg = render(&SankeyModel::default(), &CategoryNames::new(), lang);
+            let found = texts_of(&svg, message);
+            assert_eq!(found.len(), 1, "{svg}");
+            assert!(
+                found[0].starts_with("<text x=\"600.00\" y=\"300.00\" text-anchor=\"middle\""),
+                "{}",
+                found[0]
+            );
+            assert!(found[0].contains("font-family=\"Inter\""));
+            assert!(svg.contains(" viewBox=\"0 0 1200 600\""));
+            assert!(!svg.contains("<path "));
+            assert_eq!(svg.matches("<rect ").count(), 1);
+        }
+    }
+
+    #[test]
+    fn loss_node_is_red() {
+        let model = net_loss_model();
+        let svg = render(&model, &reference_names(), Lang::Es);
+        let loss = node_rect(&svg, &model, SankeyNodeId::NetLoss);
+        assert!(loss.contains("fill=\"#C62828\""), "{loss}");
+        assert_eq!(texts_of(&svg, "Pérdida neta").len(), 1);
+        assert_eq!(texts_of(&svg, "$800.00").len(), 1);
+        assert_eq!(svg.matches("<path ").count(), model.links.len());
+    }
+
+    #[test]
+    fn view_box_follows_the_options() {
+        let model = reference_model();
+        let categories = reference_names();
+        let names = |id: &SankeyNodeId| node_label(*id, &categories, Lang::En);
+        let options = LayoutOptions {
+            width: 80_050,
+            height: 40_000,
+            ..LayoutOptions::default()
+        };
+        let svg = sankey_svg(&model, &names, &style(Lang::En), &options).unwrap();
+        assert!(svg.contains(" width=\"800.50\" height=\"400\" viewBox=\"0 0 800.50 400\""));
+    }
+
+    #[test]
+    fn bad_options_are_unprocessable() {
+        let categories = CategoryNames::new();
+        let names = |id: &SankeyNodeId| node_label(*id, &categories, Lang::Es);
+        for model in [reference_model(), SankeyModel::default()] {
+            for options in [
+                LayoutOptions {
+                    width: 0,
+                    ..LayoutOptions::default()
+                },
+                LayoutOptions {
+                    height: -1,
+                    ..LayoutOptions::default()
+                },
+            ] {
+                let error = sankey_svg(&model, &names, &style(Lang::Es), &options).unwrap_err();
+                assert!(matches!(error, ApiError::Validation(_)), "{error:?}");
+                assert_eq!(error.into_response().status().as_u16(), 422);
+            }
+        }
+    }
+
+    #[test]
+    fn same_input_same_svg() {
+        let model = reference_model();
+        assert_eq!(
+            render(&model, &reference_names(), Lang::Es),
+            render(&model, &reference_names(), Lang::Es)
+        );
+    }
+
+    /// The glyph groups of every text in `group`, outlined by usvg with the bundled fonts.
+    fn outlined_texts(group: &usvg::Group, found: &mut Vec<usize>) {
+        for node in group.children() {
+            match node {
+                usvg::Node::Group(inner) => outlined_texts(inner, found),
+                usvg::Node::Text(text) => found.push(text.flattened().children().len()),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn svg_is_well_formed_and_drawn_with_inter() {
+        let mut db = usvg::fontdb::Database::new();
+        for font in crate::reports::fonts::FONTS {
+            db.load_font_data(font.to_vec());
+        }
+        assert_eq!(db.len(), 4);
+        assert!(
+            db.faces()
+                .all(|face| face.families.iter().any(|(name, _)| name == FONT_FAMILY))
+        );
+        let options = usvg::Options {
+            fontdb: std::sync::Arc::new(db),
+            ..usvg::Options::default()
+        };
+        let hostile = names(&[(CAT_A, "<b>\"A&B\"</b>]]>"), (CAT_B, "Ñandú 🚀")]);
+        let svgs = [
+            (render(&reference_model(), &reference_names(), Lang::Es), 32),
+            (render(&reference_model(), &hostile, Lang::En), 32),
+            (render(&net_loss_model(), &reference_names(), Lang::Es), 20),
+            (render(&SankeyModel::default(), &hostile, Lang::Es), 1),
+        ];
+        for (svg, texts) in svgs {
+            let tree = usvg::Tree::from_str(&svg, &options).unwrap();
+            assert_eq!((tree.size().width(), tree.size().height()), (1200.0, 600.0));
+            let mut found = Vec::new();
+            outlined_texts(tree.root(), &mut found);
+            assert_eq!(found.len(), texts);
+            assert!(found.iter().all(|glyphs| *glyphs > 0), "{found:?}");
+        }
+    }
+
+    #[test]
+    fn px_has_two_decimals() {
+        assert_eq!(px(0), "0.00");
+        assert_eq!(px(5), "0.05");
+        assert_eq!(px(-5), "-0.05");
+        assert_eq!(px(123_456), "1234.56");
+        assert_eq!(px(i64::MIN), "-92233720368547758.08");
+    }
+}

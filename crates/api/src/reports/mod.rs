@@ -6,11 +6,14 @@ use std::collections::HashMap;
 
 use gridflow_core::sankey::SankeyNodeId;
 use gridflow_core::{DateRange, FiscalCalendar, LineKey, PeriodSpec, TaxRegime};
+use gridflow_store::BusinessProfile;
 use uuid::Uuid;
 
+pub mod fonts;
 pub mod format;
 pub mod i18n;
 pub mod query;
+pub mod svg;
 
 /// The builders, one per report.
 pub mod build {
@@ -63,6 +66,51 @@ impl Note {
             Note::IsrConfigInvalid => Label::NoteIsrConfigInvalid,
             Note::UnpostedDepreciation => Label::NoteUnpostedDepreciation,
             Note::SankeyUnavailable => Label::NoteSankeyUnavailable,
+        }
+    }
+}
+
+/// The business's brand colours (spec §8.4), each `#RRGGBB` in upper case. They go on headers,
+/// titles, accents and label text only; the colours that carry a meaning (profit, cost, loss)
+/// are fixed and never come from here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrandColours {
+    pub primary: String,
+    pub secondary: String,
+    pub accent: String,
+}
+
+impl Default for BrandColours {
+    /// The colours a new installation starts with: `#1F2937`, `#4B5563`, `#1565C0`.
+    fn default() -> Self {
+        BrandColours {
+            primary: "#1F2937".to_owned(),
+            secondary: "#4B5563".to_owned(),
+            accent: "#1565C0".to_owned(),
+        }
+    }
+}
+
+/// `value` in upper case when it is `#RRGGBB`, otherwise `fallback`.
+fn hex_colour(value: &str, fallback: String) -> String {
+    let digits = value.strip_prefix('#').unwrap_or_default();
+    if digits.len() == 6 && digits.chars().all(|c| c.is_ascii_hexdigit()) {
+        value.to_ascii_uppercase()
+    } else {
+        fallback
+    }
+}
+
+impl BrandColours {
+    /// The colours of a stored business profile. The API only stores `#RRGGBB` (Task 15); a
+    /// value that is not one anyway (a database edited by hand) falls back to the default
+    /// colour, so that it can never break the markup of a report.
+    pub fn from_profile(profile: &BusinessProfile) -> BrandColours {
+        let default = BrandColours::default();
+        BrandColours {
+            primary: hex_colour(&profile.brand_primary, default.primary),
+            secondary: hex_colour(&profile.brand_secondary, default.secondary),
+            accent: hex_colour(&profile.brand_accent, default.accent),
         }
     }
 }
@@ -256,5 +304,43 @@ mod tests {
             assert_eq!(note.key(), key);
             assert!(!text(Lang::Es, note.label()).is_empty());
         }
+    }
+
+    fn profile(primary: &str, secondary: &str, accent: &str) -> BusinessProfile {
+        BusinessProfile {
+            legal_name: None,
+            tax_id: None,
+            address: None,
+            phone: None,
+            email: None,
+            website: None,
+            brand_primary: primary.to_owned(),
+            brand_secondary: secondary.to_owned(),
+            brand_accent: accent.to_owned(),
+        }
+    }
+
+    #[test]
+    fn brand_colours_come_from_the_profile() {
+        assert_eq!(
+            BrandColours::default(),
+            BrandColours {
+                primary: "#1F2937".to_owned(),
+                secondary: "#4B5563".to_owned(),
+                accent: "#1565C0".to_owned(),
+            }
+        );
+        assert_eq!(
+            BrandColours::from_profile(&profile("#0A1B2C", "#abcdef", "#00FF7F")),
+            BrandColours {
+                primary: "#0A1B2C".to_owned(),
+                secondary: "#ABCDEF".to_owned(),
+                accent: "#00FF7F".to_owned(),
+            }
+        );
+        assert_eq!(
+            BrandColours::from_profile(&profile("red\"/><script>", "#12345", "")),
+            BrandColours::default()
+        );
     }
 }
