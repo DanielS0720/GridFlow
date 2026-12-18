@@ -85,6 +85,17 @@ pub enum Label {
     VatPayable,
     VatInFavour,
     VatZero,
+    NoContact,
+    UnclassifiedAdjustments,
+    BucketNotDue,
+    BucketD1To30,
+    BucketD31To60,
+    BucketD61To90,
+    BucketOver90,
+    BucketNoDueDate,
+    AssetActive,
+    AssetDisposed,
+    AssetFullyDepreciated,
 }
 
 impl Label {
@@ -140,6 +151,17 @@ impl Label {
         Label::VatPayable,
         Label::VatInFavour,
         Label::VatZero,
+        Label::NoContact,
+        Label::UnclassifiedAdjustments,
+        Label::BucketNotDue,
+        Label::BucketD1To30,
+        Label::BucketD31To60,
+        Label::BucketD61To90,
+        Label::BucketOver90,
+        Label::BucketNoDueDate,
+        Label::AssetActive,
+        Label::AssetDisposed,
+        Label::AssetFullyDepreciated,
     ];
 
     /// The Spanish and the English text.
@@ -222,6 +244,19 @@ impl Label {
             Label::VatPayable => ("IVA a pagar", "VAT payable"),
             Label::VatInFavour => ("IVA a favor", "VAT in favour"),
             Label::VatZero => ("Sin saldo de IVA", "No VAT balance"),
+            Label::NoContact => ("Sin contacto", "No contact"),
+            Label::UnclassifiedAdjustments => {
+                ("Ajustes sin clasificar", "Unclassified adjustments")
+            }
+            Label::BucketNotDue => ("Por vencer", "Not due"),
+            Label::BucketD1To30 => ("Vencido de 1 a 30 días", "1 to 30 days overdue"),
+            Label::BucketD31To60 => ("Vencido de 31 a 60 días", "31 to 60 days overdue"),
+            Label::BucketD61To90 => ("Vencido de 61 a 90 días", "61 to 90 days overdue"),
+            Label::BucketOver90 => ("Vencido más de 90 días", "Over 90 days overdue"),
+            Label::BucketNoDueDate => ("Sin fecha de vencimiento", "No due date"),
+            Label::AssetActive => ("Activo", "Active"),
+            Label::AssetDisposed => ("Dado de baja", "Disposed"),
+            Label::AssetFullyDepreciated => ("Totalmente depreciado", "Fully depreciated"),
         }
     }
 }

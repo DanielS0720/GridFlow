@@ -14,8 +14,12 @@ pub mod query;
 
 /// The builders, one per report.
 pub mod build {
+    pub mod assets;
     pub mod expenses;
     pub mod income;
+    pub mod inventory;
+    pub mod money;
+    pub mod open_items;
     pub mod sales;
     pub mod vat;
 }

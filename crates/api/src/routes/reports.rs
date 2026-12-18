@@ -11,7 +11,7 @@ use gridflow_core::{
     Currency, DateRange, FiscalCalendar, IncomeStatement, IsrEstimate, LineKey, PeriodSpec,
     Quantity, Section, TaxRegime, Trend, change_bp, trend,
 };
-use gridflow_store::BusinessSettings;
+use gridflow_store::{BusinessSettings, OpenItemKind};
 use serde::Serialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -20,8 +20,12 @@ use crate::AppState;
 use crate::auth::extract::AuthUser;
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::ApiQuery;
+use crate::reports::build::assets::{AssetState, fixed_assets as build_assets};
 use crate::reports::build::expenses::{Compared, ExpenseLevel, breakdown as expense_breakdown};
 use crate::reports::build::income::{income_statement as build_income, isr_config};
+use crate::reports::build::inventory::{inventory as build_inventory, unit_cost};
+use crate::reports::build::money::{MOVEMENT_LIMIT, money_accounts as build_money};
+use crate::reports::build::open_items::{Bucket, open_items as build_open_items};
 use crate::reports::build::sales::{SalesFigures, sales as build_sales};
 use crate::reports::build::vat::{NetStatus, vat as build_vat, vat_flow};
 use crate::reports::i18n::{Label, Lang, text};
@@ -410,7 +414,7 @@ pub async fn income_statement(
     _user: AuthUser,
     ApiQuery(request): ApiQuery<ReportQuery>,
 ) -> Result<Json<IncomeStatementReport>, ApiError> {
-    let prepared = Prepared::new(&state, request).await?;
+    let prepared = Prepared::new(&state, request, ReportKind::Flow).await?;
     let settings = &prepared.settings;
 
     let mut reader = state.store.read_snapshot().await?;
@@ -499,7 +503,11 @@ impl Prepared {
     /// Settings and category names are configuration and display data, not accounting inputs,
     /// so they are read through the store before the snapshot opens: no store method may be
     /// called while a snapshot is open. Every amount comes from the snapshot alone.
-    async fn new(state: &AppState, request: ReportQuery) -> Result<Prepared, ApiError> {
+    async fn new(
+        state: &AppState,
+        request: ReportQuery,
+        kind: ReportKind,
+    ) -> Result<Prepared, ApiError> {
         let settings = state.store.settings().await?;
         let names: CategoryNames = state
             .store
@@ -508,8 +516,7 @@ impl Prepared {
             .into_iter()
             .map(|category| (category.id, category.name))
             .collect();
-        let resolved: ResolvedQuery =
-            request.resolve(&settings, state.clock.today(), ReportKind::Flow)?;
+        let resolved: ResolvedQuery = request.resolve(&settings, state.clock.today(), kind)?;
         let calendar = query::calendar(&settings)?;
         let previous = resolved
             .compare
@@ -670,7 +677,7 @@ pub async fn expenses(
     _user: AuthUser,
     ApiQuery(request): ApiQuery<ReportQuery>,
 ) -> Result<Json<ExpensesReport>, ApiError> {
-    let prepared = Prepared::new(&state, request).await?;
+    let prepared = Prepared::new(&state, request, ReportKind::Flow).await?;
     let settings = &prepared.settings;
 
     let mut reader = state.store.read_snapshot().await?;
@@ -865,7 +872,7 @@ pub async fn sales(
     _user: AuthUser,
     ApiQuery(request): ApiQuery<ReportQuery>,
 ) -> Result<Json<SalesReport>, ApiError> {
-    let prepared = Prepared::new(&state, request).await?;
+    let prepared = Prepared::new(&state, request, ReportKind::Flow).await?;
     // Display data, read before the snapshot opens (see `Prepared::new`).
     let products: HashMap<Uuid, String> = state
         .store
@@ -1017,7 +1024,7 @@ pub async fn vat(
     _user: AuthUser,
     ApiQuery(request): ApiQuery<ReportQuery>,
 ) -> Result<Json<VatReport>, ApiError> {
-    let prepared = Prepared::new(&state, request).await?;
+    let prepared = Prepared::new(&state, request, ReportKind::Flow).await?;
 
     let mut reader = state.store.read_snapshot().await?;
     let current = build_vat(reader.as_mut(), prepared.resolved.range).await?;
@@ -1081,4 +1088,675 @@ pub async fn vat(
 
 fn currency_code(currency: Currency) -> String {
     currency.code().to_owned()
+}
+
+/// What a point-in-time report answers with besides `200`.
+macro_rules! point_in_time_errors {
+    () => {
+        "The period is incomplete, has fields its kind does not take, is not a valid date range, is longer than five years, or a parameter is invalid or unknown (`validation_error`)"
+    };
+}
+
+/// One product in stock.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct InventoryRowDto {
+    pub product_id: Uuid,
+    #[schema(example = "Cable")]
+    pub name: String,
+    pub sku: Option<String>,
+    /// As a decimal string with up to 3 decimals.
+    #[schema(value_type = String, example = "60")]
+    pub on_hand: Quantity,
+    /// The cost of what is on hand, in minor units of the base currency.
+    pub value: i64,
+    /// `value × 1000 / on_hand` in thousandths, rounded half away from zero: the cost of one
+    /// unit, for display only. `null` when nothing is on hand.
+    pub unit_cost: Option<i64>,
+}
+
+/// The shrinkage of one product over the period.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ShrinkageRowDto {
+    pub product_id: Option<Uuid>,
+    pub name: String,
+    #[schema(value_type = String, example = "5")]
+    pub quantity: Quantity,
+    /// The cost of the stock lost, in minor units of the base currency.
+    pub amount: i64,
+}
+
+/// An inventory adjustment line whose kind was never recorded (an adjustment from before kinds
+/// were recorded that mixed shrinkage and count lines). A cancelled line shows again with the
+/// opposite sign on its cancellation's date.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct UnclassifiedAdjustmentDto {
+    pub date: NaiveDate,
+    pub operation_id: Uuid,
+    pub product_id: Option<Uuid>,
+    pub name: String,
+    #[schema(value_type = String, example = "2")]
+    pub quantity: Quantity,
+    /// The cost of the stock the line took out.
+    pub cost_out: i64,
+    /// The value of the stock the line brought in.
+    pub value_in: i64,
+}
+
+/// The shrinkage of the period: what inventory adjustments of kind `shrinkage` took out, net of
+/// cancellations. `total` equals the shrinkage line of the income statement of the same period.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ShrinkageDto {
+    /// "Mermas" / "Shrinkage".
+    pub label: String,
+    pub total: i64,
+    /// By descending amount, then name.
+    pub rows: Vec<ShrinkageRowDto>,
+    /// "Ajustes sin clasificar" / "Unclassified adjustments".
+    pub unclassified_label: String,
+    /// Not counted in `total`, by date.
+    pub unclassified: Vec<UnclassifiedAdjustmentDto>,
+}
+
+/// The inventory at a date and the shrinkage of a period (spec §8.2).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct InventoryReport {
+    /// The date the stock is read at (end of the day).
+    pub as_of: NaiveDate,
+    /// The period of the shrinkage.
+    pub period: PeriodDto,
+    #[schema(example = "MXN")]
+    pub currency: String,
+    #[schema(value_type = String, example = "es")]
+    pub lang: Lang,
+    /// Products with something on hand or some value, by name.
+    pub rows: Vec<InventoryRowDto>,
+    pub total_value: i64,
+    /// The total value at the end of the previous period (`compare=previous` or `both`).
+    pub previous_total_value: Option<i64>,
+    pub previous_period: Option<PeriodDto>,
+    pub shrinkage: ShrinkageDto,
+}
+
+fn product_name(
+    products: &HashMap<Uuid, (String, Option<String>)>,
+    id: Option<Uuid>,
+    lang: Lang,
+) -> String {
+    id.and_then(|id| products.get(&id).map(|(name, _)| name.clone()))
+        .unwrap_or_else(|| text(lang, Label::NoProduct).to_owned())
+}
+
+/// The stock at a date with its value, and the shrinkage of a period. Any signed-in user can
+/// read it.
+///
+/// `period` is optional: `as_of` defaults to the period's end (today when it ends later), or to
+/// today without a period, whose shrinkage is then that of the month of `as_of`. Stock counts
+/// an operation while it is in force: dated on or before `as_of` and not cancelled by then, so
+/// `total_value` equals the Inventory balance of the ledger on that date. The shrinkage reads
+/// the inventory adjustment lines of kind `shrinkage` in the period (a cancellation takes them
+/// back on its own date) and equals the income statement's shrinkage line; lines whose kind was
+/// never recorded are listed apart under `unclassified`.
+#[utoipa::path(
+    get,
+    path = "/reports/inventory",
+    tag = "reports",
+    security(("bearer" = [])),
+    params(ReportQuery),
+    responses(
+        (status = 200, description = "The inventory at the date", body = InventoryReport),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = point_in_time_errors!(), body = ErrorBody),
+        (status = 500, description = "The storage backend failed", body = ErrorBody),
+    )
+)]
+pub async fn inventory(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiQuery(request): ApiQuery<ReportQuery>,
+) -> Result<Json<InventoryReport>, ApiError> {
+    let prepared = Prepared::new(&state, request, ReportKind::PointInTime).await?;
+    // Display data, read before the snapshot opens (see `Prepared::new`).
+    let products: HashMap<Uuid, (String, Option<String>)> = state
+        .store
+        .list_products()
+        .await?
+        .into_iter()
+        .map(|product| (product.id, (product.name, product.sku)))
+        .collect();
+    let resolved = prepared.resolved;
+
+    let mut reader = state.store.read_snapshot().await?;
+    let figures = build_inventory(
+        reader.as_mut(),
+        resolved.as_of,
+        resolved.range,
+        prepared.previous.map(|(_, range)| range.to),
+    )
+    .await?;
+    drop(reader);
+
+    let lang = resolved.lang;
+    let mut rows = Vec::with_capacity(figures.stock.len());
+    for row in &figures.stock {
+        let (name, sku) = products
+            .get(&row.product_id)
+            .cloned()
+            .unwrap_or_else(|| (text(lang, Label::NoProduct).to_owned(), None));
+        rows.push(InventoryRowDto {
+            product_id: row.product_id,
+            name,
+            sku,
+            on_hand: row.on_hand,
+            value: row.value_base,
+            unit_cost: unit_cost(row.value_base, row.on_hand)?,
+        });
+    }
+    rows.sort_by(|a, b| (a.name.as_bytes(), a.product_id).cmp(&(b.name.as_bytes(), b.product_id)));
+    let shrinkage = &figures.shrinkage;
+    let mut shrinkage_rows: Vec<ShrinkageRowDto> = shrinkage
+        .by_product
+        .iter()
+        .map(|(id, figures)| ShrinkageRowDto {
+            product_id: *id,
+            name: product_name(&products, *id, lang),
+            quantity: figures.quantity,
+            amount: figures.amount,
+        })
+        .collect();
+    shrinkage_rows.sort_by(|a, b| {
+        b.amount
+            .cmp(&a.amount)
+            .then_with(|| a.name.as_bytes().cmp(b.name.as_bytes()))
+            .then_with(|| a.product_id.cmp(&b.product_id))
+    });
+    let unclassified = shrinkage
+        .unclassified
+        .iter()
+        .map(|line| UnclassifiedAdjustmentDto {
+            date: line.date,
+            operation_id: line.operation_id,
+            product_id: line.product_id,
+            name: product_name(&products, line.product_id, lang),
+            quantity: line.quantity,
+            cost_out: line.cost_out,
+            value_in: line.value_in,
+        })
+        .collect();
+    Ok(Json(InventoryReport {
+        as_of: resolved.as_of,
+        period: prepared.current_period(),
+        currency: prepared.currency(),
+        lang,
+        rows,
+        total_value: figures.total_value,
+        previous_total_value: figures.previous_total_value,
+        previous_period: prepared.previous_period(),
+        shrinkage: ShrinkageDto {
+            label: text(lang, Label::Shrinkage).to_owned(),
+            total: shrinkage.total,
+            rows: shrinkage_rows,
+            unclassified_label: text(lang, Label::UnclassifiedAdjustments).to_owned(),
+            unclassified,
+        },
+    }))
+}
+
+/// One open item with its ageing.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct OpenItemRowDto {
+    pub open_item_id: Uuid,
+    /// The sale, purchase, expense, asset purchase or opening that created it.
+    pub operation_id: Uuid,
+    pub document_date: NaiveDate,
+    pub contact_id: Option<Uuid>,
+    /// The contact's name; `null` without a contact.
+    pub contact: Option<String>,
+    /// The item's currency.
+    #[schema(example = "MXN")]
+    pub currency: String,
+    /// What was still owed on `as_of`, in minor units of `currency`.
+    pub outstanding: i64,
+    /// The same in the base currency, at the value it is carried at.
+    pub outstanding_base: i64,
+    pub due_date: Option<NaiveDate>,
+    /// `as_of − due_date` in days, 0 when it is not due yet, `null` without a due date.
+    pub days_overdue: Option<i64>,
+    /// `not_due`, `d1_30`, `d31_60`, `d61_90`, `over_90` or `no_due_date`.
+    #[schema(example = "d1_30")]
+    pub bucket: String,
+}
+
+/// The total of one ageing bucket.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct BucketDto {
+    #[schema(example = "d31_60")]
+    pub key: String,
+    #[schema(example = "Vencido de 31 a 60 días")]
+    pub label: String,
+    /// In minor units of the base currency.
+    pub amount: i64,
+    /// How many items fall in it.
+    pub items: i64,
+}
+
+/// A contact's amount in one bucket.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct BucketAmountDto {
+    #[schema(example = "d31_60")]
+    pub key: String,
+    pub amount: i64,
+}
+
+/// The ageing of one contact.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ContactAgeingDto {
+    /// `null` for the items without a contact.
+    pub contact_id: Option<Uuid>,
+    /// The contact's name, or "Sin contacto" / "No contact".
+    pub contact: String,
+    /// Every bucket, in the order of the report's `buckets`.
+    pub buckets: Vec<BucketAmountDto>,
+    pub total: i64,
+}
+
+/// Receivables or payables at a date with their ageing (spec §8.2). Amounts are in minor units
+/// of the base currency unless a field says otherwise.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct OpenItemsReport {
+    pub as_of: NaiveDate,
+    #[schema(example = "MXN")]
+    pub currency: String,
+    #[schema(value_type = String, example = "es")]
+    pub lang: Lang,
+    /// By due date, those without one last.
+    pub rows: Vec<OpenItemRowDto>,
+    /// `not_due`, `d1_30`, `d31_60`, `d61_90`, `over_90` and `no_due_date`, in that order.
+    pub buckets: Vec<BucketDto>,
+    /// By name (compared byte by byte), the items without a contact last.
+    pub contacts: Vec<ContactAgeingDto>,
+    /// The sum of `outstanding_base`: the ledger's receivables balance on `as_of`, or minus its
+    /// payables balance.
+    pub total: i64,
+}
+
+fn bucket_label(bucket: Bucket) -> Label {
+    match bucket {
+        Bucket::NotDue => Label::BucketNotDue,
+        Bucket::D1To30 => Label::BucketD1To30,
+        Bucket::D31To60 => Label::BucketD31To60,
+        Bucket::D61To90 => Label::BucketD61To90,
+        Bucket::Over90 => Label::BucketOver90,
+        Bucket::NoDueDate => Label::BucketNoDueDate,
+    }
+}
+
+async fn open_items_report(
+    state: AppState,
+    request: ReportQuery,
+    kind: OpenItemKind,
+) -> Result<Json<OpenItemsReport>, ApiError> {
+    let prepared = Prepared::new(&state, request, ReportKind::PointInTime).await?;
+    let as_of = prepared.resolved.as_of;
+
+    let mut reader = state.store.read_snapshot().await?;
+    let figures = build_open_items(reader.as_mut(), kind, as_of).await?;
+    drop(reader);
+
+    let lang = prepared.resolved.lang;
+    let rows = figures
+        .items
+        .iter()
+        .map(|aged| OpenItemRowDto {
+            open_item_id: aged.item.item.id,
+            operation_id: aged.item.item.operation_id,
+            document_date: aged.item.document_date,
+            contact_id: aged.item.item.contact_id,
+            contact: aged.item.contact_name.clone(),
+            currency: currency_code(aged.item.item.currency),
+            outstanding: aged.item.item.outstanding,
+            outstanding_base: aged.item.item.outstanding_base,
+            due_date: aged.item.item.due_date,
+            days_overdue: aged.days_overdue,
+            bucket: aged.bucket.key().to_owned(),
+        })
+        .collect();
+    let buckets = Bucket::ALL
+        .iter()
+        .map(|bucket| BucketDto {
+            key: bucket.key().to_owned(),
+            label: text(lang, bucket_label(*bucket)).to_owned(),
+            amount: figures.totals.amount(*bucket),
+            items: figures.totals.count(*bucket),
+        })
+        .collect();
+    let contacts = figures
+        .contacts
+        .iter()
+        .map(|contact| ContactAgeingDto {
+            contact_id: contact.contact_id,
+            contact: contact
+                .name
+                .clone()
+                .unwrap_or_else(|| text(lang, Label::NoContact).to_owned()),
+            buckets: Bucket::ALL
+                .iter()
+                .map(|bucket| BucketAmountDto {
+                    key: bucket.key().to_owned(),
+                    amount: contact.totals.amount(*bucket),
+                })
+                .collect(),
+            total: contact.totals.total,
+        })
+        .collect();
+    Ok(Json(OpenItemsReport {
+        as_of,
+        currency: prepared.currency(),
+        lang,
+        rows,
+        buckets,
+        contacts,
+        total: figures.totals.total,
+    }))
+}
+
+/// What customers owed at a date, aged by due date. Any signed-in user can read it.
+///
+/// `period` is optional: `as_of` defaults to the period's end (today when it ends later), or to
+/// today. An item counts while its operation is in force on `as_of`, less the collections in
+/// force then, so `total` equals the ledger's receivables balance on that date. Ageing is by
+/// `as_of − due_date` in days: 0 or less is `not_due`, then `d1_30`, `d31_60`, `d61_90` and
+/// `over_90`; an item without a due date is `no_due_date`. Totals are per bucket and per
+/// contact, in the base currency.
+#[utoipa::path(
+    get,
+    path = "/reports/receivables",
+    tag = "reports",
+    security(("bearer" = [])),
+    params(ReportQuery),
+    responses(
+        (status = 200, description = "Receivables with their ageing", body = OpenItemsReport),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = point_in_time_errors!(), body = ErrorBody),
+        (status = 500, description = "The storage backend failed", body = ErrorBody),
+    )
+)]
+pub async fn receivables(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiQuery(request): ApiQuery<ReportQuery>,
+) -> Result<Json<OpenItemsReport>, ApiError> {
+    open_items_report(state, request, OpenItemKind::Receivable).await
+}
+
+/// What the business owed at a date, aged by due date. Any signed-in user can read it.
+///
+/// As the receivables report, over payables: `total` equals minus the ledger's payables balance
+/// on `as_of`.
+#[utoipa::path(
+    get,
+    path = "/reports/payables",
+    tag = "reports",
+    security(("bearer" = [])),
+    params(ReportQuery),
+    responses(
+        (status = 200, description = "Payables with their ageing", body = OpenItemsReport),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = point_in_time_errors!(), body = ErrorBody),
+        (status = 500, description = "The storage backend failed", body = ErrorBody),
+    )
+)]
+pub async fn payables(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiQuery(request): ApiQuery<ReportQuery>,
+) -> Result<Json<OpenItemsReport>, ApiError> {
+    open_items_report(state, request, OpenItemKind::Payable).await
+}
+
+/// One money movement.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct MoneyMovementDto {
+    /// The operation's date.
+    pub date: NaiveDate,
+    pub operation_id: Uuid,
+    /// The operation's kind, such as `sale`, `transfer` or `cancellation`.
+    #[schema(example = "sale")]
+    pub kind: String,
+    /// The operation's memo.
+    pub memo: String,
+    /// In minor units of the account's currency: positive in, negative out.
+    pub amount: i64,
+    /// The same in the base currency.
+    pub amount_base: i64,
+}
+
+/// One money account over the period. Amounts are in minor units of the account's currency
+/// except `closing_base`.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct MoneyAccountDto {
+    pub id: Uuid,
+    pub name: String,
+    #[schema(example = "MXN")]
+    pub currency: String,
+    /// The balance at the end of the day before the period.
+    pub opening: i64,
+    pub inflows: i64,
+    pub outflows: i64,
+    /// `opening + inflows − outflows`: the balance at the period's end.
+    pub closing: i64,
+    /// The closing balance in the base currency.
+    pub closing_base: i64,
+    /// By date, oldest first.
+    pub movements: Vec<MoneyMovementDto>,
+    /// The report's movement list was cut (see the report's `movements_truncated`), so this
+    /// account may have more movements than listed. The balances and flows are always whole.
+    pub movements_truncated: bool,
+}
+
+/// Money account balances and movements over a period (spec §8.2).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct MoneyAccountsReport {
+    pub period: PeriodDto,
+    /// The base currency of `closing_base`.
+    #[schema(example = "MXN")]
+    pub currency: String,
+    #[schema(value_type = String, example = "es")]
+    pub lang: Lang,
+    /// Every money account, inactive ones included, oldest first.
+    pub accounts: Vec<MoneyAccountDto>,
+    /// More than 1000 movements fell in the period: the lists stop at the first 1000 (by date,
+    /// over every account).
+    pub movements_truncated: bool,
+}
+
+/// Each money account's opening balance, inflows, outflows and closing balance over a period,
+/// with its movements. Any signed-in user can read it.
+///
+/// `period` is optional; without one the period is the month of `as_of` (today by default).
+/// The opening balance is the one at the end of the day before the period and the closing
+/// balance the one at its end. A cancellation counts on its own date with the opposite sign: a
+/// cancelled receipt is an outflow then. `opening + inflows − outflows = closing` always holds,
+/// even when the movement lists are cut at 1000 movements (`movements_truncated`).
+#[utoipa::path(
+    get,
+    path = "/reports/money-accounts",
+    tag = "reports",
+    security(("bearer" = [])),
+    params(ReportQuery),
+    responses(
+        (status = 200, description = "Money accounts over the period", body = MoneyAccountsReport),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = point_in_time_errors!(), body = ErrorBody),
+        (status = 500, description = "The storage backend failed", body = ErrorBody),
+    )
+)]
+pub async fn money_accounts(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiQuery(request): ApiQuery<ReportQuery>,
+) -> Result<Json<MoneyAccountsReport>, ApiError> {
+    let prepared = Prepared::new(&state, request, ReportKind::PointInTime).await?;
+    // Display data, read before the snapshot opens (see `Prepared::new`).
+    let accounts: HashMap<Uuid, (String, Currency)> = state
+        .store
+        .list_money_accounts()
+        .await?
+        .into_iter()
+        .map(|account| (account.id, (account.name, account.currency)))
+        .collect();
+
+    let mut reader = state.store.read_snapshot().await?;
+    let figures = build_money(reader.as_mut(), prepared.resolved.range, MOVEMENT_LIMIT).await?;
+    drop(reader);
+
+    let truncated = figures.truncated;
+    let rows = figures
+        .accounts
+        .into_iter()
+        // An account created after the names were read has no name to show; it had no
+        // movements then and is left out.
+        .filter_map(|account| {
+            let (name, currency) = accounts.get(&account.id)?.clone();
+            Some(MoneyAccountDto {
+                id: account.id,
+                name,
+                currency: currency_code(currency),
+                opening: account.opening,
+                inflows: account.inflows,
+                outflows: account.outflows,
+                closing: account.closing,
+                closing_base: account.closing_base,
+                movements: account
+                    .movements
+                    .into_iter()
+                    .map(|movement| MoneyMovementDto {
+                        date: movement.date,
+                        operation_id: movement.operation_id,
+                        kind: movement.kind.key().to_owned(),
+                        memo: movement.memo,
+                        amount: movement.amount,
+                        amount_base: movement.amount_base,
+                    })
+                    .collect(),
+                movements_truncated: truncated,
+            })
+        })
+        .collect();
+    Ok(Json(MoneyAccountsReport {
+        period: prepared.current_period(),
+        currency: prepared.currency(),
+        lang: prepared.resolved.lang,
+        accounts: rows,
+        movements_truncated: truncated,
+    }))
+}
+
+/// One fixed asset at the report's date. Amounts are in minor units of the base currency.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct FixedAssetRowDto {
+    pub id: Uuid,
+    pub name: String,
+    /// `computer`, `furniture`, `machinery`, `vehicle` or `other`.
+    #[schema(example = "furniture")]
+    pub category: String,
+    /// The date of the purchase or opening that brought it in.
+    pub acquired_on: NaiveDate,
+    pub cost: i64,
+    /// The depreciation up to `as_of`, months the period close has not posted yet included.
+    pub accumulated: i64,
+    /// `cost − accumulated`.
+    pub book_value: i64,
+    /// The depreciation of the period: posted plus not yet posted, as on the income statement.
+    pub depreciation_in_period: i64,
+    /// `active`, `disposed` or `fully_depreciated`.
+    #[schema(example = "active")]
+    pub status: String,
+    pub status_label: String,
+}
+
+/// Fixed assets at a date (spec §8.2).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct FixedAssetsReport {
+    pub as_of: NaiveDate,
+    /// The period of `depreciation_in_period`.
+    pub period: PeriodDto,
+    #[schema(example = "MXN")]
+    pub currency: String,
+    #[schema(value_type = String, example = "es")]
+    pub lang: Lang,
+    /// By name.
+    pub rows: Vec<FixedAssetRowDto>,
+}
+
+fn state_label(state: AssetState) -> Label {
+    match state {
+        AssetState::Active => Label::AssetActive,
+        AssetState::Disposed => Label::AssetDisposed,
+        AssetState::FullyDepreciated => Label::AssetFullyDepreciated,
+    }
+}
+
+/// The fixed assets held at a date with their cost, depreciation and book value. Any signed-in
+/// user can read it.
+///
+/// `period` is optional: `as_of` defaults to the period's end (today when it ends later), or to
+/// today, with the month of `as_of` as the period. An asset is listed while its purchase (or
+/// the opening that loaded it) is in force on `as_of`, disposed ones included. `accumulated`
+/// adds to the depreciation posted by `as_of` the months not posted yet whose month end is on
+/// or before `as_of`, unless the asset is disposed by then. `depreciation_in_period` is the
+/// depreciation posted in the period plus that of its months not posted yet (the same months
+/// the income statement adds), so the rows add up to the income statement's depreciation.
+#[utoipa::path(
+    get,
+    path = "/reports/fixed-assets",
+    tag = "reports",
+    security(("bearer" = [])),
+    params(ReportQuery),
+    responses(
+        (status = 200, description = "Fixed assets at the date", body = FixedAssetsReport),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = point_in_time_errors!(), body = ErrorBody),
+        (status = 500, description = "The storage backend failed", body = ErrorBody),
+    )
+)]
+pub async fn fixed_assets(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiQuery(request): ApiQuery<ReportQuery>,
+) -> Result<Json<FixedAssetsReport>, ApiError> {
+    let prepared = Prepared::new(&state, request, ReportKind::PointInTime).await?;
+    let resolved = prepared.resolved;
+
+    let mut reader = state.store.read_snapshot().await?;
+    let figures = build_assets(reader.as_mut(), resolved.as_of, resolved.range).await?;
+    drop(reader);
+
+    let lang = resolved.lang;
+    let rows = figures
+        .into_iter()
+        .map(|figures| FixedAssetRowDto {
+            id: figures.at.asset.id,
+            name: figures.at.asset.name,
+            category: figures.at.asset.category.key().to_owned(),
+            acquired_on: figures.at.acquired_on,
+            cost: figures.at.asset.cost_base,
+            accumulated: figures.accumulated,
+            book_value: figures.book_value,
+            depreciation_in_period: figures.depreciation_in_period,
+            status: figures.state.key().to_owned(),
+            status_label: text(lang, state_label(figures.state)).to_owned(),
+        })
+        .collect();
+    Ok(Json(FixedAssetsReport {
+        as_of: resolved.as_of,
+        period: prepared.current_period(),
+        currency: prepared.currency(),
+        lang,
+        rows,
+    }))
 }
