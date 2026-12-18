@@ -684,9 +684,9 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
   - `GET /reports/sales` → `by_category` and `by_product` rows `{ id, name, quantity, revenue, cost, gross_profit, margin_bp }` from `report_lines([sale, customer_return, sale_discount])`. revenue = Σ sign × `subtotal_base`; cost = Σ sign × `cost_base` (sales add, returns subtract; discounts carry no cost). The product comes from the line or its source line; lines without a product → "Sin producto". Totals and comparatives.
   - `GET /reports/vat` → for the range and per calendar month: `output_collected` (credit − debit of VatOutputCollected), `input_paid` (debit − credit of VatInputPaid), `net` (= output − input; `> 0` payable, `< 0` in favour, labelled), and at the range end `output_pending` (−balance of VatOutputPending), `input_pending` (balance of VatInputPending). Comparatives on `net`.
 
-- [ ] **Step 1: Write the failing tests** (both engines): `sales_report_equals_income_statement_revenue` (Review Focus 2: with a return, a discount and a cancelled sale); `sales_by_product_quantities_net_of_returns`; `expenses_shares_add_to_10000_bp` (rounded shares; the largest line absorbs the remainder); `vat_cash_basis_by_month` (credit sale of 116 000 incl. VAT in January, half collected in February: January output 0, February output 8 000; a cash purchase with 1 600 VAT in February → net 6 400 payable); `vat_pending_at_period_end`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): expense, sales and vat reports`.
+- [x] **Step 1: Write the failing tests** (both engines): `sales_report_equals_income_statement_revenue` (Review Focus 2: with a return, a discount and a cancelled sale); `sales_by_product_quantities_net_of_returns`; `expenses_shares_add_to_10000_bp` (rounded shares; the largest line absorbs the remainder); `vat_cash_basis_by_month` (credit sale of 116 000 incl. VAT in January, half collected in February: January output 0, February output 8 000; a cash purchase with 1 600 VAT in February → net 6 400 payable); `vat_pending_at_period_end`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): expense, sales and vat reports`.
 
 ---
 
