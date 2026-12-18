@@ -7,7 +7,7 @@ Vista rápida del avance. El diseño completo está en [`specs/2026-12-16-gridfl
 ```mermaid
 flowchart LR
     F1["1 · Fundaciones<br/>✅"]:::done --> F2["2 · Compra-venta<br/>✅"]:::done
-    F2 --> F3["3 · Reportes<br/>🔄"]:::doing
+    F2 --> F3["3 · Reportes<br/>✅"]:::done
     F3 --> F4["4 · App de escritorio<br/>📝"]:::todo
     F4 --> F5["5 · Producción<br/>📝"]:::todo
     F5 --> F6["6 · Distribución<br/>📝"]:::todo
@@ -22,7 +22,7 @@ flowchart LR
 |---|------|-------------|------|--------|
 | 1 | **Fundaciones** | Dinero, monedas, tipo de cambio, IVA, libro de partida doble, almacenamiento SQLite + PostgreSQL, API con configuración inicial, login y usuarios, CI | [phase-1-foundations](superpowers/plans/2026-12-16-phase-1-foundations.md) | ✅ 13/13 tareas |
 | 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | [phase-2-buy-sell](superpowers/plans/2026-12-17-phase-2-buy-sell.md) | ✅ 23/23 tareas |
-| 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA, régimen fiscal con ISR estimado, y los pendientes de la Fase 2 (fechas de salidas de inventario, avisos, series reutilizables, paginación) | [phase-3-reports](superpowers/plans/2026-12-17-phase-3-reports.md) | 🔄 23/25 tareas |
+| 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA, régimen fiscal con ISR estimado, y los pendientes de la Fase 2 (fechas de salidas de inventario, avisos, series reutilizables, paginación) | [phase-3-reports](superpowers/plans/2026-12-17-phase-3-reports.md) | ✅ 25/25 tareas |
 | 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés | — | 📝 |
 | 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida | — | 📝 |
 | 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue, README | — | 📝 |
@@ -103,7 +103,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T22 | Endpoints del Sankey en SVG y PNG | [#69](https://github.com/DanielS0720/GridFlow/pull/69) | ✅ |
 | T23 | Motor de PDF con Typst y PDF del estado de resultados | [#70](https://github.com/DanielS0720/GridFlow/pull/70) | ✅ |
 | T24 | PDF de los otros siete reportes y el paquete completo | [#72](https://github.com/DanielS0720/GridFlow/pull/72) | ✅ |
-| T25 | Escenario de un trimestre, documentación y tiempos | — | 📝 |
+| T25 | Escenario de un trimestre, documentación y tiempos | [#73](https://github.com/DanielS0720/GridFlow/pull/73) | ✅ |
 
 ## Decisiones pendientes del dueño
 
@@ -114,7 +114,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | ~~Checks obligatorios en `develop`~~ | **Decidido:** `lint` y `test-linux` obligatorios; Windows y macOS corren sin bloquear; el dueño puede saltar la regla (fallback Docker) | Activo desde 2026-12-17 |
 | Cuenta bot para los agentes | Hoy los agentes usan tu cuenta de GitHub | Opcional |
 | ~~Régimen fiscal~~ | **Decidido:** selector en la configuración con presets (RESICO PF, Actividad Empresarial, persona moral general) y opción "sin régimen" | Se implementa en la Fase 3 (T10 y T14) |
-| ~~Plan de la Fase 3 (Reportes)~~ y decisiones D1–D7 | **Aprobadas el 2026-12-18:** D1-A (salidas con fecha atrasada solo de capas con fecha ≤ la de la salida), D2-B (aviso de tipo de cambio contra el último registrado, 10 %), D3-A (con ISR estimado, la utilidad neta usa solo el estimado), D4-A (la BD suma, Rust arma el reporte), D5-A (fuente Inter), D6-A (logo dentro de la BD), D7-A (siempre calcular al pedir) | Se aplican en la Fase 3; D7-A se vuelve a evaluar si algún reporte pasa de 2 s (T25) |
+| ~~Plan de la Fase 3 (Reportes)~~ y decisiones D1–D7 | **Aprobadas el 2026-12-18:** D1-A (salidas con fecha atrasada solo de capas con fecha ≤ la de la salida), D2-B (aviso de tipo de cambio contra el último registrado, 10 %), D3-A (con ISR estimado, la utilidad neta usa solo el estimado), D4-A (la BD suma, Rust arma el reporte), D5-A (fuente Inter), D6-A (logo dentro de la BD), D7-A (siempre calcular al pedir) | Aplicadas en la Fase 3. D7-A medido en T25 (compilación release): el paquete PDF de un trimestre tarda 0.04–0.07 s y ningún reporte medido pasa de 0.4 s, lejos de los 2 s |
 | ~~Release v0.2.0~~ | Primera versión en `main` (fases 1 y 2) | ✅ 2026-12-18 |
 
 ## Cómo funciona el loop

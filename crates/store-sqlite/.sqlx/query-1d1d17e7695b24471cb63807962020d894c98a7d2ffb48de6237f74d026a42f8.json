@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT o.kind AS \"kind!\", o.op_date AS \"op_date!\",\n                      s.effective_until AS \"effective_until?: String\",\n                      (SELECT COALESCE(SUM(st.paid_base), 0)\n                       FROM settlements st JOIN open_items i ON i.id = st.open_item_id\n                       WHERE st.operation_id = o.id AND i.kind = 'receivable') AS \"paid!: i64\",\n                      (SELECT COALESCE(SUM(st.vat_base), 0)\n                       FROM settlements st JOIN open_items i ON i.id = st.open_item_id\n                       WHERE st.operation_id = o.id AND i.kind = 'receivable') AS \"vat!: i64\",\n                      (SELECT COALESCE(SUM(m.amount_base), 0) FROM money_movements m\n                       WHERE m.operation_id = o.id) AS \"moved!: i64\",\n                      (SELECT COALESCE(SUM(j.debit), 0) FROM journal_lines j\n                       WHERE j.entry_id = o.journal_entry_id AND j.account_kind = 'system'\n                             AND j.account_key = 'vat_output_collected') AS \"vat_debit!: i64\"\n               FROM operations o JOIN operation_spans s ON s.id = o.id\n               WHERE o.kind IN ('sale', 'collection', 'customer_return', 'sale_discount')\n                     AND (o.op_date BETWEEN ? AND ? OR s.effective_until BETWEEN ? AND ?)",
+  "query": "SELECT o.kind AS \"kind!\", o.op_date AS \"op_date!\",\n                      s.effective_until AS \"effective_until?: String\",\n                      (SELECT COALESCE(SUM(st.paid_base), 0)\n                       FROM settlements st JOIN open_items i ON i.id = st.open_item_id\n                       WHERE st.operation_id = o.id AND i.kind = 'receivable') AS \"paid!: i64\",\n                      (SELECT COALESCE(SUM(st.vat_base), 0)\n                       FROM settlements st JOIN open_items i ON i.id = st.open_item_id\n                       WHERE st.operation_id = o.id AND i.kind = 'receivable') AS \"vat!: i64\",\n                      (SELECT COALESCE(SUM(m.amount_base), 0) FROM money_movements m\n                       WHERE m.operation_id = o.id) AS \"moved!: i64\",\n                      (SELECT COALESCE(SUM(j.debit), 0) FROM journal_lines j\n                       WHERE j.entry_id = o.journal_entry_id AND +j.account_kind = 'system'\n                             AND +j.account_key = 'vat_output_collected') AS \"vat_debit!: i64\"\n               FROM operations o JOIN operation_spans s ON s.id = o.id\n               WHERE o.kind IN ('sale', 'collection', 'customer_return', 'sale_discount')\n                     AND (o.op_date BETWEEN ? AND ? OR s.effective_until BETWEEN ? AND ?)",
   "describe": {
     "columns": [
       {
@@ -74,5 +74,5 @@
       false
     ]
   },
-  "hash": "2b079c447bcef9f22258bb09f1da63762ed98ee51263dd13091da1c99a435122"
+  "hash": "1d1d17e7695b24471cb63807962020d894c98a7d2ffb48de6237f74d026a42f8"
 }

@@ -1,6 +1,6 @@
 # GridFlow
 
-GridFlow is an open-source business accounting tool covering sales, purchases, expenses, inventory, production and fixed assets, with corporate-style reports. It is under construction: the REST API for buying and selling works (see below), but there are no reports and no usable desktop app yet, so it is not ready for everyday use. Run the test suite with `cargo test --workspace`.
+GridFlow is an open-source business accounting tool covering sales, purchases, expenses, inventory, production and fixed assets, with corporate-style reports. It is under construction: the REST API for buying and selling and its reports work (see below), but there is no usable desktop app yet, so it is not ready for everyday use. Run the test suite with `cargo test --workspace`.
 
 Leer en español: [README.es.md](README.es.md)
 
@@ -12,7 +12,7 @@ cargo run -p gridflow-api
 
 Then open <http://127.0.0.1:8080/docs> for the interactive API documentation. By default the API stores its data in `gridflow.db` (SQLite) in the current directory; set `GRIDFLOW_DATABASE_URL` to a `postgres://` URL to use PostgreSQL and `GRIDFLOW_BIND` to change the address.
 
-## What the API can do now (Phase 2)
+## What the API can do now (Phase 3)
 
 Through the REST API under `/api/v1`, a business can keep its buy-and-sell books. Every operation posts a balanced journal entry in one transaction, on SQLite and PostgreSQL, and is never edited or deleted afterwards: a mistake is fixed with a cancellation plus a new operation. Money is an integer in minor units (`150000` is 1,500.00), quantities are decimal strings with up to 3 decimals (`"12.5"`), and every endpoint is documented, with examples, at `/docs`. Reads need any signed-in user; recording needs an owner or a bookkeeper; settings, closing a period and password resets need an owner.
 
@@ -25,12 +25,48 @@ Through the REST API under `/api/v1`, a business can keep its buy-and-sell books
 | Fixed assets | `GET` and `POST /fixed-assets`, `POST /fixed-assets/{id}/disposal` |
 | Books and periods | `POST /opening` (opening balances), `GET /operations` (paged with `limit` and `cursor`), `GET /operations/{id}` (lines, settlements, money movements and journal entry), `POST /operations/{id}/cancel`, `POST /periods/close` (posts monthly depreciation, then refuses anything dated in the closed months) |
 | Exchange rates | `GET /exchange-rates/suggested` (Banxico FIX for USD; needs a token, see [Exchange-rate suggestions](#exchange-rate-suggestions-banxico)) |
+| Reports | `GET /reports/...` as JSON, PDF, Sankey SVG and PNG, and the whole package as one PDF (see [Reports](#reports)); `/business-profile` and `/business-profile/logo` for the business details, brand colours and logo they print |
 
 Inventory is valued FIFO, or by the specific unit for serial-numbered products. Foreign-currency documents take the `rate` you send, and a collection or payment at another rate posts the exchange gain or loss. VAT stays pending until it is collected or paid. If no owner can sign in, see [Forgot the owner password](#forgot-the-owner-password).
 
-The hardware-store scenario test (`crates/api/tests/scenario_hardware_store.rs`) runs a month of such a business through the HTTP API on both engines and checks that the ledger agrees with the receivables, payables, inventory and money balances.
+The hardware-store scenario test (`crates/api/tests/scenario_hardware_store.rs`) runs a month of such a business through the HTTP API on both engines and checks that the ledger agrees with the receivables, payables, inventory and money balances. The quarter scenario test (`crates/api/tests/scenario_quarter_reports.rs`) runs a quarter, closes January, cancels a January sale in February, and checks that every report agrees with the ledger to the cent and that the closed month's reports do not change.
 
-Not available yet: reports (Phase 3), a usable desktop app (Phase 4), production (Phase 5) and installers (Phase 6). There is no login-attempt limit yet (planned before server mode), so keep the API on a trusted network.
+Not available yet: a usable desktop app (Phase 4), production (Phase 5) and installers (Phase 6). There is no login-attempt limit yet (planned before server mode), so keep the API on a trusted network.
+
+## Reports
+
+Any signed-in user can read the eight reports of the design, as JSON and as PDF:
+
+| Report | JSON | PDF |
+|---|---|---|
+| Income statement, with KPIs, comparatives and the Sankey model | `GET /reports/income-statement` | `/reports/income-statement/pdf` |
+| Expense breakdown by level and category | `GET /reports/expenses` | `/reports/expenses/pdf` |
+| Sales by category and product | `GET /reports/sales` | `/reports/sales/pdf` |
+| Inventory on hand and its value, shrinkage of the period | `GET /reports/inventory` | `/reports/inventory/pdf` |
+| VAT collected and paid (cash basis), month by month | `GET /reports/vat` | `/reports/vat/pdf` |
+| Receivables and payables, by age and due date | `GET /reports/receivables`, `/reports/payables` | `/reports/receivables/pdf`, `/reports/payables/pdf` |
+| Money accounts: balances and movements | `GET /reports/money-accounts` | `/reports/money-accounts/pdf` |
+| Fixed assets: cost, accumulated depreciation and book value | `GET /reports/fixed-assets` | `/reports/fixed-assets/pdf` |
+
+The income statement's Sankey diagram is also a picture: `GET /reports/income-statement/sankey.svg` and `/reports/income-statement/sankey.png` (`width`, `height`, and `scale` for the PNG). `GET /reports/package/pdf` puts every report in one PDF, after a cover with the business's logo.
+
+Every report takes the same query: `period=month&year=2027&month=3`, `period=quarter&year=2027&quarter=1` (fiscal quarters), `period=year&year=2027` (the fiscal year starting that year) or `period=custom&from=…&to=…` (up to five years); `compare=none|previous|last_year|both` (both by default) adds the previous period and the same period a year earlier; `lang=es|en` picks the language (the settings' `report_language` by default). The point-in-time reports (inventory, receivables, payables, money accounts, fixed assets) also take `as_of`, and otherwise read their balances at the period's end, or today when the period ends later. The fiscal year starts in January unless `fiscal_year_start_month` in `/settings` says otherwise.
+
+Reports are computed from the ledger on every request and never cached. An operation cancelled in a later month counts on its own date and back on the cancellation's date, so the report of a closed month never changes. PDFs are typeset with Typst from `templates/`, in the business's brand colours; green always means profit and red cost or loss.
+
+### Tax regime and the ISR estimate
+
+`tax_regime` in `PATCH /settings` picks how the income statement estimates the income tax (ISR):
+
+| `regime` | Estimate |
+|---|---|
+| `none` (default, "sin régimen", for a business not registered with the SAT) | No estimate; the net profit subtracts the ISR recorded as an expense |
+| `resico_pf` | RESICO for individuals: each month's monthly-table rate applied to the income actually collected that month, without VAT (needs MXN as the base currency) |
+| `actividad_empresarial` | `rate_bp` (required) on the operating profit |
+| `persona_moral_general` | `rate_bp` (30 % when left out) on the operating profit |
+| `custom` | `rate_bp` and `basis` (`income` or `operating_profit`), both required |
+
+**The ISR estimate is only an estimate** for the owner's information: it is clearly labelled, never posted to the ledger, and not a tax calculation to file. With an estimate, the net profit of the report subtracts the estimate, and the ISR recorded in the period is shown apart as information, with a note on why the report's net profit can differ from the ledger's.
 
 ## Forgot the owner password
 
@@ -62,7 +98,7 @@ Without a token the endpoint answers `409 fx_source_disabled`; if Banxico cannot
 docker compose -f docker-compose.ci.yml run --rm ci
 ```
 
-This runs the Linux checks of GitHub Actions against a throwaway PostgreSQL 17 container, and needs only Docker: format check, clippy and the full test suite (`scripts/ci.sh`, the `test-linux` job), plus the freshness check of the committed `.sqlx/` query data (`scripts/sqlx-check.sh`, part of the `lint` job). It does not cover the Windows and macOS legs (`test-desktop-os`). Use it when GitHub Actions is unavailable. When you are done, `docker compose -f docker-compose.ci.yml down` stops the database; add `-v` to also drop the cached volumes (build output, dependencies, sqlx-cli and the Rust toolchain, which is installed again on the next run, so that is also how you pick up a newer stable Rust).
+This runs the Linux checks of GitHub Actions against a throwaway PostgreSQL 17 container, and needs only Docker: format check, clippy and the full test suite (`scripts/ci.sh`, which runs `all` here; on GitHub the `lint` job runs `scripts/ci.sh lint` and the `test-linux` job `scripts/ci.sh test`), plus the freshness check of the committed `.sqlx/` query data (`scripts/sqlx-check.sh`, part of the `lint` job). It does not cover the Windows and macOS legs (`test-desktop-os`). Use it when GitHub Actions is unavailable. When you are done, `docker compose -f docker-compose.ci.yml down` stops the database; add `-v` to also drop the cached volumes (build output, dependencies, sqlx-cli and the Rust toolchain, which is installed again on the next run, so that is also how you pick up a newer stable Rust).
 
 Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
 
