@@ -93,7 +93,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T12 | Modelo del Sankey a partir del estado de resultados | [#59](https://github.com/DanielS0720/GridFlow/pull/59) | ✅ |
 | T13 | Geometría del Sankey y detección de clics | [#60](https://github.com/DanielS0720/GridFlow/pull/60) | ✅ |
 | T14 | Configuración de reportes: año fiscal, régimen fiscal e idioma | [#61](https://github.com/DanielS0720/GridFlow/pull/61) | ✅ |
-| T15 | Identidad del negocio: perfil, colores y logo (D6-A) | — | ✅ |
+| T15 | Identidad del negocio: perfil, colores y logo (D6-A) | [#62](https://github.com/DanielS0720/GridFlow/pull/62) | ✅ |
 | T16 | Lecturas de reportes I: foto de solo lectura, totales del libro, líneas, ingresos en efectivo (D4-A) | — | 📝 |
 | T17 | Lecturas de reportes II: saldos a una fecha | — | 📝 |
 | T18 | Consulta de reportes, textos en español/inglés y endpoint del estado de resultados | — | 📝 |
