@@ -77,6 +77,10 @@ pub enum ApiError {
     SerialUnavailableAtDate { serial: String, date: NaiveDate },
     #[error("{0}")]
     Validation(String),
+    /// `413 payload_too_large`: a raw upload, such as the business logo, is over its size limit.
+    /// JSON bodies that are too large stay `422 validation_error` (see [`crate::extract::ApiJson`]).
+    #[error("the request body is too large")]
+    PayloadTooLarge,
     #[error("the business has not been initialized yet")]
     NotInitialized,
     /// `409 fx_source_disabled`: no exchange-rate source is configured.
@@ -156,6 +160,7 @@ impl ApiError {
                 (StatusCode::CONFLICT, "serial_unavailable_at_date")
             }
             ApiError::Validation(_) => (StatusCode::UNPROCESSABLE_ENTITY, "validation_error"),
+            ApiError::PayloadTooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large"),
             ApiError::NotInitialized => (StatusCode::CONFLICT, "not_initialized"),
             ApiError::FxSourceDisabled => (StatusCode::CONFLICT, "fx_source_disabled"),
             ApiError::FxSourceError => (StatusCode::BAD_GATEWAY, "fx_source_error"),
@@ -233,6 +238,7 @@ mod tests {
                 "opening_exists",
             ),
             (ApiError::Validation("bad".into()), 422, "validation_error"),
+            (ApiError::PayloadTooLarge, 413, "payload_too_large"),
             (ApiError::NotInitialized, 409, "not_initialized"),
             (ApiError::FxSourceDisabled, 409, "fx_source_disabled"),
             (ApiError::FxSourceError, 502, "fx_source_error"),

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE business_profile\n             SET legal_name = ?, tax_id = ?, address = ?, phone = ?, email = ?, website = ?,\n                 brand_primary = ?, brand_secondary = ?, brand_accent = ?\n             WHERE id = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "6559bd89a8a8670e688ee43eba933fc468eed73e05e97186fa0dd56b95a1d010"
+}

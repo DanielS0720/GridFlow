@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT legal_name AS \"legal_name?\", tax_id AS \"tax_id?\", address AS \"address?\",\n                      phone AS \"phone?\", email AS \"email?\", website AS \"website?\",\n                      brand_primary AS \"brand_primary!\", brand_secondary AS \"brand_secondary!\",\n                      brand_accent AS \"brand_accent!\"\n               FROM business_profile WHERE id = 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "legal_name?",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "business_profile",
+            "name": "legal_name"
+          }
+        }
+      },
+      {
+        "name": "tax_id?",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "business_profile",
+            "name": "tax_id"
+          }
+        }
+      },
+      {
+        "name": "address?",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "business_profile",
+            "name": "address"
+          }
+        }
+      },
+      {
+        "name": "phone?",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "business_profile",
+            "name": "phone"
+          }
+        }
+      },
+      {
+        "name": "email?",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "business_profile",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "name": "website?",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "business_profile",
+            "name": "website"
+          }
+        }
+      },
+      {
+        "name": "brand_primary!",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "business_profile",
+            "name": "brand_primary"
+          }
+        }
+      },
+      {
+        "name": "brand_secondary!",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "business_profile",
+            "name": "brand_secondary"
+          }
+        }
+      },
+      {
+        "name": "brand_accent!",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "business_profile",
+            "name": "brand_accent"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "a3b1c075868483a5bbce6267424a57e7cd5de9e0c5097d92206189bbd38db732"
+}

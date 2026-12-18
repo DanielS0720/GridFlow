@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT media_type AS \"media_type!\", bytes AS \"bytes!: Vec<u8>\",\n                      sha256 AS \"sha256!: Vec<u8>\", updated_at AS \"updated_at!\"\n               FROM business_logo WHERE id = 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "media_type!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "business_logo",
+            "name": "media_type"
+          }
+        }
+      },
+      {
+        "name": "bytes!: Vec<u8>",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "business_logo",
+            "name": "bytes"
+          }
+        }
+      },
+      {
+        "name": "sha256!: Vec<u8>",
+        "ordinal": 2,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "business_logo",
+            "name": "sha256"
+          }
+        }
+      },
+      {
+        "name": "updated_at!",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "business_logo",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "50b5a92b3afcfb9209f9fdf8795935422e5ae9a2ece02cf98248ccacc51a5679"
+}

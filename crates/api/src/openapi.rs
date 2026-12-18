@@ -23,6 +23,7 @@ use crate::AppState;
         (name = "auth", description = "Login, logout and the caller's sessions"),
         (name = "users", description = "User accounts and roles, for owners only"),
         (name = "settings", description = "Business-wide settings: any signed-in user reads, owners change"),
+        (name = "business-profile", description = "The business identity printed on reports: legal name, contact details, brand colours and logo. Any signed-in user reads, owners change"),
         (name = "categories", description = "Income statement categories: any signed-in user reads, owners and bookkeepers write"),
         (name = "contacts", description = "Customers and suppliers: any signed-in user reads, owners and bookkeepers write"),
         (name = "money-accounts", description = "Cash, bank and card accounts: any signed-in user reads, owners and bookkeepers write"),

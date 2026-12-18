@@ -14,11 +14,11 @@ use gridflow_core::{
     AccountRef, CategoryLevel, Currency, IsrConfig, JournalEntry, JournalLine, SystemAccount,
 };
 use gridflow_store::{
-    BusinessSettings, Category, Contact, ContactKind, FixedAsset, MoneyAccount, MoneyAccountKind,
-    NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser, OpenItem, OpenItemKind,
-    Operation, OperationDetail, OperationFilter, Product, ProductKind, Role, SerialItem,
-    SerialStatus, Session, StockRow, Store, StoreError, StoreTx, User, isr_columns,
-    isr_from_columns, normalize_username, product_key,
+    BusinessProfile, BusinessSettings, Category, Contact, ContactKind, FixedAsset, Logo,
+    MoneyAccount, MoneyAccountKind, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser,
+    OpenItem, OpenItemKind, Operation, OperationDetail, OperationFilter, Product, ProductKind,
+    Role, SerialItem, SerialStatus, Session, StockRow, Store, StoreError, StoreTx, User,
+    isr_columns, isr_from_columns, normalize_username, product_key,
 };
 use sqlx::error::ErrorKind;
 use sqlx::postgres::PgPoolOptions;
@@ -843,6 +843,105 @@ impl Store for PgStore {
         .map_err(backend)?;
         tx.commit().await.map_err(backend)?;
         Ok(updated)
+    }
+
+    async fn business_profile(&self) -> Result<BusinessProfile, StoreError> {
+        sqlx::query_as!(
+            BusinessProfile,
+            "SELECT legal_name, tax_id, address, phone, email, website,
+                    brand_primary, brand_secondary, brand_accent
+             FROM business_profile WHERE id = 1"
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(backend)?
+        .ok_or(StoreError::NotFound)
+    }
+
+    async fn update_business_profile(
+        &self,
+        profile: BusinessProfile,
+    ) -> Result<BusinessProfile, StoreError> {
+        let updated = sqlx::query!(
+            "UPDATE business_profile
+             SET legal_name = $1, tax_id = $2, address = $3, phone = $4, email = $5, website = $6,
+                 brand_primary = $7, brand_secondary = $8, brand_accent = $9
+             WHERE id = 1",
+            profile.legal_name,
+            profile.tax_id,
+            profile.address,
+            profile.phone,
+            profile.email,
+            profile.website,
+            profile.brand_primary,
+            profile.brand_secondary,
+            profile.brand_accent
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(backend)?;
+        if updated.rows_affected() == 0 {
+            return Err(StoreError::NotFound);
+        }
+        Ok(profile)
+    }
+
+    async fn logo(&self) -> Result<Option<Logo>, StoreError> {
+        let Some(row) = sqlx::query!(
+            "SELECT media_type, bytes, sha256, updated_at FROM business_logo WHERE id = 1"
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(backend)?
+        else {
+            return Ok(None);
+        };
+        let sha256 = <[u8; 32]>::try_from(row.sha256.as_slice())
+            .map_err(|error| corrupt("logo digest", &row.sha256.len().to_string(), error))?;
+        Ok(Some(Logo {
+            media_type: row.media_type,
+            bytes: row.bytes,
+            sha256,
+            updated_at: row.updated_at,
+        }))
+    }
+
+    async fn set_logo(&self, logo: Option<Logo>) -> Result<(), StoreError> {
+        let mut tx = self.begin_read_committed().await?;
+        let initialized = sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM business_profile WHERE id = 1) AS "initialized!""#
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(backend)?;
+        if !initialized {
+            return Err(StoreError::NotFound);
+        }
+        match logo {
+            Some(logo) => {
+                sqlx::query!(
+                    "INSERT INTO business_logo (id, media_type, bytes, sha256, updated_at)
+                     VALUES (1, $1, $2, $3, $4)
+                     ON CONFLICT (id) DO UPDATE SET media_type = excluded.media_type,
+                         bytes = excluded.bytes, sha256 = excluded.sha256,
+                         updated_at = excluded.updated_at",
+                    logo.media_type,
+                    logo.bytes,
+                    logo.sha256.as_slice(),
+                    logo.updated_at
+                )
+                .execute(&mut *tx)
+                .await
+                .map_err(backend)?;
+            }
+            None => {
+                sqlx::query!("DELETE FROM business_logo WHERE id = 1")
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(backend)?;
+            }
+        }
+        tx.commit().await.map_err(backend)
     }
 
     async fn create_category(&self, category: NewCategory) -> Result<Category, StoreError> {

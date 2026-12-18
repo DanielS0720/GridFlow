@@ -14,13 +14,14 @@ mod model;
 mod tx;
 
 pub use model::{
-    AssetStatus, BusinessSettings, Category, Consumption, Contact, ContactKind, CostAdjustment,
-    CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD, Direction, FixedAsset, InventoryLayer, MoneyAccount,
-    MoneyAccountKind, MoneyMovement, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser,
-    OpenItem, OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind,
-    OperationLine, OperationStatus, Product, ProductKeyFix, ProductKeyRow, ProductKind, Role,
-    SerialItem, SerialMovement, SerialStatus, Session, SettlementRow, StockRow, User, isr_columns,
-    isr_from_columns, normalize_username, plan_product_key_backfill, product_key,
+    AssetStatus, BusinessProfile, BusinessSettings, Category, Consumption, Contact, ContactKind,
+    CostAdjustment, CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD, Direction, FixedAsset,
+    InventoryLayer, Logo, MoneyAccount, MoneyAccountKind, MoneyMovement, NewCategory, NewContact,
+    NewMoneyAccount, NewProduct, NewUser, OpenItem, OpenItemKind, Operation, OperationDetail,
+    OperationFilter, OperationKind, OperationLine, OperationStatus, Product, ProductKeyFix,
+    ProductKeyRow, ProductKind, Role, SerialItem, SerialMovement, SerialStatus, Session,
+    SettlementRow, StockRow, User, isr_columns, isr_from_columns, normalize_username,
+    plan_product_key_backfill, product_key,
 };
 pub use tx::{REVERSED_ENTRY_NOT_FOUND, StoreTx, validate_entry};
 
@@ -99,6 +100,25 @@ pub trait Store: Send + Sync {
         isr: Option<IsrConfig>,
         report_language: Option<String>,
     ) -> Result<BusinessSettings, StoreError>;
+
+    /// The business identity printed on reports, or [`StoreError::NotFound`] before
+    /// [`Store::initialize`].
+    async fn business_profile(&self) -> Result<BusinessProfile, StoreError>;
+
+    /// Replaces the whole business profile and returns it. Checking the values is the caller's
+    /// job. [`StoreError::NotFound`] before [`Store::initialize`].
+    async fn update_business_profile(
+        &self,
+        profile: BusinessProfile,
+    ) -> Result<BusinessProfile, StoreError>;
+
+    /// The business logo, if one is set. `None` before [`Store::initialize`].
+    async fn logo(&self) -> Result<Option<Logo>, StoreError>;
+
+    /// Stores `logo` as given, replacing any previous one, or removes the logo when `None`
+    /// (removing a missing logo is not an error). Checking the bytes is the caller's job.
+    /// [`StoreError::NotFound`] before [`Store::initialize`], and nothing is written.
+    async fn set_logo(&self, logo: Option<Logo>) -> Result<(), StoreError>;
 
     /// Creates an active user with a normalized username.
     ///
