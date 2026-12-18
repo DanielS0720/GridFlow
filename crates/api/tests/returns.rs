@@ -869,3 +869,81 @@ async fn supplier_return_of_a_serial_unit() {
         );
     }
 }
+
+#[tokio::test]
+async fn return_before_sale_rejected() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let category = revenue_category(&app, &token).await;
+        let cable = cable(&app, &token, &category).await;
+        purchase(
+            &app,
+            &token,
+            "2027-01-10",
+            credit(),
+            json!([line(&cable, "5", 10_000, json!("exempt"))]),
+        )
+        .await;
+        let sold = sale(
+            &app,
+            &token,
+            "2027-02-10",
+            credit(),
+            json!([line(&cable, "2", 20_000, vat16())]),
+        )
+        .await;
+
+        let before = snapshot(&app, &token).await;
+        let early = customer_return("2027-02-09", &sold, json!([returned(0, "1")]));
+        let (status, body) = post(&app, "/customer-returns", &token, &early).await;
+        assert_eq!(status, 422, "{}: {body}", app.engine);
+        assert_eq!(body["code"], "validation_error", "{}", app.engine);
+        assert_eq!(
+            body["message"], "date must not be before the date of the sale",
+            "{}",
+            app.engine
+        );
+        assert_eq!(snapshot(&app, &token).await, before, "{}", app.engine);
+
+        let same_day = customer_return("2027-02-10", &sold, json!([returned(0, "1")]));
+        let operation = created(&app, "/customer-returns", &token, "operation", &same_day).await;
+        assert_eq!(operation["date"], "2027-02-10");
+        assert_eq!(
+            open_item(&app, &token, "receivable", &sold).await,
+            (23_200, 23_200, 3_200)
+        );
+    }
+}
+
+#[tokio::test]
+async fn supplier_return_before_purchase_rejected() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let category = revenue_category(&app, &token).await;
+        let cable = cable(&app, &token, &category).await;
+        let bought = purchase(
+            &app,
+            &token,
+            "2027-02-10",
+            credit(),
+            json!([line(&cable, "5", 10_000, vat16())]),
+        )
+        .await;
+
+        let before = snapshot(&app, &token).await;
+        let early = supplier_return("2027-02-09", &bought, json!([returned(0, "1")]));
+        let (status, body) = post(&app, "/supplier-returns", &token, &early).await;
+        assert_eq!(status, 422, "{}: {body}", app.engine);
+        assert_eq!(body["code"], "validation_error", "{}", app.engine);
+        assert_eq!(
+            body["message"], "date must not be before the date of the purchase",
+            "{}",
+            app.engine
+        );
+        assert_eq!(snapshot(&app, &token).await, before, "{}", app.engine);
+
+        let same_day = supplier_return("2027-02-10", &bought, json!([returned(0, "1")]));
+        let operation = created(&app, "/supplier-returns", &token, "operation", &same_day).await;
+        assert_eq!(operation["date"], "2027-02-10");
+    }
+}

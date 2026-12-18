@@ -23,6 +23,8 @@
 //! is checked on it. Serial items are locked by [`StoreTx::serial_items`] and
 //! [`StoreTx::lock_serial_items`], always after their products.
 
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use chrono::NaiveDate;
 use gridflow_core::{JournalEntry, Quantity};
@@ -98,6 +100,18 @@ pub trait StoreTx: Send {
     /// [`StoreError::NotFound`] if there is no such operation. On PostgreSQL the row is taken
     /// `FOR UPDATE`, so concurrent callers queue; on SQLite this is a plain read.
     async fn lock_operation(&mut self, id: Uuid) -> Result<Operation, StoreError>;
+
+    /// The dates of the operations named, whatever their status. Each distinct id appears once;
+    /// an unknown id is simply absent from the map.
+    ///
+    /// A plain read that locks nothing, on both engines: an operation's date never changes, so
+    /// it cannot go stale, and it takes no place in the lock order. It lets a caller that
+    /// already holds some rows, such as the open items of a collection, compare their documents'
+    /// dates without locking the documents.
+    async fn operation_dates(
+        &mut self,
+        ids: &[Uuid],
+    ) -> Result<BTreeMap<Uuid, NaiveDate>, StoreError>;
 
     /// The lines of an operation by line number. Empty if the operation has none or does not
     /// exist.

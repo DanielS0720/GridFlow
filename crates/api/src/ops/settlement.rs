@@ -29,7 +29,8 @@ pub const MAX_ALLOCATIONS: usize = 100;
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SettlementRequest {
-    /// After the last closed period and not before the opening balance.
+    /// After the last closed period, not before the opening balance and not before the date of
+    /// the document of any open item it settles.
     pub date: NaiveDate,
     /// An active money account, in the currency of the open items or in the base currency.
     pub money_account_id: Uuid,
@@ -64,7 +65,8 @@ pub struct AllocationRequest {
 }
 
 /// Collects receivables: validate → begin → read the money account and lock the open items →
-/// plan → record → settlements, money movement and open items → commit.
+/// plan → check the date against the documents the items belong to → record → settlements,
+/// money movement and open items → commit.
 pub async fn collection(
     store: &Arc<dyn Store>,
     user_id: Uuid,
@@ -152,6 +154,16 @@ async fn settle_items(
         rate,
         &items,
     )?;
+    let documents: Vec<Uuid> = items.iter().map(|(item, _)| item.operation_id).collect();
+    let dates = ctx.tx.operation_dates(&documents).await?;
+    for document in &documents {
+        let dated = dates.get(document).ok_or_else(|| {
+            ApiError::Backend("operation_dates skipped the document of an open item".into())
+        })?;
+        if request.date < *dated {
+            return invalid("date must not be before the date of the document it settles");
+        }
+    }
     let contact_id = items[0].0.contact_id;
     let contact_id = items
         .iter()

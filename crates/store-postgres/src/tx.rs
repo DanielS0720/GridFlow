@@ -4,6 +4,8 @@
 //! newest committed row instead of failing with a serialization error. Lock methods take row
 //! locks in the order documented on [`StoreTx`].
 
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use chrono::NaiveDate;
 use gridflow_core::{JournalEntry, Quantity};
@@ -137,6 +139,13 @@ impl StoreTx for PgTx {
 
     async fn lock_operation(&mut self, id: Uuid) -> Result<Operation, StoreError> {
         operations::lock_operation(&mut self.tx, id).await
+    }
+
+    async fn operation_dates(
+        &mut self,
+        ids: &[Uuid],
+    ) -> Result<BTreeMap<Uuid, NaiveDate>, StoreError> {
+        operations::fetch_operation_dates(&mut *self.tx, ids).await
     }
 
     async fn operation_lines(&mut self, id: Uuid) -> Result<Vec<OperationLine>, StoreError> {
