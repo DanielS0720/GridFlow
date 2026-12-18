@@ -38,7 +38,7 @@ use crate::reports::query::{
     self, ImageSize, ReportKind, ReportQuery, ResolvedQuery, SankeyPngQuery, SankeySvgQuery,
     resolve_spec,
 };
-use crate::reports::svg::{SankeyStyle, sankey_svg};
+use crate::reports::svg::{SankeyStyle, sankey_svg, sankey_unavailable_svg};
 use crate::reports::{
     BrandColours, CategoryNames, Note, category_name, line_label, node_label, period_label,
     regime_label,
@@ -523,8 +523,11 @@ fn image_response(content_type: &'static str, body: Vec<u8>) -> Response {
 /// The Sankey of the income statement of a period as an SVG document, in the business's colours.
 ///
 /// Only the period itself is read: the comparatives (`compare`) change nothing in a picture.
-/// As in the income statement, a statement whose Sankey cannot be drawn (a section total below
-/// zero) gives the model with no nodes, so the picture says "no data" instead of failing.
+/// A period with no data gets the "no data" picture. A statement whose Sankey cannot be drawn,
+/// either because a section total is below zero (the note `sankey_unavailable` of the income
+/// statement) or because it does not fit the canvas (too many nodes in one column for the
+/// height), gets the "unavailable" picture, which says why. Neither is an error: the size was
+/// checked before, so a layout that still fails is a matter of the data, not of the request.
 async fn sankey_document(
     state: &AppState,
     request: ReportQuery,
@@ -539,15 +542,30 @@ async fn sankey_document(
     let current = build_income(reader.as_mut(), settings, prepared.resolved.range).await?;
     drop(reader);
 
-    let model = from_statement(&current).unwrap_or_default();
     let lang = prepared.resolved.lang;
-    let names = |id: &SankeyNodeId| node_label(*id, &prepared.names, lang);
     let style = SankeyStyle {
         brand: BrandColours::from_profile(&profile),
         lang,
         currency: settings.base_currency,
     };
-    sankey_svg(&model, &names, &style, &size.layout())
+    let options = size.layout();
+    let Ok(model) = from_statement(&current) else {
+        return sankey_unavailable_svg(&style, &options);
+    };
+    let names = |id: &SankeyNodeId| node_label(*id, &prepared.names, lang);
+    match sankey_svg(&model, &names, &style, &options) {
+        Err(ApiError::Validation(reason)) => {
+            tracing::warn!(
+                nodes = model.nodes.len(),
+                width = size.width,
+                height = size.height,
+                %reason,
+                "the Sankey does not fit its canvas, drawing the unavailable picture"
+            );
+            sankey_unavailable_svg(&style, &options)
+        }
+        other => other,
+    }
 }
 
 /// The income-statement Sankey as an SVG picture. Any signed-in user can read it.
@@ -557,9 +575,12 @@ async fn sankey_document(
 /// drawn in Inter with the business's brand colours; green is profit, red is cost, tax and loss.
 /// Node names are the user's own category names, escaped.
 ///
-/// A period with no data, and a period whose Sankey cannot be drawn (a section total below zero,
-/// the note `sankey_unavailable` of the income statement), are not errors: the answer is `200`
-/// with a picture that says "Sin datos para este periodo" / "No data for this period".
+/// A period with no data, and a period whose Sankey cannot be drawn, are not errors: the answer
+/// is `200`. An empty period says "Sin datos para este periodo" / "No data for this period". A
+/// Sankey that cannot be drawn, either because a section total is below zero (the note
+/// `sankey_unavailable` of the income statement) or because the period has more nodes in a
+/// column than the height holds (raise `height`), says that it is not available, in the words
+/// of that note.
 ///
 /// The answer is generated on every request and is never cached (`Cache-Control: no-store`).
 #[utoipa::path(

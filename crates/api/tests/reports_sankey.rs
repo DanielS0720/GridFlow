@@ -70,6 +70,17 @@ async fn png(app: &TestApp, token: &str, query: &str) -> Image {
     image
 }
 
+fn texts(svg: &str) -> Vec<String> {
+    svg.split("<text")
+        .skip(1)
+        .map(|text| {
+            let start = text.find('>').unwrap() + 1;
+            let end = text.find("</text>").unwrap();
+            text[start..end].to_owned()
+        })
+        .collect()
+}
+
 fn dimensions(png: &[u8]) -> (u32, u32) {
     assert_eq!(png[..8], PNG_SIGNATURE);
     assert_eq!(&png[12..16], b"IHDR");
@@ -109,18 +120,22 @@ async fn sell(app: &TestApp, token: &str, date: &str, product: &str, price: i64)
     created(app, "/sales", token, "operation", &body).await
 }
 
-async fn rent(app: &TestApp, token: &str, date: &str, subtotal: i64) {
-    let category = category_id(app, token, "operating_expenses", "Renta").await;
+async fn expense_in(app: &TestApp, token: &str, date: &str, category: &str, subtotal: i64) {
     let body = json!({
         "date": date,
         "currency": "MXN",
         "payment": { "type": "credit" },
         "lines": [{
-            "category_id": category, "description": "Rent", "subtotal": subtotal,
+            "category_id": category, "description": "Cost", "subtotal": subtotal,
             "tax": "exempt",
         }],
     });
     created(app, "/expenses", token, "operation", &body).await;
+}
+
+async fn rent(app: &TestApp, token: &str, date: &str, subtotal: i64) {
+    let category = category_id(app, token, "operating_expenses", "Renta").await;
+    expense_in(app, token, date, &category, subtotal).await;
 }
 
 async fn profit_month(app: &TestApp, token: &str) {
@@ -337,8 +352,13 @@ async fn empty_period_renders_no_data() {
     }
 }
 
+const UNAVAILABLE_ES: &str =
+    "El diagrama de flujo no está disponible para este periodo porque algún total es negativo.";
+const UNAVAILABLE_EN: &str =
+    "The flow diagram is not available for this period because a total is negative.";
+
 #[tokio::test]
-async fn unavailable_sankey_renders_no_data() {
+async fn negative_totals_say_why_the_sankey_is_unavailable() {
     for app in engines_at(today()).await {
         let token = app.owner_token().await;
         let sales = category_id(&app, &token, "revenue", "Ventas").await;
@@ -367,13 +387,61 @@ async fn unavailable_sankey_renders_no_data() {
         assert_eq!(report["sankey"], json!({ "nodes": [], "links": [] }));
 
         let text = svg(&app, &token, february).await.text();
-        assert!(
-            text.contains(">Sin datos para este periodo</text>"),
-            "{}: {text}",
-            app.engine
-        );
+        assert_eq!(texts(&text), vec![UNAVAILABLE_ES], "{}: {text}", app.engine);
+        assert!(!text.contains("Sin datos"));
+        let english = svg(&app, &token, &format!("{february}&lang=en"))
+            .await
+            .text();
+        assert_eq!(texts(&english), vec![UNAVAILABLE_EN]);
+
+        let narrow = svg(&app, &token, &format!("{february}&width=400"))
+            .await
+            .text();
+        let lines = texts(&narrow);
+        assert!(lines.len() >= 3, "{lines:?}");
+        assert!(lines.iter().all(|line| line.chars().count() <= 40));
+        assert_eq!(lines.join(" "), UNAVAILABLE_ES);
+
         let picture = png(&app, &token, february).await;
         assert_eq!(dimensions(&picture.body), (2400, 1200));
+        assert_eq!(rgb(&picture.body, 5, 5), [255, 255, 255]);
+    }
+}
+
+#[tokio::test]
+async fn too_many_categories_render_the_unavailable_picture() {
+    for app in engines_at(today()).await {
+        let token = app.owner_token().await;
+        let sales = category_id(&app, &token, "revenue", "Ventas").await;
+        let repair = service(&app, &token, "Repair", &sales).await;
+        sell(&app, &token, "2027-03-05", &repair, 500_000).await;
+        for index in 0..40 {
+            let body = json!({ "name": format!("Gasto {index}"), "level": "operating_expenses" });
+            let category = id(&created(&app, "/categories", &token, "category", &body).await);
+            expense_in(&app, &token, "2027-03-15", &category, 1_000).await;
+        }
+        let (_, report) = get(
+            &app,
+            &format!("/reports/income-statement?{MARCH}&compare=none"),
+            &token,
+        )
+        .await;
+        assert_eq!(report["notes"], json!([]), "{}", app.engine);
+        assert!(report["sankey"]["nodes"].as_array().unwrap().len() > 40);
+
+        let text = svg(&app, &token, MARCH).await.text();
+        assert_eq!(texts(&text), vec![UNAVAILABLE_ES], "{}: {text}", app.engine);
+        let picture = png(&app, &token, MARCH).await;
+        assert_eq!(dimensions(&picture.body), (2400, 1200));
+        assert!(image::load_from_memory(&picture.body).is_ok());
+        assert_eq!(rgb(&picture.body, 5, 5), [255, 255, 255]);
+
+        let tall = svg(&app, &token, &format!("{MARCH}&height=3000"))
+            .await
+            .text();
+        assert!(tall.contains(">Gasto 39</text>"), "{}", app.engine);
+        assert!(!tall.contains(UNAVAILABLE_ES));
+        assert!(texts(&tall).len() > 80);
     }
 }
 
