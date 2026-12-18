@@ -27,6 +27,8 @@ pub enum CoreError {
     InvalidDepreciationRate,
     #[error("invalid period")]
     InvalidPeriod,
+    #[error("invalid tax regime: {0}")]
+    InvalidTaxRegime(&'static str),
     #[error("insufficient stock: {available} available")]
     InsufficientStock { available: Quantity },
 }
@@ -72,6 +74,10 @@ mod tests {
             "invalid depreciation rate"
         );
         assert_eq!(CoreError::InvalidPeriod.to_string(), "invalid period");
+        assert_eq!(
+            CoreError::InvalidTaxRegime("custom needs a basis").to_string(),
+            "invalid tax regime: custom needs a basis"
+        );
         assert_eq!(
             CoreError::InsufficientStock {
                 available: Quantity::from_milli(4500)
