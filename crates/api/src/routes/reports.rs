@@ -525,9 +525,9 @@ fn image_response(content_type: &'static str, body: Vec<u8>) -> Response {
 /// Only the period itself is read: the comparatives (`compare`) change nothing in a picture.
 /// A period with no data gets the "no data" picture. A statement whose Sankey cannot be drawn
 /// gets an "unavailable" picture that says why: either a section total is below zero (the note
-/// `sankey_unavailable` of the income statement) or it does not fit the canvas (too many nodes
-/// in one column for the height; raise the height). Neither is an error: the size was checked
-/// before, so a layout that still fails is a matter of the data, not of the request.
+/// `sankey_unavailable` of the income statement) or a column has more nodes than the height
+/// leaves room for (too many categories; raise the height). Neither is an error. Any other
+/// failure to lay the Sankey out, with a size that was checked before, is a fault of the server.
 async fn sankey_document(
     state: &AppState,
     request: ReportQuery,
@@ -552,20 +552,25 @@ async fn sankey_document(
     let Ok(model) = from_statement(&current) else {
         return sankey_unavailable_svg(Unavailable::NegativeTotal, &style, &options);
     };
+    let largest = model.largest_column();
+    if largest > options.max_column_nodes() {
+        tracing::warn!(
+            nodes = model.nodes.len(),
+            largest_column = largest,
+            room = options.max_column_nodes(),
+            width = size.width,
+            height = size.height,
+            "a column of the Sankey does not fit the height, drawing the unavailable picture"
+        );
+        return sankey_unavailable_svg(Unavailable::TooManyCategories, &style, &options);
+    }
     let names = |id: &SankeyNodeId| node_label(*id, &prepared.names, lang);
-    match sankey_svg(&model, &names, &style, &options) {
-        Err(ApiError::Validation(reason)) => {
-            tracing::warn!(
-                nodes = model.nodes.len(),
-                width = size.width,
-                height = size.height,
-                %reason,
-                "the Sankey does not fit its canvas, drawing the unavailable picture"
-            );
-            sankey_unavailable_svg(Unavailable::TooManyCategories, &style, &options)
+    sankey_svg(&model, &names, &style, &options).map_err(|error| match error {
+        ApiError::Validation(reason) => {
+            ApiError::Backend(format!("the Sankey cannot be laid out: {reason}"))
         }
         other => other,
-    }
+    })
 }
 
 /// The income-statement Sankey as an SVG picture. Any signed-in user can read it.

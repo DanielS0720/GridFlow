@@ -191,6 +191,16 @@ fn add(total: &mut i64, value: i64) -> Result<(), CoreError> {
 }
 
 impl SankeyModel {
+    /// How many nodes the most crowded column has (0 for a model with no nodes). A column of
+    /// more than [`super::LayoutOptions::max_column_nodes`] nodes cannot be laid out.
+    pub fn largest_column(&self) -> usize {
+        let mut counts = [0usize; 256];
+        for node in &self.nodes {
+            counts[usize::from(node.column)] += 1;
+        }
+        counts.into_iter().max().unwrap_or(0)
+    }
+
     /// Checks that the model can be drawn: node ids are unique, every node and link value is
     /// positive, links point at existing nodes and flow from a lower column to a higher one, and
     /// a node's inflow and outflow, when it has them, both equal its value (so inflow equals
@@ -525,6 +535,7 @@ mod tests {
     use chrono::NaiveDate;
 
     use super::*;
+    use crate::sankey::fixtures::model;
     use crate::{
         AccountRef, AccountTotal, DateRange, IsrBasis, IsrConfig, SystemAccount, TaxRegime,
         estimate_isr,
@@ -1030,5 +1041,15 @@ mod tests {
         for model in bad {
             assert_eq!(model.validate(), Err(CoreError::InvalidAmount), "{model:?}");
         }
+    }
+
+    #[test]
+    fn the_largest_column_is_counted() {
+        assert_eq!(SankeyModel::default().largest_column(), 0);
+        let m = model(
+            &[(0, 5), (0, 5), (1, 10), (2, 10)],
+            &[(0, 2, 5), (1, 2, 5), (2, 3, 10)],
+        );
+        assert_eq!(m.largest_column(), 2);
     }
 }

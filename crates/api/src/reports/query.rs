@@ -289,14 +289,19 @@ impl ReportQuery {
     }
 }
 
-/// The width of a Sankey image, in px, and the one it has without `width`.
-const WIDTHS: RangeInclusive<u32> = 400..=4000;
+/// The width of a Sankey image, in px, and the one it has without `width`. The `#[param]`
+/// attributes of the query structs below need literals, so they repeat these numbers; a test
+/// checks that they agree.
+const MIN_WIDTH: u32 = 400;
+const MAX_WIDTH: u32 = 4000;
 const DEFAULT_WIDTH: u32 = 1200;
 /// The height of a Sankey image, in px, and the one it has without `height`.
-const HEIGHTS: RangeInclusive<u32> = 300..=3000;
+const MIN_HEIGHT: u32 = 300;
+const MAX_HEIGHT: u32 = 3000;
 const DEFAULT_HEIGHT: u32 = 600;
 /// How many pixels a PNG has per px of the SVG, and the default.
-const SCALES: RangeInclusive<u32> = 1..=3;
+const MIN_SCALE: u32 = 1;
+const MAX_SCALE: u32 = 3;
 const DEFAULT_SCALE: u32 = 2;
 
 /// The size parameters of `GET /reports/income-statement/sankey.svg`, as sent. They come with
@@ -357,8 +362,8 @@ fn bounded(
 impl ImageSize {
     fn new(width: Option<u32>, height: Option<u32>) -> Result<ImageSize, ApiError> {
         Ok(ImageSize {
-            width: bounded("width", width, WIDTHS, DEFAULT_WIDTH)?,
-            height: bounded("height", height, HEIGHTS, DEFAULT_HEIGHT)?,
+            width: bounded("width", width, MIN_WIDTH..=MAX_WIDTH, DEFAULT_WIDTH)?,
+            height: bounded("height", height, MIN_HEIGHT..=MAX_HEIGHT, DEFAULT_HEIGHT)?,
         })
     }
 
@@ -384,7 +389,7 @@ impl SankeyPngQuery {
     /// than [`png::MAX_PIXELS`] pixels.
     pub fn size(&self) -> Result<(ImageSize, u32), ApiError> {
         let size = ImageSize::new(self.width, self.height)?;
-        let scale = bounded("scale", self.scale, SCALES, DEFAULT_SCALE)?;
+        let scale = bounded("scale", self.scale, MIN_SCALE..=MAX_SCALE, DEFAULT_SCALE)?;
         let (width, height) = (size.width * scale, size.height * scale);
         if !png::fits(u64::from(width), u64::from(height)) {
             return invalid(&format!(
@@ -628,7 +633,7 @@ mod tests {
             "period=month&year=2027&month=3&colour=red",
             "period=month&year=2027&month=3&scale=2",
             "period=month&year=2027&month=3&year=2028",
-            "period=month&year=2027&month=3&width=1&width=2",
+            "period=month&year=2027&month=3&width=800&width=900",
             "period=month&year=2027&month=3&width=wide",
             "period=month&year=2027&month=3&height=-5",
             "period=month&year=2027&month=3&height=",
@@ -682,6 +687,34 @@ mod tests {
                 matches!(png_size(bad), Err(ApiError::Validation(_))),
                 "{bad}"
             );
+        }
+    }
+
+    #[test]
+    fn documented_bounds_match_the_checked_ones() {
+        fn documented<T: IntoParams>() -> Vec<serde_json::Value> {
+            let parameters = T::into_params(|| Some(utoipa::openapi::path::ParameterIn::Query));
+            parameters
+                .iter()
+                .map(|parameter| serde_json::to_value(parameter).unwrap())
+                .collect()
+        }
+        let expected = [
+            ("width", MIN_WIDTH, MAX_WIDTH, DEFAULT_WIDTH),
+            ("height", MIN_HEIGHT, MAX_HEIGHT, DEFAULT_HEIGHT),
+            ("scale", MIN_SCALE, MAX_SCALE, DEFAULT_SCALE),
+        ];
+        for (parameters, count) in [
+            (documented::<SankeySvgQuery>(), 2),
+            (documented::<SankeyPngQuery>(), 3),
+        ] {
+            assert_eq!(parameters.len(), count);
+            for (parameter, (name, min, max, default)) in parameters.iter().zip(expected) {
+                assert_eq!(parameter["name"], name);
+                assert_eq!(parameter["schema"]["minimum"], min, "{name}");
+                assert_eq!(parameter["schema"]["maximum"], max, "{name}");
+                assert_eq!(parameter["schema"]["default"], default, "{name}");
+            }
         }
     }
 

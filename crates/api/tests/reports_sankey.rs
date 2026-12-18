@@ -227,6 +227,10 @@ async fn sankey_svg_endpoint() {
         );
         assert_eq!(image.header("cache-control"), "no-store");
         assert_eq!(image.header("x-content-type-options"), "nosniff");
+        assert_eq!(
+            image.header("content-security-policy"),
+            "default-src 'none'"
+        );
         let text = image.text();
         assert!(text.starts_with("<svg"), "{text}");
         assert!(text.contains(">Ventas</text>"), "{text}");
@@ -255,6 +259,10 @@ async fn sankey_png_endpoint() {
         assert_eq!(image.header("content-type"), "image/png", "{}", app.engine);
         assert_eq!(image.header("cache-control"), "no-store");
         assert_eq!(image.header("x-content-type-options"), "nosniff");
+        assert_eq!(
+            image.header("content-security-policy"),
+            "default-src 'none'"
+        );
         assert_eq!(image.body[..8], PNG_SIGNATURE);
         assert_eq!(dimensions(&image.body), (2400, 1200), "{}", app.engine);
         assert!(image::load_from_memory(&image.body).is_ok());
@@ -413,27 +421,54 @@ async fn negative_totals_say_why_the_sankey_is_unavailable() {
     }
 }
 
+fn largest_column(report: &Value) -> usize {
+    let mut counts = [0usize; 6];
+    for node in report["sankey"]["nodes"].as_array().unwrap() {
+        counts[node["column"].as_u64().unwrap() as usize] += 1;
+    }
+    counts.into_iter().max().unwrap()
+}
+
+async fn crowded_report(app: &TestApp, token: &str) -> Value {
+    let (status, report) = get(
+        app,
+        &format!("/reports/income-statement?{MARCH}&compare=none"),
+        token,
+    )
+    .await;
+    assert_eq!(status, 200, "{}: {report}", app.engine);
+    assert_eq!(report["notes"], json!([]), "{}", app.engine);
+    report
+}
+
+async fn expense_category(app: &TestApp, token: &str, index: usize) {
+    let body = json!({ "name": format!("Gasto {index}"), "level": "operating_expenses" });
+    let category = id(&created(app, "/categories", token, "category", &body).await);
+    expense_in(app, token, "2027-03-15", &category, 1_000).await;
+}
+
 #[tokio::test]
-async fn too_many_categories_render_the_unavailable_picture() {
+async fn a_crowded_column_renders_the_too_many_categories_picture() {
     for app in engines_at(today()).await {
         let token = app.owner_token().await;
         let sales = category_id(&app, &token, "revenue", "Ventas").await;
         let repair = service(&app, &token, "Repair", &sales).await;
         sell(&app, &token, "2027-03-05", &repair, 500_000).await;
-        for index in 0..40 {
-            let body = json!({ "name": format!("Gasto {index}"), "level": "operating_expenses" });
-            let category = id(&created(&app, "/categories", &token, "category", &body).await);
-            expense_in(&app, &token, "2027-03-15", &category, 1_000).await;
+        for index in 0..37 {
+            expense_category(&app, &token, index).await;
         }
-        let (_, report) = get(
-            &app,
-            &format!("/reports/income-statement?{MARCH}&compare=none"),
-            &token,
-        )
-        .await;
-        assert_eq!(report["notes"], json!([]), "{}", app.engine);
-        assert!(report["sankey"]["nodes"].as_array().unwrap().len() > 40);
 
+        let report = crowded_report(&app, &token).await;
+        assert_eq!(largest_column(&report), 38, "{}", app.engine);
+        let drawn = svg(&app, &token, MARCH).await.text();
+        assert!(drawn.contains(">Gasto 36</text>"), "{}", app.engine);
+        assert!(!drawn.contains(TOO_MANY_ES) && !drawn.contains(UNAVAILABLE_ES));
+        let picture = png(&app, &token, MARCH).await;
+        assert_eq!(dimensions(&picture.body), (2400, 1200));
+
+        expense_category(&app, &token, 37).await;
+        let report = crowded_report(&app, &token).await;
+        assert_eq!(largest_column(&report), 39, "{}", app.engine);
         let text = svg(&app, &token, MARCH).await.text();
         assert_eq!(texts(&text), vec![TOO_MANY_ES], "{}: {text}", app.engine);
         let english = svg(&app, &token, &format!("{MARCH}&lang=en")).await.text();
@@ -446,7 +481,7 @@ async fn too_many_categories_render_the_unavailable_picture() {
         let tall = svg(&app, &token, &format!("{MARCH}&height=3000"))
             .await
             .text();
-        assert!(tall.contains(">Gasto 39</text>"), "{}", app.engine);
+        assert!(tall.contains(">Gasto 37</text>"), "{}", app.engine);
         assert!(!tall.contains(TOO_MANY_ES) && !tall.contains(UNAVAILABLE_ES));
         assert!(texts(&tall).len() > 80);
     }
