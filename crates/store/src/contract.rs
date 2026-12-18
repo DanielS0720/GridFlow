@@ -3295,6 +3295,19 @@ async fn latest_rate_follows_date_status_and_currency<S: Store>(store: &S) {
         "EUR",
         Some(19_000_000),
     );
+    let copies = [
+        OperationKind::CustomerReturn,
+        OperationKind::SupplierReturn,
+        OperationKind::SaleDiscount,
+        OperationKind::PurchaseDiscount,
+    ]
+    .into_iter()
+    .zip(9..)
+    .map(|(kind, n)| {
+        let on = date(2027, 1, 7 + n as u32);
+        priced(n, kind, on, "USD", Some(99_000_000))
+    })
+    .collect::<Vec<_>>();
     for op in [
         &early,
         &first_tie,
@@ -3304,7 +3317,10 @@ async fn latest_rate_follows_date_status_and_currency<S: Store>(store: &S) {
         &without_rate,
         &later,
         &euros,
-    ] {
+    ]
+    .into_iter()
+    .chain(&copies)
+    {
         write_operation(store, op, &[]).await;
     }
     let mut tx = begin(store).await;
@@ -3333,7 +3349,8 @@ async fn latest_rate_follows_date_status_and_currency<S: Store>(store: &S) {
     assert_eq!(
         tx.latest_rate(usd, date(2027, 1, 31)).await,
         Ok(micro(17_600_000)),
-        "a cancelled operation, its cancellation and an operation without a rate are ignored"
+        "a cancelled operation, an operation without a rate and the operations that copy the rate \
+         of their source (a cancellation, a return, a discount) are ignored"
     );
     assert_eq!(
         tx.latest_rate(usd, date(2027, 2, 1)).await,

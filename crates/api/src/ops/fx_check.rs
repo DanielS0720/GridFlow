@@ -62,8 +62,12 @@ fn pow10(exponent: u32) -> Result<Decimal, CoreError> {
 /// rounded half away from zero, and at most `i64::MAX`.
 pub fn deviation_bp(rate: ExchangeRate, reference: ExchangeRate) -> i64 {
     let difference = Decimal::from(rate.micro.abs_diff(reference.micro));
-    let basis_points = difference * Decimal::from(10_000) / Decimal::from(reference.micro);
-    round_to_minor(basis_points, 0).unwrap_or(i64::MAX)
+    let basis_points = difference
+        .checked_mul(Decimal::from(10_000))
+        .and_then(|scaled| scaled.checked_div(Decimal::from(reference.micro)));
+    basis_points
+        .and_then(|value| round_to_minor(value, 0).ok())
+        .unwrap_or(i64::MAX)
 }
 
 /// A `rate_deviation` warning when `rate`, the rate of `currency` on `date`, is more than

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT rate_micro AS \"rate_micro!\" FROM operations\n           WHERE currency = $1 AND rate_micro IS NOT NULL AND status = $2 AND kind <> $3\n                 AND op_date <= $4\n           ORDER BY op_date DESC, id DESC LIMIT 1",
+  "query": "SELECT rate_micro AS \"rate_micro!\" FROM operations\n           WHERE currency = $1 AND rate_micro IS NOT NULL AND status = $2 AND kind <> ALL($3)\n                 AND op_date <= $4\n           ORDER BY op_date DESC, id DESC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -19,7 +19,7 @@
       "Left": [
         "Text",
         "Text",
-        "Text",
+        "TextArray",
         "Date"
       ]
     },
@@ -27,5 +27,5 @@
       true
     ]
   },
-  "hash": "2bb9a945d468e97b4b3b50835a1abc2476d614e33e20374e710e789104bc90fc"
+  "hash": "0d6a850b3a6b80edc0482b0c7a443cf128f8751bf2cfec48d31fa87af805b607"
 }

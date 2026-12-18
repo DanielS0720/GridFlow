@@ -114,9 +114,10 @@ pub trait StoreTx: Send {
     ) -> Result<BTreeMap<Uuid, NaiveDate>, StoreError>;
 
     /// The exchange rate of the newest operation in `currency` that has one, among the active
-    /// operations dated on or before `on_or_before`: the latest by date and then id, whatever
-    /// its kind. `None` if there is none. A cancelled operation does not count, nor does a
-    /// cancellation, which only repeats the rate of the operation it cancels.
+    /// operations dated on or before `on_or_before`: the latest by date and then id. `None` if
+    /// there is none. A cancelled operation does not count, nor does one of the
+    /// [`OperationKind::COPIES_SOURCE_RATE`] kinds (a cancellation, a return, a discount), which
+    /// repeats the rate of its source document instead of recording one.
     ///
     /// A plain read that locks nothing, on both engines, so it takes no place in the lock order.
     /// A caller that checks the rate of an operation it is about to post reads this before

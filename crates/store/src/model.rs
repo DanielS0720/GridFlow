@@ -274,6 +274,19 @@ keyed_enum! {
     }
 }
 
+impl OperationKind {
+    /// The kinds of operation that copy the exchange rate of the operation they cancel, return or
+    /// discount, on a later date, instead of recording one of their own. The rate of one of them
+    /// is not a rate anyone stated on its date, so it is not a "last recorded rate".
+    pub const COPIES_SOURCE_RATE: &'static [OperationKind] = &[
+        OperationKind::Cancellation,
+        OperationKind::CustomerReturn,
+        OperationKind::SupplierReturn,
+        OperationKind::SaleDiscount,
+        OperationKind::PurchaseDiscount,
+    ];
+}
+
 keyed_enum! {
     /// Whether an operation still counts. A cancelled operation keeps its rows and its entry,
     /// and the cancellation operation holds the reversing entry.

@@ -1058,3 +1058,35 @@ async fn foreign_account_normal_rate_has_no_warning() {
         assert_eq!(response["warnings"], json!([]), "{}", app.engine);
     }
 }
+
+#[tokio::test]
+async fn returns_do_not_become_the_reference_rate() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cash = account(&app, &token, "Caja", "MXN").await;
+        fund(&app, &token, &cash, 3_000_000, None).await;
+        let cable = product(&app, &token, "Cable", false).await;
+        let body = json!({
+            "date": "2027-02-01",
+            "currency": "USD",
+            "rate": "17",
+            "payment": { "type": "credit" },
+            "lines": [{ "product_id": cable, "quantity": "10", "unit_price": 10_000, "tax": "exempt" }],
+        });
+        let bought = created(&app, "/purchases", &token, "operation", &body).await;
+        credit_expense_on(&app, &token, "USD", Some("20"), 100_000, "2027-02-05").await;
+        let body = json!({
+            "date": "2027-02-08",
+            "purchase_id": bought["id"],
+            "lines": [{ "source_line_no": 0, "quantity": "1" }],
+        });
+        let returned = created(&app, "/supplier-returns", &token, "operation", &body).await;
+        assert_eq!(returned["rate"], "17.000000", "{}", app.engine);
+        let item = item_of(&app, &token, "payable", &bought).await;
+
+        let body = settlement(&cash, 990_000, None, &[(id(&item), 50_000)]);
+        let (status, response) = post(&app, "/payments", &token, &body).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(response["warnings"], json!([]), "{}", app.engine);
+    }
+}
