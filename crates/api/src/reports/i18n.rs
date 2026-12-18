@@ -80,6 +80,7 @@ pub enum Label {
     NoteIsrConfigInvalid,
     NoteUnpostedDepreciation,
     NoteSankeyUnavailable,
+    SankeyTooLarge,
     NoData,
     NoProduct,
     VatPayable,
@@ -146,6 +147,7 @@ impl Label {
         Label::NoteIsrConfigInvalid,
         Label::NoteUnpostedDepreciation,
         Label::NoteSankeyUnavailable,
+        Label::SankeyTooLarge,
         Label::NoData,
         Label::NoProduct,
         Label::VatPayable,
@@ -238,6 +240,10 @@ impl Label {
             Label::NoteSankeyUnavailable => (
                 "El diagrama de flujo no está disponible para este periodo porque algún total es negativo.",
                 "The flow diagram is not available for this period because a total is negative.",
+            ),
+            Label::SankeyTooLarge => (
+                "El diagrama de flujo tiene demasiadas categorías para esta altura; aumenta la altura.",
+                "The flow diagram has too many categories for this height; increase the height.",
             ),
             Label::NoData => ("Sin datos para este periodo", "No data for this period"),
             Label::NoProduct => ("Sin producto", "No product"),

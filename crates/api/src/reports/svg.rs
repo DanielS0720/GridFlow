@@ -31,6 +31,13 @@ const NAME_BASELINE: i64 = -100;
 const AMOUNT_BASELINE: i64 = 1_200;
 /// A node name longer than this many characters is cut, ending in `…`.
 const MAX_NAME_CHARS: usize = 40;
+/// A message wraps at the canvas width less this margin on each side, in centi-pixels, at an
+/// estimated 9 px per character of the 16 px Inter, with at least [`MIN_COLUMNS`] characters
+/// a line. Its lines are this far apart, also in centi-pixels.
+const MESSAGE_MARGIN: i64 = 2_000;
+const MESSAGE_CHAR_WIDTH: i64 = 900;
+const MESSAGE_LINE_HEIGHT: i64 = 2_200;
+const MIN_COLUMNS: i64 = 8;
 
 /// How the Sankey is dressed: the business's colours, the language of the fixed texts and the
 /// currency the amounts are in (the base currency).
@@ -93,28 +100,9 @@ fn size(centi: i64) -> String {
     }
 }
 
-/// Draws `model` as an SVG document on a canvas of `options` size (spec §8.3, §8.4).
-///
-/// The `viewBox` is the canvas in px, on a white background. Then come the link bands, each
-/// filled with the colour of its source node's kind at 35 % opacity; the node rectangles in
-/// their fixed colours (green profit, red cost, tax and loss, neutral revenue); and the labels,
-/// in Inter: the node's name (from `names`, cut to 40 characters) in the brand's primary colour
-/// and its amount in the brand's secondary colour. Labels sit left of the node in the last
-/// column and right of it elsewhere. All text is XML-escaped. A model with no nodes shows a
-/// centred "Sin datos para este periodo" / "No data for this period".
-///
-/// Unusable options or a broken model are [`gridflow_core::CoreError::InvalidAmount`] from the
-/// layout, which is `422 validation_error`.
-pub fn sankey_svg(
-    model: &SankeyModel,
-    names: &dyn Fn(&SankeyNodeId) -> String,
-    style: &SankeyStyle,
-    options: &LayoutOptions,
-) -> Result<String, ApiError> {
-    let geometry = layout(model, options)?;
-    let (width, height) = (size(geometry.width), size(geometry.height));
-    let primary = escape(&style.brand.primary);
-    let secondary = escape(&style.brand.secondary);
+/// The start of an SVG document: the root element and the white background, for a canvas of
+/// `width` × `height` px.
+fn open_svg(width: &str, height: &str) -> String {
     let mut svg = String::new();
     // Writing to a `String` cannot fail.
     let _ = writeln!(
@@ -126,18 +114,114 @@ pub fn sankey_svg(
         svg,
         "<rect x=\"0\" y=\"0\" width=\"{width}\" height=\"{height}\" fill=\"{BACKGROUND}\"/>"
     );
-    if model.nodes.is_empty() {
-        let message = escape(text(style.lang, Label::NoData));
+    svg
+}
+
+/// A document that only says `lines`, centred as a block on a canvas of `width` × `height`
+/// centi-pixels, in the brand's secondary colour.
+fn message_svg(width: i64, height: i64, lines: &[String], style: &SankeyStyle) -> String {
+    let mut svg = open_svg(&size(width), &size(height));
+    let secondary = escape(&style.brand.secondary);
+    let above = MESSAGE_LINE_HEIGHT * (lines.len() as i64 - 1) / 2;
+    let first = (height / 2).saturating_sub(above);
+    for (index, line) in lines.iter().enumerate() {
+        let y = first.saturating_add(MESSAGE_LINE_HEIGHT * index as i64);
         let _ = writeln!(
             svg,
             "<text x=\"{}\" y=\"{}\" text-anchor=\"middle\" font-family=\"{FONT_FAMILY}\" \
-             font-size=\"16\" fill=\"{secondary}\">{message}</text>",
-            px(geometry.width / 2),
-            px(geometry.height / 2),
+             font-size=\"16\" fill=\"{secondary}\">{}</text>",
+            px(width / 2),
+            px(y),
+            escape(line),
         );
-        svg.push_str("</svg>\n");
-        return Ok(svg);
     }
+    svg.push_str("</svg>\n");
+    svg
+}
+
+/// `message` broken at spaces into lines that fit a canvas `width` centi-pixels wide. A word
+/// longer than a line stays whole.
+fn wrap(message: &str, width: i64) -> Vec<String> {
+    let columns = (width.saturating_sub(2 * MESSAGE_MARGIN) / MESSAGE_CHAR_WIDTH).max(MIN_COLUMNS);
+    let columns = usize::try_from(columns).unwrap_or(MIN_COLUMNS as usize);
+    let mut lines: Vec<String> = Vec::new();
+    for word in message.split_whitespace() {
+        match lines.last_mut() {
+            Some(line) if line.chars().count() + 1 + word.chars().count() <= columns => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_owned()),
+        }
+    }
+    lines
+}
+
+/// Why a Sankey cannot be drawn, which decides what its picture says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unavailable {
+    /// A section total of the statement is below zero: the note `sankey_unavailable` of the
+    /// income statement.
+    NegativeTotal,
+    /// The model has more nodes in a column than the height holds.
+    TooManyCategories,
+}
+
+/// The picture of a Sankey that cannot be drawn: a white canvas of the size of `options` that
+/// says why (in the report's language, wrapped to the canvas), centred in the brand's secondary
+/// colour. For [`Unavailable::NegativeTotal`] it is the text of the income statement's note
+/// `sankey_unavailable`; for [`Unavailable::TooManyCategories`], that there are too many
+/// categories for the height and that the height can be raised.
+///
+/// Unusable options are [`gridflow_core::CoreError::InvalidAmount`], which is
+/// `422 validation_error`.
+pub fn sankey_unavailable_svg(
+    why: Unavailable,
+    style: &SankeyStyle,
+    options: &LayoutOptions,
+) -> Result<String, ApiError> {
+    let geometry = layout(&SankeyModel::default(), options)?;
+    let label = match why {
+        Unavailable::NegativeTotal => Label::NoteSankeyUnavailable,
+        Unavailable::TooManyCategories => Label::SankeyTooLarge,
+    };
+    let lines = wrap(text(style.lang, label), geometry.width);
+    Ok(message_svg(geometry.width, geometry.height, &lines, style))
+}
+
+/// Draws `model` as an SVG document on a canvas of `options` size (spec §8.3, §8.4).
+///
+/// The `viewBox` is the canvas in px, on a white background. Then come the link bands, each
+/// filled with the colour of its source node's kind at 35 % opacity; the node rectangles in
+/// their fixed colours (green profit, red cost, tax and loss, neutral revenue); and the labels,
+/// in Inter: the node's name (from `names`, cut to 40 characters) in the brand's primary colour
+/// and its amount in the brand's secondary colour. Labels sit left of the node in the last
+/// column and right of it elsewhere. All text is XML-escaped. A model with no nodes shows a
+/// centred "Sin datos para este periodo" / "No data for this period". For a Sankey that cannot
+/// be drawn at all see [`sankey_unavailable_svg`].
+///
+/// Unusable options or a broken model are [`gridflow_core::CoreError::InvalidAmount`] from the
+/// layout, which is `422 validation_error`.
+pub fn sankey_svg(
+    model: &SankeyModel,
+    names: &dyn Fn(&SankeyNodeId) -> String,
+    style: &SankeyStyle,
+    options: &LayoutOptions,
+) -> Result<String, ApiError> {
+    let geometry = layout(model, options)?;
+    if model.nodes.is_empty() {
+        let message = text(style.lang, Label::NoData).to_owned();
+        return Ok(message_svg(
+            geometry.width,
+            geometry.height,
+            &[message],
+            style,
+        ));
+    }
+    let (width, height) = (size(geometry.width), size(geometry.height));
+    let primary = escape(&style.brand.primary);
+    let secondary = escape(&style.brand.secondary);
+    let mut svg = open_svg(&width, &height);
 
     let _ = writeln!(svg, "<g fill-opacity=\"{LINK_OPACITY}\">");
     for (link, band) in model.links.iter().zip(&geometry.links) {
@@ -487,6 +571,114 @@ mod tests {
         }
     }
 
+    const UNAVAILABLE_ES: &str = "El diagrama de flujo no está disponible para este periodo \
+                                  porque algún total es negativo.";
+    const UNAVAILABLE_EN: &str =
+        "The flow diagram is not available for this period because a total is negative.";
+
+    #[test]
+    fn unavailable_says_why_in_both_languages() {
+        for (lang, message) in [(Lang::Es, UNAVAILABLE_ES), (Lang::En, UNAVAILABLE_EN)] {
+            let svg = sankey_unavailable_svg(
+                Unavailable::NegativeTotal,
+                &style(lang),
+                &LayoutOptions::default(),
+            )
+            .unwrap();
+            let found = texts_of(&svg, message);
+            assert_eq!(found.len(), 1, "{svg}");
+            assert!(
+                found[0].starts_with("<text x=\"600.00\" y=\"300.00\" text-anchor=\"middle\""),
+                "{}",
+                found[0]
+            );
+            assert!(found[0].contains("fill=\"#4B5563\""));
+            assert!(svg.contains(" viewBox=\"0 0 1200 600\""));
+            assert_eq!(svg.matches("<rect ").count(), 1);
+            assert!(!svg.contains("<path "));
+            assert!(!svg.contains("Sin datos") && !svg.contains("No data"));
+        }
+    }
+
+    #[test]
+    fn too_many_categories_say_so_in_both_languages() {
+        for (lang, message) in [
+            (
+                Lang::Es,
+                "El diagrama de flujo tiene demasiadas categorías para esta altura; \
+                 aumenta la altura.",
+            ),
+            (
+                Lang::En,
+                "The flow diagram has too many categories for this height; increase the height.",
+            ),
+        ] {
+            let svg = sankey_unavailable_svg(
+                Unavailable::TooManyCategories,
+                &style(lang),
+                &LayoutOptions::default(),
+            )
+            .unwrap();
+            assert_eq!(texts_of(&svg, message).len(), 1, "{svg}");
+            assert!(!svg.contains("negativ"));
+        }
+    }
+
+    #[test]
+    fn unavailable_wraps_to_a_narrow_canvas() {
+        let options = LayoutOptions {
+            width: 40_000,
+            height: 30_000,
+            ..LayoutOptions::default()
+        };
+        let svg =
+            sankey_unavailable_svg(Unavailable::NegativeTotal, &style(Lang::Es), &options).unwrap();
+        assert!(svg.contains(" viewBox=\"0 0 400 300\""));
+        let lines: Vec<&str> = svg.lines().filter(|l| l.starts_with("<text ")).collect();
+        let content: Vec<&str> = lines
+            .iter()
+            .map(|l| &l[l.find('>').unwrap() + 1..l.len() - "</text>".len()])
+            .collect();
+        assert_eq!(content.len(), 3, "{content:?}");
+        assert!(content.iter().all(|line| line.chars().count() <= 40));
+        assert_eq!(content.join(" "), UNAVAILABLE_ES);
+        let ys: Vec<&str> = lines
+            .iter()
+            .map(|l| l.split("y=\"").nth(1).unwrap().split('"').next().unwrap())
+            .collect();
+        assert_eq!(ys, ["128.00", "150.00", "172.00"]);
+    }
+
+    #[test]
+    fn unavailable_with_bad_options_is_unprocessable() {
+        for options in [
+            LayoutOptions {
+                width: 0,
+                ..LayoutOptions::default()
+            },
+            LayoutOptions {
+                height: -1,
+                ..LayoutOptions::default()
+            },
+        ] {
+            let error =
+                sankey_unavailable_svg(Unavailable::NegativeTotal, &style(Lang::Es), &options)
+                    .unwrap_err();
+            assert!(matches!(error, ApiError::Validation(_)), "{error:?}");
+        }
+    }
+
+    #[test]
+    fn wrap_breaks_at_spaces_and_keeps_long_words() {
+        assert_eq!(wrap("a bb ccc", 100_000), ["a bb ccc"]);
+        assert_eq!(wrap("aaaa bbbb cccc", 12_700), ["aaaa bbbb", "cccc"]);
+        assert_eq!(
+            wrap("x abcdefghijklmnopqrstuvwxyz y", 0),
+            ["x", "abcdefghijklmnopqrstuvwxyz", "y"]
+        );
+        assert!(wrap("", 1_000).is_empty());
+    }
+
     #[test]
     fn loss_node_is_red() {
         let model = net_loss_model();
@@ -575,6 +767,15 @@ mod tests {
             (render(&reference_model(), &hostile, Lang::En), 32),
             (render(&net_loss_model(), &reference_names(), Lang::Es), 20),
             (render(&SankeyModel::default(), &hostile, Lang::Es), 1),
+            (
+                sankey_unavailable_svg(
+                    Unavailable::TooManyCategories,
+                    &style(Lang::En),
+                    &LayoutOptions::default(),
+                )
+                .unwrap(),
+                1,
+            ),
         ];
         for (svg, texts) in svgs {
             let tree = usvg::Tree::from_str(&svg, &options).unwrap();

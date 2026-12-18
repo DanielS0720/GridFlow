@@ -750,9 +750,9 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
   - `GET /reports/income-statement/sankey.svg?<ReportQuery>&width=&height=` (px; width 400–4000, default 1200; height 300–3000, default 600; else 422) → `image/svg+xml`.
   - `GET /reports/income-statement/sankey.png?…&scale=` (1–3, default 2) → `image/png`.
 
-- [ ] **Step 1: Write the failing tests:** `sankey_svg_endpoint` (content type, starts with `<svg`, contains a node name); `sankey_png_endpoint` (PNG signature; IHDR width 2400 and height 1200 at the defaults); `png_profit_pixel_is_green` (decode with `image`, sample the centre of the NetProfit node box from the geometry, colour within ±8 of `#2E7D32`); `loss_period_renders` (Review Focus 3); `bad_size_422`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): sankey svg and png endpoints`.
+- [x] **Step 1: Write the failing tests:** `sankey_svg_endpoint` (content type, starts with `<svg`, contains a node name); `sankey_png_endpoint` (PNG signature; IHDR width 2400 and height 1200 at the defaults); `png_profit_pixel_is_green` (decode with `image`, sample the centre of the NetProfit node box from the geometry, colour within ±8 of `#2E7D32`); `loss_period_renders` (Review Focus 3); `bad_size_422`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): sankey svg and png endpoints`.
 
 ---
 

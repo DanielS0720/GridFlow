@@ -23,6 +23,23 @@ impl Default for LayoutOptions {
     }
 }
 
+impl LayoutOptions {
+    /// The most nodes one column can hold: the gaps between them must leave some of the height
+    /// for the nodes themselves, `node_gap × (n - 1) < height`. [`layout`] refuses a model with a
+    /// column of more nodes with [`CoreError::InvalidAmount`]; see
+    /// [`SankeyModel::largest_column`]. Without a gap there is no limit (`usize::MAX`); with no
+    /// height there is no room at all (0). The default 1200 × 600 px takes 38.
+    pub fn max_column_nodes(&self) -> usize {
+        if self.height <= 0 {
+            return 0;
+        }
+        if self.node_gap <= 0 {
+            return usize::MAX;
+        }
+        usize::try_from((self.height - 1) / self.node_gap + 1).unwrap_or(usize::MAX)
+    }
+}
+
 /// Where a node is drawn, in centi-pixels. `node` is its index in [`SankeyModel::nodes`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeBox {
@@ -125,7 +142,7 @@ fn scale_of(
             .iter()
             .map(|&index| i128::from(model.nodes[index].value))
             .sum();
-        if room <= 0 || total <= 0 {
+        if members.len() > options.max_column_nodes() || total <= 0 {
             return Err(CoreError::InvalidAmount);
         }
         let candidate = Scale {
@@ -659,6 +676,45 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    /// `count` nodes in column 0 that all flow into one node of column 1.
+    fn crowded(count: usize) -> SankeyModel {
+        let mut nodes = vec![(0, 1); count];
+        nodes.push((1, count as i64));
+        let links: Vec<(usize, usize, i64)> = (0..count).map(|index| (index, count, 1)).collect();
+        model(&nodes, &links)
+    }
+
+    #[test]
+    fn a_column_holds_as_many_nodes_as_its_gaps_leave_room_for() {
+        assert_eq!(LayoutOptions::default().max_column_nodes(), 38);
+        assert_eq!(small_options().max_column_nodes(), 50);
+        let tight = LayoutOptions {
+            height: 1_600,
+            node_gap: 1_600,
+            ..LayoutOptions::default()
+        };
+        assert_eq!(tight.max_column_nodes(), 1);
+        let loose = LayoutOptions {
+            node_gap: 0,
+            ..LayoutOptions::default()
+        };
+        assert_eq!(loose.max_column_nodes(), usize::MAX);
+        let flat = LayoutOptions {
+            height: 0,
+            ..LayoutOptions::default()
+        };
+        assert_eq!(flat.max_column_nodes(), 0);
+        for options in [LayoutOptions::default(), small_options(), tight] {
+            let room = options.max_column_nodes();
+            assert!(layout(&crowded(room), &options).is_ok(), "{options:?}");
+            assert_eq!(
+                layout(&crowded(room + 1), &options),
+                Err(CoreError::InvalidAmount),
+                "{options:?}"
+            );
+        }
     }
 
     #[test]

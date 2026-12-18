@@ -5,8 +5,12 @@ use std::collections::{BTreeMap, HashMap};
 
 use axum::Json;
 use axum::extract::State;
+use axum::http::header::{
+    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS,
+};
+use axum::response::{IntoResponse, Response};
 use chrono::{Datelike, NaiveDate};
-use gridflow_core::sankey::{SankeyModel, SankeyNodeKind, from_statement};
+use gridflow_core::sankey::{SankeyModel, SankeyNodeId, SankeyNodeKind, from_statement};
 use gridflow_core::{
     Currency, DateRange, FiscalCalendar, IncomeStatement, IsrEstimate, LineKey, PeriodSpec,
     Quantity, Section, TaxRegime, Trend, change_bp, trend,
@@ -29,9 +33,15 @@ use crate::reports::build::open_items::{Bucket, open_items as build_open_items};
 use crate::reports::build::sales::{SalesFigures, sales as build_sales};
 use crate::reports::build::vat::{NetStatus, vat as build_vat, vat_flow};
 use crate::reports::i18n::{Label, Lang, text};
-use crate::reports::query::{self, ReportKind, ReportQuery, ResolvedQuery, resolve_spec};
+use crate::reports::png::svg_to_png;
+use crate::reports::query::{
+    self, ImageSize, ReportKind, ReportQuery, ResolvedQuery, SankeyPngQuery, SankeySvgQuery,
+    resolve_spec,
+};
+use crate::reports::svg::{SankeyStyle, Unavailable, sankey_svg, sankey_unavailable_svg};
 use crate::reports::{
-    CategoryNames, Note, category_name, line_label, node_label, period_label, regime_label,
+    BrandColours, CategoryNames, Note, category_name, line_label, node_label, period_label,
+    regime_label,
 };
 
 /// The dates a report covers.
@@ -487,6 +497,157 @@ pub async fn income_statement(
 
 fn notes_keys(notes: &[Note]) -> Vec<String> {
     notes.iter().map(|note| note.key().to_owned()).collect()
+}
+
+/// The `Content-Type` of the Sankey SVG.
+const SVG_TYPE: &str = "image/svg+xml; charset=utf-8";
+/// The `Content-Type` of the Sankey PNG.
+const PNG_TYPE: &str = "image/png";
+
+/// A generated picture. Reports are computed on request (D7-A) and show the business's private
+/// figures, so no cache may keep them (`no-store`); and nothing in the picture may be run or
+/// loaded if a browser opens it on its own (`nosniff`, `default-src 'none'`).
+fn image_response(content_type: &'static str, body: Vec<u8>) -> Response {
+    (
+        [
+            (CONTENT_TYPE, content_type),
+            (CACHE_CONTROL, "no-store"),
+            (X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (CONTENT_SECURITY_POLICY, "default-src 'none'"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+/// The Sankey of the income statement of a period as an SVG document, in the business's colours.
+///
+/// Only the period itself is read: the comparatives (`compare`) change nothing in a picture.
+/// A period with no data gets the "no data" picture. A statement whose Sankey cannot be drawn
+/// gets an "unavailable" picture that says why: either a section total is below zero (the note
+/// `sankey_unavailable` of the income statement) or a column has more nodes than the height
+/// leaves room for (too many categories; raise the height). Neither is an error. Any other
+/// failure to lay the Sankey out, with a size that was checked before, is a fault of the server.
+async fn sankey_document(
+    state: &AppState,
+    request: ReportQuery,
+    size: ImageSize,
+) -> Result<String, ApiError> {
+    let prepared = Prepared::new(state, request, ReportKind::Flow).await?;
+    // Display data, read before the snapshot opens (see `Prepared::new`).
+    let profile = state.store.business_profile().await?;
+    let settings = &prepared.settings;
+
+    let mut reader = state.store.read_snapshot().await?;
+    let current = build_income(reader.as_mut(), settings, prepared.resolved.range).await?;
+    drop(reader);
+
+    let lang = prepared.resolved.lang;
+    let style = SankeyStyle {
+        brand: BrandColours::from_profile(&profile),
+        lang,
+        currency: settings.base_currency,
+    };
+    let options = size.layout();
+    let Ok(model) = from_statement(&current) else {
+        return sankey_unavailable_svg(Unavailable::NegativeTotal, &style, &options);
+    };
+    let largest = model.largest_column();
+    if largest > options.max_column_nodes() {
+        tracing::warn!(
+            nodes = model.nodes.len(),
+            largest_column = largest,
+            room = options.max_column_nodes(),
+            width = size.width,
+            height = size.height,
+            "a column of the Sankey does not fit the height, drawing the unavailable picture"
+        );
+        return sankey_unavailable_svg(Unavailable::TooManyCategories, &style, &options);
+    }
+    let names = |id: &SankeyNodeId| node_label(*id, &prepared.names, lang);
+    sankey_svg(&model, &names, &style, &options).map_err(|error| match error {
+        ApiError::Validation(reason) => {
+            ApiError::Backend(format!("the Sankey cannot be laid out: {reason}"))
+        }
+        other => other,
+    })
+}
+
+/// The income-statement Sankey as an SVG picture. Any signed-in user can read it.
+///
+/// Takes the query of the income statement (`period`, `year`, `month`, `quarter`, `from`, `to`,
+/// `lang`; `compare` is accepted and ignored) and the size of the canvas in px. The picture is
+/// drawn in Inter with the business's brand colours; green is profit, red is cost, tax and loss.
+/// Node names are the user's own category names, escaped.
+///
+/// A period with no data, and a period whose Sankey cannot be drawn, are not errors: the answer
+/// is `200`. An empty period says "Sin datos para este periodo" / "No data for this period". A
+/// Sankey that cannot be drawn, either because a section total is below zero (the note
+/// `sankey_unavailable` of the income statement) or because the period has more nodes in a
+/// column than the height holds (raise `height`), says which of the two it is.
+///
+/// The answer is generated on every request and is never cached (`Cache-Control: no-store`).
+#[utoipa::path(
+    get,
+    path = "/reports/income-statement/sankey.svg",
+    tag = "reports",
+    security(("bearer" = [])),
+    params(ReportQuery, SankeySvgQuery),
+    responses(
+        (status = 200, description = "The Sankey as an SVG document", content(("image/svg+xml; charset=utf-8"))),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = "The period is missing, incomplete, has fields its kind does not take, is not a valid date range or is longer than five years; the width or height is out of range; or a parameter is invalid or unknown, `as_of` and `scale` included (`validation_error`)", body = ErrorBody),
+        (status = 500, description = "The storage backend failed", body = ErrorBody),
+    )
+)]
+pub async fn income_statement_sankey_svg(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiQuery(pairs): ApiQuery<Vec<(String, String)>>,
+) -> Result<Response, ApiError> {
+    let (request, sizes): (ReportQuery, SankeySvgQuery) =
+        query::split(pairs, &["width", "height"])?;
+    let size = sizes.size()?;
+    let svg = sankey_document(&state, request, size).await?;
+    Ok(image_response(SVG_TYPE, svg.into_bytes()))
+}
+
+/// The income-statement Sankey as a PNG picture. Any signed-in user can read it.
+///
+/// The same picture as the SVG, rasterised on the server with the bundled Inter font, on a white
+/// background. The PNG is `width × scale` by `height × scale` pixels (1200 × 600 at scale 2, so
+/// 2400 × 1200, by default) and may have at most 16 000 000 of them. See the SVG endpoint for
+/// the query and for periods with no data.
+///
+/// The answer is generated on every request and is never cached (`Cache-Control: no-store`).
+#[utoipa::path(
+    get,
+    path = "/reports/income-statement/sankey.png",
+    tag = "reports",
+    security(("bearer" = [])),
+    params(ReportQuery, SankeyPngQuery),
+    responses(
+        (status = 200, description = "The Sankey as a PNG image", content(("image/png"))),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = "The period is missing, incomplete, has fields its kind does not take, is not a valid date range or is longer than five years; the width, height or scale is out of range or the PNG would have more than 16 000 000 pixels; or a parameter is invalid or unknown, `as_of` included (`validation_error`)", body = ErrorBody),
+        (status = 500, description = "The storage backend failed", body = ErrorBody),
+    )
+)]
+pub async fn income_statement_sankey_png(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiQuery(pairs): ApiQuery<Vec<(String, String)>>,
+) -> Result<Response, ApiError> {
+    let (request, sizes): (ReportQuery, SankeyPngQuery) =
+        query::split(pairs, &["width", "height", "scale"])?;
+    let (size, scale) = sizes.size()?;
+    let svg = sankey_document(&state, request, size).await?;
+    let png = tokio::task::spawn_blocking(move || svg_to_png(&svg, scale))
+        .await
+        .map_err(|error| ApiError::Backend(format!("the PNG rendering failed: {error}")))??;
+    Ok(image_response(PNG_TYPE, png))
 }
 
 /// What every report reads before its snapshot opens, and the periods it covers.

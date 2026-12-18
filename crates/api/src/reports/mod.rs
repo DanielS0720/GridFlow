@@ -12,6 +12,7 @@ use uuid::Uuid;
 pub mod fonts;
 pub mod format;
 pub mod i18n;
+pub mod png;
 pub mod query;
 pub mod svg;
 
