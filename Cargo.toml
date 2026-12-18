@@ -42,11 +42,33 @@ thiserror = "2.0"
 tokio = { version = "1", default-features = false }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+typst = "0.15"
+typst-layout = "0.15"
+typst-pdf = "0.15"
 usvg = { version = "0.47", default-features = false, features = ["text"] }
 utoipa = "6"
 utoipa-axum = "0.3"
 utoipa-scalar = { version = "0.4", features = ["axum"] }
 uuid = { version = "1.29", features = ["v7", "serde"] }
+
+# The PDF engine is slow when built without optimisation; these keep the debug build and the
+# tests fast (Phase 3, Task 23).
+[profile.dev.package.typst]
+opt-level = 2
+[profile.dev.package.typst-library]
+opt-level = 2
+[profile.dev.package.typst-layout]
+opt-level = 2
+[profile.dev.package.typst-pdf]
+opt-level = 2
+[profile.dev.package.krilla]
+opt-level = 2
+[profile.dev.package.usvg]
+opt-level = 2
+[profile.dev.package.resvg]
+opt-level = 2
+[profile.dev.package.tiny-skia]
+opt-level = 2
 
 # Argon2id is slow by design, and unoptimized it is about 50 times slower still: the API tests
 # hash and verify passwords in nearly every test, so the debug and test builds optimize these two

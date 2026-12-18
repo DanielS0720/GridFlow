@@ -22,7 +22,7 @@ flowchart LR
 |---|------|-------------|------|--------|
 | 1 | **Fundaciones** | Dinero, monedas, tipo de cambio, IVA, libro de partida doble, almacenamiento SQLite + PostgreSQL, API con configuración inicial, login y usuarios, CI | [phase-1-foundations](superpowers/plans/2026-12-16-phase-1-foundations.md) | ✅ 13/13 tareas |
 | 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | [phase-2-buy-sell](superpowers/plans/2026-12-17-phase-2-buy-sell.md) | ✅ 23/23 tareas |
-| 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA, régimen fiscal con ISR estimado, y los pendientes de la Fase 2 (fechas de salidas de inventario, avisos, series reutilizables, paginación) | [phase-3-reports](superpowers/plans/2026-12-17-phase-3-reports.md) | 🔄 22/25 tareas |
+| 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA, régimen fiscal con ISR estimado, y los pendientes de la Fase 2 (fechas de salidas de inventario, avisos, series reutilizables, paginación) | [phase-3-reports](superpowers/plans/2026-12-17-phase-3-reports.md) | 🔄 23/25 tareas |
 | 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés | — | 📝 |
 | 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida | — | 📝 |
 | 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue, README | — | 📝 |
@@ -101,7 +101,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T20 | Reportes de inventario, por cobrar/por pagar, cuentas de dinero y activos fijos | [#67](https://github.com/DanielS0720/GridFlow/pull/67) | ✅ |
 | T21 | Fuentes incluidas, Inter (D5-A), y SVG del Sankey | [#68](https://github.com/DanielS0720/GridFlow/pull/68) | ✅ |
 | T22 | Endpoints del Sankey en SVG y PNG | [#69](https://github.com/DanielS0720/GridFlow/pull/69) | ✅ |
-| T23 | Motor de PDF con Typst y PDF del estado de resultados | — | 📝 |
+| T23 | Motor de PDF con Typst y PDF del estado de resultados | [#70](https://github.com/DanielS0720/GridFlow/pull/70) | ✅ |
 | T24 | PDF de los otros siete reportes y el paquete completo | — | 📝 |
 | T25 | Escenario de un trimestre, documentación y tiempos | — | 📝 |
 

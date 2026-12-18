@@ -101,6 +101,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(reports::income_statement))
         .routes(routes!(reports::income_statement_sankey_svg))
         .routes(routes!(reports::income_statement_sankey_png))
+        .routes(routes!(reports::income_statement_pdf))
         .routes(routes!(reports::expenses))
         .routes(routes!(reports::sales))
         .routes(routes!(reports::vat))

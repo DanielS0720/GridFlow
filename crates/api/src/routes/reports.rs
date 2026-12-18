@@ -5,15 +5,19 @@ use std::collections::{BTreeMap, HashMap};
 
 use axum::Json;
 use axum::extract::State;
+use axum::http::HeaderValue;
 use axum::http::header::{
-    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS,
+    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_SECURITY_POLICY, CONTENT_TYPE,
+    X_CONTENT_TYPE_OPTIONS,
 };
 use axum::response::{IntoResponse, Response};
 use chrono::{Datelike, NaiveDate};
-use gridflow_core::sankey::{SankeyModel, SankeyNodeId, SankeyNodeKind, from_statement};
+use gridflow_core::sankey::{
+    LayoutOptions, SankeyModel, SankeyNodeId, SankeyNodeKind, from_statement,
+};
 use gridflow_core::{
     Currency, DateRange, FiscalCalendar, IncomeStatement, IsrEstimate, LineKey, PeriodSpec,
-    Quantity, Section, TaxRegime, Trend, change_bp, trend,
+    Quantity, Section, TaxRegime, Trend, change_bp, margin_bp, trend,
 };
 use gridflow_store::{BusinessSettings, OpenItemKind};
 use serde::Serialize;
@@ -32,7 +36,12 @@ use crate::reports::build::money::{MOVEMENT_LIMIT, money_accounts as build_money
 use crate::reports::build::open_items::{Bucket, open_items as build_open_items};
 use crate::reports::build::sales::{SalesFigures, sales as build_sales};
 use crate::reports::build::vat::{NetStatus, vat as build_vat, vat_flow};
+use crate::reports::format;
 use crate::reports::i18n::{Label, Lang, text};
+use crate::reports::pdf::{
+    BusinessData, KpiCard, KpiChange, MoneyRow, MoneyTable, PageLabels, PdfDocument, ReportFrame,
+    RowKind, Template,
+};
 use crate::reports::png::svg_to_png;
 use crate::reports::query::{
     self, ImageSize, ReportKind, ReportQuery, ResolvedQuery, SankeyPngQuery, SankeySvgQuery,
@@ -425,6 +434,16 @@ pub async fn income_statement(
     ApiQuery(request): ApiQuery<ReportQuery>,
 ) -> Result<Json<IncomeStatementReport>, ApiError> {
     let prepared = Prepared::new(&state, request, ReportKind::Flow).await?;
+    let (report, _) = income_report(&state, &prepared).await?;
+    Ok(Json(report))
+}
+
+/// The income statement report of `prepared`, and the statement of its own period. It opens
+/// the snapshot, so every display read (profile, logo) must come before it.
+async fn income_report(
+    state: &AppState,
+    prepared: &Prepared,
+) -> Result<(IncomeStatementReport, IncomeStatement), ApiError> {
     let settings = &prepared.settings;
 
     let mut reader = state.store.read_snapshot().await?;
@@ -492,7 +511,7 @@ pub async fn income_statement(
         sankey,
         notes: notes_keys(&notes),
     };
-    Ok(Json(report))
+    Ok((report, current))
 }
 
 fn notes_keys(notes: &[Note]) -> Vec<String> {
@@ -549,8 +568,23 @@ async fn sankey_document(
         currency: settings.base_currency,
     };
     let options = size.layout();
-    let Ok(model) = from_statement(&current) else {
-        return sankey_unavailable_svg(Unavailable::NegativeTotal, &style, &options);
+    let model = match drawable_sankey(&current, &options) {
+        Ok(model) => model,
+        Err(why) => return sankey_unavailable_svg(why, &style, &options),
+    };
+    let names = |id: &SankeyNodeId| node_label(*id, &prepared.names, lang);
+    draw_sankey(&model, &names, &style, &options)
+}
+
+/// The Sankey model of `current` when it can be drawn on a canvas of `options`: not when a
+/// section total is below zero, nor when a column has more nodes than the height holds (logged
+/// at WARN, since only the size can fix it).
+fn drawable_sankey(
+    current: &IncomeStatement,
+    options: &LayoutOptions,
+) -> Result<SankeyModel, Unavailable> {
+    let Ok(model) = from_statement(current) else {
+        return Err(Unavailable::NegativeTotal);
     };
     let largest = model.largest_column();
     if largest > options.max_column_nodes() {
@@ -558,14 +592,24 @@ async fn sankey_document(
             nodes = model.nodes.len(),
             largest_column = largest,
             room = options.max_column_nodes(),
-            width = size.width,
-            height = size.height,
-            "a column of the Sankey does not fit the height, drawing the unavailable picture"
+            width = options.width / 100,
+            height = options.height / 100,
+            "a column of the Sankey does not fit the height, leaving the diagram out"
         );
-        return sankey_unavailable_svg(Unavailable::TooManyCategories, &style, &options);
+        return Err(Unavailable::TooManyCategories);
     }
-    let names = |id: &SankeyNodeId| node_label(*id, &prepared.names, lang);
-    sankey_svg(&model, &names, &style, &options).map_err(|error| match error {
+    Ok(model)
+}
+
+/// Draws a model [`drawable_sankey`] accepted. Any failure to lay it out, with a size that was
+/// checked before, is a fault of the server.
+fn draw_sankey(
+    model: &SankeyModel,
+    names: &dyn Fn(&SankeyNodeId) -> String,
+    style: &SankeyStyle,
+    options: &LayoutOptions,
+) -> Result<String, ApiError> {
+    sankey_svg(model, names, style, options).map_err(|error| match error {
         ApiError::Validation(reason) => {
             ApiError::Backend(format!("the Sankey cannot be laid out: {reason}"))
         }
@@ -648,6 +692,448 @@ pub async fn income_statement_sankey_png(
         .await
         .map_err(|error| ApiError::Backend(format!("the PNG rendering failed: {error}")))??;
     Ok(image_response(PNG_TYPE, png))
+}
+
+/// The `Content-Type` of a report PDF.
+const PDF_TYPE: &str = "application/pdf";
+
+/// The canvas of the Sankey in a PDF, in px: it is scaled to the width of the page, so a
+/// smaller canvas than the image endpoints' default keeps its labels readable on paper.
+const PDF_SANKEY: ImageSize = ImageSize {
+    width: 960,
+    height: 480,
+};
+
+/// A report PDF, offered as a download named `filename` (ASCII, built by the server). Like the
+/// pictures it is never cached and never sniffed.
+fn pdf_response(filename: &str, body: Vec<u8>) -> Result<Response, ApiError> {
+    let disposition = HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))
+        .map_err(|_| ApiError::Backend(format!("PDF file name {filename:?}")))?;
+    Ok((
+        [
+            (CONTENT_TYPE, HeaderValue::from_static(PDF_TYPE)),
+            (CONTENT_DISPOSITION, disposition),
+            (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            (X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
+        ],
+        body,
+    )
+        .into_response())
+}
+
+/// The file name of a report PDF: `stem`, then the period (`2027-03`, `2027-t1` / `2027-q1`,
+/// `2027`, or `2027-01-01_2027-06-30` for a custom range), then `.pdf`.
+fn pdf_filename(stem: &str, spec: &PeriodSpec, lang: Lang) -> String {
+    let period = match (*spec, lang) {
+        (PeriodSpec::Month { year, month }, _) => format!("{year:04}-{month:02}"),
+        (PeriodSpec::Quarter { year, quarter }, Lang::Es) => format!("{year:04}-t{quarter}"),
+        (PeriodSpec::Quarter { year, quarter }, Lang::En) => format!("{year:04}-q{quarter}"),
+        (PeriodSpec::Year { year }, _) => format!("{year:04}"),
+        (PeriodSpec::Custom(range), _) => format!("{}_{}", range.from, range.to),
+    };
+    format!("{stem}-{period}.pdf")
+}
+
+/// `label` with its first letter in lower case, for "vs. periodo anterior".
+fn lower_first(label: &str) -> String {
+    let mut chars = label.chars();
+    match chars.next() {
+        Some(first) => first.to_lowercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// What a KPI is compared with: "vs. periodo anterior" / "vs. previous period".
+fn against(lang: Lang, column: Label) -> String {
+    format!("vs. {}", lower_first(text(lang, column)))
+}
+
+/// A KPI change ready to print. Every KPI of the income statement is better when higher.
+/// Only a change that shows as a percentage other than 0 gets an arrow and a colour: without a
+/// comparable amount (`change_bp` is `null`) it reads "—", and a change that rounds to 0 % is
+/// neutral even when the raw amounts differ.
+fn kpi_change(change: &ChangeDto, against: String) -> KpiChange {
+    let (arrow, tone, change) = match (change.change_bp, change.trend) {
+        (None, _) => ("", "flat", "—".to_owned()),
+        (Some(bp), TrendDto::Up) if bp > 0 => ("▲", "good", format!("+{}", format::percent_bp(bp))),
+        (Some(bp), TrendDto::Down) if bp < 0 => ("▼", "bad", format::percent_bp(bp)),
+        (Some(bp), _) => ("–", "flat", format::percent_bp(bp)),
+    };
+    KpiChange {
+        arrow,
+        change,
+        tone,
+        against,
+    }
+}
+
+/// The KPI cards of the income statement.
+fn kpi_cards(report: &IncomeStatementReport, currency: Currency) -> Vec<KpiCard> {
+    let lang = report.lang;
+    report
+        .kpis
+        .iter()
+        .map(|kpi| {
+            let mut changes = Vec::new();
+            if let Some(change) = &kpi.previous {
+                changes.push(kpi_change(change, against(lang, Label::ColumnPrevious)));
+            }
+            if let Some(change) = &kpi.last_year {
+                changes.push(kpi_change(change, against(lang, Label::ColumnLastYear)));
+            }
+            KpiCard {
+                label: kpi.label.clone(),
+                amount: format::money(kpi.amount, currency, lang),
+                negative: kpi.amount < 0,
+                margin: kpi.margin_bp.map(|bp| {
+                    format!(
+                        "{} {}",
+                        text(lang, Label::ColumnMargin),
+                        format::percent_bp(bp)
+                    )
+                }),
+                changes,
+            }
+        })
+        .collect()
+}
+
+/// Marks the ISR estimate and its note.
+const ESTIMATE_MARK: &str = "*";
+/// Marks the ISR recorded while an estimate is on, and its note.
+const INFORMATIVE_MARK: &str = "†";
+
+/// Builds the rows of the income statement table: the current period, its share of revenue,
+/// then each comparison period. A line that only a comparison period has is listed too, with
+/// 0 in the current period, so every column adds up.
+struct StatementTable<'a> {
+    current: &'a StatementDto,
+    others: Vec<&'a StatementDto>,
+    currency: Currency,
+    lang: Lang,
+    rows: Vec<MoneyRow>,
+}
+
+impl StatementTable<'_> {
+    fn money(&self, amount: i64) -> String {
+        format::money(amount, self.currency, self.lang)
+    }
+
+    /// The printed values of a row whose amount in each statement `pick` gives (`None`: the
+    /// statement does not have it).
+    fn values(&self, pick: &dyn Fn(&StatementDto) -> Option<i64>) -> Vec<String> {
+        let current = pick(self.current);
+        let share = current
+            .and_then(|amount| margin_bp(amount, self.current.revenue.total))
+            .map_or_else(|| "—".to_owned(), format::percent_bp);
+        let mut values = vec![
+            current.map_or_else(|| "—".to_owned(), |amount| self.money(amount)),
+            share,
+        ];
+        for other in &self.others {
+            values.push(pick(other).map_or_else(|| "—".to_owned(), |amount| self.money(amount)));
+        }
+        values
+    }
+
+    fn row(&mut self, kind: RowKind, label: String, pick: &dyn Fn(&StatementDto) -> Option<i64>) {
+        let values = self.values(pick);
+        self.rows.push(MoneyRow {
+            kind,
+            label,
+            values,
+        });
+    }
+
+    /// Whether any statement has lines or a total in the section.
+    fn has(&self, section: fn(&StatementDto) -> &SectionDto) -> bool {
+        std::iter::once(self.current)
+            .chain(self.others.iter().copied())
+            .any(|s| !section(s).lines.is_empty() || section(s).total != 0)
+    }
+
+    /// A section's row and its lines; `kind` is the style of the lines.
+    fn section(&mut self, section: fn(&StatementDto) -> &SectionDto, kind: RowKind, mark: &str) {
+        let (head, line_kind) = match kind {
+            RowKind::Informative => (RowKind::Informative, RowKind::Informative),
+            _ => (RowKind::Section, RowKind::Line),
+        };
+        let label = format!("{}{mark}", section(self.current).label);
+        self.row(head, label, &|s| Some(section(s).total));
+        let mut keys: Vec<(LineKey, String)> = Vec::new();
+        for statement in std::iter::once(self.current).chain(self.others.iter().copied()) {
+            for line in &section(statement).lines {
+                if !keys.iter().any(|(key, _)| *key == line.key) {
+                    keys.push((line.key, line.label.clone()));
+                }
+            }
+        }
+        for (key, label) in keys {
+            self.row(line_kind, label, &|s| {
+                Some(
+                    section(s)
+                        .lines
+                        .iter()
+                        .find(|line| line.key == key)
+                        .map_or(0, |line| line.amount),
+                )
+            });
+        }
+    }
+}
+
+/// The income statement table of the PDF.
+fn statement_table(report: &IncomeStatementReport, currency: Currency) -> MoneyTable {
+    let lang = report.lang;
+    let mut header = vec![
+        text(lang, Label::ColumnItem).to_owned(),
+        text(lang, Label::ColumnAmount).to_owned(),
+        text(lang, Label::ColumnShare).to_owned(),
+    ];
+    let mut widths = vec![26, 18];
+    let mut others = Vec::new();
+    for comparison in [&report.previous, &report.last_year].into_iter().flatten() {
+        header.push(comparison.period.label.clone());
+        widths.push(26);
+        others.push(&comparison.statement);
+    }
+    let mut table = StatementTable {
+        current: &report.statement,
+        others,
+        currency,
+        lang,
+        rows: Vec::new(),
+    };
+    table.section(|s| &s.revenue, RowKind::Line, "");
+    table.section(|s| &s.cost_of_sales, RowKind::Line, "");
+    table.row(
+        RowKind::Subtotal,
+        text(lang, Label::GrossProfit).to_owned(),
+        &|s| Some(s.gross_profit),
+    );
+    table.section(|s| &s.operating_expenses, RowKind::Line, "");
+    table.row(
+        RowKind::Subtotal,
+        text(lang, Label::OperatingProfit).to_owned(),
+        &|s| Some(s.operating_profit),
+    );
+    if table.has(|s| &s.other_income) {
+        table.section(|s| &s.other_income, RowKind::Line, "");
+    }
+    if table.has(|s| &s.other_expenses) {
+        table.section(|s| &s.other_expenses, RowKind::Line, "");
+    }
+    table.row(
+        RowKind::Subtotal,
+        text(lang, Label::ProfitBeforeTax).to_owned(),
+        &|s| Some(s.profit_before_tax),
+    );
+    match &report.statement.isr_estimate {
+        Some(estimate) => {
+            let label = format!(
+                "{} ({}){ESTIMATE_MARK}",
+                estimate.label, estimate.regime_label
+            );
+            table.row(RowKind::Estimate, label, &|s| {
+                s.isr_estimate.as_ref().map(|e| e.amount)
+            });
+            if table.has(|s| &s.income_tax_recorded) {
+                table.section(
+                    |s| &s.income_tax_recorded,
+                    RowKind::Informative,
+                    INFORMATIVE_MARK,
+                );
+            }
+        }
+        None => {
+            if table.has(|s| &s.income_tax_recorded) {
+                table.section(|s| &s.income_tax_recorded, RowKind::Line, "");
+            }
+        }
+    }
+    table.row(
+        RowKind::Total,
+        text(lang, Label::NetProfit).to_owned(),
+        &|s| Some(s.net_profit),
+    );
+    MoneyTable {
+        header,
+        rows: table.rows,
+        widths,
+    }
+}
+
+/// The section headings of the income statement PDF.
+#[derive(Debug, Serialize)]
+struct IncomeHeadings {
+    kpis: &'static str,
+    flow: &'static str,
+    statement: &'static str,
+}
+
+/// What `templates/income_statement.typ` reads from `data.json`.
+#[derive(Debug, Serialize)]
+struct IncomeStatementPdfData {
+    #[serde(flatten)]
+    frame: ReportFrame,
+    headings: IncomeHeadings,
+    kpis: Vec<KpiCard>,
+    /// Why there is no Sankey, when there is none.
+    sankey_note: Option<&'static str>,
+    table: MoneyTable,
+    notes: Vec<String>,
+}
+
+/// Whether the statement table has an income tax recorded section: some period of the report
+/// recorded ISR.
+fn shows_recorded_tax(report: &IncomeStatementReport) -> bool {
+    std::iter::once(&report.statement)
+        .chain(report.previous.iter().map(|c| &c.statement))
+        .chain(report.last_year.iter().map(|c| &c.statement))
+        .any(|s| !s.income_tax_recorded.lines.is_empty() || s.income_tax_recorded.total != 0)
+}
+
+/// The note texts of the PDF. The estimate's notes carry the marks of their rows (the
+/// informative one only when its rows are shown); the Sankey's
+/// own note is shown in place of the diagram, so it is not repeated here.
+fn pdf_notes(report: &IncomeStatementReport) -> Vec<String> {
+    let lang = report.lang;
+    let mut notes = Vec::new();
+    for key in &report.notes {
+        let (note, mark) = match key.as_str() {
+            "isr_estimate" => (Note::IsrEstimate, ESTIMATE_MARK),
+            "isr_recorded_informative" if shows_recorded_tax(report) => {
+                (Note::IsrRecordedInformative, INFORMATIVE_MARK)
+            }
+            "isr_recorded_informative" => (Note::IsrRecordedInformative, ""),
+            "isr_config_invalid" => (Note::IsrConfigInvalid, ""),
+            "unposted_depreciation" => (Note::UnpostedDepreciation, ""),
+            _ => continue,
+        };
+        let body = text(lang, note.label());
+        notes.push(if mark.is_empty() {
+            body.to_owned()
+        } else {
+            format!("{mark} {body}")
+        });
+    }
+    notes
+}
+
+/// Everything the income-statement PDF of `request` is rendered from: its data, the Sankey and
+/// the logo, the generation date and the file name. Public so that tests can read the text of
+/// the document the endpoint renders.
+///
+/// Settings, category names, the profile and the logo are read before the snapshot opens, as
+/// for every report.
+pub async fn income_statement_pdf_document(
+    state: &AppState,
+    request: ReportQuery,
+) -> Result<PdfDocument, ApiError> {
+    let prepared = Prepared::new(state, request, ReportKind::Flow).await?;
+    // Display data, read before the snapshot opens (see `Prepared::new`).
+    let profile = state.store.business_profile().await?;
+    let logo = state.store.logo().await?;
+    let (report, current) = income_report(state, &prepared).await?;
+
+    let lang = prepared.resolved.lang;
+    let currency = prepared.settings.base_currency;
+    let brand = BrandColours::from_profile(&profile);
+    let style = SankeyStyle {
+        brand: brand.clone(),
+        lang,
+        currency,
+    };
+    let options = PDF_SANKEY.layout();
+    let (sankey_svg, sankey_note) = match drawable_sankey(&current, &options) {
+        Ok(model) => {
+            let names = |id: &SankeyNodeId| node_label(*id, &prepared.names, lang);
+            (Some(draw_sankey(&model, &names, &style, &options)?), None)
+        }
+        Err(Unavailable::NegativeTotal) => (None, Some(Label::NoteSankeyUnavailable)),
+        Err(Unavailable::TooManyCategories) => (None, Some(Label::NoteSankeyTooManyCategories)),
+    };
+    let today = state.clock.today();
+    let title = text(lang, Label::IncomeStatementTitle);
+    let data = IncomeStatementPdfData {
+        frame: ReportFrame {
+            lang: lang.key(),
+            title: title.to_owned(),
+            period: report.period.label.clone(),
+            range: format::range(prepared.resolved.range, lang),
+            generated: format::date(today, lang),
+            business: BusinessData {
+                name: prepared.settings.business_name.clone(),
+                legal_name: profile.legal_name.clone(),
+                tax_id: profile.tax_id.clone(),
+            },
+            brand: (&brand).into(),
+            labels: PageLabels::new(lang),
+        },
+        headings: IncomeHeadings {
+            kpis: text(lang, Label::PdfKeyFigures),
+            flow: text(lang, Label::PdfFlow),
+            statement: title,
+        },
+        kpis: kpi_cards(&report, currency),
+        sankey_note: sankey_note.map(|label| text(lang, label)),
+        table: statement_table(&report, currency),
+        notes: pdf_notes(&report),
+    };
+    let stem = match lang {
+        Lang::Es => "estado-de-resultados",
+        Lang::En => "income-statement",
+    };
+    Ok(PdfDocument {
+        template: Template::IncomeStatement,
+        data: serde_json::to_value(&data)
+            .map_err(|error| ApiError::Backend(format!("income statement PDF data: {error}")))?,
+        sankey_svg,
+        logo,
+        today,
+        filename: pdf_filename(stem, &prepared.resolved.spec, lang),
+    })
+}
+
+/// The income statement as a PDF: the business header, the KPIs with their comparatives, the
+/// Sankey, the statement and its notes, on A4 pages in the business's colours. Any signed-in
+/// user can read it.
+///
+/// Takes the query of the income statement. The figures are those of
+/// `GET /reports/income-statement`; the ISR estimate is marked as an estimate (`*`), and the
+/// ISR recorded while an estimate is on as informative only (`†`). A period with no data gets
+/// a PDF that says so in its Sankey. When the Sankey cannot be drawn (a negative section
+/// total, or more categories in a column than the page holds) the PDF says why in its place.
+/// A stored logo that cannot be drawn is left out.
+///
+/// The download is named `estado-de-resultados-<period>.pdf` / `income-statement-<period>.pdf`
+/// (`2027-03`, `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on
+/// every request and never cached (`Cache-Control: no-store`).
+#[utoipa::path(
+    get,
+    path = "/reports/income-statement/pdf",
+    tag = "reports",
+    security(("bearer" = [])),
+    params(ReportQuery),
+    responses(
+        (status = 200, description = "The income statement as a PDF document", content(("application/pdf"))),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = "The period is missing, incomplete, has fields its kind does not take, is not a valid date range, is longer than five years, or a parameter is invalid or unknown, `as_of` included (`validation_error`)", body = ErrorBody),
+        (status = 500, description = "The storage backend failed, or the PDF could not be rendered", body = ErrorBody),
+    )
+)]
+pub async fn income_statement_pdf(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiQuery(request): ApiQuery<ReportQuery>,
+) -> Result<Response, ApiError> {
+    let document = income_statement_pdf_document(&state, request).await?;
+    let filename = document.filename.clone();
+    let pdf = tokio::task::spawn_blocking(move || document.render())
+        .await
+        .map_err(|error| ApiError::Backend(format!("the PDF rendering failed: {error}")))??;
+    pdf_response(&filename, pdf)
 }
 
 /// What every report reads before its snapshot opens, and the periods it covers.
@@ -1920,4 +2406,45 @@ pub async fn fixed_assets(
         lang,
         rows,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn printed(change_bp: Option<i64>, trend: TrendDto) -> (&'static str, &'static str, String) {
+        let change = ChangeDto {
+            amount: 100,
+            change_bp,
+            trend,
+        };
+        let printed = kpi_change(&change, "vs. x".to_owned());
+        (printed.arrow, printed.tone, printed.change)
+    }
+
+    #[test]
+    fn kpi_changes_without_a_comparable_change_show_no_trend() {
+        assert_eq!(printed(None, TrendDto::Up), ("", "flat", "—".to_owned()));
+        assert_eq!(printed(None, TrendDto::Down), ("", "flat", "—".to_owned()));
+        assert_eq!(
+            printed(Some(0), TrendDto::Up),
+            ("–", "flat", "0.0%".to_owned())
+        );
+        assert_eq!(
+            printed(Some(0), TrendDto::Down),
+            ("–", "flat", "0.0%".to_owned())
+        );
+        assert_eq!(
+            printed(Some(0), TrendDto::Flat),
+            ("–", "flat", "0.0%".to_owned())
+        );
+        assert_eq!(
+            printed(Some(1250), TrendDto::Up),
+            ("▲", "good", "+12.5%".to_owned())
+        );
+        assert_eq!(
+            printed(Some(-500), TrendDto::Down),
+            ("▼", "bad", "-5.0%".to_owned())
+        );
+    }
 }
