@@ -185,6 +185,9 @@ impl ReportReader for SqliteReader {
 
     async fn cash_income(&mut self, range: DateRange) -> Result<Vec<(NaiveDate, i64)>, StoreError> {
         let (from, to) = (encode_date(range.from)?, encode_date(range.to)?);
+        // The unary `+` keeps SQLite off the `(account_kind, account_key)` index for the VAT
+        // debit, which would scan every VAT line of the books once per operation; the primary
+        // key on `entry_id` reads only the operation's own lines.
         let rows = sqlx::query!(
             r#"SELECT o.kind AS "kind!", o.op_date AS "op_date!",
                       s.effective_until AS "effective_until?: String",
@@ -197,8 +200,8 @@ impl ReportReader for SqliteReader {
                       (SELECT COALESCE(SUM(m.amount_base), 0) FROM money_movements m
                        WHERE m.operation_id = o.id) AS "moved!: i64",
                       (SELECT COALESCE(SUM(j.debit), 0) FROM journal_lines j
-                       WHERE j.entry_id = o.journal_entry_id AND j.account_kind = 'system'
-                             AND j.account_key = 'vat_output_collected') AS "vat_debit!: i64"
+                       WHERE j.entry_id = o.journal_entry_id AND +j.account_kind = 'system'
+                             AND +j.account_key = 'vat_output_collected') AS "vat_debit!: i64"
                FROM operations o JOIN operation_spans s ON s.id = o.id
                WHERE o.kind IN ('sale', 'collection', 'customer_return', 'sale_discount')
                      AND (o.op_date BETWEEN ? AND ? OR s.effective_until BETWEEN ? AND ?)"#,
