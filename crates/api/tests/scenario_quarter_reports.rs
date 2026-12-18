@@ -207,19 +207,28 @@ async fn balances_match_ledger(app: &TestApp, token: &str, query: &str, accounts
     assert_eq!(receivables["total"], 1_856_000, "{} {query}", app.engine);
     assert_eq!(
         receivables["total"],
-        system(app, SystemAccount::AccountsReceivable, on).await
+        system(app, SystemAccount::AccountsReceivable, on).await,
+        "{} {query}",
+        app.engine
     );
     let payables = report(app, token, "payables", query).await;
     assert_eq!(payables["total"], 1_392_000, "{} {query}", app.engine);
     assert_eq!(
         payables["total"],
-        -system(app, SystemAccount::AccountsPayable, on).await
+        -system(app, SystemAccount::AccountsPayable, on).await,
+        "{} {query}",
+        app.engine
     );
     let report = report(app, token, "money-accounts", query).await;
     for (account_id, expected) in accounts.iter().zip([-59_500, 1_660_000]) {
         let row = find(&report["accounts"], "id", account_id);
         assert_eq!(row["closing_base"], expected, "{} {query}", app.engine);
-        assert_eq!(row["closing_base"], money(app, account_id, on).await);
+        assert_eq!(
+            row["closing_base"],
+            money(app, account_id, on).await,
+            "{} {query}",
+            app.engine
+        );
     }
 }
 
@@ -361,7 +370,11 @@ async fn quarter_reports_agree_with_the_ledger() {
         )
         .await;
         assert_eq!(usd_purchase["lines"][0]["total"], 11_600, "{}", app.engine);
-        assert_eq!(usd_purchase["lines"][0]["subtotal_base"], 175_000);
+        assert_eq!(
+            usd_purchase["lines"][0]["subtotal_base"], 175_000,
+            "{}",
+            app.engine
+        );
 
         let cable_sale = created(
             &app,
@@ -561,8 +574,13 @@ async fn quarter_reports_agree_with_the_ledger() {
         assert_eq!(status, 201, "{}: {rent_expense}", app.engine);
         let warnings = rent_expense["warnings"].as_array().unwrap();
         assert_eq!(warnings.len(), 1, "{}: {rent_expense}", app.engine);
-        assert_eq!(warnings[0]["code"], "negative_balance");
-        assert_eq!(warnings[0]["money_account_id"], bank.as_str());
+        assert_eq!(warnings[0]["code"], "negative_balance", "{}", app.engine);
+        assert_eq!(
+            warnings[0]["money_account_id"],
+            bank.as_str(),
+            "{}",
+            app.engine
+        );
 
         let (status, closed) = post(
             &app,
@@ -572,7 +590,7 @@ async fn quarter_reports_agree_with_the_ledger() {
         )
         .await;
         assert_eq!(status, 200, "{}: {closed}", app.engine);
-        assert_eq!(closed["closed_through"], "2027-01-31");
+        assert_eq!(closed["closed_through"], "2027-01-31", "{}", app.engine);
 
         let mut january_before = Vec::new();
         for name in ["income-statement", "sales", "vat", "inventory"] {
@@ -623,19 +641,27 @@ async fn quarter_reports_agree_with_the_ledger() {
             "{}",
             app.engine
         );
-        assert_eq!(s["other_income"]["total"], 182_700);
-        assert_eq!(s["unposted_depreciation"], 60_000);
+        assert_eq!(s["other_income"]["total"], 182_700, "{}", app.engine);
+        assert_eq!(s["unposted_depreciation"], 60_000, "{}", app.engine);
         let march = report(&app, &token, "income-statement", MARCH).await;
-        assert_eq!(march["statement"]["revenue"]["total"], 280_000);
-        assert_eq!(march["statement"]["unposted_depreciation"], 30_000);
+        assert_eq!(
+            march["statement"]["revenue"]["total"], 280_000,
+            "{}",
+            app.engine
+        );
+        assert_eq!(
+            march["statement"]["unposted_depreciation"], 30_000,
+            "{}",
+            app.engine
+        );
 
         let vat = report(&app, &token, "vat", QUARTER).await;
         assert_eq!(vat["output_collected"], 220_800, "{}", app.engine);
-        assert_eq!(vat["input_paid"], 108_000);
-        assert_eq!(vat["net"], 112_800);
-        assert_eq!(vat["net_status"], "payable");
-        assert_eq!(vat["output_pending"], 256_000);
-        assert_eq!(vat["input_pending"], 192_000);
+        assert_eq!(vat["input_paid"], 108_000, "{}", app.engine);
+        assert_eq!(vat["net"], 112_800, "{}", app.engine);
+        assert_eq!(vat["net_status"], "payable", "{}", app.engine);
+        assert_eq!(vat["output_pending"], 256_000, "{}", app.engine);
+        assert_eq!(vat["input_pending"], 192_000, "{}", app.engine);
         let nets: Vec<i64> = vat["months"]
             .as_array()
             .unwrap()
@@ -645,12 +671,12 @@ async fn quarter_reports_agree_with_the_ledger() {
         assert_eq!(nets, vec![16_000, 132_000, -35_200], "{}", app.engine);
         let vat_march = report(&app, &token, "vat", MARCH).await;
         assert_eq!(vat_march["output_collected"], 44_800, "{}", app.engine);
-        assert_eq!(vat_march["input_paid"], 80_000);
-        assert_eq!(vat_march["net"], -35_200);
+        assert_eq!(vat_march["input_paid"], 80_000, "{}", app.engine);
+        assert_eq!(vat_march["net"], -35_200, "{}", app.engine);
 
         let estimate = &s["isr_estimate"];
         assert_eq!(estimate["regime"], "resico_pf", "{}", app.engine);
-        assert_eq!(estimate["basis_amount"], 1_380_000);
+        assert_eq!(estimate["basis_amount"], 1_380_000, "{}", app.engine);
         let mut monthly = 0;
         for (month, income) in [(1, 100_000), (2, 1_000_000), (3, 280_000)] {
             let body = report(
@@ -666,11 +692,16 @@ async fn quarter_reports_agree_with_the_ledger() {
                 "{} {month}",
                 app.engine
             );
-            assert_eq!(month_estimate["amount"], resico_month(income).0);
+            assert_eq!(
+                month_estimate["amount"],
+                resico_month(income).0,
+                "{}",
+                app.engine
+            );
             monthly += month_estimate["amount"].as_i64().unwrap();
         }
         assert_eq!(estimate["amount"], monthly, "{}", app.engine);
-        assert_eq!(monthly, 13_800);
+        assert_eq!(monthly, 13_800, "{}", app.engine);
 
         let (content_type, _, svg) = download(
             &app,
@@ -678,16 +709,24 @@ async fn quarter_reports_agree_with_the_ledger() {
             &format!("income-statement/sankey.svg?{QUARTER}"),
         )
         .await;
-        assert!(content_type.starts_with("image/svg+xml"), "{content_type}");
-        assert!(String::from_utf8(svg).unwrap().starts_with("<svg"));
+        assert!(
+            content_type.starts_with("image/svg+xml"),
+            "{} {content_type}",
+            app.engine
+        );
+        assert!(
+            String::from_utf8(svg).unwrap().starts_with("<svg"),
+            "{}",
+            app.engine
+        );
         let (content_type, _, png) = download(
             &app,
             &token,
             &format!("income-statement/sankey.png?{QUARTER}"),
         )
         .await;
-        assert_eq!(content_type, "image/png");
-        assert_eq!(png[..8], PNG_SIGNATURE);
+        assert_eq!(content_type, "image/png", "{}", app.engine);
+        assert_eq!(png[..8], PNG_SIGNATURE, "{}", app.engine);
 
         let (lang, stem) = match app.engine {
             "sqlite" => ("es", "paquete-de-reportes"),
@@ -703,7 +742,7 @@ async fn quarter_reports_agree_with_the_ledger() {
             pdf.len()
         );
         assert_eq!(content_type, "application/pdf", "{}", app.engine);
-        assert!(disposition.contains(stem), "{disposition}");
-        assert!(pdf.starts_with(b"%PDF-"));
+        assert!(disposition.contains(stem), "{} {disposition}", app.engine);
+        assert!(pdf.starts_with(b"%PDF-"), "{}", app.engine);
     }
 }

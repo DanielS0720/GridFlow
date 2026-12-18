@@ -794,3 +794,63 @@ async fn long_tables_break_across_pages() {
         );
     }
 }
+
+#[tokio::test]
+async fn nine_digit_amounts_stay_inside_cards_columns_and_margins() {
+    let app = spawn_app_at(today()).await;
+    let token = app.owner_token().await;
+    let sales = category_id(&app, &token, "revenue", "Ventas").await;
+    let bank = account(&app, &token, "Banco", "MXN").await;
+    let machine = id(&created(
+        &app,
+        "/products",
+        &token,
+        "product",
+        &json!({ "name": "Machine", "kind": "resale", "unit": "pza", "revenue_category_id": sales }),
+    )
+    .await);
+    let purchase = json!({
+        "date": "2027-03-02",
+        "currency": "MXN",
+        "payment": { "type": "cash", "money_account_id": bank },
+        "lines": [{ "product_id": machine, "quantity": "1", "unit_price": 50_000_000_000i64, "tax": "exempt" }],
+    });
+    created(&app, "/purchases", &token, "operation", &purchase).await;
+    sell(&app, &token, "2027-03-05", &machine, 99_999_999_999).await;
+    let rent = category_id(&app, &token, "operating_expenses", "Renta").await;
+    expense_in(&app, &token, &rent, 51_234_567_889).await;
+
+    for lang in ["es", "en"] {
+        let query = format!("{MARCH}&lang={lang}");
+        let inspected = summary(&app, &query).await;
+        assert!(
+            inspected.text.contains("$999,999,999.99"),
+            "{}",
+            inspected.text
+        );
+        assert!(
+            inspected.text.contains("$499,999,999.99"),
+            "{}",
+            inspected.text
+        );
+        assert!(
+            inspected.text.contains("-$12,345,678.90"),
+            "{}",
+            inspected.text
+        );
+        assert!(
+            inspected.overlaps.is_empty(),
+            "{lang}: {:?}",
+            inspected.overlaps
+        );
+        let package = report_document(&app, Template::Package, &query)
+            .await
+            .inspect()
+            .unwrap();
+        assert!(
+            package.overlaps.is_empty(),
+            "{lang}: {:?}",
+            package.overlaps
+        );
+    }
+}

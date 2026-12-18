@@ -623,7 +623,7 @@ async fn migration_7_gives_a_populated_database_a_profile_and_default_report_set
         let store = PgStore::connect(&url)
             .await
             .expect("connect to the test database");
-        assert_eq!(store.schema_version().await, Ok(9));
+        assert_eq!(store.schema_version().await, Ok(10));
         let settings = store.settings().await.expect("settings");
         assert_eq!(settings.business_name, "Old Acme");
         assert_eq!(settings.serial_threshold, Some(777));
@@ -971,7 +971,7 @@ async fn migration_8_backfills_adjustment_kind() {
         let store = PgStore::connect(&url)
             .await
             .expect("connect to the test database");
-        assert_eq!(store.schema_version().await, Ok(9));
+        assert_eq!(store.schema_version().await, Ok(10));
         assert_eq!(backfilled_kinds(&store).await, expected_backfill());
     })
     .await;
@@ -1285,8 +1285,43 @@ async fn migration_9_backfills_open_item_original_base() {
         let store = PgStore::connect(&url)
             .await
             .expect("connect to the test database");
-        assert_eq!(store.schema_version().await, Ok(9));
+        assert_eq!(store.schema_version().await, Ok(10));
         assert_backfilled_open_items(&store).await;
+    })
+    .await;
+}
+
+const LAYER_LOOKUPS: [&str; 3] = [
+    "SELECT SUM(quantity) FROM inventory_consumptions WHERE layer_id = '00000000-0000-7000-8000-000000000001'",
+    "SELECT SUM(amount) FROM cost_adjustments WHERE layer_id = '00000000-0000-7000-8000-000000000001'",
+    "SELECT SUM(amount) FROM cost_adjustments WHERE serial_item_id = '00000000-0000-7000-8000-000000000001'",
+];
+
+#[tokio::test]
+async fn migration_10_lets_stock_lookups_by_layer_and_serial_item_use_an_index() {
+    with_database(|url| async move {
+        let store = PgStore::connect(&url)
+            .await
+            .expect("connect to the test database");
+        assert_eq!(store.schema_version().await, Ok(10));
+        drop(store);
+        let mut conn = PgConnection::connect(&url).await.expect("connect");
+        sqlx::raw_sql("SET enable_seqscan = off")
+            .execute(&mut conn)
+            .await
+            .expect("disable sequential scans");
+        for lookup in LAYER_LOOKUPS {
+            let plan: Vec<(String,)> = sqlx::query_as(AssertSqlSafe(format!("EXPLAIN {lookup}")))
+                .fetch_all(&mut conn)
+                .await
+                .expect("explain");
+            let plan = plan.into_iter().map(|(line,)| line).collect::<Vec<_>>();
+            assert!(
+                plan.iter().all(|line| !line.contains("Seq Scan")),
+                "{lookup}: {plan:?}"
+            );
+        }
+        conn.close().await.expect("close the connection");
     })
     .await;
 }

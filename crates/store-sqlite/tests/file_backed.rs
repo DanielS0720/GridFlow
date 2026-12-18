@@ -115,7 +115,7 @@ async fn file_backed_data_survives_reconnect() {
 
     let second = SqliteStore::connect(&url(&path)).await.unwrap();
     assert_eq!(second.is_initialized().await, Ok(true));
-    assert_eq!(second.schema_version().await, Ok(9));
+    assert_eq!(second.schema_version().await, Ok(10));
     assert_eq!(second.settings().await, Ok(settings));
     assert_eq!(second.user_by_id(created.id).await.unwrap(), created);
     drop(second);
@@ -222,7 +222,7 @@ async fn backs_up_before_a_pending_migration() {
     assert_eq!(phase_2_tables, 0, "the backup predates migration 2");
     backup.close().await.unwrap();
 
-    assert_eq!(store.schema_version().await, Ok(9));
+    assert_eq!(store.schema_version().await, Ok(10));
     assert_eq!(
         store.settings().await.unwrap().business_name,
         "Acme",
@@ -264,7 +264,7 @@ async fn no_backup_for_a_new_file_or_an_up_to_date_file() {
     drop(first);
 
     let second = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(second.schema_version().await, Ok(9));
+    assert_eq!(second.schema_version().await, Ok(10));
     assert_eq!(backups_in(&dir), Vec::<PathBuf>::new(), "up-to-date file");
     drop(second);
     std::fs::remove_dir_all(&dir).ok();
@@ -393,7 +393,7 @@ async fn migration_4_frees_cancelled_serials_and_keeps_references() {
     phase_2_database(&path).await;
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(9));
+    assert_eq!(store.schema_version().await, Ok(10));
     drop(store);
 
     let options = SqliteConnectOptions::from_str(&url(&path))
@@ -584,7 +584,7 @@ async fn backfill_renames_existing_duplicates() {
     v4_database_with_products(&path, &[(1, "Cable", None), (2, "CABLE", None)]).await;
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(9));
+    assert_eq!(store.schema_version().await, Ok(10));
     let names: Vec<String> = store
         .list_products()
         .await
@@ -809,7 +809,7 @@ async fn migration_6_frees_returned_and_written_off_serials() {
     }
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(9));
+    assert_eq!(store.schema_version().await, Ok(10));
     drop(store);
 
     let options = SqliteConnectOptions::from_str(&url(&path))
@@ -946,7 +946,7 @@ async fn migration_7_gives_a_populated_database_a_profile_and_default_report_set
     v6_database(&path, true).await;
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(9));
+    assert_eq!(store.schema_version().await, Ok(10));
     let settings = store.settings().await.unwrap();
     assert_eq!(settings.business_name, "Old Acme");
     assert_eq!(settings.serial_threshold, Some(777));
@@ -984,7 +984,7 @@ async fn migration_7_leaves_an_empty_database_without_a_profile_until_initialize
     v6_database(&path, false).await;
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(9));
+    assert_eq!(store.schema_version().await, Ok(10));
     let mut conn = open_read_only(&path).await;
     assert!(profile_rows(&mut conn).await.is_empty());
     store
@@ -1420,7 +1420,7 @@ async fn migration_8_backfills_adjustment_kind() {
     conn.close().await.unwrap();
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(9));
+    assert_eq!(store.schema_version().await, Ok(10));
     assert_eq!(backfilled_kinds(&store).await, expected_backfill());
     drop(store);
     std::fs::remove_dir_all(&dir).ok();
@@ -1737,8 +1737,38 @@ async fn migration_9_backfills_open_item_original_base() {
     conn.close().await.unwrap();
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(9));
+    assert_eq!(store.schema_version().await, Ok(10));
     assert_backfilled_open_items(&store).await;
     drop(store);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+const LAYER_LOOKUPS: [&str; 3] = [
+    "SELECT SUM(quantity) FROM inventory_consumptions WHERE layer_id = '00000000-0000-7000-8000-000000000001'",
+    "SELECT SUM(amount) FROM cost_adjustments WHERE layer_id = '00000000-0000-7000-8000-000000000001'",
+    "SELECT SUM(amount) FROM cost_adjustments WHERE serial_item_id = '00000000-0000-7000-8000-000000000001'",
+];
+
+#[tokio::test]
+async fn migration_10_lets_stock_lookups_by_layer_and_serial_item_use_an_index() {
+    let dir = scratch_dir();
+    let path = dir.join("books.db");
+    let store = SqliteStore::connect(&url(&path)).await.unwrap();
+    assert_eq!(store.schema_version().await, Ok(10));
+    drop(store);
+    let mut conn = open_read_only(&path).await;
+    for lookup in LAYER_LOOKUPS {
+        let plan: Vec<(i64, i64, i64, String)> =
+            sqlx::query_as(AssertSqlSafe(format!("EXPLAIN QUERY PLAN {lookup}")))
+                .fetch_all(&mut conn)
+                .await
+                .unwrap();
+        assert!(
+            plan.iter()
+                .all(|(_, _, _, detail)| detail.starts_with("SEARCH") && detail.contains("INDEX")),
+            "{lookup}: {plan:?}"
+        );
+    }
+    conn.close().await.unwrap();
     std::fs::remove_dir_all(&dir).ok();
 }

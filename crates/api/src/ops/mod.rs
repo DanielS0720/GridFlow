@@ -331,7 +331,12 @@ impl PostingContext {
 
     /// [`PostingContext::finish`] for an operation that never warns, as an inventory adjustment.
     pub async fn commit(self, op_id: Uuid) -> Result<OperationDetail, ApiError> {
-        Ok(self.finish(op_id).await?.0)
+        let (detail, warnings) = self.finish(op_id).await?;
+        debug_assert!(
+            warnings.is_empty(),
+            "an operation committed without its warnings dropped {warnings:?}"
+        );
+        Ok(detail)
     }
 }
 

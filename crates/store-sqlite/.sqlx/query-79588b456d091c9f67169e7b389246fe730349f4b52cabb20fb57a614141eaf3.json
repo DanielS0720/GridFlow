@@ -17,37 +17,37 @@
       {
         "name": "qty_in!: i64",
         "ordinal": 1,
-        "type_info": "Integer",
+        "type_info": "Null",
         "origin": "Expression"
       },
       {
         "name": "qty_out!: i64",
         "ordinal": 2,
-        "type_info": "Integer",
+        "type_info": "Null",
         "origin": "Expression"
       },
       {
         "name": "cost_in!: i64",
         "ordinal": 3,
-        "type_info": "Integer",
+        "type_info": "Null",
         "origin": "Expression"
       },
       {
         "name": "adjusted_now!: i64",
         "ordinal": 4,
-        "type_info": "Integer",
+        "type_info": "Null",
         "origin": "Expression"
       },
       {
         "name": "adjusted_at!: i64",
         "ordinal": 5,
-        "type_info": "Integer",
+        "type_info": "Null",
         "origin": "Expression"
       },
       {
         "name": "cost_out!: i64",
         "ordinal": 6,
-        "type_info": "Integer",
+        "type_info": "Null",
         "origin": "Expression"
       }
     ],
@@ -56,12 +56,12 @@
     },
     "nullable": [
       false,
-      false,
-      false,
-      false,
-      false,
-      false,
-      false
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
     ]
   },
   "hash": "79588b456d091c9f67169e7b389246fe730349f4b52cabb20fb57a614141eaf3"

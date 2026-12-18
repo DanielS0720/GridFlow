@@ -295,7 +295,7 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
         Ok(Vec::new()),
         "fresh store users"
     );
-    assert_eq!(store.schema_version().await, Ok(9), "schema_version");
+    assert_eq!(store.schema_version().await, Ok(10), "schema_version");
     assert_eq!(
         store
             .account_balance(
@@ -329,7 +329,7 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
     assert_eq!(store.settings().await, Ok(settings), "stored settings");
     assert_eq!(
         store.schema_version().await,
-        Ok(9),
+        Ok(10),
         "schema_version after use"
     );
 
