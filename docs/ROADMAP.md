@@ -83,7 +83,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T2 | Avisos generales y saldos negativos en cuentas de dinero | [#49](https://github.com/DanielS0720/GridFlow/pull/49) | ✅ |
 | T3 | Reglas de fechas: cobros, pagos, devoluciones y descuentos | [#50](https://github.com/DanielS0720/GridFlow/pull/50) | ✅ |
 | T4 | Las salidas de inventario solo toman existencia de su fecha (D1-A) | [#51](https://github.com/DanielS0720/GridFlow/pull/51) | ✅ |
-| T5 | Aviso de tipo de cambio sospechoso en cobros, pagos y transferencias (D2-B) | — | ✅ |
+| T5 | Aviso de tipo de cambio sospechoso en cobros, pagos y transferencias (D2-B) | [#52](https://github.com/DanielS0720/GridFlow/pull/52) | ✅ |
 | T6 | Códigos y nombres de producto sin distinguir mayúsculas | — | 📝 |
 | T7 | Números de serie reutilizables tras devolución a proveedor o baja | — | 📝 |
 | T8 | Paginación de la lista de operaciones | — | 📝 |
