@@ -14,7 +14,10 @@ pub mod query;
 
 /// The builders, one per report.
 pub mod build {
+    pub mod expenses;
     pub mod income;
+    pub mod sales;
+    pub mod vat;
 }
 
 use i18n::{Label, Lang, text};
@@ -64,7 +67,8 @@ impl Note {
 /// user's own names and are never translated.
 pub type CategoryNames = HashMap<Uuid, String>;
 
-fn category_name(names: &CategoryNames, id: Option<Uuid>, lang: Lang) -> String {
+/// A category's name, or "Sin categoría" / "Uncategorized" without one.
+pub fn category_name(names: &CategoryNames, id: Option<Uuid>, lang: Lang) -> String {
     id.and_then(|id| names.get(&id).cloned())
         .unwrap_or_else(|| text(lang, Label::Uncategorized).to_owned())
 }

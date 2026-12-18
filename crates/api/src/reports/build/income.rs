@@ -10,7 +10,7 @@ use crate::error::ApiError;
 
 /// A failure of the report math on stored data: the books themselves are inconsistent, which is
 /// a server fault, not something the request got wrong.
-fn data_error(what: &str, error: CoreError) -> ApiError {
+pub(crate) fn data_error(what: &str, error: CoreError) -> ApiError {
     ApiError::Backend(format!("{what}: {error}"))
 }
 

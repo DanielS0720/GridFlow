@@ -81,6 +81,10 @@ pub enum Label {
     NoteUnpostedDepreciation,
     NoteSankeyUnavailable,
     NoData,
+    NoProduct,
+    VatPayable,
+    VatInFavour,
+    VatZero,
 }
 
 impl Label {
@@ -132,6 +136,10 @@ impl Label {
         Label::NoteUnpostedDepreciation,
         Label::NoteSankeyUnavailable,
         Label::NoData,
+        Label::NoProduct,
+        Label::VatPayable,
+        Label::VatInFavour,
+        Label::VatZero,
     ];
 
     /// The Spanish and the English text.
@@ -210,6 +218,10 @@ impl Label {
                 "The flow diagram is not available for this period because a total is negative.",
             ),
             Label::NoData => ("Sin datos para este periodo", "No data for this period"),
+            Label::NoProduct => ("Sin producto", "No product"),
+            Label::VatPayable => ("IVA a pagar", "VAT payable"),
+            Label::VatInFavour => ("IVA a favor", "VAT in favour"),
+            Label::VatZero => ("Sin saldo de IVA", "No VAT balance"),
         }
     }
 }
@@ -271,6 +283,10 @@ mod tests {
         assert_eq!(text(Lang::En, Label::ProfitBeforeTax), "Profit before tax");
         assert_eq!(text(Lang::Es, Label::EstimatedIncomeTax), "ISR estimado");
         assert_eq!(text(Lang::En, Label::NetLoss), "Net loss");
+        assert_eq!(text(Lang::Es, Label::NoProduct), "Sin producto");
+        assert_eq!(text(Lang::Es, Label::VatPayable), "IVA a pagar");
+        assert_eq!(text(Lang::Es, Label::VatInFavour), "IVA a favor");
+        assert_eq!(text(Lang::En, Label::VatInFavour), "VAT in favour");
     }
 
     #[test]
