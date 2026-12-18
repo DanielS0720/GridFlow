@@ -90,7 +90,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T9 | Periodos, comparativos y depreciación proyectada | [#56](https://github.com/DanielS0720/GridFlow/pull/56) | ✅ |
 | T10 | Regímenes fiscales y estimado de ISR (D3-A) | [#57](https://github.com/DanielS0720/GridFlow/pull/57) | ✅ |
 | T11 | Estado de resultados | [#58](https://github.com/DanielS0720/GridFlow/pull/58) | ✅ |
-| T12 | Modelo del Sankey a partir del estado de resultados | — | ✅ |
+| T12 | Modelo del Sankey a partir del estado de resultados | [#59](https://github.com/DanielS0720/GridFlow/pull/59) | ✅ |
 | T13 | Geometría del Sankey y detección de clics | — | 📝 |
 | T14 | Configuración de reportes: año fiscal, régimen fiscal e idioma | — | 📝 |
 | T15 | Identidad del negocio: perfil, colores y logo (D6-A) | — | 📝 |
