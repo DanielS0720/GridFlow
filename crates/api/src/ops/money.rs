@@ -20,7 +20,8 @@ use uuid::Uuid;
 
 use crate::error::ApiError;
 use crate::ops::document::invalid;
-use crate::ops::{Posted, PostingContext, parse_rate, referenced};
+use crate::ops::fx_check::{implied_rate, rate_warning};
+use crate::ops::{Posted, PostingContext, Warning, parse_rate, referenced};
 use crate::validate;
 
 /// Money moved from one money account to another.
@@ -118,6 +119,18 @@ pub async fn transfer(
         (to.currency, received),
         rate,
     )?;
+    let warning = rate_check(
+        &mut ctx,
+        request.date,
+        (from.currency, request.amount_sent),
+        (to.currency, received),
+        value,
+        rate,
+    )
+    .await?;
+    if let Some(warning) = warning {
+        ctx.warn(warning);
+    }
 
     let mut entry = EntryBuilder::new(request.date, memo.clone());
     entry
@@ -138,6 +151,37 @@ pub async fn transfer(
     ])
     .await?;
     ctx.finish(op.id).await
+}
+
+/// The `rate_deviation` warning of a transfer between accounts in different currencies, if it
+/// has one, from `(currency, amount)` of each side and the base value `value`.
+///
+/// The rate checked is that of the foreign currency when one side is the base currency, implied by
+/// the amount of that currency against the base value, and the request's `rate`, the sending
+/// currency's, when both are foreign. A transfer has no document, so the only reference is the
+/// last rate recorded for the currency. It must run before [`PostingContext::record`], so that
+/// the transfer is not its own reference.
+async fn rate_check(
+    ctx: &mut PostingContext,
+    date: NaiveDate,
+    (from, sent): (Currency, i64),
+    (to, received): (Currency, i64),
+    value: i64,
+    rate: Option<ExchangeRate>,
+) -> Result<Option<Warning>, ApiError> {
+    let base = ctx.base();
+    let (currency, checked) = if from == to {
+        return Ok(None);
+    } else if from == base {
+        (to, implied_rate(value, base, received, to)?)
+    } else if to == base {
+        (from, implied_rate(value, base, sent, from)?)
+    } else if let Some(rate) = rate {
+        (from, rate)
+    } else {
+        return Ok(None);
+    };
+    rate_warning(ctx, currency, date, checked, None).await
 }
 
 /// The owner puts money into a money account: debits the account and credits Owner equity.

@@ -330,9 +330,9 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
   - `pub async fn rate_warning(ctx: &mut PostingContext, currency: Currency, date: NaiveDate, rate: ExchangeRate, fallback: Option<ExchangeRate>) -> Result<Option<Warning>, ApiError>`: reference = `latest_rate(currency, date)`, else `fallback` (the document's rate), else none. Warns when `deviation_bp > RATE_WARNING_BP`, with code `rate_deviation` and the message `"the rate 1.700000 differs 90.00% from the last recorded rate 17.000000"`.
   - Used by: a base-currency account paying or collecting foreign items (implied rate from `account_amount / Σ allocated amounts`); a foreign account with an explicit `rate`; a transfer between accounts of different currencies.
 
-- [ ] **Step 1: Write the failing tests:** unit `implied_rate_respects_minor_units` (17 000.00 MXN for 1 000.00 USD → `17.000000`); `deviation_bp_examples` ((18, 17) → 588; (1.7, 17) → 9000; (17, 17) → 0). API `typo_rate_payment_warns` (USD purchase at 17, MXN payment of 1 700.00 for 1 000.00 USD → 201 with `rate_deviation`); `normal_payment_has_no_warning` (payment at 17.50 → none); `reference_is_latest_recorded_rate` (invoice at 17, a later USD purchase at 20, payment at 19.8 → no warning); `cross_currency_transfer_warns`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass (both engines).
-- [ ] **Step 5:** Commit `feat(api): warn on implausible exchange rates in settlements and transfers`.
+- [x] **Step 1: Write the failing tests:** unit `implied_rate_respects_minor_units` (17 000.00 MXN for 1 000.00 USD → `17.000000`); `deviation_bp_examples` ((18, 17) → 588; (1.7, 17) → 9000; (17, 17) → 0). API `typo_rate_payment_warns` (USD purchase at 17, MXN payment of 1 700.00 for 1 000.00 USD → 201 with `rate_deviation`); `normal_payment_has_no_warning` (payment at 17.50 → none); `reference_is_latest_recorded_rate` (invoice at 17, a later USD purchase at 20, payment at 19.8 → no warning); `cross_currency_transfer_warns`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass (both engines).
+- [x] **Step 5:** Commit `feat(api): warn on implausible exchange rates in settlements and transfers`.
 
 ---
 

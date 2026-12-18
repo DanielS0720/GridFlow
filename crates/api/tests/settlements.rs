@@ -84,9 +84,20 @@ async fn credit_expense(
     rate: Option<&str>,
     subtotal: i64,
 ) -> Value {
+    credit_expense_on(app, token, currency, rate, subtotal, "2027-02-01").await
+}
+
+async fn credit_expense_on(
+    app: &TestApp,
+    token: &str,
+    currency: &str,
+    rate: Option<&str>,
+    subtotal: i64,
+    date: &str,
+) -> Value {
     let rent = category_id(app, token, "operating_expenses", "Renta").await;
     let mut body = json!({
-        "date": "2027-02-01",
+        "date": date,
         "currency": currency,
         "payment": { "type": "credit" },
         "lines": [{ "category_id": rent, "description": "Servicio", "subtotal": subtotal, "tax": vat16() }],
@@ -888,5 +899,162 @@ async fn collection_is_checked_against_every_invoice_it_settles() {
         );
         let (status, response) = post(&app, "/collections", &token, &late).await;
         assert_eq!(status, 201, "{}: {response}", app.engine);
+    }
+}
+
+const TYPO_WARNING: &str = "the rate 1.700000 differs 90.00% from the last recorded rate 17.000000";
+
+async fn fund(app: &TestApp, token: &str, account_id: &str, amount: i64, rate: Option<&str>) {
+    let mut body =
+        json!({ "date": "2027-02-01", "money_account_id": account_id, "amount": amount });
+    if let Some(rate) = rate {
+        body["rate"] = json!(rate);
+    }
+    created(app, "/owner-contributions", token, "operation", &body).await;
+}
+
+fn rate_deviation(message: &str) -> Value {
+    json!([{ "code": "rate_deviation", "message": message }])
+}
+
+#[tokio::test]
+async fn typo_rate_payment_warns() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cash = account(&app, &token, "Caja", "MXN").await;
+        fund(&app, &token, &cash, 1_000_000, None).await;
+        let expense = credit_expense(&app, &token, "USD", Some("17"), 100_000).await;
+        let item = item_of(&app, &token, "payable", &expense).await;
+
+        let body = settlement(&cash, 170_000, None, &[(id(&item), 100_000)]);
+        let (status, response) = post(&app, "/payments", &token, &body).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(
+            response["warnings"],
+            rate_deviation(TYPO_WARNING),
+            "{}",
+            app.engine
+        );
+        assert_eq!(response["operation"]["kind"], "payment");
+        assert_eq!(balance(&app, &token, &cash).await, (830_000, 830_000));
+        let left = item_of(&app, &token, "payable", &expense).await;
+        assert_eq!(left["outstanding"], 16_000, "{}", app.engine);
+    }
+}
+
+#[tokio::test]
+async fn typo_rate_collection_warns() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let repair = service(&app, &token).await;
+        let bank = account(&app, &token, "Banco", "MXN").await;
+        let sale = credit_sale(&app, &token, &repair, "USD", Some("17"), 100_000, None).await;
+        let item = item_of(&app, &token, "receivable", &sale).await;
+
+        let body = settlement(&bank, 170_000, None, &[(id(&item), 100_000)]);
+        let (status, response) = post(&app, "/collections", &token, &body).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(
+            response["warnings"],
+            rate_deviation(TYPO_WARNING),
+            "{}",
+            app.engine
+        );
+        assert_eq!(response["operation"]["kind"], "collection");
+    }
+}
+
+#[tokio::test]
+async fn normal_payment_has_no_warning() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cash = account(&app, &token, "Caja", "MXN").await;
+        fund(&app, &token, &cash, 2_000_000, None).await;
+        let expense = credit_expense(&app, &token, "USD", Some("17"), 100_000).await;
+        let item = item_of(&app, &token, "payable", &expense).await;
+
+        let body = settlement(&cash, 1_750_000, None, &[(id(&item), 100_000)]);
+        let (status, response) = post(&app, "/payments", &token, &body).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(response["warnings"], json!([]), "{}", app.engine);
+    }
+}
+
+#[tokio::test]
+async fn reference_is_latest_recorded_rate() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cash = account(&app, &token, "Caja", "MXN").await;
+        fund(&app, &token, &cash, 3_000_000, None).await;
+        let first = credit_expense(&app, &token, "USD", Some("17"), 100_000).await;
+        credit_expense_on(&app, &token, "USD", Some("20"), 100_000, "2027-02-05").await;
+        let item = item_of(&app, &token, "payable", &first).await;
+
+        let body = settlement(&cash, 1_980_000, None, &[(id(&item), 100_000)]);
+        let (status, response) = post(&app, "/payments", &token, &body).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(response["warnings"], json!([]), "{}", app.engine);
+    }
+}
+
+#[tokio::test]
+async fn rates_dated_after_the_payment_are_not_the_reference() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cash = account(&app, &token, "Caja", "MXN").await;
+        fund(&app, &token, &cash, 3_000_000, None).await;
+        let first = credit_expense(&app, &token, "USD", Some("17"), 100_000).await;
+        credit_expense_on(&app, &token, "USD", Some("20"), 100_000, "2027-02-15").await;
+        let item = item_of(&app, &token, "payable", &first).await;
+
+        let body = settlement(&cash, 1_980_000, None, &[(id(&item), 100_000)]);
+        let (status, response) = post(&app, "/payments", &token, &body).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(
+            response["warnings"],
+            rate_deviation(
+                "the rate 19.800000 differs 16.47% from the last recorded rate 17.000000"
+            ),
+            "{}",
+            app.engine
+        );
+    }
+}
+
+#[tokio::test]
+async fn foreign_account_typo_rate_warns() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let dollars = account(&app, &token, "Banco USD", "USD").await;
+        fund(&app, &token, &dollars, 200_000, Some("17")).await;
+        let expense = credit_expense(&app, &token, "USD", Some("17"), 100_000).await;
+        let item = item_of(&app, &token, "payable", &expense).await;
+
+        let body = settlement(&dollars, 100_000, Some("1.7"), &[(id(&item), 100_000)]);
+        let (status, response) = post(&app, "/payments", &token, &body).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(
+            response["warnings"],
+            rate_deviation(TYPO_WARNING),
+            "{}",
+            app.engine
+        );
+        assert_eq!(response["operation"]["rate"], "1.700000");
+    }
+}
+
+#[tokio::test]
+async fn foreign_account_normal_rate_has_no_warning() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let dollars = account(&app, &token, "Banco USD", "USD").await;
+        fund(&app, &token, &dollars, 200_000, Some("17")).await;
+        let expense = credit_expense(&app, &token, "USD", Some("17"), 100_000).await;
+        let item = item_of(&app, &token, "payable", &expense).await;
+
+        let body = settlement(&dollars, 100_000, Some("17.3"), &[(id(&item), 100_000)]);
+        let (status, response) = post(&app, "/payments", &token, &body).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(response["warnings"], json!([]), "{}", app.engine);
     }
 }

@@ -22,7 +22,10 @@ use crate::routes::purchases::PostedOperationResponse;
 /// exchange gain or loss, and the VAT moves from pending to collected in proportion to what was
 /// settled, so the last collection of an invoice clears everything exactly. The operation's
 /// currency is the money account's and its contact is the items' contact when they all share
-/// one. `warnings` is always empty.
+/// one. `warnings` holds a `rate_deviation` warning when the rate of a foreign currency, `rate`
+/// or the one that `amount` implies for what the allocations settle, is more than 10 % away from
+/// the last rate recorded for that currency on or before the date; the collection is recorded
+/// anyway.
 #[utoipa::path(
     post,
     path = "/collections",
@@ -61,7 +64,10 @@ pub async fn create_collection(
 /// carried) or loss, and the VAT moves from pending to paid input VAT. Paying a foreign-currency
 /// payable from a base-currency account takes `amount` as the base value paid and refuses `rate`.
 /// `warnings` holds a `negative_balance` warning when the payment leaves the money account below
-/// zero; overdrafts exist, so the payment is recorded anyway.
+/// zero, and a `rate_deviation` warning when the rate of a foreign currency, `rate` or the one
+/// that `amount` implies for what the allocations settle, is more than 10 % away from the last
+/// rate recorded for that currency on or before the date; overdrafts and odd rates exist, so the
+/// payment is recorded anyway.
 #[utoipa::path(
     post,
     path = "/payments",

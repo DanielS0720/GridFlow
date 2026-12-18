@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT rate_micro AS \"rate_micro!\" FROM operations\n           WHERE currency = ? AND rate_micro IS NOT NULL AND status = ? AND kind <> ?\n                 AND op_date <= ?\n           ORDER BY op_date DESC, id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "rate_micro!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "rate_micro"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "6f4c9415357deb5258b964670bb656e0e45441a5d4e05cd7be09148bce0db93a"
+}

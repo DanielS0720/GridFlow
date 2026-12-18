@@ -617,6 +617,7 @@ dependencies = [
  "gridflow-store-sqlite",
  "reqwest",
  "rpassword",
+ "rust_decimal",
  "rustls",
  "serde",
  "serde_json",

@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use chrono::NaiveDate;
-use gridflow_core::{JournalEntry, Quantity};
+use gridflow_core::{Currency, ExchangeRate, JournalEntry, Quantity};
 use uuid::Uuid;
 
 use crate::{
@@ -112,6 +112,20 @@ pub trait StoreTx: Send {
         &mut self,
         ids: &[Uuid],
     ) -> Result<BTreeMap<Uuid, NaiveDate>, StoreError>;
+
+    /// The exchange rate of the newest operation in `currency` that has one, among the active
+    /// operations dated on or before `on_or_before`: the latest by date and then id, whatever
+    /// its kind. `None` if there is none. A cancelled operation does not count, nor does a
+    /// cancellation, which only repeats the rate of the operation it cancels.
+    ///
+    /// A plain read that locks nothing, on both engines, so it takes no place in the lock order.
+    /// A caller that checks the rate of an operation it is about to post reads this before
+    /// writing that operation, or the operation would be its own reference.
+    async fn latest_rate(
+        &mut self,
+        currency: Currency,
+        on_or_before: NaiveDate,
+    ) -> Result<Option<ExchangeRate>, StoreError>;
 
     /// The lines of an operation by line number. Empty if the operation has none or does not
     /// exist.
