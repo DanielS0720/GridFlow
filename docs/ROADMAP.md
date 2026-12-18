@@ -22,7 +22,7 @@ flowchart LR
 |---|------|-------------|------|--------|
 | 1 | **Fundaciones** | Dinero, monedas, tipo de cambio, IVA, libro de partida doble, almacenamiento SQLite + PostgreSQL, API con configuración inicial, login y usuarios, CI | [phase-1-foundations](superpowers/plans/2026-12-16-phase-1-foundations.md) | ✅ 13/13 tareas |
 | 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | [phase-2-buy-sell](superpowers/plans/2026-12-17-phase-2-buy-sell.md) | ✅ 23/23 tareas |
-| 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA, régimen fiscal con ISR estimado, y los pendientes de la Fase 2 (fechas de salidas de inventario, avisos, series reutilizables, paginación) | [phase-3-reports](superpowers/plans/2026-12-17-phase-3-reports.md) | 🔄 5/25 tareas |
+| 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA, régimen fiscal con ISR estimado, y los pendientes de la Fase 2 (fechas de salidas de inventario, avisos, series reutilizables, paginación) | [phase-3-reports](superpowers/plans/2026-12-17-phase-3-reports.md) | 🔄 6/25 tareas |
 | 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés | — | 📝 |
 | 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida | — | 📝 |
 | 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue, README | — | 📝 |
@@ -84,7 +84,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T3 | Reglas de fechas: cobros, pagos, devoluciones y descuentos | [#50](https://github.com/DanielS0720/GridFlow/pull/50) | ✅ |
 | T4 | Las salidas de inventario solo toman existencia de su fecha (D1-A) | [#51](https://github.com/DanielS0720/GridFlow/pull/51) | ✅ |
 | T5 | Aviso de tipo de cambio sospechoso en cobros, pagos y transferencias (D2-B) | [#52](https://github.com/DanielS0720/GridFlow/pull/52) | ✅ |
-| T6 | Códigos y nombres de producto sin distinguir mayúsculas | — | 📝 |
+| T6 | Códigos y nombres de producto sin distinguir mayúsculas | [#53](https://github.com/DanielS0720/GridFlow/pull/53) | ✅ |
 | T7 | Números de serie reutilizables tras devolución a proveedor o baja | — | 📝 |
 | T8 | Paginación de la lista de operaciones | — | 📝 |
 | T9 | Periodos, comparativos y depreciación proyectada | — | 📝 |

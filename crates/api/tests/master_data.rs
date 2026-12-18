@@ -1251,7 +1251,7 @@ async fn products_have_unique_skus_and_fixed_kind_unit_and_tracking() {
             "/products",
             &token,
             "product",
-            &json!({ "name": "No sku", "kind": "finished_good", "unit": "kg" }),
+            &json!({ "name": "No sku either", "kind": "finished_good", "unit": "kg" }),
         )
         .await;
         assert_eq!(bare["sku"], Value::Null);
@@ -1352,6 +1352,88 @@ async fn products_have_unique_skus_and_fixed_kind_unit_and_tracking() {
         )
         .await;
         assert_eq!(list(&app, "/products", &token, "products").await.len(), 5);
+    }
+}
+
+#[tokio::test]
+async fn create_product_with_other_case_sku_409() {
+    for app in engines().await {
+        let token = app.bookkeeper_token().await;
+        let body = |sku: Value, name: &str| json!({ "sku": sku, "name": name, "kind": "resale", "unit": "pza" });
+        created(
+            &app,
+            "/products",
+            &token,
+            "product",
+            &body(json!("ABC-1"), "Cable USB"),
+        )
+        .await;
+        let other = created(
+            &app,
+            "/products",
+            &token,
+            "product",
+            &body(json!("ABC-2"), "Wire"),
+        )
+        .await;
+        let other_path = format!("/products/{}", id_of(&other));
+
+        assert_error(
+            &app,
+            post(&app, "/products", &token, &body(json!("abc-1"), "New")).await,
+            409,
+            "sku_taken",
+        )
+        .await;
+        assert_error(
+            &app,
+            post(&app, "/products", &token, &body(json!(" aBc-1 "), "New")).await,
+            409,
+            "sku_taken",
+        )
+        .await;
+        assert_error(
+            &app,
+            post(&app, "/products", &token, &body(json!("NEW"), "CABLE usb")).await,
+            409,
+            "name_taken",
+        )
+        .await;
+        assert_error(
+            &app,
+            post(&app, "/products", &token, &body(Value::Null, " cable USB ")).await,
+            409,
+            "name_taken",
+        )
+        .await;
+        assert_error(
+            &app,
+            patch(&app, &other_path, &token, &json!({ "sku": "Abc-1" })).await,
+            409,
+            "sku_taken",
+        )
+        .await;
+        assert_error(
+            &app,
+            patch(&app, &other_path, &token, &json!({ "name": "CABLE USB" })).await,
+            409,
+            "name_taken",
+        )
+        .await;
+
+        let recased: Value = patch(
+            &app,
+            &other_path,
+            &token,
+            &json!({ "name": "WIRE", "sku": "abc-2" }),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(recased["product"]["name"], "WIRE");
+        assert_eq!(recased["product"]["sku"], "abc-2");
+        assert_eq!(list(&app, "/products", &token, "products").await.len(), 2);
     }
 }
 

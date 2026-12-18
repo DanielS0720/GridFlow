@@ -18,8 +18,9 @@ pub use model::{
     CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD, Direction, FixedAsset, InventoryLayer, MoneyAccount,
     MoneyAccountKind, MoneyMovement, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser,
     OpenItem, OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind,
-    OperationLine, OperationStatus, Product, ProductKind, Role, SerialItem, SerialMovement,
-    SerialStatus, Session, SettlementRow, StockRow, User, normalize_username,
+    OperationLine, OperationStatus, Product, ProductKeyFix, ProductKeyRow, ProductKind, Role,
+    SerialItem, SerialMovement, SerialStatus, Session, SettlementRow, StockRow, User,
+    normalize_username, plan_product_key_backfill, product_key,
 };
 pub use tx::{REVERSED_ENTRY_NOT_FOUND, StoreTx, validate_entry};
 
@@ -219,7 +220,10 @@ pub trait Store: Send + Sync {
     /// Every money account, inactive ones included, oldest first.
     async fn list_money_accounts(&self) -> Result<Vec<MoneyAccount>, StoreError>;
 
-    /// Creates an active product. `Conflict("sku_taken")` if the SKU exists.
+    /// Creates an active product. SKUs and names are unique by [`product_key`], so `ABC-1` and
+    /// ` abc-1 ` are the same SKU and `Árbol` and `árbol` the same name: `Conflict("sku_taken")`
+    /// if the SKU exists, `Conflict("name_taken")` if the name does, whichever of the two is
+    /// reported when both do. Inactive products keep their SKU and name.
     ///
     /// A service that is serial tracked, or a `revenue_category_id` that names no category, fails
     /// with [`StoreError::Invalid`]. Whether the category is an active `revenue` one is the
@@ -229,8 +233,9 @@ pub trait Store: Send + Sync {
     /// Renames, changes the SKU and revenue category of and/or (de)activates a product. `None`
     /// leaves a value as it is; for `sku` and `revenue_category_id`, `Some(None)` clears it.
     /// Kind, serial tracking and unit never change. [`StoreError::NotFound`] for an unknown id,
-    /// `Conflict("sku_taken")` if the new SKU exists, [`StoreError::Invalid`] if the new revenue
-    /// category does not exist.
+    /// `Conflict("sku_taken")` / `Conflict("name_taken")` if another product has the new SKU or
+    /// name by [`product_key`] (a product may change the case of its own), and
+    /// [`StoreError::Invalid`] if the new revenue category does not exist.
     async fn update_product(
         &self,
         id: Uuid,

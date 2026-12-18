@@ -15,10 +15,12 @@ chrono = { workspace = true, features = ["clock"] }
 gridflow-core = { path = "../core" }
 gridflow-store = { path = "../store" }
 sqlx = { workspace = true, features = ["postgres"] }
+tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
 futures = { workspace = true }
 gridflow-store = { path = "../store", features = ["contract"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
+tracing-subscriber = { workspace = true }
 url = "2"

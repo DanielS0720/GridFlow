@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS (\n               SELECT 1 FROM products\n               WHERE name_key IS NULL OR (sku IS NOT NULL AND sku_key IS NULL)\n           ) AS \"pending!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "pending!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b7cac630f00b32f3970c4e8196391f939fc2a6e8d33f5c1db1b864992ea00a35"
+}
