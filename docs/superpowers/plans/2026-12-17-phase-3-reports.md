@@ -242,9 +242,9 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
 
 **Interfaces:** none (docs).
 
-- [ ] **Step 1:** Append to spec §18 a block headed `**2026-12-17, al terminar la Fase 2** [Decisión del dueño]:`, numbered from 4. It holds one item each for Q1 (rule + D1 answer), Q2, Q3 (+ D2 answer), Q4 (codes and names), Q5, Q13, the tax regime (presets `none`, `resico_pf`, `actividad_empresarial`, `persona_moral_general`, `custom`; exact ISR still out of scope), close only over finished months (confirmed, already in Phase 2), the "se queda así" list (inventory adjustments, VAT on credit returns with mixed rates, cancelling a disposal after close, the accepted 1-cent rounding, zero-value lines, Q14, Q15), login rate limiting in Phase 6, branch protection (`lint` + `test-linux`, owner bypass), operations pagination, and one item per answered D3–D7.
-- [ ] **Step 2:** ROADMAP: Phase 3 row → plan link, 🔄, `0/25 tareas`. Add a "Fase 3 — detalle" table (T1–T25, one Spanish line each). In "Decisiones pendientes del dueño", strike the regime row as implemented in Phase 3 and replace the plan row with the D1–D7 status.
-- [ ] **Step 3:** Commit `docs: record owner decisions after phase 2 and plan phase 3`.
+- [x] **Step 1:** Append to spec §18 a block headed `**2026-12-17, al terminar la Fase 2** [Decisión del dueño]:`, numbered from 4. It holds one item each for Q1 (rule + D1 answer), Q2, Q3 (+ D2 answer), Q4 (codes and names), Q5, Q13, the tax regime (presets `none`, `resico_pf`, `actividad_empresarial`, `persona_moral_general`, `custom`; exact ISR still out of scope), close only over finished months (confirmed, already in Phase 2), the "se queda así" list (inventory adjustments, VAT on credit returns with mixed rates, cancelling a disposal after close, the accepted 1-cent rounding, zero-value lines, Q14, Q15), login rate limiting in Phase 6, branch protection (`lint` + `test-linux`, owner bypass), operations pagination, and one item per answered D3–D7.
+- [x] **Step 2:** ROADMAP: Phase 3 row → plan link, 🔄, `0/25 tareas`. Add a "Fase 3 — detalle" table (T1–T25, one Spanish line each). In "Decisiones pendientes del dueño", strike the regime row as implemented in Phase 3 and replace the plan row with the D1–D7 status.
+- [x] **Step 3:** Commit `docs: record owner decisions after phase 2 and plan phase 3`.
 
 ---
 
