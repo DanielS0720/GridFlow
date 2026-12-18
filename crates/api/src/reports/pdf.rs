@@ -19,7 +19,7 @@ use serde_json::Value;
 use typst::diag::{FileError, FileResult, SourceDiagnostic, Warned};
 use typst::ecow::EcoVec;
 use typst::foundations::{Bytes, Datetime, Duration, Smart};
-use typst::layout::{Frame, FrameItem};
+use typst::layout::{Frame, FrameItem, Point};
 use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
 use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
@@ -355,17 +355,66 @@ pub struct DocumentSummary {
     pub pages_mm: Vec<(i64, i64)>,
     /// How many pictures the pages show (the logo and the Sankey).
     pub images: usize,
+    /// Runs of text drawn over one another: two runs on the same line of a page whose
+    /// horizontal extents overlap, such as an amount too wide for its table column running
+    /// into the next one. Each entry names both runs. Empty when nothing collides.
+    pub overlaps: Vec<String>,
 }
 
-fn walk(frame: &Frame, text: &mut String, images: &mut usize) {
-    for (_, item) in frame.items() {
+/// A run of text where it is drawn on its page, in points.
+struct PlacedRun {
+    text: String,
+    baseline: f64,
+    left: f64,
+    right: f64,
+}
+
+/// Collects the text, the pictures and the placed runs of `frame`, drawn at `origin`. Groups
+/// are offset by their translation; reports never scale or rotate text.
+fn walk(
+    frame: &Frame,
+    origin: Point,
+    text: &mut String,
+    images: &mut usize,
+    runs: &mut Vec<PlacedRun>,
+) {
+    for (position, item) in frame.items() {
+        let at = origin + *position;
         match item {
-            FrameItem::Group(group) => walk(&group.frame, text, images),
-            FrameItem::Text(run) => text.push_str(&run.text),
+            FrameItem::Group(group) => {
+                let shifted = at + Point::new(group.transform.tx, group.transform.ty);
+                walk(&group.frame, shifted, text, images, runs);
+            }
+            FrameItem::Text(run) => {
+                text.push_str(&run.text);
+                runs.push(PlacedRun {
+                    text: run.text.to_string(),
+                    baseline: at.y.to_pt(),
+                    left: at.x.to_pt(),
+                    right: (at.x + run.width()).to_pt(),
+                });
+            }
             FrameItem::Image(..) => *images += 1,
             _ => {}
         }
     }
+}
+
+/// The pairs of runs of one page that share a baseline and overlap by more than a hair.
+fn overlapping(mut runs: Vec<PlacedRun>) -> Vec<String> {
+    const TOLERANCE: f64 = 0.25;
+    runs.sort_by(|a, b| {
+        a.baseline
+            .total_cmp(&b.baseline)
+            .then(a.left.total_cmp(&b.left))
+    });
+    runs.windows(2)
+        .filter(|pair| {
+            (pair[0].baseline - pair[1].baseline).abs() < TOLERANCE
+                && pair[1].left < pair[0].right - TOLERANCE
+        })
+        .map(|pair| format!("{:?} runs into {:?}", pair[0].text, pair[1].text))
+        .collect()
 }
 
 fn summarise(document: &PagedDocument) -> DocumentSummary {
@@ -374,6 +423,7 @@ fn summarise(document: &PagedDocument) -> DocumentSummary {
         page_texts: Vec::new(),
         pages_mm: Vec::new(),
         images: 0,
+        overlaps: Vec::new(),
     };
     for page in document.pages() {
         let size = page.frame.size();
@@ -381,7 +431,15 @@ fn summarise(document: &PagedDocument) -> DocumentSummary {
             .pages_mm
             .push((size.x.to_mm().round() as i64, size.y.to_mm().round() as i64));
         let mut text = String::new();
-        walk(&page.frame, &mut text, &mut summary.images);
+        let mut runs = Vec::new();
+        walk(
+            &page.frame,
+            Point::zero(),
+            &mut text,
+            &mut summary.images,
+            &mut runs,
+        );
+        summary.overlaps.extend(overlapping(runs));
         summary.text.push_str(&text);
         summary.page_texts.push(text);
     }
@@ -614,6 +672,9 @@ pub struct DataTable {
     pub title: String,
     pub columns: Vec<TableColumn>,
     pub rows: Vec<TableRow>,
+    /// Smaller text (7 pt) and padding, for tables with many amount columns, so an amount of up
+    /// to eight digits (`$99,999,999.99`) fits a 20 mm column.
+    pub compact: bool,
 }
 
 #[cfg(test)]

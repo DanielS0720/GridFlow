@@ -2667,13 +2667,13 @@ async fn assets_report(
 /// The expense breakdown as a PDF, on A4 pages in the business's colours. Any signed-in user can
 /// read it.
 ///
-/// Takes the query of `GET /reports/expenses`, whose figures it prints: the total expenses with their comparatives, then each level and its lines with their share of
-/// the total and the amounts of the comparison periods, and the notes.
-/// A stored logo that cannot be drawn is left out.
+/// Takes the query of `GET /reports/expenses`, whose figures it prints: the total expenses with
+/// their comparatives, then each level and its lines with their share of the total and the amounts
+/// of the comparison periods, and the notes. A stored logo that cannot be drawn is left out.
 ///
-/// The download is named `desglose-de-gastos-<period>.pdf` / `expense-breakdown-<period>.pdf` (`2027-03`,
-/// `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every request
-/// and never cached (`Cache-Control: no-store`).
+/// The download is named `desglose-de-gastos-<period>.pdf` / `expense-breakdown-<period>.pdf`
+/// (`2027-03`, `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every
+/// request and never cached (`Cache-Control: no-store`).
 #[utoipa::path(
     get,
     path = "/reports/expenses/pdf",
@@ -2696,16 +2696,16 @@ pub async fn expenses_pdf(
     pdf_download(&state, Template::Expenses, request).await
 }
 
-/// Sales by revenue category and by product as a PDF, on A4 pages in the business's colours. Any signed-in user can
-/// read it.
+/// Sales by revenue category and by product as a PDF, on A4 pages in the business's colours. Any
+/// signed-in user can read it.
 ///
-/// Takes the query of `GET /reports/sales`, whose figures it prints: revenue, cost and gross profit with the change of revenue against the comparison periods, then
-/// a table by category and one by product.
-/// A stored logo that cannot be drawn is left out.
+/// Takes the query of `GET /reports/sales`, whose figures it prints: revenue, cost and gross profit
+/// with the change of revenue against the comparison periods, then a table by category and one by
+/// product. A stored logo that cannot be drawn is left out.
 ///
-/// The download is named `ventas-<period>.pdf` / `sales-<period>.pdf` (`2027-03`,
-/// `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every request
-/// and never cached (`Cache-Control: no-store`).
+/// The download is named `ventas-<period>.pdf` / `sales-<period>.pdf` (`2027-03`, `2027-t1` /
+/// `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every request and never
+/// cached (`Cache-Control: no-store`).
 #[utoipa::path(
     get,
     path = "/reports/sales/pdf",
@@ -2728,16 +2728,15 @@ pub async fn sales_pdf(
     pdf_download(&state, Template::Sales, request).await
 }
 
-/// The inventory as a PDF, on A4 pages in the business's colours. Any signed-in user can
-/// read it.
+/// The inventory as a PDF, on A4 pages in the business's colours. Any signed-in user can read it.
 ///
-/// Takes the query of `GET /reports/inventory`, whose figures it prints: the stock and its value at `as_of`, then the shrinkage of the period and the adjustments whose
-/// kind was never recorded, when there are any.
-/// A stored logo that cannot be drawn is left out.
+/// Takes the query of `GET /reports/inventory`, whose figures it prints: the stock and its value at
+/// `as_of`, then the shrinkage of the period and the adjustments whose kind was never recorded,
+/// when there are any. A stored logo that cannot be drawn is left out.
 ///
-/// The download is named `inventario-<period>.pdf` / `inventory-<period>.pdf` (`2027-03`,
-/// `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every request
-/// and never cached (`Cache-Control: no-store`).
+/// The download is named `inventario-<period>.pdf` / `inventory-<period>.pdf` (`2027-03`, `2027-t1`
+/// / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every request and never
+/// cached (`Cache-Control: no-store`).
 #[utoipa::path(
     get,
     path = "/reports/inventory/pdf",
@@ -2760,16 +2759,16 @@ pub async fn inventory_pdf(
     pdf_download(&state, Template::Inventory, request).await
 }
 
-/// VAT on a cash basis as a PDF, on A4 pages in the business's colours. Any signed-in user can
-/// read it.
+/// VAT on a cash basis as a PDF, on A4 pages in the business's colours. Any signed-in user can read
+/// it.
 ///
-/// Takes the query of `GET /reports/vat`, whose figures it prints: VAT collected, VAT paid and the balance with its comparatives, month by month, then what is
-/// still pending at the end of the period.
-/// A stored logo that cannot be drawn is left out.
+/// Takes the query of `GET /reports/vat`, whose figures it prints: VAT collected, VAT paid and the
+/// balance with its comparatives, month by month, then what is still pending at the end of the
+/// period. A stored logo that cannot be drawn is left out.
 ///
-/// The download is named `iva-<period>.pdf` / `vat-<period>.pdf` (`2027-03`,
-/// `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every request
-/// and never cached (`Cache-Control: no-store`).
+/// The download is named `iva-<period>.pdf` / `vat-<period>.pdf` (`2027-03`, `2027-t1` / `2027-q1`,
+/// `2027`, or `2027-01-01_2027-06-30`). It is generated on every request and never cached
+/// (`Cache-Control: no-store`).
 #[utoipa::path(
     get,
     path = "/reports/vat/pdf",
@@ -2792,15 +2791,15 @@ pub async fn vat_pdf(
     pdf_download(&state, Template::Vat, request).await
 }
 
-/// The receivables as a PDF, on A4 pages in the business's colours. Any signed-in user can
-/// read it.
+/// The receivables as a PDF, on A4 pages in the business's colours. Any signed-in user can read it.
 ///
-/// Takes the query of `GET /reports/receivables`, whose figures it prints: the total at `as_of`, the ageing by bucket and by contact, then every open item.
-/// A stored logo that cannot be drawn is left out.
+/// Takes the query of `GET /reports/receivables`, whose figures it prints: the total at `as_of`,
+/// the ageing by bucket and by contact, then every open item. A stored logo that cannot be drawn is
+/// left out.
 ///
 /// The download is named `cuentas-por-cobrar-<period>.pdf` / `receivables-<period>.pdf` (`2027-03`,
-/// `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every request
-/// and never cached (`Cache-Control: no-store`).
+/// `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every request and
+/// never cached (`Cache-Control: no-store`).
 #[utoipa::path(
     get,
     path = "/reports/receivables/pdf",
@@ -2823,15 +2822,15 @@ pub async fn receivables_pdf(
     pdf_download(&state, Template::Receivables, request).await
 }
 
-/// The payables as a PDF, on A4 pages in the business's colours. Any signed-in user can
-/// read it.
+/// The payables as a PDF, on A4 pages in the business's colours. Any signed-in user can read it.
 ///
-/// Takes the query of `GET /reports/payables`, whose figures it prints: the total at `as_of`, the ageing by bucket and by contact, then every open item.
-/// A stored logo that cannot be drawn is left out.
+/// Takes the query of `GET /reports/payables`, whose figures it prints: the total at `as_of`, the
+/// ageing by bucket and by contact, then every open item. A stored logo that cannot be drawn is
+/// left out.
 ///
 /// The download is named `cuentas-por-pagar-<period>.pdf` / `payables-<period>.pdf` (`2027-03`,
-/// `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every request
-/// and never cached (`Cache-Control: no-store`).
+/// `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every request and
+/// never cached (`Cache-Control: no-store`).
 #[utoipa::path(
     get,
     path = "/reports/payables/pdf",
@@ -2854,16 +2853,16 @@ pub async fn payables_pdf(
     pdf_download(&state, Template::Payables, request).await
 }
 
-/// The money accounts as a PDF, on A4 pages in the business's colours. Any signed-in user can
-/// read it.
+/// The money accounts as a PDF, on A4 pages in the business's colours. Any signed-in user can read
+/// it.
 ///
-/// Takes the query of `GET /reports/money-accounts`, whose figures it prints: each account's opening balance, inflows, outflows and closing balance, then the movements of
-/// each account that had any (at most 1000 in all, as in the JSON).
-/// A stored logo that cannot be drawn is left out.
+/// Takes the query of `GET /reports/money-accounts`, whose figures it prints: each account's
+/// opening balance, inflows, outflows and closing balance, then the movements of each account that
+/// had any (at most 1000 in all, as in the JSON). A stored logo that cannot be drawn is left out.
 ///
-/// The download is named `cuentas-de-dinero-<period>.pdf` / `money-accounts-<period>.pdf` (`2027-03`,
-/// `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every request
-/// and never cached (`Cache-Control: no-store`).
+/// The download is named `cuentas-de-dinero-<period>.pdf` / `money-accounts-<period>.pdf`
+/// (`2027-03`, `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every
+/// request and never cached (`Cache-Control: no-store`).
 #[utoipa::path(
     get,
     path = "/reports/money-accounts/pdf",
@@ -2886,16 +2885,16 @@ pub async fn money_accounts_pdf(
     pdf_download(&state, Template::MoneyAccounts, request).await
 }
 
-/// The fixed assets as a PDF, on A4 pages in the business's colours. Any signed-in user can
-/// read it.
+/// The fixed assets as a PDF, on A4 pages in the business's colours. Any signed-in user can read
+/// it.
 ///
-/// Takes the query of `GET /reports/fixed-assets`, whose figures it prints: the totals, then each asset's cost, accumulated depreciation, book value and depreciation of the
-/// period, with its state.
-/// A stored logo that cannot be drawn is left out.
+/// Takes the query of `GET /reports/fixed-assets`, whose figures it prints: the totals, then each
+/// asset's cost, accumulated depreciation, book value and depreciation of the period, with its
+/// state. A stored logo that cannot be drawn is left out.
 ///
 /// The download is named `activos-fijos-<period>.pdf` / `fixed-assets-<period>.pdf` (`2027-03`,
-/// `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every request
-/// and never cached (`Cache-Control: no-store`).
+/// `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every request and
+/// never cached (`Cache-Control: no-store`).
 #[utoipa::path(
     get,
     path = "/reports/fixed-assets/pdf",

@@ -10,12 +10,14 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::{
-    Better, Built, ChangeDto, ExpensesReport, FixedAssetsReport, IncomeBuilt, IncomeHeadings,
-    IncomeStatementPdfData, InventoryReport, MoneyAccountsReport, OpenItemsReport, PDF_SANKEY,
-    PackageBuilt, PeriodDto, Prepared, SalesReport, SalesRowDto, SalesTotalsDto, VatReport, change,
-    change_cell, draw_sankey, drawable_sankey, kpi_cards, kpi_changes, pdf_notes, statement_table,
+    Better, Built, ChangeDto, ExpensesReport, FixedAssetRowDto, FixedAssetsReport, IncomeBuilt,
+    IncomeHeadings, IncomeStatementPdfData, InventoryReport, MoneyAccountsReport, OpenItemsReport,
+    PDF_SANKEY, PackageBuilt, PeriodDto, Prepared, SalesReport, SalesRowDto, SalesTotalsDto,
+    VatReport, change, change_cell, draw_sankey, drawable_sankey, kpi_cards, kpi_changes,
+    pdf_notes, statement_table,
 };
 use crate::error::ApiError;
+use crate::reports::build::assets::AssetState;
 use crate::reports::format;
 use crate::reports::i18n::{Label, Lang, text};
 use crate::reports::pdf::{
@@ -462,6 +464,7 @@ impl<'a> PdfPage<'a> {
                 title: self.text(Label::PdfByLevel),
                 columns,
                 rows,
+                compact: false,
             },
             notes: notes
                 .iter()
@@ -482,9 +485,9 @@ impl<'a> PdfPage<'a> {
         let mut columns = vec![
             column(self.text(name), 0, Align::Left),
             column(self.text(Label::ColumnQuantity), 16, Align::Right),
-            column(self.text(Label::Revenue), 24, Align::Right),
-            column(self.text(Label::ColumnCost), 24, Align::Right),
-            column(self.text(Label::GrossProfit), 24, Align::Right),
+            column(self.text(Label::Revenue), 25, Align::Right),
+            column(self.text(Label::ColumnCost), 25, Align::Right),
+            column(self.text(Label::GrossProfit), 25, Align::Right),
             column(self.text(Label::ColumnMargin), 14, Align::Right),
         ];
         for period in periods {
@@ -527,6 +530,7 @@ impl<'a> PdfPage<'a> {
             title: self.text(title),
             columns,
             rows: table_rows,
+            compact: false,
         }
     }
 
@@ -630,6 +634,7 @@ impl<'a> PdfPage<'a> {
             title: format!("{} {}", text(lang, Label::PdfStock), self.as_of_words()),
             columns,
             rows,
+            compact: false,
         };
 
         let columns = vec![
@@ -670,6 +675,7 @@ impl<'a> PdfPage<'a> {
             ),
             columns,
             rows,
+            compact: false,
         };
 
         let unclassified = (!shrinkage.unclassified.is_empty()).then(|| DataTable {
@@ -697,6 +703,7 @@ impl<'a> PdfPage<'a> {
                     )
                 })
                 .collect(),
+            compact: false,
         });
         InventoryPdfData {
             frame: self.period_frame(Label::InventoryTitle),
@@ -763,6 +770,7 @@ impl<'a> PdfPage<'a> {
             title: self.text(Label::PdfByMonth),
             columns,
             rows,
+            compact: false,
         };
         let pending = DataTable {
             title: self.text(Label::PdfPending),
@@ -786,6 +794,7 @@ impl<'a> PdfPage<'a> {
                     ],
                 ),
             ],
+            compact: false,
         };
         VatPdfData {
             frame: self.period_frame(Label::VatTitle),
@@ -838,13 +847,14 @@ impl<'a> PdfPage<'a> {
                 column(self.text(Label::ColumnAmount), 28, Align::Right),
             ],
             rows,
+            compact: false,
         };
 
         let mut columns = vec![column(self.text(Label::ColumnContact), 0, Align::Left)];
         for bucket in &report.buckets {
-            columns.push(column(bucket.label.clone(), 19, Align::Right));
+            columns.push(column(bucket.label.clone(), 20, Align::Right));
         }
-        columns.push(column(self.text(Label::TotalOutstanding), 22, Align::Right));
+        columns.push(column(self.text(Label::TotalOutstanding), 21, Align::Right));
         let mut rows: Vec<TableRow> = report
             .contacts
             .iter()
@@ -866,6 +876,7 @@ impl<'a> PdfPage<'a> {
             title: self.text(Label::PdfByContact),
             columns,
             rows,
+            compact: true,
         };
 
         let columns = vec![
@@ -906,6 +917,7 @@ impl<'a> PdfPage<'a> {
             title: self.text(Label::PdfOpenItems),
             columns,
             rows,
+            compact: false,
         };
         Ok(OpenItemsPdfData {
             frame: self.as_of_frame(title),
@@ -964,7 +976,13 @@ impl<'a> PdfPage<'a> {
                     .iter()
                     .map(|movement| {
                         let kind = OperationKind::from_key(&movement.kind).map_or_else(
-                            || movement.kind.clone(),
+                            || {
+                                tracing::warn!(
+                                    kind = %movement.kind,
+                                    "a money movement has an unknown operation kind, printing its key"
+                                );
+                                movement.kind.clone()
+                            },
                             |kind| self.text(operation_kind_label(kind)),
                         );
                         row(
@@ -978,6 +996,7 @@ impl<'a> PdfPage<'a> {
                         )
                     })
                     .collect(),
+                compact: false,
             });
         }
         if rows.is_empty() {
@@ -997,17 +1016,23 @@ impl<'a> PdfPage<'a> {
                 title: self.text(Label::PdfBalances),
                 columns,
                 rows,
+                compact: true,
             },
             movements,
             notes,
         })
     }
 
-    /// Fixed assets: the totals, then each asset at the date.
+    /// Fixed assets: the totals, then each asset at the date. A disposed asset is no longer held,
+    /// so it is left out of the cost, accumulated depreciation and book value totals, and its
+    /// row shows no book value; its depreciation of the period still counts, since it was an
+    /// expense of the period before the disposal.
     fn fixed_assets(&self, report: &FixedAssetsReport) -> Result<FixedAssetsPdfData, ApiError> {
-        let cost = sum(report.rows.iter().map(|a| a.cost))?;
-        let accumulated = sum(report.rows.iter().map(|a| a.accumulated))?;
-        let book_value = sum(report.rows.iter().map(|a| a.book_value))?;
+        let disposed = |asset: &&FixedAssetRowDto| asset.status == AssetState::Disposed.key();
+        let held = || report.rows.iter().filter(|asset| !disposed(asset));
+        let cost = sum(held().map(|a| a.cost))?;
+        let accumulated = sum(held().map(|a| a.accumulated))?;
+        let book_value = sum(held().map(|a| a.book_value))?;
         let in_period = sum(report.rows.iter().map(|a| a.depreciation_in_period))?;
         let kpis = vec![
             self.card(self.text(Label::TotalCost), cost),
@@ -1034,7 +1059,13 @@ impl<'a> PdfPage<'a> {
             .iter()
             .map(|asset| {
                 let category = AssetCategory::from_key(&asset.category).map_or_else(
-                    || asset.category.clone(),
+                    || {
+                        tracing::warn!(
+                            category = %asset.category,
+                            "a fixed asset has an unknown category, printing its key"
+                        );
+                        asset.category.clone()
+                    },
                     |category| self.text(asset_category_label(category)),
                 );
                 row(
@@ -1045,7 +1076,11 @@ impl<'a> PdfPage<'a> {
                         short_date(asset.acquired_on),
                         self.money(asset.cost),
                         self.money(asset.accumulated),
-                        self.money(asset.book_value),
+                        if disposed(&asset) {
+                            "—".to_owned()
+                        } else {
+                            self.money(asset.book_value)
+                        },
                         self.money(asset.depreciation_in_period),
                         asset.status_label.clone(),
                     ],
@@ -1076,6 +1111,7 @@ impl<'a> PdfPage<'a> {
                 title: upper_first(&self.as_of_words()),
                 columns,
                 rows,
+                compact: true,
             },
         })
     }

@@ -191,7 +191,8 @@
 // A table of any columns under its title. `spec.columns` gives each column's title, its width in
 // millimetres (0 takes what the others leave) and its alignment (`left` or `right`); each of
 // `spec.rows` has a kind as in `money-table`, or `item` (a plain row), and one cell per column.
-// The header row repeats on every page the table runs over.
+// The header row repeats on every page the table runs over. A `compact` table has smaller
+// text and padding, for many amount columns.
 #let data-table(data, spec) = {
   section-title(data, spec.title)
   let primary = rgb(data.brand.primary)
@@ -203,17 +204,17 @@
     fill: if kind == "informative" { muted } else { ink },
     body,
   )
-  set text(size: 8pt)
+  set text(size: if spec.compact { 7pt } else { 8pt })
   table(
     columns: cols.map(column => if column.width == 0 { 1fr } else { column.width * 1mm }),
     align: (x, _) => if cols.at(x).align == "right" { right } else { left },
     stroke: none,
-    inset: (x: 3pt, y: 2.5pt),
+    inset: (x: if spec.compact { 2pt } else { 3pt }, y: 2.5pt),
     fill: (_, y) => {
       if y > 0 and y - 1 < rows.len() and rows.at(y - 1).kind in ("subtotal", "total") { band }
     },
     table.header(
-      ..cols.map(column => text(size: 7pt, weight: "semibold", fill: rgb(data.brand.secondary), column.title)),
+      ..cols.map(column => text(size: if spec.compact { 6.5pt } else { 7pt }, weight: "semibold", fill: rgb(data.brand.secondary), column.title)),
     ),
     table.hline(stroke: 0.8pt + primary),
     ..rows

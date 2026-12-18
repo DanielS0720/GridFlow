@@ -631,11 +631,32 @@ async fn full_month(app: &TestApp, token: &str) {
         "payment": { "type": "credit" },
         "name": "Escritorio",
         "category": "furniture",
-        "subtotal": 1_200_000,
+        "subtotal": 9_999_400_000_i64,
         "tax": "exempt",
         "in_service_date": "2027-03-01",
     });
     created(app, "/fixed-assets", token, "operation", &desk).await;
+    let laptop = json!({
+        "date": "2027-03-01",
+        "currency": "MXN",
+        "payment": { "type": "credit" },
+        "name": "Laptop",
+        "category": "computer",
+        "subtotal": 500_000,
+        "tax": "exempt",
+        "in_service_date": "2027-03-01",
+    });
+    created(app, "/fixed-assets", token, "operation", &laptop).await;
+    let (_, assets) = common::get(app, "/fixed-assets", token).await;
+    let laptop = assets["fixed_assets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|asset| asset["name"] == "Laptop")
+        .unwrap();
+    let path = format!("/fixed-assets/{}/disposal", id(laptop));
+    let (status, disposal) = post(app, &path, token, &json!({ "date": "2027-03-20" })).await;
+    assert_eq!(status, 201, "{disposal}");
 }
 
 #[tokio::test]
@@ -668,6 +689,7 @@ async fn each_report_pdf_renders_in_both_languages() {
                 report.sample
             );
             assert!(inspected.pages_mm.iter().all(|page| *page == (210, 297)));
+            assert!(inspected.overlaps.is_empty(), "{:?}", inspected.overlaps);
         }
     }
 
@@ -675,6 +697,16 @@ async fn each_report_pdf_renders_in_both_languages() {
     assert_eq!(anonymous.status, 401);
     let refused = fetch_report(&app, "sales", "period=month&year=2027", Some(&token)).await;
     assert_eq!(refused.status, 422);
+    let assets = report_document(&app, Template::FixedAssets, MARCH).await;
+    let text = assets.inspect().unwrap().text;
+    for expected in [
+        "Costo total$99,994,000.00",
+        "Valor en libros$99,994,000.00",
+        "LaptopEquipo de cómputo2027-03-01$5,000.00$0.00—",
+        "Totales$99,994,000.00$0.00$99,994,000.00",
+    ] {
+        assert!(text.contains(expected), "{expected:?} not in {text}");
+    }
     let inventory = report_document(&app, Template::Inventory, "as_of=2027-03-31").await;
     assert_eq!(inventory.filename, "inventario-2027-03.pdf");
 }
@@ -713,6 +745,7 @@ async fn package_has_all_sections_in_order() {
         previous = page;
     }
     assert!(inspected.images >= 11, "{}", inspected.images);
+    assert!(inspected.overlaps.is_empty(), "{:?}", inspected.overlaps);
 
     let english = report_document(&app, Template::Package, &format!("{MARCH}&lang=en")).await;
     assert_eq!(english.filename, "report-package-2027-03.pdf");
