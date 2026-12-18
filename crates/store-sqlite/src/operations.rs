@@ -150,22 +150,22 @@ impl LineRow {
     }
 }
 
-struct OpenItemRow {
-    id: Hyphenated,
-    operation_id: Hyphenated,
-    kind: String,
-    contact_id: Option<Hyphenated>,
-    currency: String,
-    due_date: Option<String>,
-    original: i64,
-    outstanding: i64,
-    outstanding_base: i64,
-    vat_pending_base: i64,
-    active: bool,
+pub(crate) struct OpenItemRow {
+    pub(crate) id: Hyphenated,
+    pub(crate) operation_id: Hyphenated,
+    pub(crate) kind: String,
+    pub(crate) contact_id: Option<Hyphenated>,
+    pub(crate) currency: String,
+    pub(crate) due_date: Option<String>,
+    pub(crate) original: i64,
+    pub(crate) outstanding: i64,
+    pub(crate) outstanding_base: i64,
+    pub(crate) vat_pending_base: i64,
+    pub(crate) active: bool,
 }
 
 impl OpenItemRow {
-    fn into_open_item(self) -> Result<OpenItem, StoreError> {
+    pub(crate) fn into_open_item(self) -> Result<OpenItem, StoreError> {
         Ok(OpenItem {
             id: self.id.into_uuid(),
             operation_id: self.operation_id.into_uuid(),
@@ -542,15 +542,23 @@ pub(crate) async fn list_open_items<'e>(
     .collect()
 }
 
+/// Every money account's balance, oldest account first: the sums of its movements, or with
+/// `up_to`, of the movements of operations dated on or before it.
 pub(crate) async fn money_account_balances<'e>(
     executor: impl Executor<'e, Database = Sqlite>,
+    up_to: Option<NaiveDate>,
 ) -> Result<Vec<(Uuid, i64, i64)>, StoreError> {
+    let up_to = up_to.map(encode_date).transpose()?;
     // A sum that does not fit in i64 makes SQLite fail the query instead of wrapping.
     let rows = sqlx::query!(
         r#"SELECT a.id AS "id!: Hyphenated", COALESCE(SUM(m.amount), 0) AS "amount!: i64",
                   COALESCE(SUM(m.amount_base), 0) AS "amount_base!: i64"
-           FROM money_accounts a LEFT JOIN money_movements m ON m.account_id = a.id
-           GROUP BY a.id ORDER BY a.created_at, a.id"#
+           FROM money_accounts a
+           LEFT JOIN (SELECT mm.account_id, mm.amount, mm.amount_base
+                      FROM money_movements mm JOIN operations o ON o.id = mm.operation_id
+                      WHERE ?1 IS NULL OR o.op_date <= ?1) m ON m.account_id = a.id
+           GROUP BY a.id ORDER BY a.created_at, a.id"#,
+        up_to
     )
     .fetch_all(executor)
     .await

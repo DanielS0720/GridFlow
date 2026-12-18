@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT a.id AS \"id!\", COALESCE(SUM(m.amount), 0)::BIGINT AS \"amount!\",\n                  COALESCE(SUM(m.amount_base), 0)::BIGINT AS \"amount_base!\"\n           FROM money_accounts a LEFT JOIN money_movements m ON m.account_id = a.id\n           GROUP BY a.id ORDER BY a.created_at, a.id",
+  "query": "SELECT a.id AS \"id!\", COALESCE(SUM(m.amount), 0)::BIGINT AS \"amount!\",\n                  COALESCE(SUM(m.amount_base), 0)::BIGINT AS \"amount_base!\"\n           FROM money_accounts a\n           LEFT JOIN (SELECT mm.account_id, mm.amount, mm.amount_base\n                      FROM money_movements mm JOIN operations o ON o.id = mm.operation_id\n                      WHERE $1::DATE IS NULL OR o.op_date <= $1) m ON m.account_id = a.id\n           GROUP BY a.id ORDER BY a.created_at, a.id",
   "describe": {
     "columns": [
       {
@@ -28,7 +28,9 @@
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Date"
+      ]
     },
     "nullable": [
       false,
@@ -36,5 +38,5 @@
       null
     ]
   },
-  "hash": "84cade68c43a8d3fc7b68e808cf13c6feed4ce3e7812ac64f4cd1ae87ee5f562"
+  "hash": "535e67b024a48c74ad85ddc6f493ee97b4dbbc19f98ea7910df68c219fadd956"
 }

@@ -7,13 +7,17 @@ use async_trait::async_trait;
 use chrono::NaiveDate;
 use gridflow_core::{AccountRef, AccountTotal, DateRange};
 use gridflow_store::{
-    OperationKind, ReportLine, ReportReader, StoreError, cash_income_of, counted_on,
-    sort_account_totals, sort_report_lines, sum_by_day,
+    FixedAssetAt, LayerSums, MoneyMovementRow, OpenItemAt, OpenItemKind, OperationKind, ReportLine,
+    ReportReader, SerialSums, SettledSums, StockRow, StoreError, cash_income_of, counted_on,
+    fixed_asset_at, money_flows, open_item_at, sort_account_totals, sort_open_items_at,
+    sort_report_lines, stock_rows, sum_by_day, truncate_to,
 };
 use sqlx::{Executor, Sqlite, Transaction};
+use uuid::Uuid;
 use uuid::fmt::Hyphenated;
 
-use crate::operations::LineRow;
+use crate::assets::AssetRow;
+use crate::operations::{LineRow, OpenItemRow, money_account_balances};
 use crate::{backend, corrupt, decode_account, decode_date, encode_account, encode_date};
 
 /// A read-only snapshot on one pooled connection. Dropping it rolls the transaction back.
@@ -223,5 +227,314 @@ impl ReportReader for SqliteReader {
             );
         }
         sum_by_day(amounts)
+    }
+
+    async fn stock_at(&mut self, date: NaiveDate) -> Result<Vec<StockRow>, StoreError> {
+        let on = encode_date(date)?;
+        // In force on ?1: dated on or before it and not cancelled on or before it. Every value is
+        // a SUM, which SQLite fails instead of wrapping; the arithmetic is done in Rust.
+        let layers = sqlx::query!(
+            r#"SELECT l.product_id AS "product_id!: Hyphenated",
+                      SUM(l.qty_in) AS "qty_in!: i64",
+                      SUM((SELECT COALESCE(SUM(c.quantity), 0)
+                           FROM inventory_consumptions c JOIN operation_spans cs ON cs.id = c.operation_id
+                           WHERE c.layer_id = l.id AND cs.effective_from <= ?1
+                                 AND (cs.effective_until IS NULL OR cs.effective_until > ?1)))
+                          AS "qty_out!: i64",
+                      SUM(l.cost_in) AS "cost_in!: i64",
+                      SUM((SELECT COALESCE(SUM(a.amount), 0)
+                           FROM cost_adjustments a JOIN operation_spans s_a ON s_a.id = a.operation_id
+                           WHERE a.layer_id = l.id AND s_a.effective_until IS NULL))
+                          AS "adjusted_now!: i64",
+                      SUM((SELECT COALESCE(SUM(a.amount), 0)
+                           FROM cost_adjustments a JOIN operation_spans s_a ON s_a.id = a.operation_id
+                           WHERE a.layer_id = l.id AND s_a.effective_from <= ?1
+                                 AND (s_a.effective_until IS NULL OR s_a.effective_until > ?1)))
+                          AS "adjusted_at!: i64",
+                      SUM((SELECT COALESCE(SUM(c.cost), 0)
+                           FROM inventory_consumptions c JOIN operation_spans cs ON cs.id = c.operation_id
+                           WHERE c.layer_id = l.id AND cs.effective_from <= ?1
+                                 AND (cs.effective_until IS NULL OR cs.effective_until > ?1)))
+                          AS "cost_out!: i64"
+               FROM inventory_layers l
+               JOIN products p ON p.id = l.product_id
+               JOIN operation_spans s ON s.id = l.operation_id
+               WHERE p.serial_tracked = 0 AND s.effective_from <= ?1
+                     AND (s.effective_until IS NULL OR s.effective_until > ?1)
+               GROUP BY l.product_id"#,
+            on
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(backend)?
+        .into_iter()
+        .map(|row| LayerSums {
+            product_id: row.product_id.into_uuid(),
+            qty_in: row.qty_in,
+            qty_out: row.qty_out,
+            cost_in: row.cost_in,
+            adjusted_now: row.adjusted_now,
+            adjusted_at: row.adjusted_at,
+            cost_out: row.cost_out,
+        })
+        .collect::<Vec<_>>();
+        let serials = sqlx::query!(
+            r#"SELECT i.product_id AS "product_id!: Hyphenated", COUNT(*) AS "units!: i64",
+                      SUM(x.cost_in) AS "cost_in!: i64", SUM(x.cost_out) AS "cost_out!: i64",
+                      SUM((SELECT COALESCE(SUM(a.amount), 0)
+                           FROM cost_adjustments a JOIN operation_spans s_a ON s_a.id = a.operation_id
+                           WHERE a.serial_item_id = i.id AND s_a.effective_from <= ?1
+                                 AND (s_a.effective_until IS NULL OR s_a.effective_until > ?1)))
+                          AS "adjusted_at!: i64"
+               FROM (SELECT m.serial_item_id AS item_id,
+                            SUM(CASE WHEN m.direction = 'in' THEN 1 ELSE -1 END) AS net,
+                            SUM(CASE WHEN m.direction = 'in' THEN m.cost ELSE 0 END) AS cost_in,
+                            SUM(CASE WHEN m.direction = 'out' THEN m.cost ELSE 0 END) AS cost_out
+                     FROM serial_movements m JOIN operation_spans s ON s.id = m.operation_id
+                     WHERE s.effective_from <= ?1
+                           AND (s.effective_until IS NULL OR s.effective_until > ?1)
+                     GROUP BY m.serial_item_id) x
+               JOIN serial_items i ON i.id = x.item_id
+               JOIN products p ON p.id = i.product_id
+               WHERE x.net = 1 AND p.serial_tracked = 1
+               GROUP BY i.product_id"#,
+            on
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(backend)?
+        .into_iter()
+        .map(|row| SerialSums {
+            product_id: row.product_id.into_uuid(),
+            units: row.units,
+            cost_in: row.cost_in,
+            cost_out: row.cost_out,
+            adjusted_at: row.adjusted_at,
+        })
+        .collect::<Vec<_>>();
+        stock_rows(&layers, &serials)
+    }
+
+    async fn open_items_at(
+        &mut self,
+        kind: OpenItemKind,
+        date: NaiveDate,
+    ) -> Result<Vec<OpenItemAt>, StoreError> {
+        let on = encode_date(date)?;
+        let rows = sqlx::query!(
+            r#"SELECT i.id AS "id!: Hyphenated", i.operation_id AS "operation_id!: Hyphenated",
+                      i.kind AS "kind!", i.contact_id AS "contact_id?: Hyphenated",
+                      i.currency AS "currency!", i.due_date AS "due_date?",
+                      i.original AS "original!: i64", i.outstanding AS "outstanding!: i64",
+                      i.outstanding_base AS "outstanding_base!: i64",
+                      i.vat_pending_base AS "vat_pending_base!: i64", i.active AS "active!: bool",
+                      s.effective_from AS "document_date!", c.name AS "contact_name?",
+                      (SELECT COALESCE(SUM(CASE WHEN ss.effective_from <= ?1
+                                                     AND (ss.effective_until IS NULL
+                                                          OR ss.effective_until > ?1)
+                                                THEN st.amount ELSE 0 END), 0)
+                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id
+                       WHERE st.open_item_id = i.id) AS "amount_at!: i64",
+                      (SELECT COALESCE(SUM(CASE WHEN ss.effective_until IS NULL
+                                                THEN st.carrying_base ELSE 0 END), 0)
+                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id
+                       WHERE st.open_item_id = i.id) AS "carrying_now!: i64",
+                      (SELECT COALESCE(SUM(CASE WHEN ss.effective_from <= ?1
+                                                     AND (ss.effective_until IS NULL
+                                                          OR ss.effective_until > ?1)
+                                                THEN st.carrying_base ELSE 0 END), 0)
+                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id
+                       WHERE st.open_item_id = i.id) AS "carrying_at!: i64",
+                      (SELECT COALESCE(SUM(CASE WHEN ss.effective_until IS NULL
+                                                THEN st.vat_base ELSE 0 END), 0)
+                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id
+                       WHERE st.open_item_id = i.id) AS "vat_now!: i64",
+                      (SELECT COALESCE(SUM(CASE WHEN ss.effective_from <= ?1
+                                                     AND (ss.effective_until IS NULL
+                                                          OR ss.effective_until > ?1)
+                                                THEN st.vat_base ELSE 0 END), 0)
+                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id
+                       WHERE st.open_item_id = i.id) AS "vat_at!: i64"
+               FROM open_items i
+               JOIN operation_spans s ON s.id = i.operation_id
+               LEFT JOIN contacts c ON c.id = i.contact_id
+               WHERE i.kind = ?2 AND s.effective_from <= ?1
+                     AND (s.effective_until IS NULL OR s.effective_until > ?1)"#,
+            on,
+            kind.key()
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(backend)?;
+        let mut items = Vec::new();
+        for row in rows {
+            let item = OpenItemRow {
+                id: row.id,
+                operation_id: row.operation_id,
+                kind: row.kind,
+                contact_id: row.contact_id,
+                currency: row.currency,
+                due_date: row.due_date,
+                original: row.original,
+                outstanding: row.outstanding,
+                outstanding_base: row.outstanding_base,
+                vat_pending_base: row.vat_pending_base,
+                active: row.active,
+            }
+            .into_open_item()?;
+            let sums = SettledSums {
+                amount_at: row.amount_at,
+                carrying_now: row.carrying_now,
+                carrying_at: row.carrying_at,
+                vat_now: row.vat_now,
+                vat_at: row.vat_at,
+            };
+            let document_date = decode_date(&row.document_date)?;
+            items.extend(open_item_at(item, document_date, row.contact_name, sums)?);
+        }
+        sort_open_items_at(&mut items);
+        Ok(items)
+    }
+
+    async fn money_balances_at(
+        &mut self,
+        date: NaiveDate,
+    ) -> Result<Vec<(Uuid, i64, i64)>, StoreError> {
+        money_account_balances(&mut *self.tx, Some(date)).await
+    }
+
+    async fn money_flows_in(
+        &mut self,
+        range: DateRange,
+    ) -> Result<Vec<(Uuid, i64, i64)>, StoreError> {
+        let (from, to) = (encode_date(range.from)?, encode_date(range.to)?);
+        // Outflows are summed as negative amounts and negated in Rust: negating in SQL could
+        // overflow into a float.
+        let rows = sqlx::query!(
+            r#"SELECT a.id AS "id!: Hyphenated",
+                      COALESCE(SUM(CASE WHEN m.amount > 0 THEN m.amount ELSE 0 END), 0)
+                          AS "inflow!: i64",
+                      COALESCE(SUM(CASE WHEN m.amount < 0 THEN m.amount ELSE 0 END), 0)
+                          AS "outflow!: i64"
+               FROM money_accounts a
+               LEFT JOIN (SELECT mm.account_id, mm.amount
+                          FROM money_movements mm JOIN operations o ON o.id = mm.operation_id
+                          WHERE o.op_date BETWEEN ?1 AND ?2) m ON m.account_id = a.id
+               GROUP BY a.id ORDER BY a.created_at, a.id"#,
+            from,
+            to
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(backend)?;
+        money_flows(
+            rows.into_iter()
+                .map(|row| (row.id.into_uuid(), row.inflow, row.outflow)),
+        )
+    }
+
+    async fn money_movements_in(
+        &mut self,
+        range: DateRange,
+        limit: u32,
+    ) -> Result<(Vec<MoneyMovementRow>, bool), StoreError> {
+        let (from, to) = (encode_date(range.from)?, encode_date(range.to)?);
+        let fetch = i64::from(limit) + 1;
+        let rows = sqlx::query!(
+            r#"SELECT o.op_date AS "op_date!", o.id AS "operation_id!: Hyphenated",
+                      o.kind AS "kind!", o.memo AS "memo!",
+                      m.account_id AS "account_id!: Hyphenated", m.amount AS "amount!: i64",
+                      m.amount_base AS "amount_base!: i64"
+               FROM money_movements m JOIN operations o ON o.id = m.operation_id
+               WHERE o.op_date BETWEEN ?1 AND ?2
+               ORDER BY o.op_date, o.id, m.id
+               LIMIT ?3"#,
+            from,
+            to,
+            fetch
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(backend)?
+        .into_iter()
+        .map(|row| {
+            Ok(MoneyMovementRow {
+                date: decode_date(&row.op_date)?,
+                operation_id: row.operation_id.into_uuid(),
+                kind: decode_kind(&row.kind)?,
+                memo: row.memo,
+                account_id: row.account_id.into_uuid(),
+                amount: row.amount,
+                amount_base: row.amount_base,
+            })
+        })
+        .collect::<Result<Vec<_>, StoreError>>()?;
+        Ok(truncate_to(rows, limit))
+    }
+
+    async fn fixed_assets_at(&mut self, date: NaiveDate) -> Result<Vec<FixedAssetAt>, StoreError> {
+        let on = encode_date(date)?;
+        let rows = sqlx::query!(
+            r#"SELECT a.id AS "id!: Hyphenated", a.operation_id AS "operation_id!: Hyphenated",
+                      a.name AS "name!", a.category AS "category!",
+                      a.cost_base AS "cost_base!: i64", a.annual_rate_bp AS "annual_rate_bp!: i64",
+                      a.in_service_date AS "in_service_date!",
+                      a.depreciated_through AS "depreciated_through?",
+                      a.accumulated_base AS "accumulated_base!: i64", a.status AS "status!",
+                      a.disposal_operation_id AS "disposal_operation_id?: Hyphenated",
+                      s.effective_from AS "acquired_on!", o.kind AS "acquired_by!",
+                      (SELECT COALESCE(SUM(l.subtotal_base), 0)
+                       FROM operation_lines l JOIN operations d ON d.id = l.operation_id
+                       WHERE l.fixed_asset_id = a.id AND d.kind = 'depreciation'
+                             AND d.op_date > ?1) AS "later_depreciation!: i64",
+                      (SELECT MAX(d.op_date)
+                       FROM operation_lines l JOIN operations d ON d.id = l.operation_id
+                       WHERE l.fixed_asset_id = a.id AND d.kind = 'depreciation'
+                             AND d.op_date <= ?1) AS "last_depreciation?: String",
+                      (SELECT MAX(ds.effective_from)
+                       FROM operation_lines l
+                       JOIN operations d ON d.id = l.operation_id
+                       JOIN operation_spans ds ON ds.id = d.id
+                       WHERE l.fixed_asset_id = a.id AND d.kind = 'asset_disposal'
+                             AND ds.effective_from <= ?1
+                             AND (ds.effective_until IS NULL OR ds.effective_until > ?1))
+                          AS "disposed_on?: String"
+               FROM fixed_assets a
+               JOIN operations o ON o.id = a.operation_id
+               JOIN operation_spans s ON s.id = a.operation_id
+               WHERE s.effective_from <= ?1
+                     AND (s.effective_until IS NULL OR s.effective_until > ?1)
+               ORDER BY a.id"#,
+            on
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(backend)?;
+        let mut assets = Vec::with_capacity(rows.len());
+        for row in rows {
+            let asset = AssetRow {
+                id: row.id,
+                operation_id: row.operation_id,
+                name: row.name,
+                category: row.category,
+                cost_base: row.cost_base,
+                annual_rate_bp: row.annual_rate_bp,
+                in_service_date: row.in_service_date,
+                depreciated_through: row.depreciated_through,
+                accumulated_base: row.accumulated_base,
+                status: row.status,
+                disposal_operation_id: row.disposal_operation_id,
+            }
+            .into_asset()?;
+            assets.push(fixed_asset_at(
+                asset,
+                decode_date(&row.acquired_on)?,
+                decode_kind(&row.acquired_by)? == OperationKind::Opening,
+                row.later_depreciation,
+                decode_optional_date(row.last_depreciation)?,
+                decode_optional_date(row.disposed_on)?,
+            )?);
+        }
+        Ok(assets)
     }
 }

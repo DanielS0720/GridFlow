@@ -1,0 +1,40 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT a.id AS \"id!: Hyphenated\",\n                      COALESCE(SUM(CASE WHEN m.amount > 0 THEN m.amount ELSE 0 END), 0)\n                          AS \"inflow!: i64\",\n                      COALESCE(SUM(CASE WHEN m.amount < 0 THEN m.amount ELSE 0 END), 0)\n                          AS \"outflow!: i64\"\n               FROM money_accounts a\n               LEFT JOIN (SELECT mm.account_id, mm.amount\n                          FROM money_movements mm JOIN operations o ON o.id = mm.operation_id\n                          WHERE o.op_date BETWEEN ?1 AND ?2) m ON m.account_id = a.id\n               GROUP BY a.id ORDER BY a.created_at, a.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "money_accounts",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "inflow!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "outflow!: i64",
+        "ordinal": 2,
+        "type_info": "Float",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "3a25888b794e0aa12daa8b65daf6c8cb0da6403d7011512f9161cbe6c84b4c89"
+}

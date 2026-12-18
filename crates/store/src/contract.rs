@@ -22,11 +22,12 @@ use uuid::Uuid;
 use crate::{
     AdjustmentKind, AssetStatus, BusinessProfile, BusinessSettings, Category, Consumption, Contact,
     ContactKind, CostAdjustment, CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD, Direction, FixedAsset,
-    InventoryLayer, Logo, MoneyAccount, MoneyAccountKind, MoneyMovement, NewCategory, NewContact,
-    NewMoneyAccount, NewProduct, NewUser, OpenItem, OpenItemKind, Operation, OperationDetail,
-    OperationFilter, OperationKind, OperationLine, OperationStatus, Product, ProductKind,
-    REVERSED_ENTRY_NOT_FOUND, ReportLine, ReportReader, Role, SerialItem, SerialMovement,
-    SerialStatus, Session, SettlementRow, StockRow, Store, StoreError, StoreTx, User,
+    FixedAssetAt, InventoryLayer, Logo, MoneyAccount, MoneyAccountKind, MoneyMovement,
+    MoneyMovementRow, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser, OpenItem,
+    OpenItemAt, OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind,
+    OperationLine, OperationStatus, Product, ProductKind, REVERSED_ENTRY_NOT_FOUND, ReportLine,
+    ReportReader, Role, SerialItem, SerialMovement, SerialStatus, Session, SettlementRow, StockRow,
+    Store, StoreError, StoreTx, User,
 };
 
 /// Runs every contract check, each against a fresh empty store from `make`.
@@ -115,6 +116,11 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(reports_lines_count_cancellations_on_their_date);
     run_check!(reports_cancel_same_day_nets_zero);
     run_check!(reports_cash_income_excludes_vat_and_refunds);
+    run_check!(reports_stock_at_matches_inventory_ledger);
+    run_check!(reports_open_items_at_match_receivables_and_payables);
+    run_check!(reports_money_balances_at);
+    run_check!(reports_movements_truncate);
+    run_check!(reports_fixed_assets_at);
 
     assert!(
         failures.is_empty(),
@@ -6410,6 +6416,1032 @@ async fn reports_cash_income_excludes_vat_and_refunds<S: Store>(store: &S) {
         vec![(date(2027, 1, 20), 10_000)],
         "the payment of the same day is not income"
     );
+}
+
+/// An operation over its own entry, not yet written.
+fn booked(
+    owner: &User,
+    n: u128,
+    kind: OperationKind,
+    on: NaiveDate,
+    lines: Vec<JournalLine>,
+) -> (JournalEntry, Operation) {
+    let (_, mut operation) = drafted(owner, n, kind, on);
+    let posted = entry(on, &format!("{} {n}", kind.key()), lines);
+    operation.journal_entry_id = posted.id;
+    (posted, operation)
+}
+
+/// A transaction that has posted the entry and written the operation, for the caller to write
+/// the rest and commit.
+async fn writing<S: Store>(store: &S, booked: &(JournalEntry, Operation)) -> Box<dyn StoreTx> {
+    let mut tx = begin(store).await;
+    tx.post_journal_entry(&booked.0)
+        .await
+        .expect("post_journal_entry");
+    tx.insert_operation(&booked.1)
+        .await
+        .expect("insert_operation");
+    tx
+}
+
+/// A transaction that has written a cancellation of `cancelled` dated `on`, whose entry reverses
+/// the original's, and marked the original cancelled. The caller undoes the rest and commits.
+async fn cancelling<S: Store>(
+    store: &S,
+    owner: &User,
+    n: u128,
+    cancelled: &(JournalEntry, Operation),
+    on: NaiveDate,
+) -> Box<dyn StoreTx> {
+    let (_, mut operation) = drafted(owner, n, OperationKind::Cancellation, on);
+    let reversal = cancelled.0.reversal(on);
+    operation.cancels_id = Some(cancelled.1.id);
+    operation.journal_entry_id = reversal.id;
+    let mut tx = writing(store, &(reversal, operation)).await;
+    tx.set_operation_status(cancelled.1.id, OperationStatus::Cancelled)
+        .await
+        .expect("set_operation_status");
+    tx
+}
+
+fn serial_move(item: Uuid, operation_id: Uuid, direction: Direction, cost: i64) -> SerialMovement {
+    SerialMovement {
+        serial_item_id: item,
+        operation_id,
+        line_no: 1,
+        direction,
+        cost,
+    }
+}
+
+fn consumption(operation_id: Uuid, layer_id: Uuid, quantity_milli: i64, cost: i64) -> Consumption {
+    Consumption {
+        operation_id,
+        line_no: 0,
+        layer_id,
+        quantity: milli(quantity_milli),
+        cost,
+    }
+}
+
+async fn reports_stock_at_matches_inventory_ledger<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let goods = stocked_product(store, "GOODS", false).await;
+    let phones = stocked_product(store, "PHONE", true).await;
+    let inventory = AccountRef::System(SystemAccount::Inventory);
+    let payable = AccountRef::System(SystemAccount::AccountsPayable);
+    let cost_of_sales = AccountRef::System(SystemAccount::CostOfSales);
+    let stock_in = |amount| {
+        vec![
+            line(&inventory, amount, 0, None),
+            line(&payable, 0, amount, None),
+        ]
+    };
+    let stock_out = |against: &AccountRef, amount| {
+        vec![
+            line(against, amount, 0, None),
+            line(&inventory, 0, amount, None),
+        ]
+    };
+
+    // 2027-01-05: 10 goods for 1 000, and two phones for 500 each.
+    let first = booked(
+        &owner,
+        1,
+        OperationKind::Purchase,
+        date(2027, 1, 5),
+        stock_in(2_000),
+    );
+    let first_layer = layer(
+        0x100,
+        goods.id,
+        first.1.id,
+        0,
+        date(2027, 1, 5),
+        10_000,
+        1_000,
+    );
+    let one = serial_item(0x200, phones.id, "P-1", 500, SerialStatus::InStock);
+    let two = serial_item(0x201, phones.id, "P-2", 500, SerialStatus::InStock);
+    let mut tx = writing(store, &first).await;
+    tx.insert_layer(&first_layer).await.expect("insert_layer");
+    tx.insert_serial_item(&one)
+        .await
+        .expect("insert_serial_item");
+    tx.insert_serial_item(&two)
+        .await
+        .expect("insert_serial_item");
+    tx.insert_serial_movements(&[
+        serial_move(one.id, first.1.id, Direction::In, 500),
+        serial_move(two.id, first.1.id, Direction::In, 500),
+    ])
+    .await
+    .expect("insert_serial_movements");
+    tx.commit().await.expect("commit");
+
+    // 2027-01-10: 10 more goods for 1 200.
+    let second = booked(
+        &owner,
+        2,
+        OperationKind::Purchase,
+        date(2027, 1, 10),
+        stock_in(1_200),
+    );
+    let second_layer = layer(
+        0x101,
+        goods.id,
+        second.1.id,
+        0,
+        date(2027, 1, 10),
+        10_000,
+        1_200,
+    );
+    let mut tx = writing(store, &second).await;
+    tx.insert_layer(&second_layer).await.expect("insert_layer");
+    tx.commit().await.expect("commit");
+
+    // 2027-01-15: a purchase discount takes 200 off the untouched second layer and 100 off the
+    // second phone.
+    let discount = booked(
+        &owner,
+        3,
+        OperationKind::PurchaseDiscount,
+        date(2027, 1, 15),
+        stock_out(&payable, 300),
+    );
+    let mut tx = writing(store, &discount).await;
+    tx.reprice_layer(second_layer.id, 1_000, 1_000)
+        .await
+        .expect("reprice_layer");
+    tx.set_serial_status(two.id, SerialStatus::InStock, Some(400))
+        .await
+        .expect("set_serial_status");
+    tx.insert_cost_adjustments(&[
+        CostAdjustment {
+            operation_id: discount.1.id,
+            target: CostTarget::Layer(second_layer.id),
+            amount: 200,
+        },
+        CostAdjustment {
+            operation_id: discount.1.id,
+            target: CostTarget::SerialItem(two.id),
+            amount: 100,
+        },
+    ])
+    .await
+    .expect("insert_cost_adjustments");
+    tx.commit().await.expect("commit");
+
+    // 2027-01-20: a FIFO sale of 12 goods (all of the first layer, 2 of the second) and the
+    // first phone.
+    let sale = booked(
+        &owner,
+        4,
+        OperationKind::Sale,
+        date(2027, 1, 20),
+        stock_out(&cost_of_sales, 1_700),
+    );
+    let mut tx = writing(store, &sale).await;
+    tx.insert_consumptions(&[
+        consumption(sale.1.id, first_layer.id, 10_000, 1_000),
+        consumption(sale.1.id, second_layer.id, 2_000, 200),
+    ])
+    .await
+    .expect("insert_consumptions");
+    tx.update_layer(first_layer.id, milli(0), 0, true)
+        .await
+        .expect("update_layer");
+    tx.update_layer(second_layer.id, milli(8_000), 800, true)
+        .await
+        .expect("update_layer");
+    tx.set_serial_status(one.id, SerialStatus::Sold, None)
+        .await
+        .expect("set_serial_status");
+    tx.insert_serial_movements(&[serial_move(one.id, sale.1.id, Direction::Out, 500)])
+        .await
+        .expect("insert_serial_movements");
+    tx.commit().await.expect("commit");
+
+    // 2027-02-03: 3 goods go back to the supplier.
+    let supplier_return = booked(
+        &owner,
+        5,
+        OperationKind::SupplierReturn,
+        date(2027, 2, 3),
+        stock_out(&payable, 300),
+    );
+    let mut tx = writing(store, &supplier_return).await;
+    tx.insert_consumptions(&[consumption(
+        supplier_return.1.id,
+        second_layer.id,
+        3_000,
+        300,
+    )])
+    .await
+    .expect("insert_consumptions");
+    tx.update_layer(second_layer.id, milli(5_000), 500, true)
+        .await
+        .expect("update_layer");
+    tx.commit().await.expect("commit");
+
+    // 2027-02-08: a sale of 1 good and the second phone, cancelled on 2027-03-02.
+    let cancelled_sale = booked(
+        &owner,
+        6,
+        OperationKind::Sale,
+        date(2027, 2, 8),
+        stock_out(&cost_of_sales, 500),
+    );
+    let mut tx = writing(store, &cancelled_sale).await;
+    tx.insert_consumptions(&[consumption(
+        cancelled_sale.1.id,
+        second_layer.id,
+        1_000,
+        100,
+    )])
+    .await
+    .expect("insert_consumptions");
+    tx.update_layer(second_layer.id, milli(4_000), 400, true)
+        .await
+        .expect("update_layer");
+    tx.set_serial_status(two.id, SerialStatus::Sold, None)
+        .await
+        .expect("set_serial_status");
+    tx.insert_serial_movements(&[serial_move(
+        two.id,
+        cancelled_sale.1.id,
+        Direction::Out,
+        400,
+    )])
+    .await
+    .expect("insert_serial_movements");
+    tx.commit().await.expect("commit");
+    let mut tx = cancelling(store, &owner, 7, &cancelled_sale, date(2027, 3, 2)).await;
+    tx.update_layer(second_layer.id, milli(5_000), 500, true)
+        .await
+        .expect("update_layer");
+    tx.set_serial_status(two.id, SerialStatus::InStock, None)
+        .await
+        .expect("set_serial_status");
+    tx.commit().await.expect("commit");
+
+    let now = store.stock().await.expect("stock");
+    let row = |product: &Product, on_hand_milli, value_base| StockRow {
+        product_id: product.id,
+        on_hand: milli(on_hand_milli),
+        value_base,
+    };
+    let by_product = |mut rows: Vec<StockRow>| {
+        rows.sort_by_key(|row| row.product_id);
+        rows
+    };
+    let mut reader = snapshot(store).await;
+    assert_eq!(
+        reader.stock_at(date(2027, 1, 4)).await,
+        Ok(Vec::new()),
+        "nothing before the first purchase"
+    );
+    for (on, expected) in [
+        (
+            date(2027, 1, 12),
+            vec![row(&goods, 20_000, 2_200), row(&phones, 2_000, 1_000)],
+        ),
+        (
+            date(2027, 1, 17),
+            vec![row(&goods, 20_000, 2_000), row(&phones, 2_000, 900)],
+        ),
+        (
+            date(2027, 1, 31),
+            vec![row(&goods, 8_000, 800), row(&phones, 1_000, 400)],
+        ),
+        (date(2027, 2, 10), vec![row(&goods, 4_000, 400)]),
+        (
+            date(2027, 3, 5),
+            vec![row(&goods, 5_000, 500), row(&phones, 1_000, 400)],
+        ),
+    ] {
+        let stock = reader
+            .stock_at(on)
+            .await
+            .unwrap_or_else(|error| panic!("stock_at({on}) failed: {error}"));
+        let ledger = reader
+            .account_balance(&inventory, on)
+            .await
+            .unwrap_or_else(|error| panic!("account_balance({on}) failed: {error}"));
+        assert_eq!(stock, by_product(expected), "the stock on {on}");
+        assert_eq!(
+            stock.iter().map(|row| row.value_base).sum::<i64>(),
+            ledger,
+            "the stock on {on} is worth what Inventory holds"
+        );
+    }
+    assert_eq!(
+        reader.stock_at(date(2027, 3, 5)).await,
+        Ok(now),
+        "after the last operation the stock is what is stored now"
+    );
+}
+
+async fn reports_open_items_at_match_receivables_and_payables<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let customer = contact_named(store, "Cliente", ContactKind::Customer).await;
+    let supplier = contact_named(store, "Proveedor", ContactKind::Supplier).await;
+    let receivable = AccountRef::System(SystemAccount::AccountsReceivable);
+    let payable = AccountRef::System(SystemAccount::AccountsPayable);
+    let revenue = AccountRef::System(SystemAccount::Revenue);
+    let inventory = AccountRef::System(SystemAccount::Inventory);
+    let fx_gain = AccountRef::System(SystemAccount::FxGain);
+    let cash = AccountRef::Money(Uuid::from_u128(0xCA5B));
+    let pair = |debit: &AccountRef, credit: &AccountRef, amount| {
+        vec![line(debit, amount, 0, None), line(credit, 0, amount, None)]
+    };
+
+    let sale = booked(
+        &owner,
+        1,
+        OperationKind::Sale,
+        date(2027, 1, 10),
+        pair(&receivable, &revenue, 11_600),
+    );
+    let local = OpenItem {
+        contact_id: Some(customer.id),
+        due_date: Some(date(2027, 2, 9)),
+        vat_pending_base: 1_600,
+        ..open_item(0x10, sale.1.id, OpenItemKind::Receivable, 11_600)
+    };
+    let purchase = booked(
+        &owner,
+        2,
+        OperationKind::Purchase,
+        date(2027, 1, 12),
+        pair(&inventory, &payable, 5_800),
+    );
+    let owed = OpenItem {
+        contact_id: Some(supplier.id),
+        ..open_item(0x11, purchase.1.id, OpenItemKind::Payable, 5_800)
+    };
+    let usd_sale = booked(
+        &owner,
+        3,
+        OperationKind::Sale,
+        date(2027, 1, 15),
+        pair(&receivable, &revenue, 200_000),
+    );
+    let foreign = OpenItem {
+        contact_id: Some(customer.id),
+        currency: currency("USD"),
+        outstanding_base: 200_000,
+        ..open_item(0x12, usd_sale.1.id, OpenItemKind::Receivable, 10_000)
+    };
+    let second_purchase = booked(
+        &owner,
+        6,
+        OperationKind::Purchase,
+        date(2027, 2, 1),
+        pair(&inventory, &payable, 1_000),
+    );
+    let paid_off = OpenItem {
+        contact_id: Some(supplier.id),
+        ..open_item(0x13, second_purchase.1.id, OpenItemKind::Payable, 1_000)
+    };
+    for (document, item) in [
+        (&sale, &local),
+        (&purchase, &owed),
+        (&usd_sale, &foreign),
+        (&second_purchase, &paid_off),
+    ] {
+        let mut tx = writing(store, document).await;
+        tx.insert_open_item(item).await.expect("insert_open_item");
+        tx.commit().await.expect("commit");
+    }
+
+    let collection = |n, on, amount| {
+        booked(
+            &owner,
+            n,
+            OperationKind::Collection,
+            on,
+            pair(&cash, &receivable, amount),
+        )
+    };
+    let payment = |n, on, amount| {
+        booked(
+            &owner,
+            n,
+            OperationKind::Payment,
+            on,
+            pair(&payable, &cash, amount),
+        )
+    };
+    let first_collection = collection(4, date(2027, 1, 20), 3_000);
+    let first_payment = payment(5, date(2027, 1, 25), 2_000);
+    let full_payment = payment(7, date(2027, 2, 2), 1_000);
+    let second_collection = collection(8, date(2027, 2, 5), 4_000);
+    let third_collection = collection(9, date(2027, 2, 10), 1_000);
+    let usd_collection = booked(
+        &owner,
+        10,
+        OperationKind::Collection,
+        date(2027, 2, 15),
+        vec![
+            line(&cash, 82_000, 0, None),
+            line(&receivable, 0, 80_000, None),
+            line(&fx_gain, 0, 2_000, None),
+        ],
+    );
+    // Each settlement with its item's state after it: (outstanding, base, VAT pending).
+    let settled: Vec<(&(JournalEntry, Operation), SettlementRow, ItemState)> = vec![
+        (
+            &first_collection,
+            SettlementRow {
+                vat_base: 400,
+                ..settlement(0x20, first_collection.1.id, local.id, 3_000)
+            },
+            (8_600, 8_600, 1_200),
+        ),
+        (
+            &first_payment,
+            settlement(0x21, first_payment.1.id, owed.id, 2_000),
+            (3_800, 3_800, 0),
+        ),
+        (
+            &full_payment,
+            settlement(0x22, full_payment.1.id, paid_off.id, 1_000),
+            (0, 0, 0),
+        ),
+        (
+            &second_collection,
+            SettlementRow {
+                vat_base: 500,
+                ..settlement(0x23, second_collection.1.id, local.id, 4_000)
+            },
+            (4_600, 4_600, 700),
+        ),
+        (
+            &third_collection,
+            SettlementRow {
+                vat_base: 100,
+                ..settlement(0x24, third_collection.1.id, local.id, 1_000)
+            },
+            (3_600, 3_600, 600),
+        ),
+        (
+            &usd_collection,
+            SettlementRow {
+                carrying_base: 80_000,
+                paid_base: 82_000,
+                ..settlement(0x25, usd_collection.1.id, foreign.id, 4_000)
+            },
+            (6_000, 120_000, 0),
+        ),
+    ];
+    for (document, row, (outstanding, base, vat)) in settled {
+        let mut tx = writing(store, document).await;
+        tx.insert_settlements(std::slice::from_ref(&row))
+            .await
+            .expect("insert_settlements");
+        tx.update_open_item(row.open_item_id, outstanding, base, vat, outstanding > 0)
+            .await
+            .expect("update_open_item");
+        tx.commit().await.expect("commit");
+    }
+    // The third collection is cancelled in March, after February was reported.
+    let mut tx = cancelling(store, &owner, 11, &third_collection, date(2027, 3, 3)).await;
+    tx.update_open_item(local.id, 4_600, 4_600, 700, true)
+        .await
+        .expect("update_open_item");
+    tx.commit().await.expect("commit");
+
+    let at = |item: &OpenItem, document: &(JournalEntry, Operation), state: ItemState| {
+        let contact = if item.kind == OpenItemKind::Receivable {
+            "Cliente"
+        } else {
+            "Proveedor"
+        };
+        OpenItemAt {
+            item: OpenItem {
+                outstanding: state.0,
+                outstanding_base: state.1,
+                vat_pending_base: state.2,
+                active: true,
+                ..item.clone()
+            },
+            document_date: document.1.date,
+            contact_name: Some(contact.to_owned()),
+        }
+    };
+    let mut reader = snapshot(store).await;
+    for (on, receivables, payables) in [
+        (
+            date(2027, 1, 11),
+            vec![at(&local, &sale, (11_600, 11_600, 1_600))],
+            Vec::new(),
+        ),
+        (
+            date(2027, 1, 31),
+            vec![
+                at(&local, &sale, (8_600, 8_600, 1_200)),
+                at(&foreign, &usd_sale, (10_000, 200_000, 0)),
+            ],
+            vec![at(&owed, &purchase, (3_800, 3_800, 0))],
+        ),
+        (
+            date(2027, 2, 28),
+            vec![
+                at(&local, &sale, (3_600, 3_600, 600)),
+                at(&foreign, &usd_sale, (6_000, 120_000, 0)),
+            ],
+            vec![at(&owed, &purchase, (3_800, 3_800, 0))],
+        ),
+        (
+            date(2027, 3, 31),
+            vec![
+                at(&local, &sale, (4_600, 4_600, 700)),
+                at(&foreign, &usd_sale, (6_000, 120_000, 0)),
+            ],
+            vec![at(&owed, &purchase, (3_800, 3_800, 0))],
+        ),
+    ] {
+        let found_receivables = reader
+            .open_items_at(OpenItemKind::Receivable, on)
+            .await
+            .unwrap_or_else(|error| panic!("open_items_at(receivable, {on}) failed: {error}"));
+        let found_payables = reader
+            .open_items_at(OpenItemKind::Payable, on)
+            .await
+            .unwrap_or_else(|error| panic!("open_items_at(payable, {on}) failed: {error}"));
+        let receivable_balance = reader
+            .account_balance(&receivable, on)
+            .await
+            .expect("account_balance");
+        let payable_balance = reader
+            .account_balance(&payable, on)
+            .await
+            .expect("account_balance");
+        assert_eq!(found_receivables, receivables, "receivables on {on}");
+        assert_eq!(found_payables, payables, "payables on {on}");
+        assert_eq!(
+            found_receivables
+                .iter()
+                .map(|row| row.item.outstanding_base)
+                .sum::<i64>(),
+            receivable_balance,
+            "receivables on {on} add up to Accounts receivable"
+        );
+        assert_eq!(
+            found_payables
+                .iter()
+                .map(|row| row.item.outstanding_base)
+                .sum::<i64>(),
+            -payable_balance,
+            "payables on {on} add up to minus Accounts payable"
+        );
+    }
+}
+
+/// An open item's (outstanding, outstanding base, VAT pending base).
+type ItemState = (i64, i64, i64);
+
+async fn reports_money_balances_at<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let till = money_account(store, "Caja", "MXN").await;
+    let bank = money_account(store, "Bank USD", "USD").await;
+    let contribution = drafted(
+        &owner,
+        1,
+        OperationKind::OwnerContribution,
+        date(2027, 1, 5),
+    );
+    let deposit = drafted(
+        &owner,
+        2,
+        OperationKind::OwnerContribution,
+        date(2027, 1, 10),
+    );
+    let expense = drafted(&owner, 3, OperationKind::Expense, date(2027, 1, 20));
+    let collection = drafted(&owner, 4, OperationKind::Collection, date(2027, 2, 1));
+    let transfer = drafted(&owner, 6, OperationKind::Transfer, date(2027, 2, 20));
+    for (operation, movements) in [
+        (
+            &contribution,
+            vec![movement(0x30, contribution.1.id, till.id, 1_000, 1_000)],
+        ),
+        (
+            &deposit,
+            vec![movement(0x31, deposit.1.id, bank.id, 500, 10_000)],
+        ),
+        (
+            &expense,
+            vec![movement(0x32, expense.1.id, till.id, -300, -300)],
+        ),
+        (
+            &collection,
+            vec![movement(0x33, collection.1.id, till.id, 700, 700)],
+        ),
+        (
+            &transfer,
+            vec![
+                movement(0x35, transfer.1.id, till.id, -200, -200),
+                movement(0x36, transfer.1.id, bank.id, 10, 200),
+            ],
+        ),
+    ] {
+        let mut tx = writing(store, operation).await;
+        tx.insert_money_movements(&movements)
+            .await
+            .expect("insert_money_movements");
+        tx.commit().await.expect("commit");
+    }
+    // The collection is cancelled on 2027-02-15 with a negated copy of its movement.
+    let mut tx = cancelling(store, &owner, 5, &collection, date(2027, 2, 15)).await;
+    tx.insert_money_movements(&[movement(0x34, op_id(5), till.id, -700, -700)])
+        .await
+        .expect("insert_money_movements");
+    tx.commit().await.expect("commit");
+
+    let now = store
+        .money_account_balances()
+        .await
+        .expect("money_account_balances");
+    let mut reader = snapshot(store).await;
+    for (on, expected) in [
+        (date(2026, 12, 31), vec![(till.id, 0, 0), (bank.id, 0, 0)]),
+        (
+            date(2027, 1, 31),
+            vec![(till.id, 700, 700), (bank.id, 500, 10_000)],
+        ),
+        (
+            date(2027, 2, 10),
+            vec![(till.id, 1_400, 1_400), (bank.id, 500, 10_000)],
+        ),
+        (
+            date(2027, 2, 28),
+            vec![(till.id, 500, 500), (bank.id, 510, 10_200)],
+        ),
+    ] {
+        assert_eq!(
+            reader.money_balances_at(on).await,
+            Ok(expected),
+            "balances on {on}"
+        );
+    }
+    assert_eq!(
+        reader.money_balances_at(date(2027, 2, 28)).await,
+        Ok(now),
+        "after the last operation the balances are the stored ones"
+    );
+    assert_eq!(
+        reader.money_flows_in(january()).await,
+        Ok(vec![(till.id, 1_000, 300), (bank.id, 500, 0)]),
+        "January's flows"
+    );
+    assert_eq!(
+        reader.money_flows_in(february()).await,
+        Ok(vec![(till.id, 700, 900), (bank.id, 10, 0)]),
+        "February: the cancelled collection comes in on its date and goes out on the \
+         cancellation's"
+    );
+    assert_eq!(
+        reader
+            .money_flows_in(range(date(2027, 3, 1), date(2027, 3, 31)))
+            .await,
+        Ok(vec![(till.id, 0, 0), (bank.id, 0, 0)]),
+        "a range without movements lists every account with nothing"
+    );
+}
+
+async fn reports_movements_truncate<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let till = money_account(store, "Caja", "MXN").await;
+    let mut operations = Vec::new();
+    for (n, on, amounts) in [
+        (1, date(2027, 1, 31), vec![5_000]),
+        (2, date(2027, 2, 3), vec![-400]),
+        (3, date(2027, 2, 1), vec![1_000, -250]),
+        (4, date(2027, 2, 3), vec![300]),
+        (5, date(2027, 2, 28), vec![-50]),
+        (6, date(2027, 2, 14), vec![700]),
+        (7, date(2027, 3, 1), vec![-9_000]),
+    ] {
+        let operation = drafted(&owner, n, OperationKind::Transfer, on);
+        let movements: Vec<MoneyMovement> = amounts
+            .iter()
+            .enumerate()
+            .map(|(index, amount)| {
+                let id = n * 0x10 + u128::try_from(index).expect("a small index");
+                movement(id, operation.1.id, till.id, *amount, *amount)
+            })
+            .collect();
+        let mut tx = writing(store, &operation).await;
+        tx.insert_money_movements(&movements)
+            .await
+            .expect("insert_money_movements");
+        tx.commit().await.expect("commit");
+        operations.push((operation.1, movements));
+    }
+    let row = |n: usize, index: usize| {
+        let (operation, movements) = &operations[n - 1];
+        MoneyMovementRow {
+            date: operation.date,
+            operation_id: operation.id,
+            kind: operation.kind,
+            memo: operation.memo.clone(),
+            account_id: till.id,
+            amount: movements[index].amount,
+            amount_base: movements[index].amount_base,
+        }
+    };
+    let february_rows = vec![
+        row(3, 0),
+        row(3, 1),
+        row(2, 0),
+        row(4, 0),
+        row(6, 0),
+        row(5, 0),
+    ];
+
+    let mut reader = snapshot(store).await;
+    assert_eq!(
+        reader.money_movements_in(february(), 4).await,
+        Ok((february_rows[..4].to_vec(), true)),
+        "the first four by date, operation id and movement id, and more were left out"
+    );
+    assert_eq!(
+        reader.money_movements_in(february(), 6).await,
+        Ok((february_rows.clone(), false)),
+        "exactly the limit is not truncated"
+    );
+    assert_eq!(
+        reader.money_movements_in(february(), 1_000).await,
+        Ok((february_rows, false))
+    );
+    assert_eq!(
+        reader.money_movements_in(february(), 0).await,
+        Ok((Vec::new(), true))
+    );
+    let opening = reader
+        .money_balances_at(date(2027, 1, 31))
+        .await
+        .expect("money_balances_at");
+    let closing = reader
+        .money_balances_at(date(2027, 2, 28))
+        .await
+        .expect("money_balances_at");
+    let flows = reader
+        .money_flows_in(february())
+        .await
+        .expect("money_flows_in");
+    assert_eq!(opening, vec![(till.id, 5_000, 5_000)]);
+    assert_eq!(flows, vec![(till.id, 2_000, 700)]);
+    assert_eq!(
+        opening[0].1 + flows[0].1 - flows[0].2,
+        closing[0].1,
+        "opening plus inflows less outflows is the closing balance, whatever the list shows"
+    );
+}
+
+/// A month's depreciation of `asset`, as a period close posts it.
+fn depreciation_of(
+    owner: &User,
+    n: u128,
+    asset: &FixedAsset,
+    month_end: NaiveDate,
+    amount: i64,
+) -> ((JournalEntry, Operation), OperationLine) {
+    let mut posted = booked(
+        owner,
+        n,
+        OperationKind::Depreciation,
+        month_end,
+        vec![
+            line(
+                &AccountRef::System(SystemAccount::Depreciation),
+                amount,
+                0,
+                None,
+            ),
+            line(
+                &AccountRef::System(SystemAccount::AccumulatedDepreciation),
+                0,
+                amount,
+                None,
+            ),
+        ],
+    );
+    posted.1.related_id = Some(asset.operation_id);
+    let line = OperationLine {
+        fixed_asset_id: Some(asset.id),
+        ..plain_line(posted.1.id, 0, amount)
+    };
+    (posted, line)
+}
+
+async fn reports_fixed_assets_at<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let fixed = AccountRef::System(SystemAccount::FixedAssets);
+    let accumulated = AccountRef::System(SystemAccount::AccumulatedDepreciation);
+    let payable = AccountRef::System(SystemAccount::AccountsPayable);
+
+    let opening = booked(
+        &owner,
+        1,
+        OperationKind::Opening,
+        date(2027, 1, 1),
+        vec![
+            line(&fixed, 12_000, 0, None),
+            line(&accumulated, 0, 2_000, None),
+            line(
+                &AccountRef::System(SystemAccount::OpeningBalanceEquity),
+                0,
+                10_000,
+                None,
+            ),
+        ],
+    );
+    let desk = FixedAsset {
+        category: AssetCategory::Furniture,
+        annual_rate_bp: 1_000,
+        in_service_date: date(2026, 6, 1),
+        depreciated_through: Some(date(2027, 1, 31)),
+        accumulated_base: 2_000,
+        ..fixed_asset(0x501, opening.1.id, "Desk", 12_000)
+    };
+    let bought = |n, on, cost| {
+        booked(
+            &owner,
+            n,
+            OperationKind::AssetPurchase,
+            on,
+            vec![line(&fixed, cost, 0, None), line(&payable, 0, cost, None)],
+        )
+    };
+    let purchase = bought(2, date(2027, 1, 10), 36_000);
+    let laptop = fixed_asset(0x500, purchase.1.id, "Laptop", 36_000);
+    let cancelled_purchase = bought(3, date(2027, 2, 1), 6_000);
+    let chair = FixedAsset {
+        in_service_date: date(2027, 2, 1),
+        ..fixed_asset(0x502, cancelled_purchase.1.id, "Chair", 6_000)
+    };
+    for (document, asset) in [
+        (&opening, &desk),
+        (&purchase, &laptop),
+        (&cancelled_purchase, &chair),
+    ] {
+        let mut tx = writing(store, document).await;
+        tx.insert_fixed_asset(asset)
+            .await
+            .expect("insert_fixed_asset");
+        tx.commit().await.expect("commit");
+    }
+    let mut tx = cancelling(store, &owner, 4, &cancelled_purchase, date(2027, 2, 20)).await;
+    tx.update_fixed_asset(chair.id, None, 0, AssetStatus::Cancelled, None)
+        .await
+        .expect("update_fixed_asset");
+    tx.commit().await.expect("commit");
+
+    // The February and March closes depreciate both assets.
+    for (n, asset, month_end, amount, accumulated_after) in [
+        (5, &laptop, date(2027, 2, 28), 900, 900),
+        (6, &desk, date(2027, 2, 28), 100, 2_100),
+        (7, &laptop, date(2027, 3, 31), 900, 1_800),
+        (8, &desk, date(2027, 3, 31), 100, 2_200),
+    ] {
+        let (posted, posted_line) = depreciation_of(&owner, n, asset, month_end, amount);
+        let mut tx = writing(store, &posted).await;
+        tx.insert_lines(&[posted_line]).await.expect("insert_lines");
+        tx.update_fixed_asset(
+            asset.id,
+            Some(month_end),
+            accumulated_after,
+            AssetStatus::Active,
+            None,
+        )
+        .await
+        .expect("update_fixed_asset");
+        tx.commit().await.expect("commit");
+    }
+    // The laptop is disposed of on 2027-04-15, at a loss.
+    let mut disposal = booked(
+        &owner,
+        9,
+        OperationKind::AssetDisposal,
+        date(2027, 4, 15),
+        vec![
+            line(&accumulated, 1_800, 0, None),
+            line(
+                &AccountRef::System(SystemAccount::OtherExpenses),
+                34_200,
+                0,
+                None,
+            ),
+            line(&fixed, 0, 36_000, None),
+        ],
+    );
+    disposal.1.related_id = Some(purchase.1.id);
+    let mut tx = writing(store, &disposal).await;
+    tx.insert_lines(&[OperationLine {
+        fixed_asset_id: Some(laptop.id),
+        ..plain_line(disposal.1.id, 0, 0)
+    }])
+    .await
+    .expect("insert_lines");
+    tx.update_fixed_asset(
+        laptop.id,
+        Some(date(2027, 3, 31)),
+        1_800,
+        AssetStatus::Disposed,
+        Some(disposal.1.id),
+    )
+    .await
+    .expect("update_fixed_asset");
+    tx.commit().await.expect("commit");
+
+    let stored: BTreeMap<Uuid, FixedAsset> = store
+        .list_fixed_assets()
+        .await
+        .expect("list_fixed_assets")
+        .into_iter()
+        .map(|asset| (asset.id, asset))
+        .collect();
+    let at = |asset: &FixedAsset,
+              acquired_on: NaiveDate,
+              accumulated_at: i64,
+              through: Option<NaiveDate>,
+              disposed_on: Option<NaiveDate>| FixedAssetAt {
+        asset: stored[&asset.id].clone(),
+        acquired_on,
+        accumulated_at,
+        depreciated_through_at: through,
+        disposed_on,
+    };
+    let (jan1, jan10, feb1) = (date(2027, 1, 1), date(2027, 1, 10), date(2027, 2, 1));
+    let (jan31, feb28, mar31) = (date(2027, 1, 31), date(2027, 2, 28), date(2027, 3, 31));
+    let mut reader = snapshot(store).await;
+    for (on, expected) in [
+        (date(2026, 12, 31), Vec::new()),
+        (
+            date(2027, 1, 5),
+            vec![at(&desk, jan1, 2_000, Some(jan31), None)],
+        ),
+        (
+            date(2027, 2, 10),
+            vec![
+                at(&laptop, jan10, 0, None, None),
+                at(&desk, jan1, 2_000, Some(jan31), None),
+                at(&chair, feb1, 0, None, None),
+            ],
+        ),
+        (
+            feb28,
+            vec![
+                at(&laptop, jan10, 900, Some(feb28), None),
+                at(&desk, jan1, 2_100, Some(feb28), None),
+            ],
+        ),
+        (
+            date(2027, 4, 14),
+            vec![
+                at(&laptop, jan10, 1_800, Some(mar31), None),
+                at(&desk, jan1, 2_200, Some(mar31), None),
+            ],
+        ),
+        (
+            date(2027, 4, 30),
+            vec![
+                at(&laptop, jan10, 1_800, Some(mar31), Some(date(2027, 4, 15))),
+                at(&desk, jan1, 2_200, Some(mar31), None),
+            ],
+        ),
+    ] {
+        let found = reader
+            .fixed_assets_at(on)
+            .await
+            .unwrap_or_else(|error| panic!("fixed_assets_at({on}) failed: {error}"));
+        let fixed_balance = reader
+            .account_balance(&fixed, on)
+            .await
+            .expect("account_balance");
+        let accumulated_balance = reader
+            .account_balance(&accumulated, on)
+            .await
+            .expect("account_balance");
+        let in_use: Vec<&FixedAssetAt> = found
+            .iter()
+            .filter(|row| row.disposed_on.is_none())
+            .collect();
+        assert_eq!(found, expected, "fixed assets on {on}");
+        assert_eq!(
+            in_use.iter().map(|row| row.asset.cost_base).sum::<i64>(),
+            fixed_balance,
+            "the assets in use on {on} cost what Fixed assets holds"
+        );
+        assert_eq!(
+            in_use.iter().map(|row| row.accumulated_at).sum::<i64>(),
+            -accumulated_balance,
+            "their depreciation on {on} is what Accumulated depreciation holds"
+        );
+    }
 }
 
 /// The snapshot is fixed by its first read: a write committed afterwards, through another

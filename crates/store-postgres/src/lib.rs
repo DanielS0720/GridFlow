@@ -1258,7 +1258,7 @@ impl Store for PgStore {
     }
 
     async fn money_account_balances(&self) -> Result<Vec<(Uuid, i64, i64)>, StoreError> {
-        operations::money_account_balances(&self.pool).await
+        operations::money_account_balances(&self.pool, None).await
     }
 
     async fn account_balance(
