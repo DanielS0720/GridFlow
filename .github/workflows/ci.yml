@@ -43,8 +43,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - run: bash scripts/ci.sh lint
       - run: bash scripts/sqlx-check.sh
 
   test-linux:
@@ -70,10 +69,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - run: bash scripts/ci.sh
+        with:
+          cache-on-failure: true
+      # Throwaway test database: it needs no crash safety, and without fsync the tests run about
+      # twice as fast. Service containers take no command args, so the settings are reloaded.
+      - name: Make the throwaway PostgreSQL skip fsync
+        env:
+          PGPASSWORD: gridflow
+        run: >-
+          psql -h localhost -U gridflow -d gridflow
+          -c "ALTER SYSTEM SET fsync = off"
+          -c "ALTER SYSTEM SET synchronous_commit = off"
+          -c "ALTER SYSTEM SET full_page_writes = off"
+          -c "SELECT pg_reload_conf()"
+      # fmt and clippy run in the `lint` job.
+      - run: bash scripts/ci.sh test
 
   test-desktop-os:
     name: test-desktop-os (${{ matrix.os }})

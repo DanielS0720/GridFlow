@@ -6,6 +6,8 @@ name: gridflow-ci
 services:
   postgres:
     image: postgres:17
+    # Throwaway test database: no crash safety needed, and without fsync the tests run about twice as fast.
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
     environment:
       POSTGRES_USER: gridflow
       POSTGRES_PASSWORD: gridflow
