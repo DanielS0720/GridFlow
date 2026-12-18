@@ -435,8 +435,8 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
   - `pub struct IsrConfig { pub regime: TaxRegime, pub rate_bp: Option<u32>, pub basis: Option<IsrBasis> }` and `fn validate(&self, base: Currency) -> Result<IsrConfig, CoreError>` (new variant `InvalidTaxRegime(&'static str)`). It returns the normalised config:
     - `none`: rate and basis must be absent.
     - `resico_pf`: base currency must be MXN; rate and basis must be absent.
-    - `actividad_empresarial`: rate required (1..=10 000); basis must be absent (it is always operating profit).
-    - `persona_moral_general`: rate defaults to 3000; basis must be absent (operating profit).
+    - `actividad_empresarial`: rate required (1..=10 000); basis absent or `operating_profit` (`income` rejected); normalised to `Some(OperatingProfit)`, so `validate` is idempotent.
+    - `persona_moral_general`: rate defaults to 3000; any explicit rate 1..=10 000; basis absent or `operating_profit`; normalised to `Some(OperatingProfit)`.
     - `custom`: rate and basis both required.
   - `pub const RESICO_PF_BRACKETS: [(i64, u32); 5] = [(2_500_000, 100), (5_000_000, 110), (8_333_333, 150), (20_833_333, 200), (350_000_000, 250)];` (monthly income in centavos "hasta", rate bp, applied to the **whole** amount). Doc comment: LISR art. 113-E, *pending verification against the official text before release*.
   - `pub fn resico_month(income: i64) -> (i64, bool)`: (tax, `exceeds_limit`). Income ≤ 0 → (0, false). Above 350 000 000, 2.50 % and `true`.
