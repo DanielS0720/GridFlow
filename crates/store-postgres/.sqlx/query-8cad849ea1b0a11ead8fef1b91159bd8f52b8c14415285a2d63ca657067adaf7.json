@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT l.account_kind AS \"account_kind!\", l.account_key AS \"account_key!\",\n                      l.category_id, SUM(l.debit)::BIGINT AS \"debit!\",\n                      SUM(l.credit)::BIGINT AS \"credit!\"\n               FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id\n               WHERE e.entry_date BETWEEN $1 AND $2\n               GROUP BY l.account_kind, l.account_key, l.category_id\n               ORDER BY l.account_kind, l.account_key, l.category_id NULLS FIRST",
+  "query": "SELECT l.account_kind AS \"account_kind!\", l.account_key AS \"account_key!\",\n                      l.category_id, SUM(l.debit)::BIGINT AS \"debit!\",\n                      SUM(l.credit)::BIGINT AS \"credit!\"\n               FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id\n               WHERE e.entry_date BETWEEN $1 AND $2\n               GROUP BY l.account_kind, l.account_key, l.category_id",
   "describe": {
     "columns": [
       {
@@ -63,5 +63,5 @@
       null
     ]
   },
-  "hash": "0aa36d02f74aebf7ef89c4c074b69ecf52f77948009817e757597900c5471c54"
+  "hash": "8cad849ea1b0a11ead8fef1b91159bd8f52b8c14415285a2d63ca657067adaf7"
 }

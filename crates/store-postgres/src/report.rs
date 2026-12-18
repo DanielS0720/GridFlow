@@ -6,7 +6,7 @@ use chrono::NaiveDate;
 use gridflow_core::{AccountRef, AccountTotal, DateRange};
 use gridflow_store::{
     OperationKind, ReportLine, ReportReader, StoreError, cash_income_of, counted_on,
-    sort_report_lines, sum_by_day,
+    sort_account_totals, sort_report_lines, sum_by_day,
 };
 use sqlx::{Executor, Postgres, Transaction};
 
@@ -54,8 +54,7 @@ impl ReportReader for PgReader {
                       SUM(l.credit)::BIGINT AS "credit!"
                FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
                WHERE e.entry_date BETWEEN $1 AND $2
-               GROUP BY l.account_kind, l.account_key, l.category_id
-               ORDER BY l.account_kind, l.account_key, l.category_id NULLS FIRST"#,
+               GROUP BY l.account_kind, l.account_key, l.category_id"#,
             range.from,
             range.to
         )
@@ -71,7 +70,11 @@ impl ReportReader for PgReader {
                 credit: row.credit,
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, StoreError>>()
+        .map(|mut totals| {
+            sort_account_totals(&mut totals);
+            totals
+        })
     }
 
     async fn account_balance(

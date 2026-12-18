@@ -8,7 +8,7 @@ use chrono::NaiveDate;
 use gridflow_core::{AccountRef, AccountTotal, DateRange};
 use gridflow_store::{
     OperationKind, ReportLine, ReportReader, StoreError, cash_income_of, counted_on,
-    sort_report_lines, sum_by_day,
+    sort_account_totals, sort_report_lines, sum_by_day,
 };
 use sqlx::{Executor, Sqlite, Transaction};
 use uuid::fmt::Hyphenated;
@@ -62,8 +62,7 @@ impl ReportReader for SqliteReader {
                       SUM(l.debit) AS "debit!: i64", SUM(l.credit) AS "credit!: i64"
                FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
                WHERE e.entry_date BETWEEN ? AND ?
-               GROUP BY l.account_kind, l.account_key, l.category_id
-               ORDER BY l.account_kind, l.account_key, l.category_id NULLS FIRST"#,
+               GROUP BY l.account_kind, l.account_key, l.category_id"#,
             from,
             to
         )
@@ -79,7 +78,11 @@ impl ReportReader for SqliteReader {
                 credit: row.credit,
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, StoreError>>()
+        .map(|mut totals| {
+            sort_account_totals(&mut totals);
+            totals
+        })
     }
 
     async fn account_balance(

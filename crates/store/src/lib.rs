@@ -25,7 +25,8 @@ pub use model::{
     plan_product_key_backfill, product_key,
 };
 pub use report::{
-    ReportLine, ReportReader, cash_income_of, counted_on, sort_report_lines, sum_by_day,
+    ReportLine, ReportReader, cash_income_of, counted_on, sort_account_totals, sort_report_lines,
+    sum_by_day,
 };
 pub use tx::{REVERSED_ENTRY_NOT_FOUND, StoreTx, validate_entry};
 

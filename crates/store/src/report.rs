@@ -32,8 +32,8 @@ pub struct ReportLine {
 #[async_trait]
 pub trait ReportReader: Send {
     /// For every (account, category) pair with journal lines dated in `range` (both ends
-    /// included), the sum of their debits and the sum of their credits, ordered by account kind,
-    /// account key and category (no category first). Pairs without lines in the range are not
+    /// included), the sum of their debits and the sum of their credits, in the order of
+    /// [`sort_account_totals`]. Pairs without lines in the range are not
     /// listed. A sum that does not fit in an `i64` fails with [`StoreError::Backend`].
     async fn account_totals(&mut self, range: DateRange) -> Result<Vec<AccountTotal>, StoreError>;
 
@@ -85,8 +85,8 @@ pub fn counted_on(
 /// read: `paid` and `vat`, the `paid_base` and `vat_base` of its settlements of receivables;
 /// `moved`, its money movements' `amount_base`; and `vat_debit`, its debit to VAT output
 /// collected. A sale or a collection brings in `paid - vat`. A return or a discount takes out the
-/// money it paid out (`-moved`) less the VAT it gave back: `moved + vat_debit`. Overflow is
-/// [`StoreError::Backend`].
+/// money it paid out (`-moved`) less the VAT it gave back: `moved + vat_debit`. Overflow, or any
+/// other kind of operation, is [`StoreError::Backend`].
 pub fn cash_income_of(
     kind: OperationKind,
     paid: i64,
@@ -99,8 +99,27 @@ pub fn cash_income_of(
         OperationKind::Sale | OperationKind::Collection => {
             paid.checked_sub(vat).ok_or_else(overflow)
         }
-        _ => moved.checked_add(vat_debit).ok_or_else(overflow),
+        OperationKind::CustomerReturn | OperationKind::SaleDiscount => {
+            moved.checked_add(vat_debit).ok_or_else(overflow)
+        }
+        other => Err(StoreError::Backend(format!(
+            "a {} operation has no cash income",
+            other.key()
+        ))),
     }
+}
+
+/// Puts account totals in the order [`ReportReader::account_totals`] promises: by account kind
+/// (`money` before `system`), then account key, then category (no category first), all compared
+/// byte by byte. Sorting here, not in SQL, keeps the order independent of database collations.
+pub fn sort_account_totals(totals: &mut [AccountTotal]) {
+    fn sort_key(total: &AccountTotal) -> (&'static str, String, Option<Uuid>) {
+        match &total.account {
+            AccountRef::Money(id) => ("money", id.hyphenated().to_string(), total.category_id),
+            AccountRef::System(account) => ("system", account.key().to_owned(), total.category_id),
+        }
+    }
+    totals.sort_by_cached_key(sort_key);
 }
 
 /// Puts report lines in the order [`ReportReader::report_lines`] promises.
@@ -183,6 +202,64 @@ mod tests {
             cash_income_of(OperationKind::Sale, i64::MIN, 1, 0, 0),
             Err(StoreError::Backend(_))
         ));
+    }
+
+    #[test]
+    fn only_sales_collections_returns_and_discounts_have_cash_income() {
+        for kind in OperationKind::ALL {
+            let counted = matches!(
+                kind,
+                OperationKind::Sale
+                    | OperationKind::Collection
+                    | OperationKind::CustomerReturn
+                    | OperationKind::SaleDiscount
+            );
+            assert_eq!(
+                cash_income_of(*kind, 0, 0, 0, 0).is_ok(),
+                counted,
+                "{}",
+                kind.key()
+            );
+        }
+        assert_eq!(
+            cash_income_of(OperationKind::Expense, 0, 0, -900, 0),
+            Err(StoreError::Backend(
+                "a expense operation has no cash income".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn account_totals_sort_by_kind_key_and_category_bytewise() {
+        use gridflow_core::SystemAccount;
+        let total = |account: AccountRef, category: Option<u128>| AccountTotal {
+            account,
+            category_id: category.map(Uuid::from_u128),
+            debit: 0,
+            credit: 0,
+        };
+        let mut totals = vec![
+            total(AccountRef::System(SystemAccount::Revenue), Some(2)),
+            total(AccountRef::System(SystemAccount::Revenue), None),
+            total(AccountRef::System(SystemAccount::OtherIncome), None),
+            total(AccountRef::System(SystemAccount::Revenue), Some(1)),
+            total(AccountRef::Money(Uuid::from_u128(0xB)), None),
+            total(AccountRef::Money(Uuid::from_u128(0xA)), None),
+            total(AccountRef::System(SystemAccount::FxGain), None),
+        ];
+        sort_account_totals(&mut totals);
+        assert_eq!(
+            totals,
+            vec![
+                total(AccountRef::Money(Uuid::from_u128(0xA)), None),
+                total(AccountRef::Money(Uuid::from_u128(0xB)), None),
+                total(AccountRef::System(SystemAccount::FxGain), None),
+                total(AccountRef::System(SystemAccount::OtherIncome), None),
+                total(AccountRef::System(SystemAccount::Revenue), None),
+                total(AccountRef::System(SystemAccount::Revenue), Some(1)),
+                total(AccountRef::System(SystemAccount::Revenue), Some(2)),
+            ]
+        );
     }
 
     #[test]
