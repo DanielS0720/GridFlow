@@ -328,6 +328,8 @@ impl ReportReader for SqliteReader {
                       i.original AS "original!: i64", i.outstanding AS "outstanding!: i64",
                       i.outstanding_base AS "outstanding_base!: i64",
                       i.vat_pending_base AS "vat_pending_base!: i64", i.active AS "active!: bool",
+                      i.original_base AS "original_base!: i64",
+                      i.original_vat_pending_base AS "original_vat_pending_base!: i64",
                       s.effective_from AS "document_date!", c.name AS "contact_name?",
                       (SELECT COALESCE(SUM(CASE WHEN ss.effective_from <= ?1
                                                      AND (ss.effective_until IS NULL
@@ -335,20 +337,12 @@ impl ReportReader for SqliteReader {
                                                 THEN st.amount ELSE 0 END), 0)
                        FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id
                        WHERE st.open_item_id = i.id) AS "amount_at!: i64",
-                      (SELECT COALESCE(SUM(CASE WHEN ss.effective_until IS NULL
-                                                THEN st.carrying_base ELSE 0 END), 0)
-                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id
-                       WHERE st.open_item_id = i.id) AS "carrying_now!: i64",
                       (SELECT COALESCE(SUM(CASE WHEN ss.effective_from <= ?1
                                                      AND (ss.effective_until IS NULL
                                                           OR ss.effective_until > ?1)
                                                 THEN st.carrying_base ELSE 0 END), 0)
                        FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id
                        WHERE st.open_item_id = i.id) AS "carrying_at!: i64",
-                      (SELECT COALESCE(SUM(CASE WHEN ss.effective_until IS NULL
-                                                THEN st.vat_base ELSE 0 END), 0)
-                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id
-                       WHERE st.open_item_id = i.id) AS "vat_now!: i64",
                       (SELECT COALESCE(SUM(CASE WHEN ss.effective_from <= ?1
                                                      AND (ss.effective_until IS NULL
                                                           OR ss.effective_until > ?1)
@@ -383,10 +377,10 @@ impl ReportReader for SqliteReader {
             }
             .into_open_item()?;
             let sums = SettledSums {
+                original_base: row.original_base,
+                original_vat_pending_base: row.original_vat_pending_base,
                 amount_at: row.amount_at,
-                carrying_now: row.carrying_now,
                 carrying_at: row.carrying_at,
-                vat_now: row.vat_now,
                 vat_at: row.vat_at,
             };
             let document_date = decode_date(&row.document_date)?;

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT i.id, i.operation_id, i.kind, i.contact_id, i.currency, i.due_date,\n                      i.original, i.outstanding, i.outstanding_base, i.vat_pending_base, i.active,\n                      s.effective_from AS \"document_date!\", c.name AS \"contact_name?\",\n                      (SELECT COALESCE(SUM(st.amount) FILTER (\n                                  WHERE ss.effective_from <= $1\n                                        AND (ss.effective_until IS NULL OR ss.effective_until > $1)),\n                              0)::BIGINT\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"amount_at!\",\n                      (SELECT COALESCE(SUM(st.carrying_base) FILTER (\n                                  WHERE ss.effective_until IS NULL), 0)::BIGINT\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"carrying_now!\",\n                      (SELECT COALESCE(SUM(st.carrying_base) FILTER (\n                                  WHERE ss.effective_from <= $1\n                                        AND (ss.effective_until IS NULL OR ss.effective_until > $1)),\n                              0)::BIGINT\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"carrying_at!\",\n                      (SELECT COALESCE(SUM(st.vat_base) FILTER (\n                                  WHERE ss.effective_until IS NULL), 0)::BIGINT\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"vat_now!\",\n                      (SELECT COALESCE(SUM(st.vat_base) FILTER (\n                                  WHERE ss.effective_from <= $1\n                                        AND (ss.effective_until IS NULL OR ss.effective_until > $1)),\n                              0)::BIGINT\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"vat_at!\"\n               FROM open_items i\n               JOIN operation_spans s ON s.id = i.operation_id\n               LEFT JOIN contacts c ON c.id = i.contact_id\n               WHERE i.kind = $2 AND s.effective_from <= $1\n                     AND (s.effective_until IS NULL OR s.effective_until > $1)",
+  "query": "SELECT i.id, i.operation_id, i.kind, i.contact_id, i.currency, i.due_date,\n                      i.original, i.outstanding, i.outstanding_base, i.vat_pending_base, i.active,\n                      i.original_base, i.original_vat_pending_base,\n                      s.effective_from AS \"document_date!\", c.name AS \"contact_name?\",\n                      (SELECT COALESCE(SUM(st.amount) FILTER (\n                                  WHERE ss.effective_from <= $1\n                                        AND (ss.effective_until IS NULL OR ss.effective_until > $1)),\n                              0)::BIGINT\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"amount_at!\",\n                      (SELECT COALESCE(SUM(st.carrying_base) FILTER (\n                                  WHERE ss.effective_from <= $1\n                                        AND (ss.effective_until IS NULL OR ss.effective_until > $1)),\n                              0)::BIGINT\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"carrying_at!\",\n                      (SELECT COALESCE(SUM(st.vat_base) FILTER (\n                                  WHERE ss.effective_from <= $1\n                                        AND (ss.effective_until IS NULL OR ss.effective_until > $1)),\n                              0)::BIGINT\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"vat_at!\"\n               FROM open_items i\n               JOIN operation_spans s ON s.id = i.operation_id\n               LEFT JOIN contacts c ON c.id = i.contact_id\n               WHERE i.kind = $2 AND s.effective_from <= $1\n                     AND (s.effective_until IS NULL OR s.effective_until > $1)",
   "describe": {
     "columns": [
       {
@@ -126,6 +126,28 @@
       },
       {
         "ordinal": 11,
+        "name": "original_base",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "original_base"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "original_vat_pending_base",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "original_vat_pending_base"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
         "name": "document_date!",
         "type_info": "Date",
         "origin": {
@@ -136,7 +158,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 14,
         "name": "contact_name?",
         "type_info": "Text",
         "origin": {
@@ -147,26 +169,14 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 15,
         "name": "amount_at!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 14,
-        "name": "carrying_now!",
-        "type_info": "Int8",
-        "origin": "Expression"
-      },
-      {
-        "ordinal": 15,
-        "name": "carrying_at!",
-        "type_info": "Int8",
-        "origin": "Expression"
-      },
-      {
         "ordinal": 16,
-        "name": "vat_now!",
+        "name": "carrying_at!",
         "type_info": "Int8",
         "origin": "Expression"
       },
@@ -195,14 +205,14 @@
       false,
       false,
       false,
+      false,
+      false,
       true,
       true,
-      null,
-      null,
       null,
       null,
       null
     ]
   },
-  "hash": "a635fc9ae378f3ff6489f18a2d363af5c9c328d82da7c3f7c3125f7ac8f63ddd"
+  "hash": "e8ab4b5f47f942fdbbcdd782f77a16c021b36e90f649349246e231db033601f9"
 }

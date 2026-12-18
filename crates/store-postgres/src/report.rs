@@ -286,6 +286,7 @@ impl ReportReader for PgReader {
         let rows = sqlx::query!(
             r#"SELECT i.id, i.operation_id, i.kind, i.contact_id, i.currency, i.due_date,
                       i.original, i.outstanding, i.outstanding_base, i.vat_pending_base, i.active,
+                      i.original_base, i.original_vat_pending_base,
                       s.effective_from AS "document_date!", c.name AS "contact_name?",
                       (SELECT COALESCE(SUM(st.amount) FILTER (
                                   WHERE ss.effective_from <= $1
@@ -294,19 +295,11 @@ impl ReportReader for PgReader {
                        FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id
                        WHERE st.open_item_id = i.id) AS "amount_at!",
                       (SELECT COALESCE(SUM(st.carrying_base) FILTER (
-                                  WHERE ss.effective_until IS NULL), 0)::BIGINT
-                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id
-                       WHERE st.open_item_id = i.id) AS "carrying_now!",
-                      (SELECT COALESCE(SUM(st.carrying_base) FILTER (
                                   WHERE ss.effective_from <= $1
                                         AND (ss.effective_until IS NULL OR ss.effective_until > $1)),
                               0)::BIGINT
                        FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id
                        WHERE st.open_item_id = i.id) AS "carrying_at!",
-                      (SELECT COALESCE(SUM(st.vat_base) FILTER (
-                                  WHERE ss.effective_until IS NULL), 0)::BIGINT
-                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id
-                       WHERE st.open_item_id = i.id) AS "vat_now!",
                       (SELECT COALESCE(SUM(st.vat_base) FILTER (
                                   WHERE ss.effective_from <= $1
                                         AND (ss.effective_until IS NULL OR ss.effective_until > $1)),
@@ -341,10 +334,10 @@ impl ReportReader for PgReader {
             }
             .into_open_item()?;
             let sums = SettledSums {
+                original_base: row.original_base,
+                original_vat_pending_base: row.original_vat_pending_base,
                 amount_at: row.amount_at,
-                carrying_now: row.carrying_now,
                 carrying_at: row.carrying_at,
-                vat_now: row.vat_now,
                 vat_at: row.vat_at,
             };
             items.extend(open_item_at(

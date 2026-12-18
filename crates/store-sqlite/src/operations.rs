@@ -733,8 +733,9 @@ pub(crate) async fn insert_open_item(
     sqlx::query!(
         "INSERT INTO open_items
              (id, operation_id, kind, contact_id, currency, due_date, original, outstanding,
-              outstanding_base, vat_pending_base, active)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              outstanding_base, vat_pending_base, active, original_base,
+              original_vat_pending_base)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         item.id.hyphenated(),
         item.operation_id.hyphenated(),
         item.kind.key(),
@@ -745,7 +746,9 @@ pub(crate) async fn insert_open_item(
         item.outstanding,
         item.outstanding_base,
         item.vat_pending_base,
-        item.active
+        item.active,
+        item.outstanding_base,
+        item.vat_pending_base
     )
     .execute(&mut *conn)
     .await

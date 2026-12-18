@@ -140,11 +140,12 @@ pub trait ReportReader: Send {
     /// [`sort_open_items_at`] orders them: those whose operation is in force on `date` (see
     /// [`ReportReader::stock_at`]).
     ///
-    /// `outstanding` is `original` less the `amount` of the settlements in force. The base value
-    /// starts from the original one, the stored `outstanding_base` plus the `carrying_base` of the
-    /// settlements in force now, and takes off the `carrying_base` of those in force on `date`;
-    /// `vat_pending_base` is read the same way from `vat_base`. Items with nothing outstanding
-    /// are left out.
+    /// `outstanding` is `original` less the `amount` of the settlements in force.
+    /// `outstanding_base` is the base value the item was created with less the `carrying_base`
+    /// of the settlements in force, and `vat_pending_base` the VAT pending it was created with
+    /// less their `vat_base`. The values at creation are stored apart, so an item whose own
+    /// operation was cancelled later (which zeroes its outstanding values) still shows them on
+    /// earlier dates. Items with nothing outstanding are left out.
     async fn open_items_at(
         &mut self,
         kind: OpenItemKind,
@@ -357,15 +358,15 @@ pub fn stock_rows(
     Ok(rows)
 }
 
-/// What an engine sums for [`ReportReader::open_items_at`] over the settlements of one open
-/// item: of their `amount`, those in force on the date; of their `carrying_base` and
-/// `vat_base`, those in force now and those in force on the date.
+/// What an engine reads for [`ReportReader::open_items_at`] about one open item: the base value
+/// and VAT pending it was created with, and the sums of the `amount`, `carrying_base` and
+/// `vat_base` of its settlements in force on the date.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SettledSums {
+    pub original_base: i64,
+    pub original_vat_pending_base: i64,
     pub amount_at: i64,
-    pub carrying_now: i64,
     pub carrying_at: i64,
-    pub vat_now: i64,
     pub vat_at: i64,
 }
 
@@ -382,16 +383,9 @@ pub fn open_item_at(
     if outstanding <= 0 {
         return Ok(None);
     }
-    let outstanding_base = checked(
-        item.outstanding_base
-            .checked_add(sums.carrying_now)
-            .and_then(|base| base.checked_sub(sums.carrying_at)),
-        WHAT,
-    )?;
+    let outstanding_base = checked(sums.original_base.checked_sub(sums.carrying_at), WHAT)?;
     let vat_pending_base = checked(
-        item.vat_pending_base
-            .checked_add(sums.vat_now)
-            .and_then(|vat| vat.checked_sub(sums.vat_at)),
+        sums.original_vat_pending_base.checked_sub(sums.vat_at),
         WHAT,
     )?;
     Ok(Some(OpenItemAt {
@@ -672,7 +666,7 @@ mod tests {
     }
 
     #[test]
-    fn open_items_at_start_from_the_original_base() {
+    fn open_items_at_start_from_the_base_they_were_created_with() {
         let item = OpenItem {
             id: Uuid::from_u128(1),
             operation_id: Uuid::from_u128(2),
@@ -687,10 +681,10 @@ mod tests {
             active: true,
         };
         let sums = SettledSums {
+            original_base: 200_000,
+            original_vat_pending_base: 1_000,
             amount_at: 0,
-            carrying_now: 80_000,
             carrying_at: 0,
-            vat_now: 400,
             vat_at: 0,
         };
         let found = open_item_at(item.clone(), day(1, 15), Some("Cliente".into()), sums)
@@ -715,7 +709,7 @@ mod tests {
             Ok(None)
         );
         let huge = SettledSums {
-            carrying_now: i64::MAX,
+            carrying_at: i64::MIN,
             ..sums
         };
         assert!(matches!(

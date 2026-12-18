@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT i.id AS \"id!: Hyphenated\", i.operation_id AS \"operation_id!: Hyphenated\",\n                      i.kind AS \"kind!\", i.contact_id AS \"contact_id?: Hyphenated\",\n                      i.currency AS \"currency!\", i.due_date AS \"due_date?\",\n                      i.original AS \"original!: i64\", i.outstanding AS \"outstanding!: i64\",\n                      i.outstanding_base AS \"outstanding_base!: i64\",\n                      i.vat_pending_base AS \"vat_pending_base!: i64\", i.active AS \"active!: bool\",\n                      s.effective_from AS \"document_date!\", c.name AS \"contact_name?\",\n                      (SELECT COALESCE(SUM(CASE WHEN ss.effective_from <= ?1\n                                                     AND (ss.effective_until IS NULL\n                                                          OR ss.effective_until > ?1)\n                                                THEN st.amount ELSE 0 END), 0)\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"amount_at!: i64\",\n                      (SELECT COALESCE(SUM(CASE WHEN ss.effective_until IS NULL\n                                                THEN st.carrying_base ELSE 0 END), 0)\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"carrying_now!: i64\",\n                      (SELECT COALESCE(SUM(CASE WHEN ss.effective_from <= ?1\n                                                     AND (ss.effective_until IS NULL\n                                                          OR ss.effective_until > ?1)\n                                                THEN st.carrying_base ELSE 0 END), 0)\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"carrying_at!: i64\",\n                      (SELECT COALESCE(SUM(CASE WHEN ss.effective_until IS NULL\n                                                THEN st.vat_base ELSE 0 END), 0)\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"vat_now!: i64\",\n                      (SELECT COALESCE(SUM(CASE WHEN ss.effective_from <= ?1\n                                                     AND (ss.effective_until IS NULL\n                                                          OR ss.effective_until > ?1)\n                                                THEN st.vat_base ELSE 0 END), 0)\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"vat_at!: i64\"\n               FROM open_items i\n               JOIN operation_spans s ON s.id = i.operation_id\n               LEFT JOIN contacts c ON c.id = i.contact_id\n               WHERE i.kind = ?2 AND s.effective_from <= ?1\n                     AND (s.effective_until IS NULL OR s.effective_until > ?1)",
+  "query": "SELECT i.id AS \"id!: Hyphenated\", i.operation_id AS \"operation_id!: Hyphenated\",\n                      i.kind AS \"kind!\", i.contact_id AS \"contact_id?: Hyphenated\",\n                      i.currency AS \"currency!\", i.due_date AS \"due_date?\",\n                      i.original AS \"original!: i64\", i.outstanding AS \"outstanding!: i64\",\n                      i.outstanding_base AS \"outstanding_base!: i64\",\n                      i.vat_pending_base AS \"vat_pending_base!: i64\", i.active AS \"active!: bool\",\n                      i.original_base AS \"original_base!: i64\",\n                      i.original_vat_pending_base AS \"original_vat_pending_base!: i64\",\n                      s.effective_from AS \"document_date!\", c.name AS \"contact_name?\",\n                      (SELECT COALESCE(SUM(CASE WHEN ss.effective_from <= ?1\n                                                     AND (ss.effective_until IS NULL\n                                                          OR ss.effective_until > ?1)\n                                                THEN st.amount ELSE 0 END), 0)\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"amount_at!: i64\",\n                      (SELECT COALESCE(SUM(CASE WHEN ss.effective_from <= ?1\n                                                     AND (ss.effective_until IS NULL\n                                                          OR ss.effective_until > ?1)\n                                                THEN st.carrying_base ELSE 0 END), 0)\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"carrying_at!: i64\",\n                      (SELECT COALESCE(SUM(CASE WHEN ss.effective_from <= ?1\n                                                     AND (ss.effective_until IS NULL\n                                                          OR ss.effective_until > ?1)\n                                                THEN st.vat_base ELSE 0 END), 0)\n                       FROM settlements st JOIN operation_spans ss ON ss.id = st.operation_id\n                       WHERE st.open_item_id = i.id) AS \"vat_at!: i64\"\n               FROM open_items i\n               JOIN operation_spans s ON s.id = i.operation_id\n               LEFT JOIN contacts c ON c.id = i.contact_id\n               WHERE i.kind = ?2 AND s.effective_from <= ?1\n                     AND (s.effective_until IS NULL OR s.effective_until > ?1)",
   "describe": {
     "columns": [
       {
@@ -125,8 +125,30 @@
         }
       },
       {
-        "name": "document_date!",
+        "name": "original_base!: i64",
         "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "original_base"
+          }
+        }
+      },
+      {
+        "name": "original_vat_pending_base!: i64",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "open_items",
+            "name": "original_vat_pending_base"
+          }
+        }
+      },
+      {
+        "name": "document_date!",
+        "ordinal": 13,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -137,7 +159,7 @@
       },
       {
         "name": "contact_name?",
-        "ordinal": 12,
+        "ordinal": 14,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -148,24 +170,12 @@
       },
       {
         "name": "amount_at!: i64",
-        "ordinal": 13,
-        "type_info": "Integer",
-        "origin": "Expression"
-      },
-      {
-        "name": "carrying_now!: i64",
-        "ordinal": 14,
-        "type_info": "Integer",
-        "origin": "Expression"
-      },
-      {
-        "name": "carrying_at!: i64",
         "ordinal": 15,
         "type_info": "Integer",
         "origin": "Expression"
       },
       {
-        "name": "vat_now!: i64",
+        "name": "carrying_at!: i64",
         "ordinal": 16,
         "type_info": "Integer",
         "origin": "Expression"
@@ -193,13 +203,13 @@
       false,
       false,
       false,
+      false,
+      false,
       true,
-      false,
-      false,
       false,
       false,
       false
     ]
   },
-  "hash": "8b0db6c76a4db2fc7f7a8aa719a0c0d33469fe10931545956c3c132b706bf2e5"
+  "hash": "767609f0dd4c513ea55b15b0a224d92c9678ebdf12e05018d4fa1bd7375939a2"
 }

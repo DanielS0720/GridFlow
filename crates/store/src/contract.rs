@@ -295,7 +295,7 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
         Ok(Vec::new()),
         "fresh store users"
     );
-    assert_eq!(store.schema_version().await, Ok(8), "schema_version");
+    assert_eq!(store.schema_version().await, Ok(9), "schema_version");
     assert_eq!(
         store
             .account_balance(
@@ -329,7 +329,7 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
     assert_eq!(store.settings().await, Ok(settings), "stored settings");
     assert_eq!(
         store.schema_version().await,
-        Ok(8),
+        Ok(9),
         "schema_version after use"
     );
 
@@ -6815,6 +6815,59 @@ async fn reports_open_items_at_match_receivables_and_payables<S: Store>(store: &
         tx.insert_open_item(item).await.expect("insert_open_item");
         tx.commit().await.expect("commit");
     }
+    // A sale partly collected at once and a purchase in dollars, both cancelled in March after
+    // January and February were closed: cancelling zeroes what their items show as outstanding,
+    // yet on earlier dates they still count in full.
+    let cash_sale = booked(
+        &owner,
+        12,
+        OperationKind::Sale,
+        date(2027, 1, 18),
+        vec![
+            line(&receivable, 2_320, 0, None),
+            line(&revenue, 0, 2_320, None),
+            line(&cash, 1_000, 0, None),
+            line(&receivable, 0, 1_000, None),
+        ],
+    );
+    let partly_paid = OpenItem {
+        contact_id: Some(customer.id),
+        vat_pending_base: 320,
+        ..open_item(0x14, cash_sale.1.id, OpenItemKind::Receivable, 2_320)
+    };
+    let mut tx = writing(store, &cash_sale).await;
+    tx.insert_open_item(&partly_paid)
+        .await
+        .expect("insert_open_item");
+    tx.insert_settlements(&[SettlementRow {
+        vat_base: 100,
+        ..settlement(0x26, cash_sale.1.id, partly_paid.id, 1_000)
+    }])
+    .await
+    .expect("insert_settlements");
+    tx.update_open_item(partly_paid.id, 1_320, 1_320, 220, true)
+        .await
+        .expect("update_open_item");
+    tx.commit().await.expect("commit");
+    let usd_purchase = booked(
+        &owner,
+        13,
+        OperationKind::Purchase,
+        date(2027, 1, 22),
+        pair(&inventory, &payable, 10_000),
+    );
+    let usd_owed = OpenItem {
+        contact_id: Some(supplier.id),
+        currency: currency("USD"),
+        outstanding_base: 10_000,
+        vat_pending_base: 1_600,
+        ..open_item(0x15, usd_purchase.1.id, OpenItemKind::Payable, 500)
+    };
+    let mut tx = writing(store, &usd_purchase).await;
+    tx.insert_open_item(&usd_owed)
+        .await
+        .expect("insert_open_item");
+    tx.commit().await.expect("commit");
 
     let collection = |n, on, amount| {
         booked(
@@ -6912,6 +6965,16 @@ async fn reports_open_items_at_match_receivables_and_payables<S: Store>(store: &
         .await
         .expect("update_open_item");
     tx.commit().await.expect("commit");
+    for (n, document, item) in [
+        (14, &cash_sale, &partly_paid),
+        (15, &usd_purchase, &usd_owed),
+    ] {
+        let mut tx = cancelling(store, &owner, n, document, date(2027, 3, 10)).await;
+        tx.update_open_item(item.id, 0, 0, 0, false)
+            .await
+            .expect("update_open_item");
+        tx.commit().await.expect("commit");
+    }
 
     let at = |item: &OpenItem, document: &(JournalEntry, Operation), state: ItemState| {
         let contact = if item.kind == OpenItemKind::Receivable {
@@ -6943,16 +7006,24 @@ async fn reports_open_items_at_match_receivables_and_payables<S: Store>(store: &
             vec![
                 at(&local, &sale, (8_600, 8_600, 1_200)),
                 at(&foreign, &usd_sale, (10_000, 200_000, 0)),
+                at(&partly_paid, &cash_sale, (1_320, 1_320, 220)),
             ],
-            vec![at(&owed, &purchase, (3_800, 3_800, 0))],
+            vec![
+                at(&owed, &purchase, (3_800, 3_800, 0)),
+                at(&usd_owed, &usd_purchase, (500, 10_000, 1_600)),
+            ],
         ),
         (
             date(2027, 2, 28),
             vec![
                 at(&local, &sale, (3_600, 3_600, 600)),
                 at(&foreign, &usd_sale, (6_000, 120_000, 0)),
+                at(&partly_paid, &cash_sale, (1_320, 1_320, 220)),
             ],
-            vec![at(&owed, &purchase, (3_800, 3_800, 0))],
+            vec![
+                at(&owed, &purchase, (3_800, 3_800, 0)),
+                at(&usd_owed, &usd_purchase, (500, 10_000, 1_600)),
+            ],
         ),
         (
             date(2027, 3, 31),
