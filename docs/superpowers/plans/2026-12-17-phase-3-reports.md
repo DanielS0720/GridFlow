@@ -516,7 +516,8 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
 ### Task 13: Sankey geometry and hit-testing
 
 **Files:**
-- Create: `crates/core/src/sankey/layout.rs`, `crates/core/src/sankey/hit.rs`
+- Create: `crates/core/src/sankey/layout.rs`, `crates/core/src/sankey/hit.rs`, and `crates/core/src/sankey/fixtures.rs` (test-only models and options shared by both test modules).
+- Modify: `crates/core/src/sankey/mod.rs` (exports).
 
 **Interfaces:**
 - Consumes: `SankeyModel` (Task 12).
@@ -526,23 +527,24 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
   - `pub struct LinkBand { pub link: usize, pub x0: i64, pub y0_top: i64, pub y0_bottom: i64, pub x1: i64, pub y1_top: i64, pub y1_bottom: i64, pub path: String }`.
   - `pub struct SankeyGeometry { pub width: i64, pub height: i64, pub nodes: Vec<NodeBox>, pub links: Vec<LinkBand> }`.
   - `pub fn layout(model: &SankeyModel, options: &LayoutOptions) -> Result<SankeyGeometry, CoreError>`:
-    - Column `c` of `n` columns starts at `x = c × (width − node_width) / (n − 1)` (one column → x 0).
+    - Column `c` of `n` columns starts at `x = c × (width − node_width) / (n − 1)`, half away from zero (one column → x 0). `n` is the highest column index present in the model plus one, not the count of non-empty columns: an empty column keeps its slot.
     - One scale `k = min over columns of (height − gap × (count − 1)) / Σ values` (as a ratio, applied with `i128`, half away from zero).
     - Node height `value × k`; each column is stacked in model order and centred vertically.
     - Band offsets are cumulative (`round(cum × k)`), so bands tile their node exactly. At the source, bands are ordered by target y; at the target, by source y.
-    - `path` = `"M {x0} {y0t} C {xm} {y0t}, {xm} {y1t}, {x1} {y1t} L {x1} {y1b} C {xm} {y1b}, {xm} {y0b}, {x0} {y0b} Z"`, with `xm = (x0 + x1) / 2` and every number in px with exactly 2 decimals.
-    - An empty model gives an empty geometry.
+    - `path` = `"M {x0} {y0t} C {xm} {y0t}, {xm} {y1t}, {x1} {y1t} L {x1} {y1b} C {xm} {y1b}, {xm} {y0b}, {x0} {y0b} Z"`, with `xm = (x0 + x1) / 2` (half away from zero when the sum is odd) and every number in px with exactly 2 decimals, formatted from the integers (`-5` centi-px is `-0.05`).
+    - An empty model gives an empty geometry. The model goes through `validate()`; options that cannot be drawn (width, height or node width ≤ 0, gap < 0, a height used up by the gaps of a column, or a width below `node_width × n`) are `CoreError::InvalidAmount`; sizes too large for `i128` are `Overflow`.
   - `pub enum HitTarget { Node(usize), Link(usize) }`; `impl SankeyGeometry { pub fn hit(&self, x: i64, y: i64) -> Option<HitTarget> }`: nodes first; otherwise the last-drawn link whose band contains the point. Uses the Bézier at `x` solved by bisection (40 steps, `f64` allowed: this is geometry, not money).
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `two_nodes_one_link`: A(100) → B(100), options 100 000 × 50 000, node 2 000, gap 1 000. Expect A (0, 0, 2 000, 50 000), B (98 000, 0, 2 000, 50 000), and path `"M 20.00 0.00 C 500.00 0.00, 500.00 0.00, 980.00 0.00 L 980.00 500.00 C 500.00 500.00, 500.00 500.00, 20.00 500.00 Z"`.
   - `split_scales_by_the_fullest_column`: A(100) → B(60), A → C(40), same options. Expect k = 490 per unit; A (0, 500, 2 000, 49 000); B (98 000, 0, 2 000, 29 400); C (98 000, 30 400, 2 000, 19 600); the A-side bands 500..29 900 and 29 900..49 500.
   - `bands_tile_nodes_without_gaps` over the Task 12 reference model.
   - `hit_finds_nodes_and_links`: the centre of B → `Node(1)`; (50 000, 15 000) in the split → `Link(0)`; a gap between bands → `None`.
-  - `same_input_same_geometry` (deterministic).
+  - `same_input_same_geometry` (the Task 12 reference statement built twice gives equal geometry).
   - `empty_model`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(core): sankey geometry and hit-testing`.
+  - Plus `default_options_are_1200_by_600_px`, `columns_are_stacked_in_model_order_with_the_gap_and_centred`, `the_fullest_column_sets_the_scale_for_all`, `bands_follow_cumulative_rounding`, `source_bands_follow_the_target_order`, `target_bands_follow_the_source_order`, `an_empty_column_keeps_its_slot`, `a_single_column_sits_at_x_zero`, `x_and_the_curve_midpoint_round_half_away_from_zero`, `px_has_two_decimals_and_a_sign`, `huge_values_do_not_overflow`, `invalid_options_are_rejected`, `a_broken_model_is_rejected`; and for hit-testing, `nodes_include_their_top_left_edge_and_exclude_the_bottom_right`, `links_end_where_the_node_starts`, `the_last_drawn_link_wins_where_bands_overlap`, `outside_the_picture_nothing_is_hit`, `an_empty_picture_has_nothing_to_hit`, `every_node_and_link_of_the_reference_picture_can_be_hit`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(core): sankey geometry and hit-testing`.
 
 ---
 
