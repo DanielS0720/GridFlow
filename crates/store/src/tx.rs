@@ -210,13 +210,18 @@ pub trait StoreTx: Send {
     /// ordered by date and then id.
     async fn dependents(&mut self, operation_id: Uuid) -> Result<Vec<Operation>, StoreError>;
 
-    /// The layers of `product_id` that can still be sold from: active, with something remaining,
-    /// oldest first (by date, then id).
+    /// The layers of `product_id` that can still be sold from on `through`: active, with
+    /// something remaining and dated on or before `through`, oldest first (by date, then id).
+    /// `NaiveDate::MAX` reads every open layer.
     ///
     /// A plain read. Call [`StoreTx::lock_products`] first: the product lock is what keeps
     /// another transaction from taking the same goods, so a PostgreSQL implementation does not
     /// lock the layers themselves.
-    async fn open_layers(&mut self, product_id: Uuid) -> Result<Vec<InventoryLayer>, StoreError>;
+    async fn open_layers(
+        &mut self,
+        product_id: Uuid,
+        through: NaiveDate,
+    ) -> Result<Vec<InventoryLayer>, StoreError>;
 
     /// Writes a layer of an operation already inserted, of a product locked with
     /// [`StoreTx::lock_products`].
@@ -320,6 +325,15 @@ pub trait StoreTx: Send {
     /// Writes serial movements of operations and serial items already inserted. Constraint
     /// failures are [`StoreError::Backend`], as for [`StoreTx::insert_layer`].
     async fn insert_serial_movements(&mut self, rows: &[SerialMovement]) -> Result<(), StoreError>;
+
+    /// For each of `ids` that has one, the date of the active operation of its latest `in`
+    /// movement: the day the unit last came into stock. `out` movements, movements of cancelled
+    /// operations, items without such a movement and unknown ids are left out. A plain read: the
+    /// caller holds the items' products' locks.
+    async fn serial_stock_dates(
+        &mut self,
+        ids: &[Uuid],
+    ) -> Result<BTreeMap<Uuid, NaiveDate>, StoreError>;
 
     /// The serial movements an operation made, by line number and then serial item id.
     async fn serial_movements_for_operation(

@@ -1,12 +1,12 @@
 {
-  "db_name": "PostgreSQL",
-  "query": "SELECT id, product_id, operation_id, line_no, layer_date, qty_in, cost_in, qty_remaining,\n                cost_remaining, active\n         FROM inventory_layers\n         WHERE product_id = $1 AND active AND qty_remaining > 0\n         ORDER BY layer_date, id",
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: Hyphenated\", product_id AS \"product_id!: Hyphenated\",\n                  operation_id AS \"operation_id!: Hyphenated\", line_no AS \"line_no!\",\n                  layer_date AS \"layer_date!\", qty_in AS \"qty_in!: i64\", cost_in AS \"cost_in!: i64\",\n                  qty_remaining AS \"qty_remaining!: i64\",\n                  cost_remaining AS \"cost_remaining!: i64\", active AS \"active!: bool\"\n           FROM inventory_layers\n           WHERE product_id = ? AND active = 1 AND qty_remaining > 0 AND layer_date <= ?\n           ORDER BY layer_date, id",
   "describe": {
     "columns": [
       {
+        "name": "id!: Hyphenated",
         "ordinal": 0,
-        "name": "id",
-        "type_info": "Uuid",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "inventory_layers",
@@ -15,9 +15,9 @@
         }
       },
       {
+        "name": "product_id!: Hyphenated",
         "ordinal": 1,
-        "name": "product_id",
-        "type_info": "Uuid",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "inventory_layers",
@@ -26,9 +26,9 @@
         }
       },
       {
+        "name": "operation_id!: Hyphenated",
         "ordinal": 2,
-        "name": "operation_id",
-        "type_info": "Uuid",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "inventory_layers",
@@ -37,9 +37,9 @@
         }
       },
       {
+        "name": "line_no!",
         "ordinal": 3,
-        "name": "line_no",
-        "type_info": "Int4",
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "inventory_layers",
@@ -48,9 +48,9 @@
         }
       },
       {
+        "name": "layer_date!",
         "ordinal": 4,
-        "name": "layer_date",
-        "type_info": "Date",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "inventory_layers",
@@ -59,9 +59,9 @@
         }
       },
       {
+        "name": "qty_in!: i64",
         "ordinal": 5,
-        "name": "qty_in",
-        "type_info": "Int8",
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "inventory_layers",
@@ -70,9 +70,9 @@
         }
       },
       {
+        "name": "cost_in!: i64",
         "ordinal": 6,
-        "name": "cost_in",
-        "type_info": "Int8",
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "inventory_layers",
@@ -81,9 +81,9 @@
         }
       },
       {
+        "name": "qty_remaining!: i64",
         "ordinal": 7,
-        "name": "qty_remaining",
-        "type_info": "Int8",
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "inventory_layers",
@@ -92,9 +92,9 @@
         }
       },
       {
+        "name": "cost_remaining!: i64",
         "ordinal": 8,
-        "name": "cost_remaining",
-        "type_info": "Int8",
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "inventory_layers",
@@ -103,9 +103,9 @@
         }
       },
       {
+        "name": "active!: bool",
         "ordinal": 9,
-        "name": "active",
-        "type_info": "Bool",
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "inventory_layers",
@@ -115,9 +115,7 @@
       }
     ],
     "parameters": {
-      "Left": [
-        "Uuid"
-      ]
+      "Right": 2
     },
     "nullable": [
       false,
@@ -132,5 +130,5 @@
       false
     ]
   },
-  "hash": "a9c373cc6a41f42295fb8fe0fbab7c4f2d31aa3568afb76e216a129e584de450"
+  "hash": "f19291823a8f6a1367fe354c72e34039c5907af10422691e748a8c55de3553ac"
 }

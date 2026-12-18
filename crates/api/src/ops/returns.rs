@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::error::ApiError;
 use crate::ops::document::{check_memo_and_lines, check_serials, distinct_serials, invalid};
 use crate::ops::settlement::{plan_reduction, write_settlement};
-use crate::ops::stock::{Units, moves_stock, read_units};
+use crate::ops::stock::{Units, check_arrival, moves_stock, read_units};
 use crate::ops::{Posted, PostingContext, checked_sum, referenced};
 use crate::validate;
 
@@ -388,6 +388,16 @@ async fn record_return(
     }
     let units = read_units(&mut ctx, &serials_by_product).await?;
     let source_units = source_units(&mut ctx, side, &source, &previous).await?;
+    let arrivals = match side {
+        Side::Customer => BTreeMap::new(),
+        Side::Supplier => {
+            let unit_ids: Vec<Uuid> = units
+                .values()
+                .flat_map(|found| found.values().map(|item| item.id))
+                .collect();
+            ctx.tx.serial_stock_dates(&unit_ids).await?
+        }
+    };
 
     let items = ctx.tx.open_items_for_operation(source.id).await?;
     let item_ids: Vec<Uuid> = items.iter().map(|item| item.id).collect();
@@ -479,7 +489,8 @@ async fn record_return(
             }
             Side::Supplier => {
                 let cost = if product.serial_tracked {
-                    goods.serials_out(&units, &source_units, op.id, line_no, product, line)?
+                    let unit = (&units, &arrivals, header.date);
+                    goods.serials_out(unit, &source_units, op.id, line_no, product, line)?
                 } else {
                     let layer = layers.get_mut(&src.line_no).ok_or_else(|| {
                         ApiError::Backend("a purchase line without its layer".into())
@@ -652,10 +663,12 @@ impl Goods {
 
     /// The named units of a purchase line go back to the supplier at their cost. A serial that is
     /// unknown or was not bought on that line is a `422`; one that is not in stock is
-    /// `409 serial_unavailable`.
+    /// `409 serial_unavailable`; one that came back into stock only after the return's date
+    /// (a customer returned it later) is `409 serial_unavailable_at_date`. `unit` is the units
+    /// read, the dates they last came in and the return's date.
     fn serials_out(
         &mut self,
-        units: &Units,
+        (units, arrivals, date): (&Units, &BTreeMap<Uuid, NaiveDate>, NaiveDate),
         bought: &SourceUnits,
         op_id: Uuid,
         line_no: i32,
@@ -668,6 +681,7 @@ impl Goods {
             if item.status != SerialStatus::InStock {
                 return Err(ApiError::Conflict("serial_unavailable"));
             }
+            check_arrival(arrivals, item, date)?;
             costs.push(item.cost);
             self.units
                 .push((item.id, SerialStatus::Returned, item.cost));

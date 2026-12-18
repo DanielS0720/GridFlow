@@ -3,6 +3,7 @@
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use chrono::NaiveDate;
 use gridflow_core::{CoreError, Quantity};
 use gridflow_store::StoreError;
 use serde::Serialize;
@@ -37,7 +38,8 @@ pub enum ApiError {
     LastOwner,
     /// `409` with a stable code. Besides the uniqueness codes of master data (`username_taken`,
     /// `name_taken`, `sku_taken`), operations use: `period_closed` (dated in a closed period),
-    /// `insufficient_stock`, `serial_taken` (the serial number exists for the product on a
+    /// `insufficient_stock` (see also [`ApiError::InsufficientStockAtDate`] and
+    /// [`ApiError::SerialUnavailableAtDate`]), `serial_taken` (the serial number exists for the product on a
     /// non-cancelled item),
     /// `serial_unavailable` (unknown, sold or otherwise not in stock), `layer_consumed` (stock
     /// it brought in was already used), `has_dependents` (other active operations depend on
@@ -57,6 +59,21 @@ pub enum ApiError {
         product: String,
         available: Quantity,
     },
+    /// `409 insufficient_stock_at_date`: a stock-out asked for more than the layers dated on or
+    /// before its own date still hold, although the product's open stock as a whole would cover
+    /// it (owner decision D1-A: stock that arrives later, or that later operations already took,
+    /// cannot be used). It names the product, the date and what was available on it.
+    #[error("insufficient stock for {product} on {date}: {available} available")]
+    InsufficientStockAtDate {
+        product: String,
+        date: NaiveDate,
+        available: Quantity,
+    },
+    /// `409 serial_unavailable_at_date`: a serial unit is in stock now but came in only after
+    /// the date of the operation that takes it out. It names the serial number, the owner's own
+    /// data.
+    #[error("serial {serial} was not in stock on {date}")]
+    SerialUnavailableAtDate { serial: String, date: NaiveDate },
     #[error("{0}")]
     Validation(String),
     #[error("the business has not been initialized yet")]
@@ -129,6 +146,12 @@ impl ApiError {
             ApiError::Conflict(code) => (StatusCode::CONFLICT, code),
             ApiError::OpeningExists(_) => (StatusCode::CONFLICT, "opening_exists"),
             ApiError::InsufficientStock { .. } => (StatusCode::CONFLICT, "insufficient_stock"),
+            ApiError::InsufficientStockAtDate { .. } => {
+                (StatusCode::CONFLICT, "insufficient_stock_at_date")
+            }
+            ApiError::SerialUnavailableAtDate { .. } => {
+                (StatusCode::CONFLICT, "serial_unavailable_at_date")
+            }
             ApiError::Validation(_) => (StatusCode::UNPROCESSABLE_ENTITY, "validation_error"),
             ApiError::NotInitialized => (StatusCode::CONFLICT, "not_initialized"),
             ApiError::FxSourceDisabled => (StatusCode::CONFLICT, "fx_source_disabled"),
@@ -233,6 +256,35 @@ mod tests {
         assert_eq!(
             body["message"],
             "insufficient stock for USB cable: 1.5 available"
+        );
+    }
+
+    #[tokio::test]
+    async fn error_maps_to_409_with_date() {
+        let date = NaiveDate::from_ymd_opt(2027, 1, 5).unwrap();
+        let (status, body) = render(ApiError::InsufficientStockAtDate {
+            product: "USB cable".into(),
+            date,
+            available: Quantity::from_milli(2500),
+        })
+        .await;
+        assert_eq!(status.as_u16(), 409);
+        assert_eq!(body["code"], "insufficient_stock_at_date");
+        assert_eq!(
+            body["message"],
+            "insufficient stock for USB cable on 2027-01-05: 2.5 available"
+        );
+
+        let (status, body) = render(ApiError::SerialUnavailableAtDate {
+            serial: "SN-1".into(),
+            date,
+        })
+        .await;
+        assert_eq!(status.as_u16(), 409);
+        assert_eq!(body["code"], "serial_unavailable_at_date");
+        assert_eq!(
+            body["message"],
+            "serial SN-1 was not in stock on 2027-01-05"
         );
     }
 

@@ -4,9 +4,14 @@
 //! Stock out is planned in memory first ([`StockOut::take`]), so a later line of the same
 //! operation takes from what the earlier ones left and a shortage fails before anything is
 //! written; [`StockOut::write`] then stores everything once the entry is recorded.
+//!
+//! A stock-out takes only stock that existed on its own date (owner decision D1-A): layers dated
+//! on or before it and serial units that came in by then. Later operations are never
+//! recalculated; a stock-out that cannot be met on its date is refused.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use chrono::NaiveDate;
 use gridflow_core::{CoreError, Layer, Quantity, Take, split_paid, take_fifo};
 use gridflow_store::{
     Consumption, Direction, InventoryLayer, Operation, Product, ProductKind, SerialItem,
@@ -91,7 +96,15 @@ fn take_from_layers(
 /// What an operation's lines take out of stock: FIFO consumptions of the open layers of
 /// products without serial numbers, and the named units of serial-tracked products.
 pub struct StockOut {
+    /// The operation's date: nothing that came in after it can go out.
+    date: NaiveDate,
+    /// The open layers dated on or before `date`, by product.
     layers: HashMap<Uuid, Vec<InventoryLayer>>,
+    /// What the open layers dated after `date` hold, by product: stock that exists today but
+    /// not on `date`, which only tells `insufficient_stock_at_date` from `insufficient_stock`.
+    later: HashMap<Uuid, Quantity>,
+    /// The date each serial unit read last came into stock.
+    arrivals: BTreeMap<Uuid, NaiveDate>,
     consumptions: Vec<Consumption>,
     movements: Vec<SerialMovement>,
     taken_units: Vec<Uuid>,
@@ -99,24 +112,44 @@ pub struct StockOut {
 }
 
 impl StockOut {
-    /// Reads the open layers of every product among `wanted` (ids of `products`) that is neither
-    /// a service nor serial-tracked. The products must be locked first.
+    /// Reads, for an operation dated `date`, the open layers of every product among `wanted`
+    /// (ids of `products`) that is neither a service nor serial-tracked, and the date each unit
+    /// of `units` last came into stock. The products must be locked first, and `units` read
+    /// after that lock.
     pub async fn read(
         ctx: &mut PostingContext,
         products: &HashMap<Uuid, Product>,
         wanted: impl IntoIterator<Item = Uuid>,
+        units: &Units,
+        date: NaiveDate,
     ) -> Result<Self, ApiError> {
         let mut layers: HashMap<Uuid, Vec<InventoryLayer>> = HashMap::new();
+        let mut later: HashMap<Uuid, Quantity> = HashMap::new();
         for id in wanted {
             let product = products
                 .get(&id)
                 .ok_or_else(|| ApiError::Backend("a product was not read".into()))?;
             if moves_stock(product) && !product.serial_tracked && !layers.contains_key(&id) {
-                layers.insert(id, ctx.tx.open_layers(id).await?);
+                let mut after = Quantity::ZERO;
+                for layer in ctx.tx.open_layers(id, NaiveDate::MAX).await? {
+                    if layer.date > date {
+                        after = after.checked_add(layer.qty_remaining)?;
+                    }
+                }
+                later.insert(id, after);
+                layers.insert(id, ctx.tx.open_layers(id, date).await?);
             }
         }
+        let unit_ids: Vec<Uuid> = units
+            .values()
+            .flat_map(|found| found.values().map(|item| item.id))
+            .collect();
+        let arrivals = ctx.tx.serial_stock_dates(&unit_ids).await?;
         Ok(StockOut {
+            date,
             layers,
+            later,
+            arrivals,
             consumptions: Vec::new(),
             movements: Vec::new(),
             taken_units: Vec::new(),
@@ -126,8 +159,17 @@ impl StockOut {
 
     /// Takes one line's goods out of stock and returns their cost in the base currency: nothing
     /// for a service; for a serial-tracked product the cost of each named unit, which must be in
-    /// `units` and in stock (`409 serial_unavailable`); otherwise `quantity` taken FIFO from the
-    /// layers read (`409 insufficient_stock`).
+    /// `units` and in stock (`409 serial_unavailable`) and have come in on or before the
+    /// operation's date (`409 serial_unavailable_at_date`); otherwise `quantity` taken FIFO from
+    /// the layers dated on or before the operation's date (`409 insufficient_stock_at_date` when
+    /// the open stock as a whole would cover it, `409 insufficient_stock` when not even that).
+    ///
+    /// **Invariant:** every consumption takes only from layers dated on or before it, so the
+    /// running stock is never negative on any date: for every day `d`, what the layers dated on
+    /// or before `d` brought in, minus what the consumptions of operations dated on or before
+    /// `d` took, is at least zero, because each of those consumptions took from one of those
+    /// layers and no layer gives more than it holds. The same holds for serial units, which go
+    /// out only on or after the day they last came in.
     pub fn take(
         &mut self,
         units: &Units,
@@ -148,6 +190,7 @@ impl StockOut {
                     .and_then(|found| found.get(serial))
                     .filter(|item| item.status == SerialStatus::InStock)
                     .ok_or(ApiError::Conflict("serial_unavailable"))?;
+                check_arrival(&self.arrivals, item, self.date)?;
                 costs.push(item.cost);
                 self.taken_units.push(item.id);
                 self.movements.push(SerialMovement {
@@ -164,7 +207,29 @@ impl StockOut {
             .layers
             .get_mut(&product.id)
             .ok_or_else(|| ApiError::Backend("layers of a product were not read".into()))?;
-        let takes = take_from_layers(available, quantity, &product.name)?;
+        let later = self
+            .later
+            .get(&product.id)
+            .copied()
+            .unwrap_or(Quantity::ZERO);
+        let takes = match take_from_layers(available, quantity, &product.name) {
+            Err(ApiError::InsufficientStock { product, available }) => {
+                let total = available.checked_add(later)?;
+                return Err(if total >= quantity {
+                    ApiError::InsufficientStockAtDate {
+                        product,
+                        date: self.date,
+                        available,
+                    }
+                } else {
+                    ApiError::InsufficientStock {
+                        product,
+                        available: total,
+                    }
+                });
+            }
+            other => other?,
+        };
         for take in &takes {
             self.touched.insert(take.layer_id);
             self.consumptions.push(Consumption {
@@ -213,6 +278,26 @@ impl StockOut {
         }
         Ok(())
     }
+}
+
+/// Checks that `item`, a unit in stock, came in on or before `date`, the date of the operation
+/// taking it out: `409 serial_unavailable_at_date` if it came in only later. `arrivals` is what
+/// [`gridflow_store::StoreTx::serial_stock_dates`] read for the units.
+pub fn check_arrival(
+    arrivals: &BTreeMap<Uuid, NaiveDate>,
+    item: &SerialItem,
+    date: NaiveDate,
+) -> Result<(), ApiError> {
+    let arrived = arrivals
+        .get(&item.id)
+        .ok_or_else(|| ApiError::Backend("a serial unit in stock never came in".into()))?;
+    if *arrived > date {
+        return Err(ApiError::SerialUnavailableAtDate {
+            serial: item.serial.clone(),
+            date,
+        });
+    }
+    Ok(())
 }
 
 /// Puts one line's goods into stock, worth `value` in the base currency: a layer of `quantity`,

@@ -947,3 +947,111 @@ async fn supplier_return_before_purchase_rejected() {
         assert_eq!(operation["date"], "2027-02-10");
     }
 }
+
+#[tokio::test]
+async fn supplier_return_dated_before_purchase_rejected() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let category = revenue_category(&app, &token).await;
+        let cable = cable(&app, &token, &category).await;
+        let older = purchase(
+            &app,
+            &token,
+            "2027-01-01",
+            credit(),
+            json!([line(&cable, "5", 10_000, json!("exempt"))]),
+        )
+        .await;
+        let newer = purchase(
+            &app,
+            &token,
+            "2027-01-10",
+            credit(),
+            json!([line(&cable, "5", 20_000, json!("exempt"))]),
+        )
+        .await;
+
+        let before = snapshot(&app, &token).await;
+        let early = supplier_return("2027-01-05", &newer, json!([returned(0, "1")]));
+        let (status, body) = post(&app, "/supplier-returns", &token, &early).await;
+        assert_eq!(status, 422, "{}: {body}", app.engine);
+        assert_eq!(body["code"], "validation_error", "{}", app.engine);
+        assert_eq!(
+            body["message"], "date must not be before the date of the purchase",
+            "{}",
+            app.engine
+        );
+        assert_eq!(snapshot(&app, &token).await, before, "{}", app.engine);
+
+        let from_older = supplier_return("2027-01-05", &older, json!([returned(0, "1")]));
+        let operation = created(&app, "/supplier-returns", &token, "operation", &from_older).await;
+        assert_eq!(net(&operation, "inventory"), -10_000, "{}", app.engine);
+        assert_eq!(
+            layers(&app, &older).await,
+            vec![(
+                0,
+                day("2027-01-01"),
+                "5".to_owned(),
+                50_000,
+                "4".to_owned(),
+                40_000
+            )]
+        );
+    }
+}
+
+#[tokio::test]
+async fn supplier_return_of_a_unit_back_only_later_rejected() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let laptop = product(&app, &token, "Laptop", true).await;
+        let body = json!({
+            "date": "2027-01-01", "currency": "MXN", "payment": credit(),
+            "lines": [{
+                "product_id": laptop, "quantity": "1", "unit_price": 1_000_000,
+                "tax": "exempt", "serials": ["SN1"],
+            }],
+        });
+        let bought = created(&app, "/purchases", &token, "operation", &body).await;
+        let sold = sale(
+            &app,
+            &token,
+            "2027-01-05",
+            credit(),
+            json!([{ "product_id": laptop, "quantity": "1", "unit_price": 1_500_000, "tax": "exempt", "serials": ["SN1"] }]),
+        )
+        .await;
+        let comeback = customer_return(
+            "2027-01-20",
+            &sold,
+            json!([{ "source_line_no": 0, "quantity": "1", "serials": ["SN1"] }]),
+        );
+        created(&app, "/customer-returns", &token, "operation", &comeback).await;
+
+        let before = snapshot(&app, &token).await;
+        let early = supplier_return(
+            "2027-01-10",
+            &bought,
+            json!([{ "source_line_no": 0, "quantity": "1", "serials": ["SN1"] }]),
+        );
+        let response = post(&app, "/supplier-returns", &token, &early).await;
+        assert_eq!(
+            response.1["message"], "serial SN1 was not in stock on 2027-01-10",
+            "{}",
+            app.engine
+        );
+        assert_error(&app, response, 409, "serial_unavailable_at_date");
+        assert_eq!(snapshot(&app, &token).await, before, "{}", app.engine);
+
+        let same_day = supplier_return(
+            "2027-01-20",
+            &bought,
+            json!([{ "source_line_no": 0, "quantity": "1", "serials": ["SN1"] }]),
+        );
+        created(&app, "/supplier-returns", &token, "operation", &same_day).await;
+        assert_eq!(
+            serial_statuses(&app, &token, &laptop).await,
+            vec![("SN1".to_owned(), "returned".to_owned())]
+        );
+    }
+}

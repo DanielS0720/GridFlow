@@ -645,3 +645,222 @@ async fn viewer_cannot_sell() {
         assert_eq!(status, 201, "{}", app.engine);
     }
 }
+
+fn dated_sale(date: &str, lines: Value) -> Value {
+    json!({
+        "date": date,
+        "currency": "MXN",
+        "payment": { "type": "credit" },
+        "lines": lines,
+    })
+}
+
+#[tokio::test]
+async fn backdated_sale_before_purchase_rejected() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cable = product(&app, &token, "Cable", false).await;
+        buy(&app, &token, &cable, "5", 500, "2027-01-10").await;
+
+        let early = dated_sale("2027-01-05", json!([sale_line(&cable, "1", 2000)]));
+        let response = post(&app, "/sales", &token, &early).await;
+        assert_eq!(
+            response.1["message"], "insufficient stock for Cable on 2027-01-05: 0 available",
+            "{}",
+            app.engine
+        );
+        assert_error(&app, response, 409, "insufficient_stock_at_date");
+        assert_eq!(sales_count(&app, &token).await, 0);
+        assert_eq!(stock(&app, &token, &cable).await, ("5".to_owned(), 2_500));
+
+        let same_day = dated_sale("2027-01-10", json!([sale_line(&cable, "1", 2000)]));
+        let (status, body) = post(&app, "/sales", &token, &same_day).await;
+        assert_eq!(status, 201, "{}: {body}", app.engine);
+        assert_eq!(stock(&app, &token, &cable).await, ("4".to_owned(), 2_000));
+    }
+}
+
+#[tokio::test]
+async fn backdated_sale_cannot_take_stock_used_later() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cable = product(&app, &token, "Cable", false).await;
+        buy(&app, &token, &cable, "5", 100, "2027-01-01").await;
+        buy(&app, &token, &cable, "5", 200, "2027-01-10").await;
+        let later = created(
+            &app,
+            "/sales",
+            &token,
+            "operation",
+            &dated_sale("2027-01-20", json!([sale_line(&cable, "5", 1000)])),
+        )
+        .await;
+        assert_eq!(later["lines"][0]["cost_base"], 500, "{}", app.engine);
+        let before = consumptions(&app, &later).await;
+        assert_eq!(before, vec![(0, "5".to_owned(), 500)]);
+
+        let backdated = dated_sale("2027-01-05", json!([sale_line(&cable, "3", 1000)]));
+        let response = post(&app, "/sales", &token, &backdated).await;
+        assert_eq!(
+            response.1["message"], "insufficient stock for Cable on 2027-01-05: 0 available",
+            "{}",
+            app.engine
+        );
+        assert_error(&app, response, 409, "insufficient_stock_at_date");
+
+        let id = later["id"].as_str().unwrap();
+        let (status, detail) = get(&app, &format!("/operations/{id}"), &token).await;
+        assert_eq!(status, 200, "{}: {detail}", app.engine);
+        assert_eq!(detail["operation"], later);
+        assert_eq!(consumptions(&app, &later).await, before);
+        assert_eq!(sales_count(&app, &token).await, 1);
+        assert_eq!(stock(&app, &token, &cable).await, ("5".to_owned(), 1_000));
+
+        let too_much = dated_sale("2027-01-25", json!([sale_line(&cable, "6", 1000)]));
+        let response = post(&app, "/sales", &token, &too_much).await;
+        assert_eq!(
+            response.1["message"],
+            "insufficient stock for Cable: 5 available"
+        );
+        assert_error(&app, response, 409, "insufficient_stock");
+    }
+}
+
+#[tokio::test]
+async fn backdated_sale_takes_what_later_sales_left_of_older_layers() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cable = product(&app, &token, "Cable", false).await;
+        buy(&app, &token, &cable, "5", 100, "2027-01-01").await;
+        buy(&app, &token, &cable, "5", 200, "2027-01-10").await;
+        let later = created(
+            &app,
+            "/sales",
+            &token,
+            "operation",
+            &dated_sale("2027-01-20", json!([sale_line(&cable, "4", 1000)])),
+        )
+        .await;
+        assert_eq!(later["lines"][0]["cost_base"], 400, "{}", app.engine);
+
+        let backdated = created(
+            &app,
+            "/sales",
+            &token,
+            "operation",
+            &dated_sale("2027-01-05", json!([sale_line(&cable, "1", 1000)])),
+        )
+        .await;
+        assert_eq!(backdated["lines"][0]["cost_base"], 100, "{}", app.engine);
+
+        let more = dated_sale("2027-01-05", json!([sale_line(&cable, "2", 1000)]));
+        let response = post(&app, "/sales", &token, &more).await;
+        assert_eq!(
+            response.1["message"], "insufficient stock for Cable on 2027-01-05: 0 available",
+            "{}",
+            app.engine
+        );
+        assert_error(&app, response, 409, "insufficient_stock_at_date");
+    }
+}
+
+#[tokio::test]
+async fn backdated_sale_takes_only_older_layers() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cable = product(&app, &token, "Cable", false).await;
+        buy(&app, &token, &cable, "5", 100, "2027-01-01").await;
+        buy(&app, &token, &cable, "5", 200, "2027-01-10").await;
+
+        let operation = created(
+            &app,
+            "/sales",
+            &token,
+            "operation",
+            &dated_sale("2027-01-05", json!([sale_line(&cable, "2", 1000)])),
+        )
+        .await;
+        assert_eq!(operation["lines"][0]["cost_base"], 200, "{}", app.engine);
+        assert_eq!(net(&operation, "cost_of_sales"), 200);
+        assert_eq!(
+            consumptions(&app, &operation).await,
+            vec![(0, "2".to_owned(), 200)]
+        );
+        assert_eq!(stock(&app, &token, &cable).await, ("8".to_owned(), 1_300));
+    }
+}
+
+#[tokio::test]
+async fn serial_sold_before_it_arrived_rejected() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let laptop = product(&app, &token, "Laptop", true).await;
+        let purchase = json!({
+            "date": "2027-01-10",
+            "currency": "MXN",
+            "payment": { "type": "credit" },
+            "lines": [{
+                "product_id": laptop, "quantity": "2", "unit_price": 1000, "tax": "exempt",
+                "serials": ["SN-1", "SN-2"],
+            }],
+        });
+        created(&app, "/purchases", &token, "operation", &purchase).await;
+
+        let early = dated_sale(
+            "2027-01-09",
+            json!([serial_sale_line(&laptop, "1", json!(["SN-1"]))]),
+        );
+        let response = post(&app, "/sales", &token, &early).await;
+        assert_eq!(
+            response.1["message"], "serial SN-1 was not in stock on 2027-01-09",
+            "{}",
+            app.engine
+        );
+        assert_error(&app, response, 409, "serial_unavailable_at_date");
+        assert_eq!(sales_count(&app, &token).await, 0);
+        assert_eq!(
+            serial_statuses(&app, &token, &laptop).await,
+            vec![
+                ("SN-1".to_owned(), "in_stock".to_owned()),
+                ("SN-2".to_owned(), "in_stock".to_owned()),
+            ]
+        );
+
+        let sold = created(
+            &app,
+            "/sales",
+            &token,
+            "operation",
+            &dated_sale(
+                "2027-01-12",
+                json!([serial_sale_line(&laptop, "1", json!(["SN-1"]))]),
+            ),
+        )
+        .await;
+        let comeback = json!({
+            "date": "2027-01-20",
+            "sale_id": sold["id"],
+            "lines": [{ "source_line_no": 0, "quantity": "1", "serials": ["SN-1"] }],
+        });
+        created(&app, "/customer-returns", &token, "operation", &comeback).await;
+
+        let between = dated_sale(
+            "2027-01-15",
+            json!([serial_sale_line(&laptop, "2", json!(["SN-2", "SN-1"]))]),
+        );
+        let response = post(&app, "/sales", &token, &between).await;
+        assert_eq!(
+            response.1["message"], "serial SN-1 was not in stock on 2027-01-15",
+            "{}",
+            app.engine
+        );
+        assert_error(&app, response, 409, "serial_unavailable_at_date");
+
+        let after = dated_sale(
+            "2027-01-20",
+            json!([serial_sale_line(&laptop, "1", json!(["SN-1"]))]),
+        );
+        let (status, body) = post(&app, "/sales", &token, &after).await;
+        assert_eq!(status, 201, "{}: {body}", app.engine);
+    }
+}

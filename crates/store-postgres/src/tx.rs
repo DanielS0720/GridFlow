@@ -250,8 +250,12 @@ impl StoreTx for PgTx {
         operations::dependents(&mut self.tx, operation_id).await
     }
 
-    async fn open_layers(&mut self, product_id: Uuid) -> Result<Vec<InventoryLayer>, StoreError> {
-        inventory::open_layers(&mut *self.tx, product_id).await
+    async fn open_layers(
+        &mut self,
+        product_id: Uuid,
+        through: NaiveDate,
+    ) -> Result<Vec<InventoryLayer>, StoreError> {
+        inventory::open_layers(&mut *self.tx, product_id, through).await
     }
 
     async fn insert_layer(&mut self, layer: &InventoryLayer) -> Result<(), StoreError> {
@@ -333,6 +337,13 @@ impl StoreTx for PgTx {
         operation_id: Uuid,
     ) -> Result<Vec<SerialMovement>, StoreError> {
         inventory::serial_movements_for_operation(&mut *self.tx, operation_id).await
+    }
+
+    async fn serial_stock_dates(
+        &mut self,
+        ids: &[Uuid],
+    ) -> Result<BTreeMap<Uuid, NaiveDate>, StoreError> {
+        inventory::serial_stock_dates(&mut self.tx, ids).await
     }
 
     async fn insert_cost_adjustments(&mut self, rows: &[CostAdjustment]) -> Result<(), StoreError> {

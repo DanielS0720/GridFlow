@@ -184,7 +184,7 @@ pub async fn adjust(
             taking.push(line.product_id);
         }
     }
-    let mut out = StockOut::read(&mut ctx, &products, taking).await?;
+    let mut out = StockOut::read(&mut ctx, &products, taking, &units, request.date).await?;
 
     let mut op = ctx.new_operation(
         OperationKind::InventoryAdjustment,
