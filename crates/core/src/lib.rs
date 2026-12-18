@@ -29,8 +29,9 @@ pub use money::Money;
 pub use posting::EntryBuilder;
 pub use quantity::Quantity;
 pub use report::{
-    DateRange, FiscalCalendar, IsrBasis, IsrConfig, IsrEstimate, PeriodSpec, RESICO_PF_BRACKETS,
-    TaxRegime, Trend, change_bp, estimate_isr, margin_bp, resico_month, trend,
+    AccountTotal, DateRange, FiscalCalendar, IncomeStatement, IsrBasis, IsrConfig, IsrEstimate,
+    LineKey, PeriodSpec, RESICO_PF_BRACKETS, Section, StatementLine, TaxRegime, Trend, change_bp,
+    estimate_isr, margin_bp, resico_month, trend,
 };
 pub use rounding::round_to_minor;
 pub use settle::{OpenBalance, Settlement, settle, split_paid};
