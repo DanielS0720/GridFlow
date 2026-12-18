@@ -705,9 +705,9 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
   - `GET /reports/money-accounts` → per account `{ id, name, currency, opening, inflows, outflows, closing, closing_base, movements, movements_truncated }` for the range (`limit` 1000 movements per report).
   - `GET /reports/fixed-assets` → `as_of`, rows `{ id, name, category, acquired_on, cost, accumulated, book_value, depreciation_in_period, status }`. Accumulation adds the projected unposted months ≤ `as_of` for assets not disposed by then.
 
-- [ ] **Step 1: Write the failing tests** (both engines): `inventory_value_equals_ledger_at_as_of` (Review Focus 2); `inventory_shrinkage_of_period`; `receivables_ageing_buckets` (due dates 10, 40, 70 and 100 days before `as_of`, one not yet due, one without due date); `receivables_total_equals_ledger_at_month_end` (after a partial collection in the next month); `payables_total_equals_minus_ledger`; `money_report_opening_plus_flows_equals_closing`; `fixed_assets_report_projects_unposted_months`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): inventory, receivables, payables, money and fixed-asset reports`.
+- [x] **Step 1: Write the failing tests** (both engines): `inventory_value_equals_ledger_at_as_of` (Review Focus 2); `inventory_shrinkage_of_period`; `receivables_ageing_buckets` (due dates 10, 40, 70 and 100 days before `as_of`, one not yet due, one without due date); `receivables_total_equals_ledger_at_month_end` (after a partial collection in the next month); `payables_total_equals_minus_ledger`; `money_report_opening_plus_flows_equals_closing`; `fixed_assets_report_projects_unposted_months`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): inventory, receivables, payables, money and fixed-asset reports`.
 
 ---
 
