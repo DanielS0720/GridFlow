@@ -12,6 +12,7 @@ mod posting;
 mod quantity;
 mod report;
 mod rounding;
+pub mod sankey;
 mod settle;
 mod share;
 mod tax;
