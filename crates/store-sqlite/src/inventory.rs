@@ -292,9 +292,10 @@ pub(crate) async fn consumptions_for_operation<'e>(
         .collect()
 }
 
-/// The items of a product whose serial is in `serials`, in that order, once each. Looked up one
-/// serial at a time, which keeps the order and the exact (byte for byte) match without escaping
-/// the serials into a query.
+/// The items of a product whose serial is in `serials`, in that order, once each: for each serial
+/// the live item (`in_stock` or `sold`) if there is one, else the newest item by id that is not
+/// cancelled. Looked up one serial at a time, which keeps the order and the exact (byte for
+/// byte) match without escaping the serials into a query.
 pub(crate) async fn serial_items(
     conn: &mut SqliteConnection,
     product_id: Uuid,
@@ -310,7 +311,9 @@ pub(crate) async fn serial_items(
             r#"SELECT id AS "id!: Hyphenated", product_id AS "product_id!: Hyphenated",
                       serial AS "serial!", cost AS "cost!: i64", status AS "status!"
                FROM serial_items
-               WHERE product_id = ? AND serial = ? AND status <> 'cancelled'"#,
+               WHERE product_id = ? AND serial = ? AND status <> 'cancelled'
+               ORDER BY status IN ('in_stock', 'sold') DESC, id DESC
+               LIMIT 1"#,
             product_id.hyphenated(),
             serial
         )
@@ -353,13 +356,13 @@ pub(crate) async fn insert_serial_item(
     conn: &mut SqliteConnection,
     item: &SerialItem,
 ) -> Result<(), StoreError> {
-    // `ON CONFLICT DO NOTHING` names only the (product, serial) rule of the items that are not
-    // cancelled, so an id that already exists is still an error, and a taken serial is told
-    // apart without failing the statement.
+    // `ON CONFLICT DO NOTHING` names only the (product, serial) rule of the live items (in stock
+    // or sold), so an id that already exists is still an error, and a taken serial is told apart
+    // without failing the statement.
     let result = sqlx::query!(
         "INSERT INTO serial_items (id, product_id, serial, cost, status)
          VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT (product_id, serial) WHERE status <> 'cancelled' DO NOTHING",
+         ON CONFLICT (product_id, serial) WHERE status IN ('in_stock', 'sold') DO NOTHING",
         item.id.hyphenated(),
         item.product_id.hyphenated(),
         item.serial,
@@ -373,6 +376,17 @@ pub(crate) async fn insert_serial_item(
         return Err(StoreError::Conflict("serial_taken"));
     }
     Ok(())
+}
+
+/// The error of changing a serial item's status or cost. The only unique rule an update can
+/// break is the (product, serial) rule of the live items: making an item live while another live
+/// item has its serial is `Conflict("serial_taken")`.
+fn serial_status_error(error: sqlx::Error) -> StoreError {
+    if is_violation(&error, ErrorKind::UniqueViolation) {
+        StoreError::Conflict("serial_taken")
+    } else {
+        range_write_error(SERIAL_COST)(error)
+    }
 }
 
 pub(crate) async fn set_serial_status(
@@ -389,7 +403,7 @@ pub(crate) async fn set_serial_status(
     )
     .execute(&mut *conn)
     .await
-    .map_err(range_write_error(SERIAL_COST))?;
+    .map_err(serial_status_error)?;
     if result.rows_affected() == 0 {
         return Err(StoreError::NotFound);
     }
@@ -543,7 +557,7 @@ pub(crate) async fn serial_items_for_product<'e>(
                   serial AS "serial!", cost AS "cost!: i64", status AS "status!"
            FROM serial_items
            WHERE product_id = ?1 AND (?2 IS NULL OR status = ?2)
-           ORDER BY serial"#,
+           ORDER BY serial, id"#,
         product_id.hyphenated(),
         status.map(|status| status.key())
     )

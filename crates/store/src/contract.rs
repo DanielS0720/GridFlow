@@ -94,6 +94,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(cost_adjustments_round_trip);
     run_check!(serial_items_unique_per_product);
     run_check!(serial_items_lookup_and_status);
+    run_check!(returned_and_written_off_serials_are_free);
     run_check!(serial_movements_round_trip);
     run_check!(serial_stock_dates_follow_the_latest_active_arrival);
     run_check!(tx_serial_item_locks_serialize);
@@ -255,7 +256,7 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
         Ok(Vec::new()),
         "fresh store users"
     );
-    assert_eq!(store.schema_version().await, Ok(5), "schema_version");
+    assert_eq!(store.schema_version().await, Ok(6), "schema_version");
     assert_eq!(
         store
             .account_balance(
@@ -289,7 +290,7 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
     assert_eq!(store.settings().await, Ok(settings), "stored settings");
     assert_eq!(
         store.schema_version().await,
-        Ok(5),
+        Ok(6),
         "schema_version after use"
     );
 
@@ -4431,6 +4432,155 @@ async fn serial_items_unique_per_product<S: Store>(store: &S) {
         Ok(vec![first, second, sold, reused, lower_case]),
         "the rolled-back serial was never stored and the refused writes left nothing"
     );
+}
+
+async fn returned_and_written_off_serials_are_free<S: Store>(store: &S) {
+    init_owner(store).await;
+    let phones = stocked_product(store, "PHONE", true).await;
+    let laptops = stocked_product(store, "LAPTOP", true).await;
+    let wanted = |serials: &[&str]| {
+        serials
+            .iter()
+            .map(|serial| (*serial).to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    let first = serial_item(0x10, phones.id, "SN-1", 100, SerialStatus::InStock);
+    commit_serial_items(store, std::slice::from_ref(&first)).await;
+    let mut tx = begin(store).await;
+    tx.set_serial_status(first.id, SerialStatus::Returned, None)
+        .await
+        .expect("set_serial_status");
+    let again = serial_item(0x11, phones.id, "SN-1", 110, SerialStatus::InStock);
+    tx.insert_serial_item(&again)
+        .await
+        .expect("a returned item does not hold its serial");
+    let returned_first = SerialItem {
+        status: SerialStatus::Returned,
+        ..first.clone()
+    };
+    assert_eq!(
+        tx.serial_items(phones.id, &wanted(&["SN-1"])).await,
+        Ok(vec![again.clone()]),
+        "the lookup finds the live item, not the returned one"
+    );
+    assert_eq!(
+        tx.insert_serial_item(&serial_item(
+            0x12,
+            phones.id,
+            "SN-1",
+            120,
+            SerialStatus::InStock
+        ))
+        .await,
+        Err(StoreError::Conflict("serial_taken")),
+        "the serial is taken again by its live item"
+    );
+    tx.commit().await.expect("commit");
+
+    let mut tx = begin(store).await;
+    tx.set_serial_status(again.id, SerialStatus::Sold, None)
+        .await
+        .expect("set_serial_status");
+    assert_eq!(
+        tx.insert_serial_item(&serial_item(
+            0x13,
+            phones.id,
+            "SN-1",
+            130,
+            SerialStatus::InStock
+        ))
+        .await,
+        Err(StoreError::Conflict("serial_taken")),
+        "a sold item still holds its serial"
+    );
+    tx.set_serial_status(again.id, SerialStatus::WrittenOff, None)
+        .await
+        .expect("set_serial_status");
+    let third = serial_item(0x14, phones.id, "SN-1", 140, SerialStatus::InStock);
+    tx.insert_serial_item(&third)
+        .await
+        .expect("a written-off item does not hold its serial");
+    let written_off_again = SerialItem {
+        status: SerialStatus::WrittenOff,
+        ..again.clone()
+    };
+    assert_eq!(
+        tx.serial_items(phones.id, &wanted(&["SN-1"])).await,
+        Ok(vec![third.clone()])
+    );
+    tx.commit().await.expect("commit");
+    assert_eq!(
+        store.serial_items_for_product(phones.id, None).await,
+        Ok(vec![returned_first, written_off_again, third.clone()]),
+        "every item of the serial is kept, units sharing a serial by id"
+    );
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.set_serial_status(first.id, SerialStatus::InStock, None)
+            .await,
+        Err(StoreError::Conflict("serial_taken")),
+        "a returned item cannot come back while a live item has its serial"
+    );
+    drop(tx);
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.set_serial_status(again.id, SerialStatus::Sold, Some(1))
+            .await,
+        Err(StoreError::Conflict("serial_taken")),
+        "nor can a written-off item be sold"
+    );
+    drop(tx);
+    let mut tx = begin(store).await;
+    tx.set_serial_status(third.id, SerialStatus::Sold, Some(150))
+        .await
+        .expect("a live item changes between live statuses");
+    tx.set_serial_status(first.id, SerialStatus::WrittenOff, None)
+        .await
+        .expect("an item that is not live changes freely");
+    drop(tx);
+    assert_eq!(
+        store
+            .serial_items_for_product(phones.id, Some(SerialStatus::InStock))
+            .await,
+        Ok(vec![third.clone()]),
+        "the refused and dropped changes left nothing"
+    );
+
+    let old_returned = serial_item(0x20, phones.id, "SN-2", 200, SerialStatus::Returned);
+    let new_written_off = serial_item(0x21, phones.id, "SN-2", 210, SerialStatus::WrittenOff);
+    let cancelled = serial_item(0x22, phones.id, "SN-2", 220, SerialStatus::Cancelled);
+    commit_serial_items(store, &[new_written_off.clone(), cancelled, old_returned]).await;
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.serial_items(phones.id, &wanted(&["SN-2"])).await,
+        Ok(vec![new_written_off.clone()]),
+        "with no live item, the newest by id, never a cancelled one"
+    );
+    drop(tx);
+
+    let old_live = serial_item(0x30, phones.id, "SN-3", 300, SerialStatus::InStock);
+    let new_returned = serial_item(0x31, phones.id, "SN-3", 310, SerialStatus::Returned);
+    commit_serial_items(store, &[new_returned, old_live.clone()]).await;
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.serial_items(phones.id, &wanted(&["SN-3", "SN-2", "SN-1", "SN-3"]))
+            .await,
+        Ok(vec![old_live.clone(), new_written_off.clone(), third,]),
+        "a live item wins over a newer one that is not live, in the order asked"
+    );
+    drop(tx);
+
+    let elsewhere = serial_item(0x40, laptops.id, "SN-1", 900, SerialStatus::InStock);
+    commit_serial_items(store, std::slice::from_ref(&elsewhere)).await;
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.serial_items(laptops.id, &wanted(&["SN-1"])).await,
+        Ok(vec![elsewhere]),
+        "only the items of the product"
+    );
+    drop(tx);
 }
 
 async fn serial_items_lookup_and_status<S: Store>(store: &S) {

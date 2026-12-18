@@ -369,9 +369,9 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
   - `StoreTx::serial_items(product_id, serials)`: for each serial, the live item (`in_stock` or `sold`) if there is one, else the newest by id.
   - Cancelling a supplier return or a write-off adjustment that would bring an item back to `in_stock` while another live item has its serial → `409 serial_taken`, nothing written.
 
-- [ ] **Step 1: Write the failing tests:** contract `returned_and_written_off_serials_are_free`; API `serial_reused_after_supplier_return` (buy SN1, return it to the supplier, buy SN1 again → 201, two items, one `returned`, one `in_stock`); `serial_reused_after_write_off`; `sold_serial_still_blocks` (409 `serial_taken`); `cancel_supplier_return_when_serial_reused` → 409 `serial_taken`; `sale_picks_the_live_item`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(store): reuse serial numbers of returned or written-off units`.
+- [x] **Step 1: Write the failing tests:** contract `returned_and_written_off_serials_are_free`; API `serial_reused_after_supplier_return` (buy SN1, return it to the supplier, buy SN1 again → 201, two items, one `returned`, one `in_stock`); `serial_reused_after_write_off`; `sold_serial_still_blocks` (409 `serial_taken`); `cancel_supplier_return_when_serial_reused` → 409 `serial_taken`; `sale_picks_the_live_item`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(store): reuse serial numbers of returned or written-off units`.
 
 ---
 

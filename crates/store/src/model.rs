@@ -566,6 +566,16 @@ keyed_enum! {
     }
 }
 
+impl SerialStatus {
+    /// Whether a unit with this status holds its serial number: only `in_stock` and `sold` do.
+    /// The serial of a unit that was returned to the supplier, written off or cancelled is free
+    /// for another unit, while a `sold` unit keeps it because a customer return brings that same
+    /// unit back to `in_stock`.
+    pub fn is_live(self) -> bool {
+        matches!(self, SerialStatus::InStock | SerialStatus::Sold)
+    }
+}
+
 keyed_enum! {
     /// Which way a serial-tracked unit moved in an operation.
     Direction {
@@ -612,7 +622,9 @@ pub struct Consumption {
     pub cost: i64,
 }
 
-/// One unit of a serial-tracked product. A serial is unique within its product.
+/// One unit of a serial-tracked product. A serial is held by at most one live unit
+/// ([`SerialStatus::is_live`]) of its product; units returned to the supplier, written off or
+/// cancelled free it, so the same serial can appear on several items.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SerialItem {
     pub id: Uuid,
@@ -954,6 +966,16 @@ mod tests {
         assert_eq!(SerialStatus::from_key("In_Stock"), None);
         assert_eq!(SerialStatus::from_key("written-off"), None);
         assert_eq!(Direction::from_key("IN"), None);
+    }
+
+    #[test]
+    fn only_units_in_stock_or_sold_are_live() {
+        let live: Vec<_> = SerialStatus::ALL
+            .iter()
+            .filter(|status| status.is_live())
+            .map(SerialStatus::key)
+            .collect();
+        assert_eq!(live, ["in_stock", "sold"]);
     }
 
     #[test]

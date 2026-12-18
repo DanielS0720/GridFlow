@@ -21,7 +21,10 @@
 //! and before writing them, so no method locks layers. A layer or serial item read before its
 //! product was locked may already be stale and must be read again after the lock before a rule
 //! is checked on it. Serial items are locked by [`StoreTx::serial_items`] and
-//! [`StoreTx::lock_serial_items`], always after their products.
+//! [`StoreTx::lock_serial_items`], always after their products. Each call takes its rows in
+//! ascending id, but a cancellation may call `serial_items` after `lock_serial_items` and so lock
+//! units with lower ids after higher ones; that cannot deadlock because the product lock, taken
+//! first, already serializes every transaction that touches that product's serial items.
 
 use std::collections::BTreeMap;
 
@@ -297,15 +300,19 @@ pub trait StoreTx: Send {
         operation_id: Uuid,
     ) -> Result<Vec<Consumption>, StoreError>;
 
-    /// The items of `product_id` whose serial is in `serials`, of any status but `cancelled`, in
-    /// the order of `serials`. Unknown serials, and serials whose only items are cancelled, are
-    /// skipped, and a repeated serial is returned once, at its first position. A product has at
-    /// most one item that is not cancelled per serial.
+    /// The items of `product_id` whose serial is in `serials`, in the order of `serials`: for each
+    /// serial, the live item (`in_stock` or `sold`) if there is one, else the newest item by id
+    /// that is not `cancelled` (one that was `returned` to the supplier or `written_off`). Unknown
+    /// serials, and serials whose only items are cancelled, are skipped, and a repeated serial is
+    /// returned once, at its first position. A product has at most one live item per serial; the
+    /// serial of an item that is not live is free for a new one, so a serial can have several
+    /// items. A caller that asks whether a serial is taken looks at the status of what it gets
+    /// ([`SerialStatus::is_live`](crate::SerialStatus::is_live)), not at whether it got anything.
     ///
-    /// On PostgreSQL the rows are taken `FOR UPDATE`, in ascending id order, so a status change
-    /// cannot race with a cancellation; the caller holds the product's lock first (products
-    /// before items), which is what serializes operations on the same product. On SQLite this is
-    /// a plain read.
+    /// On PostgreSQL every item of those serials that is not cancelled is taken `FOR UPDATE`, in
+    /// ascending id order, so a status change cannot race with a cancellation; the caller holds
+    /// the product's lock first (products before items), which is what serializes operations on
+    /// the same product. On SQLite this is a plain read.
     async fn serial_items(
         &mut self,
         product_id: Uuid,
@@ -322,14 +329,18 @@ pub trait StoreTx: Send {
 
     /// Writes a serial item of a product locked with [`StoreTx::lock_products`].
     ///
-    /// A serial the product already has on an item that is not cancelled fails with
-    /// `Conflict("serial_taken")` and leaves the transaction usable; cancelled items do not
-    /// count. A negative cost fails with [`StoreError::Invalid`]; other constraint failures are
+    /// A serial the product already has on a live item (`in_stock` or `sold`) fails with
+    /// `Conflict("serial_taken")` and leaves the transaction usable; items that are `returned`,
+    /// `written_off` or `cancelled` do not count. A negative cost fails with [`StoreError::Invalid`]; other constraint failures are
     /// [`StoreError::Backend`], as for [`StoreTx::insert_layer`].
     async fn insert_serial_item(&mut self, item: &SerialItem) -> Result<(), StoreError>;
 
     /// Changes the status of a serial item and, with `Some`, its cost. [`StoreError::NotFound`]
-    /// for an unknown id; a negative cost fails with [`StoreError::Invalid`].
+    /// for an unknown id; a negative cost fails with [`StoreError::Invalid`]. Making an item live
+    /// (`in_stock` or `sold`) while another live item of the same product has its serial fails
+    /// with `Conflict("serial_taken")`; callers check first (cancelling a supplier return or a
+    /// write-off does), so this is a second guard. On PostgreSQL that failure aborts the
+    /// transaction, so the caller rolls it back.
     async fn set_serial_status(
         &mut self,
         id: Uuid,

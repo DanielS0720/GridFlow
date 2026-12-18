@@ -1,8 +1,8 @@
 mod common;
 
 use common::{
-    TestApp, account, assert_error, created, engines, get, net, operations, post, product, stock,
-    vat16,
+    TestApp, account, assert_error, created, engines, get, net, operations, post, product,
+    serial_statuses, stock, vat16,
 };
 use serde_json::{Value, json};
 
@@ -299,6 +299,193 @@ async fn serial_rules() {
         assert_eq!(stock(&app, &token, &cable).await, ("0".to_owned(), 0));
         let (_, serials) = get(&app, &format!("/products/{laptop}/serials"), &token).await;
         assert_eq!(serials["serials"].as_array().unwrap().len(), 1);
+    }
+}
+
+async fn buy(app: &TestApp, token: &str, product_id: &str, date: &str, serial: &str) -> Value {
+    let body = json!({
+        "date": date,
+        "currency": "MXN",
+        "payment": { "type": "credit" },
+        "lines": [{ "product_id": product_id, "quantity": "1", "unit_price": 1000, "tax": "exempt", "serials": [serial] }],
+    });
+    created(app, "/purchases", token, "operation", &body).await
+}
+
+async fn give_back(app: &TestApp, token: &str, bought: &Value, serial: &str) -> Value {
+    let body = json!({
+        "date": "2027-01-20",
+        "purchase_id": bought["id"],
+        "lines": [{ "source_line_no": 0, "quantity": "1", "serials": [serial] }],
+    });
+    created(app, "/supplier-returns", token, "operation", &body).await
+}
+
+async fn sell(app: &TestApp, token: &str, product_id: &str, serial: &str) -> (u16, Value) {
+    let body = json!({
+        "date": "2027-02-10",
+        "currency": "MXN",
+        "payment": { "type": "credit" },
+        "lines": [{ "product_id": product_id, "quantity": "1", "unit_price": 5000, "tax": "exempt", "serials": [serial] }],
+    });
+    post(app, "/sales", token, &body).await
+}
+
+async fn statuses(app: &TestApp, token: &str, product_id: &str) -> Vec<(String, String)> {
+    let mut found = serial_statuses(app, token, product_id).await;
+    found.sort();
+    found
+}
+
+fn unit(serial: &str, status: &str) -> (String, String) {
+    (serial.to_owned(), status.to_owned())
+}
+
+#[tokio::test]
+async fn serial_reused_after_supplier_return() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let laptop = product(&app, &token, "Laptop", true).await;
+        let first = buy(&app, &token, &laptop, "2027-01-10", "SN1").await;
+        give_back(&app, &token, &first, "SN1").await;
+        assert_eq!(stock(&app, &token, &laptop).await, ("0".to_owned(), 0));
+
+        buy(&app, &token, &laptop, "2027-01-25", "SN1").await;
+        assert_eq!(
+            statuses(&app, &token, &laptop).await,
+            vec![unit("SN1", "in_stock"), unit("SN1", "returned")],
+            "{}",
+            app.engine
+        );
+        assert_eq!(
+            stock(&app, &token, &laptop).await,
+            ("1".to_owned(), 1000),
+            "{}",
+            app.engine
+        );
+
+        let again = json!({
+            "date": "2027-01-26",
+            "currency": "MXN",
+            "payment": { "type": "credit" },
+            "lines": [serial_line(&laptop, "1", json!(["SN1"]))],
+        });
+        assert_error(
+            &app,
+            post(&app, "/purchases", &token, &again).await,
+            409,
+            "serial_taken",
+        );
+    }
+}
+
+#[tokio::test]
+async fn serial_reused_after_write_off() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let laptop = product(&app, &token, "Laptop", true).await;
+        buy(&app, &token, &laptop, "2027-01-10", "SN1").await;
+        let written_off = json!({
+            "date": "2027-01-20",
+            "lines": [{ "product_id": laptop, "kind": "shrinkage", "direction": "out", "quantity": "1", "serials": ["SN1"] }],
+        });
+        created(
+            &app,
+            "/inventory-adjustments",
+            &token,
+            "operation",
+            &written_off,
+        )
+        .await;
+        assert_eq!(
+            statuses(&app, &token, &laptop).await,
+            vec![unit("SN1", "written_off")]
+        );
+
+        buy(&app, &token, &laptop, "2027-01-25", "SN1").await;
+        assert_eq!(
+            statuses(&app, &token, &laptop).await,
+            vec![unit("SN1", "in_stock"), unit("SN1", "written_off")],
+            "{}",
+            app.engine
+        );
+        assert_eq!(stock(&app, &token, &laptop).await, ("1".to_owned(), 1000));
+    }
+}
+
+#[tokio::test]
+async fn sold_serial_still_blocks() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let laptop = product(&app, &token, "Laptop", true).await;
+        buy(&app, &token, &laptop, "2027-01-10", "SN1").await;
+        let (status, sold) = sell(&app, &token, &laptop, "SN1").await;
+        assert_eq!(status, 201, "{}: {sold}", app.engine);
+
+        let again = json!({
+            "date": "2027-02-11",
+            "currency": "MXN",
+            "payment": { "type": "credit" },
+            "lines": [serial_line(&laptop, "1", json!(["SN1"]))],
+        });
+        assert_error(
+            &app,
+            post(&app, "/purchases", &token, &again).await,
+            409,
+            "serial_taken",
+        );
+        assert_eq!(
+            statuses(&app, &token, &laptop).await,
+            vec![unit("SN1", "sold")]
+        );
+        assert_eq!(operations(&app, &token).await.len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn sale_picks_the_live_item() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let laptop = product(&app, &token, "Laptop", true).await;
+        let first = buy(&app, &token, &laptop, "2027-01-10", "SN1").await;
+        give_back(&app, &token, &first, "SN1").await;
+        let body = json!({
+            "date": "2027-01-25",
+            "currency": "MXN",
+            "payment": { "type": "credit" },
+            "lines": [{ "product_id": laptop, "quantity": "1", "unit_price": 2000, "tax": "exempt", "serials": ["SN1"] }],
+        });
+        created(&app, "/purchases", &token, "operation", &body).await;
+
+        let (status, sold) = sell(&app, &token, &laptop, "SN1").await;
+        assert_eq!(status, 201, "{}: {sold}", app.engine);
+        assert_eq!(
+            net(&sold["operation"], "cost_of_sales"),
+            2000,
+            "{}",
+            app.engine
+        );
+        assert_eq!(
+            statuses(&app, &token, &laptop).await,
+            vec![unit("SN1", "returned"), unit("SN1", "sold")],
+            "{}",
+            app.engine
+        );
+
+        let second = buy(&app, &token, &laptop, "2027-01-13", "SN3").await;
+        give_back(&app, &token, &second, "SN3").await;
+        assert_error(
+            &app,
+            sell(&app, &token, &laptop, "SN3").await,
+            409,
+            "serial_unavailable",
+        );
+        assert_error(
+            &app,
+            sell(&app, &token, &laptop, "SN1").await,
+            409,
+            "serial_unavailable",
+        );
     }
 }
 

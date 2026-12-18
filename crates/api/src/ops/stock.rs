@@ -32,7 +32,9 @@ pub fn moves_stock(product: &Product) -> bool {
 
 /// Reads the serial items that exist among `serials_by_product`, one read per product in
 /// ascending product id, as the lock order of [`gridflow_store::StoreTx`] asks. The products must
-/// be locked first.
+/// be locked first. For a serial with several items (one returned to the supplier or written off
+/// and a new one) it holds the live item, else the newest by id: a caller asking whether a serial
+/// is taken uses [`any_live`] or [`holds`], not the mere presence of an item.
 pub async fn read_units(
     ctx: &mut PostingContext,
     serials_by_product: &BTreeMap<Uuid, Vec<String>>,
@@ -52,6 +54,22 @@ pub async fn read_units(
         );
     }
     Ok(units)
+}
+
+/// Whether `serial` of `product_id` is held by a live unit in `units`: one in stock or sold. A
+/// unit that was returned to the supplier or written off does not hold it.
+pub fn holds(units: &Units, product_id: Uuid, serial: &str) -> bool {
+    units
+        .get(&product_id)
+        .and_then(|found| found.get(serial))
+        .is_some_and(|item| item.status.is_live())
+}
+
+/// Whether any serial in `units` is held by a live unit; see [`holds`].
+pub fn any_live(units: &Units) -> bool {
+    units
+        .values()
+        .any(|found| found.values().any(|item| item.status.is_live()))
 }
 
 /// Takes `quantity` from `layers`, oldest first, and leaves the layers as they stand afterwards,

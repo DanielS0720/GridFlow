@@ -871,6 +871,70 @@ async fn supplier_return_of_a_serial_unit() {
 }
 
 #[tokio::test]
+async fn second_return_of_a_returned_unit_stays_unavailable_after_its_serial_is_reused() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let laptop = product(&app, &token, "Laptop", true).await;
+        let buy = |date: &'static str, price: i64, serials: Value| {
+            json!({
+                "date": date, "currency": "MXN", "payment": credit(),
+                "lines": [{
+                    "product_id": laptop, "quantity": serials.as_array().unwrap().len().to_string(),
+                    "unit_price": price, "tax": "exempt", "serials": serials,
+                }],
+            })
+        };
+        let first = created(
+            &app,
+            "/purchases",
+            &token,
+            "operation",
+            &buy("2027-01-10", 1_000_000, json!(["SN1", "SN2"])),
+        )
+        .await;
+        let one = json!([{ "source_line_no": 0, "quantity": "1", "serials": ["SN1"] }]);
+        let body = supplier_return("2027-01-20", &first, one.clone());
+        created(&app, "/supplier-returns", &token, "operation", &body).await;
+        let second = created(
+            &app,
+            "/purchases",
+            &token,
+            "operation",
+            &buy("2027-01-25", 2_000_000, json!(["SN1"])),
+        )
+        .await;
+
+        let before = snapshot(&app, &token).await;
+        let again = supplier_return("2027-02-01", &first, one.clone());
+        assert_error(
+            &app,
+            post(&app, "/supplier-returns", &token, &again).await,
+            409,
+            "serial_unavailable",
+        );
+        assert_eq!(snapshot(&app, &token).await, before, "{}", app.engine);
+
+        let body = supplier_return("2027-02-01", &second, one);
+        let operation = created(&app, "/supplier-returns", &token, "operation", &body).await;
+        assert_eq!(net(&operation, "inventory"), -2_000_000, "{}", app.engine);
+        assert_eq!(
+            serial_movements(&app, &operation).await,
+            vec![(0, "out".to_owned(), 2_000_000)]
+        );
+        let mut statuses = serial_statuses(&app, &token, &laptop).await;
+        statuses.sort();
+        assert_eq!(
+            statuses,
+            vec![
+                ("SN1".to_owned(), "returned".to_owned()),
+                ("SN1".to_owned(), "returned".to_owned()),
+                ("SN2".to_owned(), "in_stock".to_owned())
+            ]
+        );
+    }
+}
+
+#[tokio::test]
 async fn return_before_sale_rejected() {
     for app in engines().await {
         let token = app.owner_token().await;

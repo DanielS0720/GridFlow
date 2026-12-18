@@ -5,7 +5,9 @@
 //!
 //! - layers it created must be untouched and become inactive; serial units it brought in must be
 //!   in stock and become `cancelled` (a customer return's go back to `sold`);
-//! - what it took from layers goes back on them; serial units it took out are back in stock;
+//! - what it took from layers goes back on them; serial units it took out are back in stock,
+//!   unless a unit returned to the supplier or written off would then share its serial number
+//!   with another live unit (`409 serial_taken`: the serial was bought or counted in again);
 //! - cost it took off layers or serial units (a purchase discount) is added back, while they are
 //!   untouched or in stock;
 //! - its own open items become inactive with nothing outstanding; what it settled of other open
@@ -186,6 +188,34 @@ pub async fn cancel(
         .into_iter()
         .map(|unit| (unit.id, unit))
         .collect();
+    // A unit returned to the supplier or written off has let go of its serial number, and the
+    // number may belong to a new unit since. Bringing the old one back into stock then would
+    // give two live units the same serial. The products are locked, so what `serial_items` reads
+    // is what stays until the commit; this runs before any write and in the lock order, before
+    // the open items.
+    for movement in &movements {
+        let Some(unit) = units.get(&movement.serial_item_id) else {
+            continue;
+        };
+        if movement.direction != Direction::Out
+            || !matches!(
+                unit.status,
+                SerialStatus::Returned | SerialStatus::WrittenOff
+            )
+        {
+            continue;
+        }
+        let holders = ctx
+            .tx
+            .serial_items(unit.product_id, std::slice::from_ref(&unit.serial))
+            .await?;
+        if holders
+            .iter()
+            .any(|holder| holder.id != unit.id && holder.status.is_live())
+        {
+            return Err(ApiError::Conflict("serial_taken"));
+        }
+    }
     let own = ctx.tx.open_items_for_operation(id).await?;
     let settlements = ctx.tx.settlements_for_operation(id).await?;
     let item_ids: Vec<Uuid> = own

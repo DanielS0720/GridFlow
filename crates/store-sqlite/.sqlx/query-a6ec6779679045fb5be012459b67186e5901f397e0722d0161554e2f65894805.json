@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: Hyphenated\", product_id AS \"product_id!: Hyphenated\",\n                      serial AS \"serial!\", cost AS \"cost!: i64\", status AS \"status!\"\n               FROM serial_items\n               WHERE product_id = ? AND serial = ? AND status <> 'cancelled'",
+  "query": "SELECT id AS \"id!: Hyphenated\", product_id AS \"product_id!: Hyphenated\",\n                  serial AS \"serial!\", cost AS \"cost!: i64\", status AS \"status!\"\n           FROM serial_items\n           WHERE product_id = ?1 AND (?2 IS NULL OR status = ?2)\n           ORDER BY serial, id",
   "describe": {
     "columns": [
       {
@@ -70,5 +70,5 @@
       false
     ]
   },
-  "hash": "d7a50c78354b461c7f22b357c88bf406d19dc4b84fb1c602adff53469c6cd6c3"
+  "hash": "a6ec6779679045fb5be012459b67186e5901f397e0722d0161554e2f65894805"
 }
