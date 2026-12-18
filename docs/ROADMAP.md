@@ -101,7 +101,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T20 | Reportes de inventario, por cobrar/por pagar, cuentas de dinero y activos fijos | [#67](https://github.com/DanielS0720/GridFlow/pull/67) | ✅ |
 | T21 | Fuentes incluidas, Inter (D5-A), y SVG del Sankey | [#68](https://github.com/DanielS0720/GridFlow/pull/68) | ✅ |
 | T22 | Endpoints del Sankey en SVG y PNG | [#69](https://github.com/DanielS0720/GridFlow/pull/69) | ✅ |
-| T23 | Motor de PDF con Typst y PDF del estado de resultados | — | ✅ |
+| T23 | Motor de PDF con Typst y PDF del estado de resultados | [#70](https://github.com/DanielS0720/GridFlow/pull/70) | ✅ |
 | T24 | PDF de los otros siete reportes y el paquete completo | — | 📝 |
 | T25 | Escenario de un trimestre, documentación y tiempos | — | 📝 |
 
