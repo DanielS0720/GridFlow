@@ -791,9 +791,9 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
   - `GET /reports/{expenses|sales|inventory|vat|receivables|payables|money-accounts|fixed-assets}/pdf?…` with Spanish/English file names.
   - `GET /reports/package/pdf?…`: one PDF with a cover (logo, business, period), then the eight reports in §8.2 order, each starting on a new page. The data is the same JSON the endpoints return.
 
-- [ ] **Step 1: Write the failing tests** (SQLite): `each_report_pdf_renders_in_both_languages` (one shared dataset; 9 templates × 2 languages; each text contains its title); `package_has_all_sections_in_order`; `long_tables_break_across_pages` (60 products → more than one page, header repeated).
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): pdf for every report and the report package`.
+- [x] **Step 1: Write the failing tests** (SQLite): `each_report_pdf_renders_in_both_languages` (one shared dataset; 9 templates × 2 languages; each text contains its title); `package_has_all_sections_in_order`; `long_tables_break_across_pages` (60 products → more than one page, header repeated).
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): pdf for every report and the report package`.
 
 ---
 

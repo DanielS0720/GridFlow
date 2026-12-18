@@ -4,12 +4,12 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 use chrono::{NaiveDate, Utc};
-use common::{TestApp, category_id, created, patch, post, spawn_app_at};
+use common::{TestApp, account, category_id, created, patch, post, spawn_app_at, vat16};
 use gridflow_api::AppState;
 use gridflow_api::clock::FixedClock;
-use gridflow_api::reports::pdf::{DocumentSummary, PdfDocument};
+use gridflow_api::reports::pdf::{DocumentSummary, PdfDocument, Template};
 use gridflow_api::reports::query::ReportQuery;
-use gridflow_api::routes::reports::income_statement_pdf_document;
+use gridflow_api::routes::reports::{income_statement_pdf_document, pdf_document};
 use gridflow_core::sankey::LayoutOptions;
 use gridflow_store::Logo;
 use reqwest::header::HeaderMap;
@@ -37,9 +37,13 @@ impl Download {
 }
 
 async fn fetch(app: &TestApp, query: &str, token: Option<&str>) -> Download {
+    fetch_report(app, "income-statement", query, token).await
+}
+
+async fn fetch_report(app: &TestApp, path: &str, query: &str, token: Option<&str>) -> Download {
     let mut request = app
         .client
-        .get(app.url(&format!("/api/v1/reports/income-statement/pdf?{query}")));
+        .get(app.url(&format!("/api/v1/reports/{path}/pdf?{query}")));
     if let Some(token) = token {
         request = request.bearer_auth(token);
     }
@@ -52,7 +56,11 @@ async fn fetch(app: &TestApp, query: &str, token: Option<&str>) -> Download {
 }
 
 async fn pdf(app: &TestApp, token: &str, query: &str) -> Download {
-    let download = fetch(app, query, Some(token)).await;
+    report_pdf(app, token, "income-statement", query).await
+}
+
+async fn report_pdf(app: &TestApp, token: &str, path: &str, query: &str) -> Download {
+    let download = fetch_report(app, path, query, Some(token)).await;
     assert_eq!(
         download.status,
         200,
@@ -63,16 +71,24 @@ async fn pdf(app: &TestApp, token: &str, query: &str) -> Download {
     download
 }
 
-async fn document(app: &TestApp, query: &str) -> PdfDocument {
-    let state = AppState {
+fn state(app: &TestApp) -> AppState {
+    AppState {
         store: app.store().clone(),
         fx: None,
         clock: Arc::new(FixedClock(today())),
-    };
+    }
+}
+
+async fn document(app: &TestApp, query: &str) -> PdfDocument {
     let request: ReportQuery = serde_urlencoded::from_str(query).unwrap();
-    income_statement_pdf_document(&state, request)
+    income_statement_pdf_document(&state(app), request)
         .await
         .unwrap()
+}
+
+async fn report_document(app: &TestApp, template: Template, query: &str) -> PdfDocument {
+    let request: ReportQuery = serde_urlencoded::from_str(query).unwrap();
+    pdf_document(&state(app), template, request).await.unwrap()
 }
 
 async fn summary(app: &TestApp, query: &str) -> DocumentSummary {
@@ -476,4 +492,305 @@ async fn an_unavailable_sankey_is_explained_in_the_pdf() {
     assert!(inspected.text.contains(TOO_MANY_ES), "{}", inspected.text);
     assert!(inspected.text.contains("Gasto 0"));
     assert!(!inspected.text.contains(UNAVAILABLE_ES));
+}
+
+struct Report {
+    template: Template,
+    path: &'static str,
+    es: &'static str,
+    en: &'static str,
+    es_file: &'static str,
+    en_file: &'static str,
+    sample: &'static str,
+}
+
+const REPORTS: [Report; 9] = [
+    Report {
+        template: Template::IncomeStatement,
+        path: "income-statement",
+        es: "Estado de resultados",
+        en: "Income statement",
+        es_file: "estado-de-resultados",
+        en_file: "income-statement",
+        sample: "Ventas",
+    },
+    Report {
+        template: Template::Expenses,
+        path: "expenses",
+        es: "Desglose de gastos",
+        en: "Expense breakdown",
+        es_file: "desglose-de-gastos",
+        en_file: "expense-breakdown",
+        sample: "Renta",
+    },
+    Report {
+        template: Template::Sales,
+        path: "sales",
+        es: "Ventas por categoría y producto",
+        en: "Sales by category and product",
+        es_file: "ventas",
+        en_file: "sales",
+        sample: "Repair",
+    },
+    Report {
+        template: Template::Inventory,
+        path: "inventory",
+        es: "Inventario",
+        en: "Inventory",
+        es_file: "inventario",
+        en_file: "inventory",
+        sample: "CableCAB-17$10.00$70.00",
+    },
+    Report {
+        template: Template::Vat,
+        path: "vat",
+        es: "IVA en flujo de efectivo",
+        en: "VAT, cash basis",
+        es_file: "iva",
+        en_file: "vat",
+        sample: "$8.00",
+    },
+    Report {
+        template: Template::Receivables,
+        path: "receivables",
+        es: "Cuentas por cobrar",
+        en: "Receivables",
+        es_file: "cuentas-por-cobrar",
+        en_file: "receivables",
+        sample: "$120.00",
+    },
+    Report {
+        template: Template::Payables,
+        path: "payables",
+        es: "Cuentas por pagar",
+        en: "Payables",
+        es_file: "cuentas-por-pagar",
+        en_file: "payables",
+        sample: "$30.00",
+    },
+    Report {
+        template: Template::MoneyAccounts,
+        path: "money-accounts",
+        es: "Cuentas de dinero",
+        en: "Money accounts",
+        es_file: "cuentas-de-dinero",
+        en_file: "money-accounts",
+        sample: "Banco",
+    },
+    Report {
+        template: Template::FixedAssets,
+        path: "fixed-assets",
+        es: "Activos fijos",
+        en: "Fixed assets",
+        es_file: "activos-fijos",
+        en_file: "fixed-assets",
+        sample: "Escritorio",
+    },
+];
+
+async fn full_month(app: &TestApp, token: &str) {
+    profit_month(app, token).await;
+    let bank = account(app, token, "Banco", "MXN").await;
+    let cable = id(&created(
+        app,
+        "/products",
+        token,
+        "product",
+        &json!({ "name": "Cable", "sku": "CAB-1", "kind": "resale", "unit": "pza" }),
+    )
+    .await);
+    let purchase = json!({
+        "date": "2027-03-02",
+        "currency": "MXN",
+        "payment": { "type": "credit", "due_date": "2027-03-20" },
+        "lines": [{ "product_id": cable, "quantity": "10", "unit_price": 1_000, "tax": vat16() }],
+    });
+    created(app, "/purchases", token, "operation", &purchase).await;
+    let sale = json!({
+        "date": "2027-03-10",
+        "currency": "MXN",
+        "payment": { "type": "cash", "money_account_id": bank },
+        "lines": [{ "product_id": cable, "quantity": "2", "unit_price": 2_500, "tax": vat16() }],
+    });
+    created(app, "/sales", token, "operation", &sale).await;
+    let shrinkage = json!({
+        "date": "2027-03-12",
+        "lines": [{ "product_id": cable, "kind": "shrinkage", "direction": "out", "quantity": "1" }],
+    });
+    created(
+        app,
+        "/inventory-adjustments",
+        token,
+        "operation",
+        &shrinkage,
+    )
+    .await;
+    let desk = json!({
+        "date": "2027-03-01",
+        "currency": "MXN",
+        "payment": { "type": "credit" },
+        "name": "Escritorio",
+        "category": "furniture",
+        "subtotal": 9_999_400_000_i64,
+        "tax": "exempt",
+        "in_service_date": "2027-03-01",
+    });
+    created(app, "/fixed-assets", token, "operation", &desk).await;
+    let laptop = json!({
+        "date": "2027-03-01",
+        "currency": "MXN",
+        "payment": { "type": "credit" },
+        "name": "Laptop",
+        "category": "computer",
+        "subtotal": 500_000,
+        "tax": "exempt",
+        "in_service_date": "2027-03-01",
+    });
+    created(app, "/fixed-assets", token, "operation", &laptop).await;
+    let (_, assets) = common::get(app, "/fixed-assets", token).await;
+    let laptop = assets["fixed_assets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|asset| asset["name"] == "Laptop")
+        .unwrap();
+    let path = format!("/fixed-assets/{}/disposal", id(laptop));
+    let (status, disposal) = post(app, &path, token, &json!({ "date": "2027-03-20" })).await;
+    assert_eq!(status, 201, "{disposal}");
+}
+
+#[tokio::test]
+async fn each_report_pdf_renders_in_both_languages() {
+    let app = spawn_app_at(today()).await;
+    let token = app.owner_token().await;
+    full_month(&app, &token).await;
+
+    for report in &REPORTS {
+        let download = report_pdf(&app, &token, report.path, MARCH).await;
+        assert_eq!(
+            download.header("content-disposition"),
+            format!("attachment; filename=\"{}-2027-03.pdf\"", report.es_file)
+        );
+        assert_eq!(download.header("cache-control"), "no-store");
+        for (lang, title, file) in [
+            ("es", report.es, report.es_file),
+            ("en", report.en, report.en_file),
+        ] {
+            let query = format!("{MARCH}&lang={lang}");
+            let document = report_document(&app, report.template, &query).await;
+            assert_eq!(document.filename, format!("{file}-2027-03.pdf"));
+            let inspected = document.inspect().unwrap();
+            let text = &inspected.text;
+            assert!(text.contains(title), "{title:?} not in {text}");
+            assert!(text.contains("Acme Supplies"), "{text}");
+            assert!(
+                text.contains(report.sample),
+                "{:?} not in {text}",
+                report.sample
+            );
+            assert!(inspected.pages_mm.iter().all(|page| *page == (210, 297)));
+            assert!(inspected.overlaps.is_empty(), "{:?}", inspected.overlaps);
+        }
+    }
+
+    let anonymous = fetch_report(&app, "vat", MARCH, None).await;
+    assert_eq!(anonymous.status, 401);
+    let refused = fetch_report(&app, "sales", "period=month&year=2027", Some(&token)).await;
+    assert_eq!(refused.status, 422);
+    let assets = report_document(&app, Template::FixedAssets, MARCH).await;
+    let text = assets.inspect().unwrap().text;
+    for expected in [
+        "Costo total$99,994,000.00",
+        "Valor en libros$99,994,000.00",
+        "LaptopEquipo de cómputo2027-03-01$5,000.00$0.00—",
+        "Totales$99,994,000.00$0.00$99,994,000.00",
+    ] {
+        assert!(text.contains(expected), "{expected:?} not in {text}");
+    }
+    let inventory = report_document(&app, Template::Inventory, "as_of=2027-03-31").await;
+    assert_eq!(inventory.filename, "inventario-2027-03.pdf");
+}
+
+#[tokio::test]
+async fn package_has_all_sections_in_order() {
+    let app = spawn_app_at(today()).await;
+    let token = app.owner_token().await;
+    full_month(&app, &token).await;
+    put_logo(&app, &token, "image/png", png_logo()).await;
+
+    let download = report_pdf(&app, &token, "package", MARCH).await;
+    assert_eq!(
+        download.header("content-disposition"),
+        "attachment; filename=\"paquete-de-reportes-2027-03.pdf\""
+    );
+    let package = report_document(&app, Template::Package, MARCH).await;
+    let inspected = package.inspect().unwrap();
+    let pages = &inspected.page_texts;
+    assert_eq!(pages.len(), inspected.pages_mm.len());
+    for expected in ["Paquete de reportes", "Acme Supplies", "marzo de 2027"] {
+        assert!(
+            pages[0].contains(expected),
+            "{expected:?} not in {}",
+            pages[0]
+        );
+    }
+    let mut previous = 0;
+    for report in &REPORTS {
+        let page = pages
+            .iter()
+            .position(|text| text.contains(report.es))
+            .unwrap_or_else(|| panic!("{} is missing", report.es));
+        assert!(page > previous, "{} on page {page}", report.es);
+        assert!(pages[page].contains(report.sample), "{}", pages[page]);
+        previous = page;
+    }
+    assert!(inspected.images >= 11, "{}", inspected.images);
+    assert!(inspected.overlaps.is_empty(), "{:?}", inspected.overlaps);
+
+    let english = report_document(&app, Template::Package, &format!("{MARCH}&lang=en")).await;
+    assert_eq!(english.filename, "report-package-2027-03.pdf");
+    let refused = fetch_report(
+        &app,
+        "package",
+        "period=month&year=2027&month=3&as_of=2027-03-31",
+        Some(&token),
+    )
+    .await;
+    assert_eq!(refused.status, 422);
+}
+
+#[tokio::test]
+async fn long_tables_break_across_pages() {
+    let app = spawn_app_at(today()).await;
+    let token = app.owner_token().await;
+    let sales = category_id(&app, &token, "revenue", "Ventas").await;
+    let mut lines = Vec::new();
+    for index in 0..60 {
+        let product = service(&app, &token, &format!("Servicio {index:02}"), &sales).await;
+        lines.push(json!({
+            "product_id": product, "quantity": "1", "unit_price": 1_000 + index, "tax": "exempt",
+        }));
+    }
+    let body = json!({
+        "date": "2027-03-05",
+        "currency": "MXN",
+        "payment": { "type": "credit" },
+        "lines": lines,
+    });
+    created(&app, "/sales", &token, "operation", &body).await;
+
+    let document = report_document(&app, Template::Sales, &format!("{MARCH}&compare=none")).await;
+    let inspected = document.inspect().unwrap();
+    let pages = &inspected.page_texts;
+    assert!(pages.len() > 1, "{} pages", pages.len());
+    let header = "ProductoCantidadIngresosCostoUtilidadbrutaMargen";
+    assert!(compact(&pages[0]).contains(header), "{}", pages[0]);
+    let last = compact(pages.last().unwrap());
+    assert!(last.contains(header), "{last}");
+    for index in 0..60 {
+        assert!(
+            inspected.text.contains(&format!("Servicio {index:02}")),
+            "{index}"
+        );
+    }
 }

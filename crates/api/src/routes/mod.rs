@@ -110,4 +110,13 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(reports::payables))
         .routes(routes!(reports::money_accounts))
         .routes(routes!(reports::fixed_assets))
+        .routes(routes!(reports::expenses_pdf))
+        .routes(routes!(reports::sales_pdf))
+        .routes(routes!(reports::inventory_pdf))
+        .routes(routes!(reports::vat_pdf))
+        .routes(routes!(reports::receivables_pdf))
+        .routes(routes!(reports::payables_pdf))
+        .routes(routes!(reports::money_accounts_pdf))
+        .routes(routes!(reports::fixed_assets_pdf))
+        .routes(routes!(reports::package_pdf))
 }

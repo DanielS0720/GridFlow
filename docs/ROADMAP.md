@@ -102,7 +102,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T21 | Fuentes incluidas, Inter (D5-A), y SVG del Sankey | [#68](https://github.com/DanielS0720/GridFlow/pull/68) | ✅ |
 | T22 | Endpoints del Sankey en SVG y PNG | [#69](https://github.com/DanielS0720/GridFlow/pull/69) | ✅ |
 | T23 | Motor de PDF con Typst y PDF del estado de resultados | [#70](https://github.com/DanielS0720/GridFlow/pull/70) | ✅ |
-| T24 | PDF de los otros siete reportes y el paquete completo | — | 📝 |
+| T24 | PDF de los otros siete reportes y el paquete completo | [#72](https://github.com/DanielS0720/GridFlow/pull/72) | ✅ |
 | T25 | Escenario de un trimestre, documentación y tiempos | — | 📝 |
 
 ## Decisiones pendientes del dueño
