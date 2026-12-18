@@ -4,6 +4,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use axum::Router;
+use clock::Clock;
 use fx::FxSource;
 use gridflow_store::Store;
 use tokio::net::TcpListener;
@@ -12,6 +13,7 @@ use utoipa_axum::router::OpenApiRouter;
 
 pub mod auth;
 pub mod cli;
+pub mod clock;
 pub mod config;
 pub mod dto;
 pub mod error;
@@ -20,6 +22,7 @@ pub mod fx;
 pub mod logo;
 pub mod openapi;
 pub mod ops;
+pub mod reports;
 pub mod routes;
 pub(crate) mod validate;
 
@@ -32,6 +35,8 @@ pub struct AppState {
     pub store: Arc<dyn Store>,
     /// Where exchange-rate suggestions come from; `None` when no source is configured.
     pub fx: Option<Arc<dyn FxSource>>,
+    /// Where "today" comes from for business dates (the period close, the reports).
+    pub clock: Arc<dyn Clock>,
 }
 
 /// The path prefix of every API route.

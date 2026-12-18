@@ -1,0 +1,284 @@
+//! The fixed texts of the reports in Spanish and English (spec §16: a static table, no i18n
+//! library). Names the user typed (categories, products, contacts, the business) are never
+//! translated and never come from here.
+
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+/// The language of a report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Lang {
+    Es,
+    En,
+}
+
+impl Lang {
+    /// Every language, Spanish first.
+    pub const ALL: &'static [Lang] = &[Lang::Es, Lang::En];
+
+    /// The stable code: `es` or `en`, as stored in `settings.report_language`.
+    pub fn key(&self) -> &'static str {
+        match self {
+            Lang::Es => "es",
+            Lang::En => "en",
+        }
+    }
+
+    /// The inverse of [`Lang::key`].
+    pub fn from_key(key: &str) -> Option<Lang> {
+        Lang::ALL.iter().copied().find(|lang| lang.key() == key)
+    }
+}
+
+/// Every fixed text a report shows: titles, statement lines and Sankey nodes, column headers,
+/// tax regimes and notes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Label {
+    IncomeStatementTitle,
+    ExpensesTitle,
+    SalesTitle,
+    InventoryTitle,
+    VatTitle,
+    ReceivablesTitle,
+    PayablesTitle,
+    MoneyAccountsTitle,
+    FixedAssetsTitle,
+    Revenue,
+    OtherIncome,
+    NetLoss,
+    CostOfSales,
+    GrossProfit,
+    Shrinkage,
+    OperatingExpenses,
+    OperatingProfit,
+    Depreciation,
+    OtherExpenses,
+    ProfitBeforeTax,
+    IncomeTax,
+    IncomeTaxRecorded,
+    EstimatedIncomeTax,
+    NetProfit,
+    Uncategorized,
+    OtherUncategorized,
+    FxGain,
+    FxLoss,
+    ColumnItem,
+    ColumnAmount,
+    ColumnMargin,
+    ColumnShare,
+    ColumnPrevious,
+    ColumnLastYear,
+    ColumnChange,
+    RegimeNone,
+    RegimeResicoPf,
+    RegimeActividadEmpresarial,
+    RegimePersonaMoralGeneral,
+    RegimeCustom,
+    NoteIsrEstimate,
+    NoteIsrRecordedInformative,
+    NoteIsrConfigInvalid,
+    NoteUnpostedDepreciation,
+    NoteSankeyUnavailable,
+    NoData,
+}
+
+impl Label {
+    /// Every label, in declaration order.
+    pub const ALL: &'static [Label] = &[
+        Label::IncomeStatementTitle,
+        Label::ExpensesTitle,
+        Label::SalesTitle,
+        Label::InventoryTitle,
+        Label::VatTitle,
+        Label::ReceivablesTitle,
+        Label::PayablesTitle,
+        Label::MoneyAccountsTitle,
+        Label::FixedAssetsTitle,
+        Label::Revenue,
+        Label::OtherIncome,
+        Label::NetLoss,
+        Label::CostOfSales,
+        Label::GrossProfit,
+        Label::Shrinkage,
+        Label::OperatingExpenses,
+        Label::OperatingProfit,
+        Label::Depreciation,
+        Label::OtherExpenses,
+        Label::ProfitBeforeTax,
+        Label::IncomeTax,
+        Label::IncomeTaxRecorded,
+        Label::EstimatedIncomeTax,
+        Label::NetProfit,
+        Label::Uncategorized,
+        Label::OtherUncategorized,
+        Label::FxGain,
+        Label::FxLoss,
+        Label::ColumnItem,
+        Label::ColumnAmount,
+        Label::ColumnMargin,
+        Label::ColumnShare,
+        Label::ColumnPrevious,
+        Label::ColumnLastYear,
+        Label::ColumnChange,
+        Label::RegimeNone,
+        Label::RegimeResicoPf,
+        Label::RegimeActividadEmpresarial,
+        Label::RegimePersonaMoralGeneral,
+        Label::RegimeCustom,
+        Label::NoteIsrEstimate,
+        Label::NoteIsrRecordedInformative,
+        Label::NoteIsrConfigInvalid,
+        Label::NoteUnpostedDepreciation,
+        Label::NoteSankeyUnavailable,
+        Label::NoData,
+    ];
+
+    /// The Spanish and the English text.
+    fn texts(self) -> (&'static str, &'static str) {
+        match self {
+            Label::IncomeStatementTitle => ("Estado de resultados", "Income statement"),
+            Label::ExpensesTitle => ("Desglose de gastos", "Expense breakdown"),
+            Label::SalesTitle => (
+                "Ventas por categoría y producto",
+                "Sales by category and product",
+            ),
+            Label::InventoryTitle => ("Inventario", "Inventory"),
+            Label::VatTitle => ("IVA en flujo de efectivo", "VAT, cash basis"),
+            Label::ReceivablesTitle => ("Cuentas por cobrar", "Receivables"),
+            Label::PayablesTitle => ("Cuentas por pagar", "Payables"),
+            Label::MoneyAccountsTitle => ("Cuentas de dinero", "Money accounts"),
+            Label::FixedAssetsTitle => ("Activos fijos", "Fixed assets"),
+            Label::Revenue => ("Ingresos", "Revenue"),
+            Label::OtherIncome => ("Otros ingresos", "Other income"),
+            Label::NetLoss => ("Pérdida neta", "Net loss"),
+            Label::CostOfSales => ("Costo de ventas", "Cost of sales"),
+            Label::GrossProfit => ("Utilidad bruta", "Gross profit"),
+            Label::Shrinkage => ("Mermas", "Shrinkage"),
+            Label::OperatingExpenses => ("Gastos de operación", "Operating expenses"),
+            Label::OperatingProfit => ("Utilidad de operación", "Operating profit"),
+            Label::Depreciation => ("Depreciación", "Depreciation"),
+            Label::OtherExpenses => ("Otros gastos", "Other expenses"),
+            Label::ProfitBeforeTax => ("Utilidad antes de impuestos", "Profit before tax"),
+            Label::IncomeTax => ("ISR", "Income tax"),
+            Label::IncomeTaxRecorded => (
+                "ISR registrado en el periodo",
+                "Income tax recorded in the period",
+            ),
+            Label::EstimatedIncomeTax => ("ISR estimado", "Estimated income tax"),
+            Label::NetProfit => ("Utilidad neta", "Net profit"),
+            Label::Uncategorized => ("Sin categoría", "Uncategorized"),
+            Label::OtherUncategorized => ("Otros sin categoría", "Other, uncategorized"),
+            Label::FxGain => ("Ganancia cambiaria", "Exchange gain"),
+            Label::FxLoss => ("Pérdida cambiaria", "Exchange loss"),
+            Label::ColumnItem => ("Concepto", "Item"),
+            Label::ColumnAmount => ("Importe", "Amount"),
+            Label::ColumnMargin => ("Margen", "Margin"),
+            Label::ColumnShare => ("% de ingresos", "% of revenue"),
+            Label::ColumnPrevious => ("Periodo anterior", "Previous period"),
+            Label::ColumnLastYear => ("Mismo periodo del año anterior", "Same period last year"),
+            Label::ColumnChange => ("Variación", "Change"),
+            Label::RegimeNone => ("Sin régimen fiscal", "No tax regime"),
+            Label::RegimeResicoPf => ("RESICO personas físicas", "RESICO for individuals"),
+            Label::RegimeActividadEmpresarial => (
+                "Actividad empresarial y profesional",
+                "Business and professional activity",
+            ),
+            Label::RegimePersonaMoralGeneral => (
+                "Persona moral, régimen general",
+                "Corporation, general regime",
+            ),
+            Label::RegimeCustom => ("Tasa personalizada", "Custom rate"),
+            Label::NoteIsrEstimate => (
+                "El ISR estimado es una aproximación informativa según el régimen fiscal configurado; no es un cálculo para declarar.",
+                "The estimated income tax is an informative approximation for the configured tax regime, not a figure to file.",
+            ),
+            Label::NoteIsrRecordedInformative => (
+                "Con el ISR estimado activo, el ISR registrado en el periodo se muestra solo como dato informativo y no se resta de la utilidad neta.",
+                "While the income tax estimate is on, the income tax recorded in the period is shown for information only and is not subtracted from net profit.",
+            ),
+            Label::NoteIsrConfigInvalid => (
+                "La configuración del régimen fiscal no es válida, por lo que no se calculó el ISR estimado.",
+                "The tax regime setting is not valid, so no income tax estimate was made.",
+            ),
+            Label::NoteUnpostedDepreciation => (
+                "Incluye la depreciación de meses aún no cerrados, calculada al consultar.",
+                "Includes the depreciation of months not closed yet, computed on request.",
+            ),
+            Label::NoteSankeyUnavailable => (
+                "El diagrama de flujo no está disponible para este periodo porque algún total es negativo.",
+                "The flow diagram is not available for this period because a total is negative.",
+            ),
+            Label::NoData => ("Sin datos para este periodo", "No data for this period"),
+        }
+    }
+}
+
+/// The text of `label` in `lang`.
+pub fn text(lang: Lang, label: Label) -> &'static str {
+    let (es, en) = label.texts();
+    match lang {
+        Lang::Es => es,
+        Lang::En => en,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn every_label_has_both_languages() {
+        for lang in Lang::ALL {
+            let mut seen = HashSet::new();
+            for label in Label::ALL {
+                let found = text(*lang, *label);
+                assert!(!found.trim().is_empty(), "{lang:?} {label:?}");
+                assert!(seen.insert(found), "{lang:?} repeats {found:?}");
+            }
+        }
+        for label in Label::ALL {
+            assert_ne!(
+                text(Lang::Es, *label),
+                text(Lang::En, *label),
+                "{label:?} is not translated"
+            );
+        }
+    }
+
+    #[test]
+    fn labels_are_listed_once() {
+        let unique: HashSet<Label> = Label::ALL.iter().copied().collect();
+        assert_eq!(unique.len(), Label::ALL.len());
+    }
+
+    #[test]
+    fn sankey_and_statement_names() {
+        assert_eq!(
+            text(Lang::Es, Label::OtherUncategorized),
+            "Otros sin categoría"
+        );
+        assert_eq!(
+            text(Lang::En, Label::OtherUncategorized),
+            "Other, uncategorized"
+        );
+        assert_eq!(
+            text(Lang::Es, Label::ProfitBeforeTax),
+            "Utilidad antes de impuestos"
+        );
+        assert_eq!(text(Lang::En, Label::ProfitBeforeTax), "Profit before tax");
+        assert_eq!(text(Lang::Es, Label::EstimatedIncomeTax), "ISR estimado");
+        assert_eq!(text(Lang::En, Label::NetLoss), "Net loss");
+    }
+
+    #[test]
+    fn languages_round_trip() {
+        for lang in Lang::ALL {
+            assert_eq!(Lang::from_key(lang.key()), Some(*lang));
+        }
+        assert_eq!(Lang::from_key("fr"), None);
+        assert_eq!(Lang::from_key("ES"), None);
+    }
+}

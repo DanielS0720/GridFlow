@@ -2,7 +2,7 @@
 
 use axum::Json;
 use axum::extract::State;
-use chrono::{NaiveDate, Utc};
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -69,7 +69,7 @@ pub async fn close_period(
     OwnerOnly(owner): OwnerOnly,
     ApiJson(request): ApiJson<ClosePeriodRequest>,
 ) -> Result<Json<ClosePeriodResponse>, ApiError> {
-    let today = Utc::now().date_naive();
+    let today = state.clock.today();
     let closed = close(&state.store, owner.user.id, request.through, today).await?;
     Ok(Json(ClosePeriodResponse {
         closed_through: closed.closed_through,
