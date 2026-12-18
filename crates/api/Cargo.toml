@@ -26,10 +26,12 @@ gridflow-store-postgres = { path = "../store-postgres" }
 gridflow-store-sqlite = { path = "../store-sqlite" }
 image = { workspace = true }
 reqwest = { workspace = true, features = ["rustls-no-provider"] }
+resvg = { workspace = true }
 rust_decimal = { workspace = true }
 rpassword = { workspace = true }
 rustls = { workspace = true }
 serde = { workspace = true }
+serde_urlencoded = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }

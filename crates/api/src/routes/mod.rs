@@ -99,6 +99,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(opening::create_opening))
         .routes(routes!(exchange_rates::suggested_exchange_rate))
         .routes(routes!(reports::income_statement))
+        .routes(routes!(reports::income_statement_sankey_svg))
+        .routes(routes!(reports::income_statement_sankey_png))
         .routes(routes!(reports::expenses))
         .routes(routes!(reports::sales))
         .routes(routes!(reports::vat))

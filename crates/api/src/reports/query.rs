@@ -1,13 +1,18 @@
 //! The query every report takes (`period`, `year`, `month`, `quarter`, `from`, `to`, `compare`,
 //! `lang`, `as_of`) and what it resolves to.
 
+use std::ops::RangeInclusive;
+
 use chrono::{Datelike, Months, NaiveDate};
+use gridflow_core::sankey::LayoutOptions;
 use gridflow_core::{DateRange, FiscalCalendar, PeriodSpec};
 use gridflow_store::BusinessSettings;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use utoipa::{IntoParams, ToSchema};
 
 use super::i18n::Lang;
+use super::png;
 use crate::error::ApiError;
 
 /// The longest custom range: five years, so a report never walks an unbounded number of months.
@@ -284,6 +289,138 @@ impl ReportQuery {
     }
 }
 
+/// The width of a Sankey image, in px, and the one it has without `width`.
+const WIDTHS: RangeInclusive<u32> = 400..=4000;
+const DEFAULT_WIDTH: u32 = 1200;
+/// The height of a Sankey image, in px, and the one it has without `height`.
+const HEIGHTS: RangeInclusive<u32> = 300..=3000;
+const DEFAULT_HEIGHT: u32 = 600;
+/// How many pixels a PNG has per px of the SVG, and the default.
+const SCALES: RangeInclusive<u32> = 1..=3;
+const DEFAULT_SCALE: u32 = 2;
+
+/// The size parameters of `GET /reports/income-statement/sankey.svg`, as sent. They come with
+/// the [`ReportQuery`] in one query string; see [`split`].
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct SankeySvgQuery {
+    /// The width of the picture in px, 400 to 4000. Default 1200.
+    #[param(minimum = 400, maximum = 4000, default = 1200)]
+    pub width: Option<u32>,
+    /// The height of the picture in px, 300 to 3000. Default 600.
+    #[param(minimum = 300, maximum = 3000, default = 600)]
+    pub height: Option<u32>,
+}
+
+/// The size parameters of `GET /reports/income-statement/sankey.png`, as sent.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct SankeyPngQuery {
+    /// The width of the drawing in px, 400 to 4000. Default 1200.
+    #[param(minimum = 400, maximum = 4000, default = 1200)]
+    pub width: Option<u32>,
+    /// The height of the drawing in px, 300 to 3000. Default 600.
+    #[param(minimum = 300, maximum = 3000, default = 600)]
+    pub height: Option<u32>,
+    /// How many pixels of the PNG make one px of the drawing, 1 to 3. Default 2. The PNG is
+    /// `width × scale` by `height × scale` pixels and has at most 16 000 000 of them.
+    #[param(minimum = 1, maximum = 3, default = 2)]
+    pub scale: Option<u32>,
+}
+
+/// The canvas of a Sankey image in px, checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+fn bounded(
+    name: &str,
+    value: Option<u32>,
+    range: RangeInclusive<u32>,
+    default: u32,
+) -> Result<u32, ApiError> {
+    let value = value.unwrap_or(default);
+    if range.contains(&value) {
+        return Ok(value);
+    }
+    invalid(&format!(
+        "{name} must be between {} and {}",
+        range.start(),
+        range.end()
+    ))
+}
+
+impl ImageSize {
+    fn new(width: Option<u32>, height: Option<u32>) -> Result<ImageSize, ApiError> {
+        Ok(ImageSize {
+            width: bounded("width", width, WIDTHS, DEFAULT_WIDTH)?,
+            height: bounded("height", height, HEIGHTS, DEFAULT_HEIGHT)?,
+        })
+    }
+
+    /// The Sankey layout of this canvas: its size, with the default node width and gap.
+    pub fn layout(self) -> LayoutOptions {
+        LayoutOptions {
+            width: i64::from(self.width) * 100,
+            height: i64::from(self.height) * 100,
+            ..LayoutOptions::default()
+        }
+    }
+}
+
+impl SankeySvgQuery {
+    /// The canvas, a `422` when `width` or `height` is out of range.
+    pub fn size(&self) -> Result<ImageSize, ApiError> {
+        ImageSize::new(self.width, self.height)
+    }
+}
+
+impl SankeyPngQuery {
+    /// The canvas and the scale, a `422` when one is out of range or the PNG would have more
+    /// than [`png::MAX_PIXELS`] pixels.
+    pub fn size(&self) -> Result<(ImageSize, u32), ApiError> {
+        let size = ImageSize::new(self.width, self.height)?;
+        let scale = bounded("scale", self.scale, SCALES, DEFAULT_SCALE)?;
+        let (width, height) = (size.width * scale, size.height * scale);
+        if !png::fits(u64::from(width), u64::from(height)) {
+            return invalid(&format!(
+                "a PNG of {width} x {height} pixels is too large: at most {} pixels are \
+                 allowed, so lower the width, the height or the scale",
+                png::MAX_PIXELS
+            ));
+        }
+        Ok((size, scale))
+    }
+}
+
+/// Reads one query string that holds a [`ReportQuery`] and the parameters named in `own`, which
+/// belong to `T`. (`serde` cannot flatten the one into the other: query values are strings that
+/// a flattened struct would not parse as numbers.)
+///
+/// `ReportQuery` still refuses every parameter it does not know, so a misspelt name, or one of
+/// `T`'s parameters on an endpoint that does not take it, is a `422`.
+pub fn split<T: DeserializeOwned>(
+    pairs: Vec<(String, String)>,
+    own: &[&str],
+) -> Result<(ReportQuery, T), ApiError> {
+    let (own, report): (Vec<_>, Vec<_>) = pairs
+        .into_iter()
+        .partition(|(name, _)| own.contains(&name.as_str()));
+    Ok((decode(&report)?, decode(&own)?))
+}
+
+fn decode<T: DeserializeOwned>(pairs: &[(String, String)]) -> Result<T, ApiError> {
+    let query = serde_urlencoded::to_string(pairs)
+        .map_err(|error| ApiError::Validation(format!("invalid query string: {error}")))?;
+    serde_urlencoded::from_str(&query).map_err(|error| {
+        ApiError::Validation(format!("Failed to deserialize query string: {error}"))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use gridflow_core::Currency;
@@ -447,5 +584,127 @@ mod tests {
             ReportKind::Flow,
         );
         assert!(matches!(result, Err(ApiError::Backend(_))));
+    }
+
+    fn pairs(query: &str) -> Vec<(String, String)> {
+        serde_urlencoded::from_str(query).unwrap()
+    }
+
+    fn png_size(query: &str) -> Result<(ImageSize, u32), ApiError> {
+        let (_, sizes): (ReportQuery, SankeyPngQuery) =
+            split(pairs(query), &["width", "height", "scale"])?;
+        sizes.size()
+    }
+
+    fn svg_size(query: &str) -> Result<ImageSize, ApiError> {
+        let (_, sizes): (ReportQuery, SankeySvgQuery) = split(pairs(query), &["width", "height"])?;
+        sizes.size()
+    }
+
+    #[test]
+    fn split_gives_each_struct_its_own_parameters() {
+        let (report, sizes): (ReportQuery, SankeyPngQuery) = split(
+            pairs("period=month&width=800&year=2027&scale=3&month=3&height=400&lang=en"),
+            &["width", "height", "scale"],
+        )
+        .unwrap();
+        assert_eq!(
+            (report.year, report.month, report.lang),
+            (Some(2027), Some(3), Some(Lang::En))
+        );
+        assert_eq!(
+            (sizes.width, sizes.height, sizes.scale),
+            (Some(800), Some(400), Some(3))
+        );
+        let resolved = report
+            .resolve(&settings(1, "es"), day(2027, 4, 15), ReportKind::Flow)
+            .unwrap();
+        assert_eq!(resolved.lang, Lang::En);
+    }
+
+    #[test]
+    fn split_keeps_refusing_unknown_and_foreign_parameters() {
+        for query in [
+            "period=month&year=2027&month=3&colour=red",
+            "period=month&year=2027&month=3&scale=2",
+            "period=month&year=2027&month=3&year=2028",
+            "period=month&year=2027&month=3&width=1&width=2",
+            "period=month&year=2027&month=3&width=wide",
+            "period=month&year=2027&month=3&height=-5",
+            "period=month&year=2027&month=3&height=",
+        ] {
+            let svg: Result<(ReportQuery, SankeySvgQuery), _> =
+                split(pairs(query), &["width", "height"]);
+            let outcome = svg.and_then(|(report, sizes)| {
+                sizes.size()?;
+                report.resolve(&settings(1, "es"), day(2027, 4, 15), ReportKind::Flow)
+            });
+            assert!(matches!(outcome, Err(ApiError::Validation(_))), "{query}");
+        }
+    }
+
+    #[test]
+    fn image_sizes_default_to_1200_by_600_at_scale_2() {
+        assert_eq!(
+            svg_size("").unwrap(),
+            ImageSize {
+                width: 1200,
+                height: 600
+            }
+        );
+        let (size, scale) = png_size("").unwrap();
+        assert_eq!((size.width, size.height, scale), (1200, 600, 2));
+        assert_eq!(size.layout(), LayoutOptions::default());
+        let layout = svg_size("width=800&height=450").unwrap().layout();
+        assert_eq!((layout.width, layout.height), (80_000, 45_000));
+        assert_eq!(layout.node_width, LayoutOptions::default().node_width);
+    }
+
+    #[test]
+    fn image_sizes_have_inclusive_bounds() {
+        for ok in ["width=400", "width=4000", "height=300", "height=3000"] {
+            assert!(svg_size(ok).is_ok(), "{ok}");
+        }
+        for bad in ["width=399", "width=4001", "height=299", "height=3001"] {
+            assert!(
+                matches!(svg_size(bad), Err(ApiError::Validation(_))),
+                "{bad}"
+            );
+        }
+        for ok in ["scale=1", "scale=2", "scale=3"] {
+            assert!(
+                png_size(&format!("width=400&height=300&{ok}")).is_ok(),
+                "{ok}"
+            );
+        }
+        for bad in ["scale=0", "scale=4"] {
+            assert!(
+                matches!(png_size(bad), Err(ApiError::Validation(_))),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn png_pixels_are_capped_at_16_million() {
+        assert!(png_size("width=4000&height=3000&scale=1").is_ok());
+        assert!(png_size("width=4000&height=1000&scale=2").is_ok());
+        assert!(png_size("width=2400&height=1666&scale=2").is_ok());
+        let Err(ApiError::Validation(message)) = png_size("width=4000&height=1001&scale=2") else {
+            panic!("over the cap");
+        };
+        assert!(message.contains("8000 x 2002"), "{message}");
+        assert!(message.contains("16000000"), "{message}");
+        for over in [
+            "width=4000&height=3000",
+            "width=4000&height=3000&scale=3",
+            "width=2400&height=2000&scale=2",
+        ] {
+            assert!(
+                matches!(png_size(over), Err(ApiError::Validation(_))),
+                "{over}"
+            );
+        }
+        assert!(svg_size("width=4000&height=3000").is_ok());
     }
 }
