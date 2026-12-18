@@ -104,7 +104,8 @@
     for change in kpi.changes {
       v(-2pt)
       block(text(size: 7.5pt, {
-        text(fill: tone-colour(change.tone), weight: "semibold", change.arrow + " " + change.change)
+        let shown = if change.arrow == "" { change.change } else { change.arrow + " " + change.change }
+        text(fill: tone-colour(change.tone), weight: "semibold", shown)
         text(fill: muted, " " + change.against)
       }))
     }

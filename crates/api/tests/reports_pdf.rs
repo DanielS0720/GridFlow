@@ -247,6 +247,7 @@ async fn pdf_text_has_title_business_and_kpis() {
         "Margen ",
         "vs. periodo anterior",
         "vs. mismo periodo del año anterior",
+        "— vs. mismo periodo del año anterior",
         "ISR estimado (RESICO personas físicas)*",
         "* El ISR estimado es una aproximación informativa",
         "ISR registrado en el periodo†",
@@ -259,6 +260,7 @@ async fn pdf_text_has_title_business_and_kpis() {
         assert!(text.contains(expected), "{expected:?} not in {text}");
     }
     assert!(spanish.pages_mm.iter().all(|page| *page == (210, 297)));
+    assert!(!text.contains("▲ —") && !text.contains("▼ —"));
     assert_eq!(spanish.images, 1);
 
     let english = summary(&app, &format!("{MARCH}&lang=en")).await;

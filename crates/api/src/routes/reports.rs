@@ -749,16 +749,15 @@ fn against(lang: Lang, column: Label) -> String {
 }
 
 /// A KPI change ready to print. Every KPI of the income statement is better when higher.
+/// Only a change that shows as a percentage other than 0 gets an arrow and a colour: without a
+/// comparable amount (`change_bp` is `null`) it reads "—", and a change that rounds to 0 % is
+/// neutral even when the raw amounts differ.
 fn kpi_change(change: &ChangeDto, against: String) -> KpiChange {
-    let (arrow, tone) = match change.trend {
-        TrendDto::Up => ("▲", "good"),
-        TrendDto::Down => ("▼", "bad"),
-        TrendDto::Flat => ("–", "flat"),
-    };
-    let change = match change.change_bp {
-        Some(bp) if bp > 0 => format!("+{}", format::percent_bp(bp)),
-        Some(bp) => format::percent_bp(bp),
-        None => "—".to_owned(),
+    let (arrow, tone, change) = match (change.change_bp, change.trend) {
+        (None, _) => ("", "flat", "—".to_owned()),
+        (Some(bp), TrendDto::Up) if bp > 0 => ("▲", "good", format!("+{}", format::percent_bp(bp))),
+        (Some(bp), TrendDto::Down) if bp < 0 => ("▼", "bad", format::percent_bp(bp)),
+        (Some(bp), _) => ("–", "flat", format::percent_bp(bp)),
     };
     KpiChange {
         arrow,
@@ -2407,4 +2406,45 @@ pub async fn fixed_assets(
         lang,
         rows,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn printed(change_bp: Option<i64>, trend: TrendDto) -> (&'static str, &'static str, String) {
+        let change = ChangeDto {
+            amount: 100,
+            change_bp,
+            trend,
+        };
+        let printed = kpi_change(&change, "vs. x".to_owned());
+        (printed.arrow, printed.tone, printed.change)
+    }
+
+    #[test]
+    fn kpi_changes_without_a_comparable_change_show_no_trend() {
+        assert_eq!(printed(None, TrendDto::Up), ("", "flat", "—".to_owned()));
+        assert_eq!(printed(None, TrendDto::Down), ("", "flat", "—".to_owned()));
+        assert_eq!(
+            printed(Some(0), TrendDto::Up),
+            ("–", "flat", "0.0%".to_owned())
+        );
+        assert_eq!(
+            printed(Some(0), TrendDto::Down),
+            ("–", "flat", "0.0%".to_owned())
+        );
+        assert_eq!(
+            printed(Some(0), TrendDto::Flat),
+            ("–", "flat", "0.0%".to_owned())
+        );
+        assert_eq!(
+            printed(Some(1250), TrendDto::Up),
+            ("▲", "good", "+12.5%".to_owned())
+        );
+        assert_eq!(
+            printed(Some(-500), TrendDto::Down),
+            ("▼", "bad", "-5.0%".to_owned())
+        );
+    }
 }
