@@ -80,6 +80,18 @@ fn must_be_absent<T>(value: Option<T>, reason: &'static str) -> Result<(), CoreE
     }
 }
 
+/// The regimes whose basis is always the operating profit accept it as input, so that a
+/// normalised config can be validated again, but not the income.
+fn must_be_operating_profit(
+    basis: Option<IsrBasis>,
+    reason: &'static str,
+) -> Result<(), CoreError> {
+    match basis {
+        None | Some(IsrBasis::OperatingProfit) => Ok(()),
+        Some(IsrBasis::Income) => Err(invalid(reason)),
+    }
+}
+
 fn check_rate(rate_bp: u32) -> Result<u32, CoreError> {
     if (1..=MAX_RATE_BP).contains(&rate_bp) {
         Ok(rate_bp)
@@ -95,14 +107,16 @@ impl IsrConfig {
     /// - `none`: no rate and no basis.
     /// - `resico_pf`: `base` must be MXN, because the RESICO table is in pesos; no rate and no
     ///   basis, since the rate comes from the table.
-    /// - `actividad_empresarial`: a rate in 1..=10 000 is required; no basis in the input. The
-    ///   result has the basis `OperatingProfit`.
-    /// - `persona_moral_general`: the rate is optional and defaults to 3000 (30 %); no basis in
-    ///   the input. The result has the rate and the basis `OperatingProfit`.
+    /// - `actividad_empresarial`: a rate in 1..=10 000 is required; the basis is absent or
+    ///   `OperatingProfit`, never `Income`. The result has the basis `OperatingProfit`.
+    /// - `persona_moral_general`: the rate is optional and defaults to 3000 (30 %); the basis is
+    ///   absent or `OperatingProfit`, never `Income`. The result has the rate and the basis
+    ///   `OperatingProfit`.
     /// - `custom`: a rate in 1..=10 000 and a basis are both required.
     ///
     /// So a normalised rate-based config always has a rate and a basis, which is what
-    /// [`estimate_isr`] relies on.
+    /// [`estimate_isr`] relies on, and validating a normalised config returns it unchanged. That
+    /// lets a client send back the settings it read.
     pub fn validate(&self, base: Currency) -> Result<IsrConfig, CoreError> {
         match self.regime {
             TaxRegime::None => {
@@ -119,7 +133,10 @@ impl IsrConfig {
                 Ok(*self)
             }
             TaxRegime::ActividadEmpresarial => {
-                must_be_absent(self.basis, "actividad_empresarial takes no basis")?;
+                must_be_operating_profit(
+                    self.basis,
+                    "actividad_empresarial can only use operating_profit",
+                )?;
                 let rate_bp = self
                     .rate_bp
                     .ok_or_else(|| invalid("actividad_empresarial requires a rate"))?;
@@ -130,7 +147,10 @@ impl IsrConfig {
                 })
             }
             TaxRegime::PersonaMoralGeneral => {
-                must_be_absent(self.basis, "persona_moral_general takes no basis")?;
+                must_be_operating_profit(
+                    self.basis,
+                    "persona_moral_general can only use operating_profit",
+                )?;
                 let rate_bp = self.rate_bp.unwrap_or(PERSONA_MORAL_RATE_BP);
                 Ok(IsrConfig {
                     regime: self.regime,
@@ -350,11 +370,23 @@ mod tests {
                 Some(rate)
             );
         }
-        for basis in [IsrBasis::Income, IsrBasis::OperatingProfit] {
-            assert!(rejected(
-                config(TaxRegime::ActividadEmpresarial, Some(3000), Some(basis)).validate(mxn())
-            ));
-        }
+        assert!(rejected(
+            config(
+                TaxRegime::ActividadEmpresarial,
+                Some(3000),
+                Some(IsrBasis::Income)
+            )
+            .validate(mxn())
+        ));
+        assert_eq!(
+            config(
+                TaxRegime::ActividadEmpresarial,
+                Some(3000),
+                Some(IsrBasis::OperatingProfit)
+            )
+            .validate(mxn()),
+            Ok(business)
+        );
 
         let moral = config(
             TaxRegime::PersonaMoralGeneral,
@@ -378,11 +410,29 @@ mod tests {
                 config(TaxRegime::PersonaMoralGeneral, Some(rate), None).validate(mxn())
             ));
         }
-        for basis in [IsrBasis::Income, IsrBasis::OperatingProfit] {
-            assert!(rejected(
-                config(TaxRegime::PersonaMoralGeneral, None, Some(basis)).validate(mxn())
-            ));
-        }
+        assert!(rejected(
+            config(TaxRegime::PersonaMoralGeneral, None, Some(IsrBasis::Income)).validate(mxn())
+        ));
+        assert_eq!(
+            config(
+                TaxRegime::PersonaMoralGeneral,
+                None,
+                Some(IsrBasis::OperatingProfit)
+            )
+            .validate(mxn()),
+            Ok(moral)
+        );
+        assert_eq!(
+            config(
+                TaxRegime::PersonaMoralGeneral,
+                Some(2500),
+                Some(IsrBasis::OperatingProfit)
+            )
+            .validate(mxn())
+            .unwrap()
+            .rate_bp,
+            Some(2500)
+        );
 
         for basis in [IsrBasis::Income, IsrBasis::OperatingProfit] {
             let custom = config(TaxRegime::Custom, Some(2800), Some(basis));
@@ -410,6 +460,43 @@ mod tests {
         assert!(rejected(
             config(TaxRegime::Custom, None, None).validate(mxn())
         ));
+    }
+
+    #[test]
+    fn validation_is_idempotent() {
+        let rates = [
+            None,
+            Some(1),
+            Some(2500),
+            Some(10_000),
+            Some(0),
+            Some(10_001),
+        ];
+        let bases = [
+            None,
+            Some(IsrBasis::Income),
+            Some(IsrBasis::OperatingProfit),
+        ];
+        let mut accepted = 0;
+        for regime in TaxRegime::ALL {
+            for rate_bp in rates {
+                for basis in bases {
+                    for base in [mxn(), usd()] {
+                        let input = config(*regime, rate_bp, basis);
+                        if let Ok(normalised) = input.validate(base) {
+                            accepted += 1;
+                            assert_eq!(
+                                normalised.validate(base),
+                                Ok(normalised),
+                                "{input:?} against {}",
+                                base.code()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(accepted > 20);
     }
 
     #[test]
