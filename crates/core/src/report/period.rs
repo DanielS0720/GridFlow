@@ -412,6 +412,39 @@ mod tests {
     }
 
     #[test]
+    fn fiscal_year_starting_december_crosses_the_calendar_year() {
+        let cal = calendar(12);
+        let quarter = |quarter| PeriodSpec::Quarter {
+            year: 2027,
+            quarter,
+        };
+        assert_eq!(
+            cal.resolve(&quarter(1)),
+            Ok(range(date(2027, 12, 1), date(2028, 2, 29)))
+        );
+        assert_eq!(
+            cal.resolve(&quarter(2)),
+            Ok(range(date(2028, 3, 1), date(2028, 5, 31)))
+        );
+        assert_eq!(
+            cal.resolve(&quarter(4)),
+            Ok(range(date(2028, 9, 1), date(2028, 11, 30)))
+        );
+        assert_eq!(
+            cal.resolve(&PeriodSpec::Year { year: 2027 }),
+            Ok(range(date(2027, 12, 1), date(2028, 11, 30)))
+        );
+        assert_eq!(
+            cal.resolve(&cal.previous(&quarter(1))),
+            Ok(range(date(2027, 9, 1), date(2027, 11, 30)))
+        );
+        assert_eq!(
+            cal.resolve(&cal.same_period_last_year(&quarter(1))),
+            Ok(range(date(2026, 12, 1), date(2027, 2, 28)))
+        );
+    }
+
+    #[test]
     fn previous_fiscal_quarter_crosses_into_the_previous_fiscal_year() {
         let cal = calendar(4);
         let previous = cal.previous(&PeriodSpec::Quarter {
