@@ -49,8 +49,10 @@
     text(size: 17pt, weight: "bold", fill: primary, data.title)
     linebreak()
     text(size: 10pt, weight: "medium", fill: secondary, data.period)
-    linebreak()
-    text(size: 8pt, fill: muted, data.range)
+    if data.range != "" {
+      linebreak()
+      text(size: 8pt, fill: muted, data.range)
+    }
   })
   let columns = if data.logo != none { (22mm, 1fr, auto) } else { (1fr, auto) }
   let cells = if data.logo != none {
@@ -63,8 +65,8 @@
   line(length: 100%, stroke: 1.2pt + primary)
 }
 
-// The page, the fonts, the footer and the header; `body` is the report itself.
-#let report(data, body) = {
+// The page, the fonts and the footer; `body` is the document itself.
+#let report-pages(data, body) = {
   set document(title: data.title + " · " + data.period)
   set text(font: "Inter", size: 9pt, lang: data.lang, fill: ink, fallback: false)
   set par(justify: false, leading: 0.55em)
@@ -82,9 +84,14 @@
       )
     },
   )
-  report-header(data)
   body
 }
+
+// One report on its own: the pages, the header, then `body`, the report itself.
+#let report(data, body) = report-pages(data, {
+  report-header(data)
+  body
+})
 
 // One KPI: label, big amount, margin and its changes against the comparison periods.
 #let kpi-card(data, kpi) = block(
@@ -113,11 +120,13 @@
 )
 
 // The KPI block: one card per KPI, side by side.
-#let kpi-block(data, kpis) = grid(
-  columns: (1fr,) * kpis.len(),
-  column-gutter: 3mm,
-  ..kpis.map(kpi => kpi-card(data, kpi)),
-)
+#let kpi-block(data, kpis) = if kpis.len() > 0 {
+  grid(
+    columns: (1fr,) * kpis.len(),
+    column-gutter: 3mm,
+    ..kpis.map(kpi => kpi-card(data, kpi)),
+  )
+}
 
 // A money table: a header row, then rows of kind `section`, `line`, `subtotal`, `total`,
 // `estimate` or `informative`. `widths` are the widths of the amount columns.
@@ -177,4 +186,50 @@
   for note in notes {
     block(below: 4pt, note)
   }
+}
+
+// A table of any columns under its title. `spec.columns` gives each column's title, its width in
+// millimetres (0 takes what the others leave) and its alignment (`left` or `right`); each of
+// `spec.rows` has a kind as in `money-table`, or `item` (a plain row), and one cell per column.
+// The header row repeats on every page the table runs over.
+#let data-table(data, spec) = {
+  section-title(data, spec.title)
+  let primary = rgb(data.brand.primary)
+  let cols = spec.columns
+  let rows = spec.rows
+  let style(kind, body) = text(
+    weight: if kind in ("section", "subtotal", "total") { "semibold" } else { "regular" },
+    style: if kind in ("estimate", "informative") { "italic" } else { "normal" },
+    fill: if kind == "informative" { muted } else { ink },
+    body,
+  )
+  set text(size: 8pt)
+  table(
+    columns: cols.map(column => if column.width == 0 { 1fr } else { column.width * 1mm }),
+    align: (x, _) => if cols.at(x).align == "right" { right } else { left },
+    stroke: none,
+    inset: (x: 3pt, y: 2.5pt),
+    fill: (_, y) => {
+      if y > 0 and y - 1 < rows.len() and rows.at(y - 1).kind in ("subtotal", "total") { band }
+    },
+    table.header(
+      ..cols.map(column => text(size: 7pt, weight: "semibold", fill: rgb(data.brand.secondary), column.title)),
+    ),
+    table.hline(stroke: 0.8pt + primary),
+    ..rows
+      .map(row => {
+        let cells = row.cells.enumerate().map(((index, cell)) => {
+          let body = style(row.kind, cell)
+          if index == 0 and row.kind in ("line", "informative") { pad(left: 8pt, body) } else { body }
+        })
+        if row.kind == "total" {
+          (table.hline(stroke: 0.8pt + primary), ..cells, table.hline(stroke: 0.8pt + primary))
+        } else if row.kind == "subtotal" {
+          (table.hline(stroke: 0.4pt + hairline), ..cells)
+        } else {
+          cells
+        }
+      })
+      .flatten(),
+  )
 }

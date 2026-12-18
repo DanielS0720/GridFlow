@@ -19,7 +19,7 @@ use gridflow_core::{
     Currency, DateRange, FiscalCalendar, IncomeStatement, IsrEstimate, LineKey, PeriodSpec,
     Quantity, Section, TaxRegime, Trend, change_bp, margin_bp, trend,
 };
-use gridflow_store::{BusinessSettings, OpenItemKind};
+use gridflow_store::{BusinessSettings, OpenItemKind, ReportReader};
 use serde::Serialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -39,8 +39,7 @@ use crate::reports::build::vat::{NetStatus, vat as build_vat, vat_flow};
 use crate::reports::format;
 use crate::reports::i18n::{Label, Lang, text};
 use crate::reports::pdf::{
-    BusinessData, KpiCard, KpiChange, MoneyRow, MoneyTable, PageLabels, PdfDocument, ReportFrame,
-    RowKind, Template,
+    KpiCard, KpiChange, MoneyRow, MoneyTable, PdfDocument, ReportFrame, RowKind, Template,
 };
 use crate::reports::png::svg_to_png;
 use crate::reports::query::{
@@ -52,6 +51,10 @@ use crate::reports::{
     BrandColours, CategoryNames, Note, category_name, line_label, node_label, period_label,
     regime_label,
 };
+
+mod pdfs;
+
+use pdfs::PdfPage;
 
 /// The dates a report covers.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
@@ -434,37 +437,39 @@ pub async fn income_statement(
     ApiQuery(request): ApiQuery<ReportQuery>,
 ) -> Result<Json<IncomeStatementReport>, ApiError> {
     let prepared = Prepared::new(&state, request, ReportKind::Flow).await?;
-    let (report, _) = income_report(&state, &prepared).await?;
-    Ok(Json(report))
-}
-
-/// The income statement report of `prepared`, and the statement of its own period. It opens
-/// the snapshot, so every display read (profile, logo) must come before it.
-async fn income_report(
-    state: &AppState,
-    prepared: &Prepared,
-) -> Result<(IncomeStatementReport, IncomeStatement), ApiError> {
-    let settings = &prepared.settings;
 
     let mut reader = state.store.read_snapshot().await?;
-    let current = build_income(reader.as_mut(), settings, prepared.resolved.range).await?;
+    let built = income_report(reader.as_mut(), &prepared).await?;
+    drop(reader);
+
+    Ok(Json(built.report))
+}
+
+/// The income statement report, and what its PDF needs besides.
+struct IncomeBuilt {
+    report: IncomeStatementReport,
+    /// The statement of the report's own period, which the Sankey is drawn from.
+    current: IncomeStatement,
+    /// The remarks of `report.notes`.
+    notes: Vec<Note>,
+}
+
+/// The income statement report of `prepared`, read through `reader`.
+async fn income_report(
+    reader: &mut dyn ReportReader,
+    prepared: &Prepared,
+) -> Result<IncomeBuilt, ApiError> {
+    let settings = &prepared.settings;
+
+    let current = build_income(reader, settings, prepared.resolved.range).await?;
     let mut previous = None;
     if let Some((spec, range)) = prepared.previous {
-        previous = Some((
-            spec,
-            range,
-            build_income(reader.as_mut(), settings, range).await?,
-        ));
+        previous = Some((spec, range, build_income(reader, settings, range).await?));
     }
     let mut last_year = None;
     if let Some((spec, range)) = prepared.last_year {
-        last_year = Some((
-            spec,
-            range,
-            build_income(reader.as_mut(), settings, range).await?,
-        ));
+        last_year = Some((spec, range, build_income(reader, settings, range).await?));
     }
-    drop(reader);
 
     let lang = prepared.resolved.lang;
     let context = Context {
@@ -511,7 +516,11 @@ async fn income_report(
         sankey,
         notes: notes_keys(&notes),
     };
-    Ok((report, current))
+    Ok(IncomeBuilt {
+        report,
+        current,
+        notes,
+    })
 }
 
 fn notes_keys(notes: &[Note]) -> Vec<String> {
@@ -748,23 +757,87 @@ fn against(lang: Lang, column: Label) -> String {
     format!("vs. {}", lower_first(text(lang, column)))
 }
 
-/// A KPI change ready to print. Every KPI of the income statement is better when higher.
-/// Only a change that shows as a percentage other than 0 gets an arrow and a colour: without a
-/// comparable amount (`change_bp` is `null`) it reads "—", and a change that rounds to 0 % is
-/// neutral even when the raw amounts differ.
-fn kpi_change(change: &ChangeDto, against: String) -> KpiChange {
-    let (arrow, tone, change) = match (change.change_bp, change.trend) {
-        (None, _) => ("", "flat", "—".to_owned()),
-        (Some(bp), TrendDto::Up) if bp > 0 => ("▲", "good", format!("+{}", format::percent_bp(bp))),
-        (Some(bp), TrendDto::Down) if bp < 0 => ("▼", "bad", format::percent_bp(bp)),
-        (Some(bp), _) => ("–", "flat", format::percent_bp(bp)),
+/// Which way a figure is better, which decides the colour of its changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Better {
+    /// Revenue and profits: a rise is green.
+    Higher,
+    /// Expenses: a rise is red.
+    Lower,
+    /// Figures such as the VAT balance or the inventory value: a change is grey either way.
+    Neither,
+}
+
+/// A change in basis points as printed: one decimal, with its sign; `+` only when it does not
+/// print as 0.0 %.
+fn signed_percent(bp: i64) -> String {
+    let printed = format::percent_bp(bp);
+    if bp > 0 && printed != format::percent_bp(0) {
+        format!("+{printed}")
+    } else {
+        printed
+    }
+}
+
+/// A change as a table cell: the signed percentage, or "—" without a comparable amount.
+fn change_cell(change: &ChangeDto) -> String {
+    change
+        .change_bp
+        .map_or_else(|| "—".to_owned(), signed_percent)
+}
+
+/// A KPI change ready to print, coloured by which way the KPI is `better`. Only a change that
+/// prints as a percentage other than 0.0 % gets an arrow: without a comparable amount
+/// (`change_bp` is `null`) it reads "—" with no arrow, and a change that prints as 0.0 % (under
+/// 5 basis points either way) is neutral even when the raw amounts differ.
+fn kpi_change(change: &ChangeDto, against: String, better: Better) -> KpiChange {
+    let (arrow, rise, printed) = match change.change_bp {
+        None => ("", None, "—".to_owned()),
+        Some(bp) if format::percent_bp(bp) == format::percent_bp(0) => {
+            ("–", None, format::percent_bp(bp))
+        }
+        Some(bp) if bp > 0 && change.trend == TrendDto::Up => ("▲", Some(true), signed_percent(bp)),
+        Some(bp) if bp < 0 && change.trend == TrendDto::Down => {
+            ("▼", Some(false), signed_percent(bp))
+        }
+        Some(bp) => ("–", None, signed_percent(bp)),
+    };
+    let tone = match (rise, better) {
+        (None, _) | (Some(_), Better::Neither) => "flat",
+        (Some(true), Better::Higher) | (Some(false), Better::Lower) => "good",
+        (Some(false), Better::Higher) | (Some(true), Better::Lower) => "bad",
     };
     KpiChange {
         arrow,
-        change,
+        change: printed,
         tone,
         against,
     }
+}
+
+/// The changes of a KPI against the comparison periods that were asked for.
+fn kpi_changes(
+    lang: Lang,
+    previous: Option<&ChangeDto>,
+    last_year: Option<&ChangeDto>,
+    better: Better,
+) -> Vec<KpiChange> {
+    let mut changes = Vec::new();
+    if let Some(change) = previous {
+        changes.push(kpi_change(
+            change,
+            against(lang, Label::ColumnPrevious),
+            better,
+        ));
+    }
+    if let Some(change) = last_year {
+        changes.push(kpi_change(
+            change,
+            against(lang, Label::ColumnLastYear),
+            better,
+        ));
+    }
+    changes
 }
 
 /// The KPI cards of the income statement.
@@ -774,13 +847,12 @@ fn kpi_cards(report: &IncomeStatementReport, currency: Currency) -> Vec<KpiCard>
         .kpis
         .iter()
         .map(|kpi| {
-            let mut changes = Vec::new();
-            if let Some(change) = &kpi.previous {
-                changes.push(kpi_change(change, against(lang, Label::ColumnPrevious)));
-            }
-            if let Some(change) = &kpi.last_year {
-                changes.push(kpi_change(change, against(lang, Label::ColumnLastYear)));
-            }
+            let changes = kpi_changes(
+                lang,
+                kpi.previous.as_ref(),
+                kpi.last_year.as_ref(),
+                Better::Higher,
+            );
             KpiCard {
                 label: kpi.label.clone(),
                 amount: format::money(kpi.amount, currency, lang),
@@ -993,106 +1065,216 @@ fn shows_recorded_tax(report: &IncomeStatementReport) -> bool {
         .any(|s| !s.income_tax_recorded.lines.is_empty() || s.income_tax_recorded.total != 0)
 }
 
-/// The note texts of the PDF. The estimate's notes carry the marks of their rows (the
-/// informative one only when its rows are shown); the Sankey's
-/// own note is shown in place of the diagram, so it is not repeated here.
-fn pdf_notes(report: &IncomeStatementReport) -> Vec<String> {
-    let lang = report.lang;
-    let mut notes = Vec::new();
-    for key in &report.notes {
-        let (note, mark) = match key.as_str() {
-            "isr_estimate" => (Note::IsrEstimate, ESTIMATE_MARK),
-            "isr_recorded_informative" if shows_recorded_tax(report) => {
-                (Note::IsrRecordedInformative, INFORMATIVE_MARK)
-            }
-            "isr_recorded_informative" => (Note::IsrRecordedInformative, ""),
-            "isr_config_invalid" => (Note::IsrConfigInvalid, ""),
-            "unposted_depreciation" => (Note::UnpostedDepreciation, ""),
-            _ => continue,
-        };
-        let body = text(lang, note.label());
-        notes.push(if mark.is_empty() {
-            body.to_owned()
-        } else {
-            format!("{mark} {body}")
-        });
+/// The mark a note of the income statement PDF starts with (`""` for none), or `None` for a
+/// note the PDF does not list. The estimate's notes carry the marks of their rows, the
+/// informative one only when its rows are shown (`shows_recorded_tax`); the Sankey's own note is
+/// shown in place of the diagram, so it is not repeated among the notes.
+fn note_mark(note: Note, shows_recorded_tax: bool) -> Option<&'static str> {
+    match note {
+        Note::IsrEstimate => Some(ESTIMATE_MARK),
+        Note::IsrRecordedInformative if shows_recorded_tax => Some(INFORMATIVE_MARK),
+        Note::IsrRecordedInformative | Note::IsrConfigInvalid | Note::UnpostedDepreciation => {
+            Some("")
+        }
+        Note::SankeyUnavailable => None,
     }
+}
+
+/// The note texts of the income statement PDF, with their marks (see [`note_mark`]).
+fn pdf_notes(report: &IncomeStatementReport, notes: &[Note]) -> Vec<String> {
+    let shows = shows_recorded_tax(report);
     notes
+        .iter()
+        .filter_map(|note| {
+            let mark = note_mark(*note, shows)?;
+            let body = text(report.lang, note.label());
+            Some(if mark.is_empty() {
+                body.to_owned()
+            } else {
+                format!("{mark} {body}")
+            })
+        })
+        .collect()
 }
 
 /// Everything the income-statement PDF of `request` is rendered from: its data, the Sankey and
 /// the logo, the generation date and the file name. Public so that tests can read the text of
-/// the document the endpoint renders.
-///
-/// Settings, category names, the profile and the logo are read before the snapshot opens, as
-/// for every report.
+/// the document the endpoint renders. The same as [`pdf_document`] of
+/// [`Template::IncomeStatement`].
 pub async fn income_statement_pdf_document(
     state: &AppState,
     request: ReportQuery,
 ) -> Result<PdfDocument, ApiError> {
-    let prepared = Prepared::new(state, request, ReportKind::Flow).await?;
+    pdf_document(state, Template::IncomeStatement, request).await
+}
+
+/// The figures a report PDF is built from, all read through one snapshot.
+enum Built {
+    Income(Box<IncomeBuilt>),
+    Expenses(ExpensesReport, Vec<Note>),
+    Sales(SalesReport),
+    Inventory(InventoryReport),
+    Vat(VatReport),
+    OpenItems(OpenItemsReport, OpenItemKind),
+    Money(MoneyAccountsReport),
+    Assets(FixedAssetsReport),
+    Package(Box<PackageBuilt>),
+}
+
+/// The figures of every report of the package.
+struct PackageBuilt {
+    income: IncomeBuilt,
+    expenses: (ExpensesReport, Vec<Note>),
+    sales: SalesReport,
+    inventory: InventoryReport,
+    vat: VatReport,
+    receivables: OpenItemsReport,
+    payables: OpenItemsReport,
+    money: MoneyAccountsReport,
+    assets: FixedAssetsReport,
+}
+
+/// Whether `template` is read over a period (`period` required, `as_of` refused) or at a date.
+/// The package is read over a period: its point-in-time reports are read at the period's end,
+/// cut at today, as their own endpoints read them for the same period.
+fn report_kind(template: Template) -> ReportKind {
+    match template {
+        Template::IncomeStatement
+        | Template::Expenses
+        | Template::Sales
+        | Template::Vat
+        | Template::Package => ReportKind::Flow,
+        Template::Inventory
+        | Template::Receivables
+        | Template::Payables
+        | Template::MoneyAccounts
+        | Template::FixedAssets => ReportKind::PointInTime,
+    }
+}
+
+/// The figures of `template`, every one read through `reader`: the same reports the JSON
+/// endpoints answer with.
+async fn build_report(
+    reader: &mut dyn ReportReader,
+    template: Template,
+    prepared: &Prepared,
+    products: &Products,
+    accounts: &AccountNames,
+) -> Result<Built, ApiError> {
+    Ok(match template {
+        Template::IncomeStatement => {
+            Built::Income(Box::new(income_report(reader, prepared).await?))
+        }
+        Template::Expenses => {
+            let (report, notes) = expenses_report(reader, prepared).await?;
+            Built::Expenses(report, notes)
+        }
+        Template::Sales => Built::Sales(sales_report(reader, prepared, products).await?),
+        Template::Inventory => {
+            Built::Inventory(inventory_report(reader, prepared, products).await?)
+        }
+        Template::Vat => Built::Vat(vat_report(reader, prepared).await?),
+        Template::Receivables => Built::OpenItems(
+            open_items_report(reader, prepared, OpenItemKind::Receivable).await?,
+            OpenItemKind::Receivable,
+        ),
+        Template::Payables => Built::OpenItems(
+            open_items_report(reader, prepared, OpenItemKind::Payable).await?,
+            OpenItemKind::Payable,
+        ),
+        Template::MoneyAccounts => Built::Money(money_report(reader, prepared, accounts).await?),
+        Template::FixedAssets => Built::Assets(assets_report(reader, prepared).await?),
+        Template::Package => Built::Package(Box::new(PackageBuilt {
+            income: income_report(reader, prepared).await?,
+            expenses: expenses_report(reader, prepared).await?,
+            sales: sales_report(reader, prepared, products).await?,
+            inventory: inventory_report(reader, prepared, products).await?,
+            vat: vat_report(reader, prepared).await?,
+            receivables: open_items_report(reader, prepared, OpenItemKind::Receivable).await?,
+            payables: open_items_report(reader, prepared, OpenItemKind::Payable).await?,
+            money: money_report(reader, prepared, accounts).await?,
+            assets: assets_report(reader, prepared).await?,
+        })),
+    })
+}
+
+/// The first part of a report PDF's file name, in `lang`.
+fn pdf_stem(template: Template, lang: Lang) -> &'static str {
+    let (es, en) = match template {
+        Template::IncomeStatement => ("estado-de-resultados", "income-statement"),
+        Template::Expenses => ("desglose-de-gastos", "expense-breakdown"),
+        Template::Sales => ("ventas", "sales"),
+        Template::Inventory => ("inventario", "inventory"),
+        Template::Vat => ("iva", "vat"),
+        Template::Receivables => ("cuentas-por-cobrar", "receivables"),
+        Template::Payables => ("cuentas-por-pagar", "payables"),
+        Template::MoneyAccounts => ("cuentas-de-dinero", "money-accounts"),
+        Template::FixedAssets => ("activos-fijos", "fixed-assets"),
+        Template::Package => ("paquete-de-reportes", "report-package"),
+    };
+    match lang {
+        Lang::Es => es,
+        Lang::En => en,
+    }
+}
+
+/// Everything the PDF of `template` for `request` is rendered from: its data, the Sankey (the
+/// income statement's, alone or in the package) and the logo, the generation date and the file
+/// name. Public so that tests can read the text of the document the endpoints render.
+///
+/// The data is built from the same report the JSON endpoint answers with, every figure of it
+/// (all eight reports, for the package) read through one snapshot. Settings, category, product
+/// and account names, the profile and the logo are read before the snapshot opens, as for
+/// every report.
+pub async fn pdf_document(
+    state: &AppState,
+    template: Template,
+    request: ReportQuery,
+) -> Result<PdfDocument, ApiError> {
+    let prepared = Prepared::new(state, request, report_kind(template)).await?;
     // Display data, read before the snapshot opens (see `Prepared::new`).
     let profile = state.store.business_profile().await?;
     let logo = state.store.logo().await?;
-    let (report, current) = income_report(state, &prepared).await?;
+    let products = match template {
+        Template::Sales | Template::Inventory | Template::Package => products(state).await?,
+        _ => Products::new(),
+    };
+    let accounts = match template {
+        Template::MoneyAccounts | Template::Package => account_names(state).await?,
+        _ => AccountNames::new(),
+    };
+
+    let mut reader = state.store.read_snapshot().await?;
+    let built = build_report(reader.as_mut(), template, &prepared, &products, &accounts).await;
+    drop(reader);
+    let built = built?;
 
     let lang = prepared.resolved.lang;
-    let currency = prepared.settings.base_currency;
-    let brand = BrandColours::from_profile(&profile);
-    let style = SankeyStyle {
-        brand: brand.clone(),
-        lang,
-        currency,
-    };
-    let options = PDF_SANKEY.layout();
-    let (sankey_svg, sankey_note) = match drawable_sankey(&current, &options) {
-        Ok(model) => {
-            let names = |id: &SankeyNodeId| node_label(*id, &prepared.names, lang);
-            (Some(draw_sankey(&model, &names, &style, &options)?), None)
-        }
-        Err(Unavailable::NegativeTotal) => (None, Some(Label::NoteSankeyUnavailable)),
-        Err(Unavailable::TooManyCategories) => (None, Some(Label::NoteSankeyTooManyCategories)),
-    };
     let today = state.clock.today();
-    let title = text(lang, Label::IncomeStatementTitle);
-    let data = IncomeStatementPdfData {
-        frame: ReportFrame {
-            lang: lang.key(),
-            title: title.to_owned(),
-            period: report.period.label.clone(),
-            range: format::range(prepared.resolved.range, lang),
-            generated: format::date(today, lang),
-            business: BusinessData {
-                name: prepared.settings.business_name.clone(),
-                legal_name: profile.legal_name.clone(),
-                tax_id: profile.tax_id.clone(),
-            },
-            brand: (&brand).into(),
-            labels: PageLabels::new(lang),
-        },
-        headings: IncomeHeadings {
-            kpis: text(lang, Label::PdfKeyFigures),
-            flow: text(lang, Label::PdfFlow),
-            statement: title,
-        },
-        kpis: kpi_cards(&report, currency),
-        sankey_note: sankey_note.map(|label| text(lang, label)),
-        table: statement_table(&report, currency),
-        notes: pdf_notes(&report),
-    };
-    let stem = match lang {
-        Lang::Es => "estado-de-resultados",
-        Lang::En => "income-statement",
-    };
+    let page = PdfPage::new(&prepared, &profile, today);
+    let (data, sankey_svg) = page.data(&built)?;
     Ok(PdfDocument {
-        template: Template::IncomeStatement,
-        data: serde_json::to_value(&data)
-            .map_err(|error| ApiError::Backend(format!("income statement PDF data: {error}")))?,
+        template,
+        data,
         sankey_svg,
         logo,
         today,
-        filename: pdf_filename(stem, &prepared.resolved.spec, lang),
+        filename: pdf_filename(pdf_stem(template, lang), &prepared.resolved.spec, lang),
     })
+}
+
+/// Renders the PDF of `template` off the async runtime and offers it as a download.
+async fn pdf_download(
+    state: &AppState,
+    template: Template,
+    request: ReportQuery,
+) -> Result<Response, ApiError> {
+    let document = pdf_document(state, template, request).await?;
+    let filename = document.filename.clone();
+    let pdf = tokio::task::spawn_blocking(move || document.render())
+        .await
+        .map_err(|error| ApiError::Backend(format!("the PDF rendering failed: {error}")))??;
+    pdf_response(&filename, pdf)
 }
 
 /// The income statement as a PDF: the business header, the KPIs with their comparatives, the
@@ -1128,12 +1310,7 @@ pub async fn income_statement_pdf(
     _user: AuthUser,
     ApiQuery(request): ApiQuery<ReportQuery>,
 ) -> Result<Response, ApiError> {
-    let document = income_statement_pdf_document(&state, request).await?;
-    let filename = document.filename.clone();
-    let pdf = tokio::task::spawn_blocking(move || document.render())
-        .await
-        .map_err(|error| ApiError::Backend(format!("the PDF rendering failed: {error}")))??;
-    pdf_response(&filename, pdf)
+    pdf_download(&state, Template::IncomeStatement, request).await
 }
 
 /// What every report reads before its snapshot opens, and the periods it covers.
@@ -1325,19 +1502,29 @@ pub async fn expenses(
     ApiQuery(request): ApiQuery<ReportQuery>,
 ) -> Result<Json<ExpensesReport>, ApiError> {
     let prepared = Prepared::new(&state, request, ReportKind::Flow).await?;
-    let settings = &prepared.settings;
 
     let mut reader = state.store.read_snapshot().await?;
-    let current = build_income(reader.as_mut(), settings, prepared.resolved.range).await?;
+    let (report, _) = expenses_report(reader.as_mut(), &prepared).await?;
+    drop(reader);
+
+    Ok(Json(report))
+}
+
+/// The expense breakdown of `prepared`, read through `reader`, and the remarks of its `notes`.
+async fn expenses_report(
+    reader: &mut dyn ReportReader,
+    prepared: &Prepared,
+) -> Result<(ExpensesReport, Vec<Note>), ApiError> {
+    let settings = &prepared.settings;
+    let current = build_income(reader, settings, prepared.resolved.range).await?;
     let mut previous = None;
     if let Some((_, range)) = prepared.previous {
-        previous = Some(build_income(reader.as_mut(), settings, range).await?);
+        previous = Some(build_income(reader, settings, range).await?);
     }
     let mut last_year = None;
     if let Some((_, range)) = prepared.last_year {
-        last_year = Some(build_income(reader.as_mut(), settings, range).await?);
+        last_year = Some(build_income(reader, settings, range).await?);
     }
-    drop(reader);
 
     let lang = prepared.resolved.lang;
     let breakdown = expense_breakdown(&current, previous.as_ref(), last_year.as_ref())?;
@@ -1379,7 +1566,7 @@ pub async fn expenses(
         })
         .collect();
     let (total_previous, total_last_year) = changes(&breakdown.total);
-    Ok(Json(ExpensesReport {
+    let report = ExpensesReport {
         period: prepared.current_period(),
         currency: prepared.currency(),
         lang,
@@ -1390,7 +1577,8 @@ pub async fn expenses(
         previous_period: prepared.previous_period(),
         last_year_period: prepared.last_year_period(),
         notes: notes_keys(&notes),
-    }))
+    };
+    Ok((report, notes))
 }
 
 /// A row of the sales report: a revenue category or a product.
@@ -1521,25 +1709,44 @@ pub async fn sales(
 ) -> Result<Json<SalesReport>, ApiError> {
     let prepared = Prepared::new(&state, request, ReportKind::Flow).await?;
     // Display data, read before the snapshot opens (see `Prepared::new`).
-    let products: HashMap<Uuid, String> = state
+    let products = products(&state).await?;
+
+    let mut reader = state.store.read_snapshot().await?;
+    let report = sales_report(reader.as_mut(), &prepared, &products).await?;
+    drop(reader);
+
+    Ok(Json(report))
+}
+
+/// Every product's name and SKU, by id: display data, read through the store before a snapshot
+/// opens.
+type Products = HashMap<Uuid, (String, Option<String>)>;
+
+async fn products(state: &AppState) -> Result<Products, ApiError> {
+    Ok(state
         .store
         .list_products()
         .await?
         .into_iter()
-        .map(|product| (product.id, product.name))
-        .collect();
+        .map(|product| (product.id, (product.name, product.sku)))
+        .collect())
+}
 
-    let mut reader = state.store.read_snapshot().await?;
-    let current = build_sales(reader.as_mut(), prepared.resolved.range).await?;
+/// The sales report of `prepared`, read through `reader`.
+async fn sales_report(
+    reader: &mut dyn ReportReader,
+    prepared: &Prepared,
+    products: &Products,
+) -> Result<SalesReport, ApiError> {
+    let current = build_sales(reader, prepared.resolved.range).await?;
     let mut previous = None;
     if let Some((_, range)) = prepared.previous {
-        previous = Some(build_sales(reader.as_mut(), range).await?);
+        previous = Some(build_sales(reader, range).await?);
     }
     let mut last_year = None;
     if let Some((_, range)) = prepared.last_year {
-        last_year = Some(build_sales(reader.as_mut(), range).await?);
+        last_year = Some(build_sales(reader, range).await?);
     }
-    drop(reader);
 
     let lang = prepared.resolved.lang;
     let by_category = sales_rows(
@@ -1552,13 +1759,10 @@ pub async fn sales(
         &current.by_product,
         previous.as_ref().map(|s| &s.by_product),
         last_year.as_ref().map(|s| &s.by_product),
-        |id| {
-            id.and_then(|id| products.get(&id).cloned())
-                .unwrap_or_else(|| text(lang, Label::NoProduct).to_owned())
-        },
+        |id| product_name(products, id, lang),
     )?;
     let total = current.total;
-    Ok(Json(SalesReport {
+    Ok(SalesReport {
         period: prepared.current_period(),
         currency: prepared.currency(),
         lang,
@@ -1578,7 +1782,7 @@ pub async fn sales(
         },
         previous_period: prepared.previous_period(),
         last_year_period: prepared.last_year_period(),
-    }))
+    })
 }
 
 /// The VAT of one calendar month of the period.
@@ -1674,16 +1878,26 @@ pub async fn vat(
     let prepared = Prepared::new(&state, request, ReportKind::Flow).await?;
 
     let mut reader = state.store.read_snapshot().await?;
-    let current = build_vat(reader.as_mut(), prepared.resolved.range).await?;
+    let report = vat_report(reader.as_mut(), &prepared).await?;
+    drop(reader);
+
+    Ok(Json(report))
+}
+
+/// The VAT report of `prepared`, read through `reader`.
+async fn vat_report(
+    reader: &mut dyn ReportReader,
+    prepared: &Prepared,
+) -> Result<VatReport, ApiError> {
+    let current = build_vat(reader, prepared.resolved.range).await?;
     let mut previous = None;
     if let Some((_, range)) = prepared.previous {
-        previous = Some(vat_flow(reader.as_mut(), range).await?);
+        previous = Some(vat_flow(reader, range).await?);
     }
     let mut last_year = None;
     if let Some((_, range)) = prepared.last_year {
-        last_year = Some(vat_flow(reader.as_mut(), range).await?);
+        last_year = Some(vat_flow(reader, range).await?);
     }
-    drop(reader);
 
     let lang = prepared.resolved.lang;
     let status = |net: i64| {
@@ -1714,7 +1928,7 @@ pub async fn vat(
         .collect();
     let total = current.total;
     let (net_status, net_label) = status(total.net);
-    Ok(Json(VatReport {
+    Ok(VatReport {
         period: prepared.current_period(),
         currency: prepared.currency(),
         lang,
@@ -1730,7 +1944,7 @@ pub async fn vat(
         input_pending: current.input_pending,
         previous_period: prepared.previous_period(),
         last_year_period: prepared.last_year_period(),
-    }))
+    })
 }
 
 fn currency_code(currency: Currency) -> String {
@@ -1756,8 +1970,9 @@ pub struct InventoryRowDto {
     pub on_hand: Quantity,
     /// The cost of what is on hand, in minor units of the base currency.
     pub value: i64,
-    /// `value × 1000 / on_hand` in thousandths, rounded half away from zero: the cost of one
-    /// unit, for display only. `null` when nothing is on hand.
+    /// `value × 1000 / on_hand` with `on_hand` in thousandths of a unit, rounded half away from
+    /// zero: the cost of one unit in minor units, for display only. `null` when nothing is on
+    /// hand.
     pub unit_cost: Option<i64>,
 }
 
@@ -1824,11 +2039,7 @@ pub struct InventoryReport {
     pub shrinkage: ShrinkageDto,
 }
 
-fn product_name(
-    products: &HashMap<Uuid, (String, Option<String>)>,
-    id: Option<Uuid>,
-    lang: Lang,
-) -> String {
+fn product_name(products: &Products, id: Option<Uuid>, lang: Lang) -> String {
     id.and_then(|id| products.get(&id).map(|(name, _)| name.clone()))
         .unwrap_or_else(|| text(lang, Label::NoProduct).to_owned())
 }
@@ -1864,24 +2075,29 @@ pub async fn inventory(
 ) -> Result<Json<InventoryReport>, ApiError> {
     let prepared = Prepared::new(&state, request, ReportKind::PointInTime).await?;
     // Display data, read before the snapshot opens (see `Prepared::new`).
-    let products: HashMap<Uuid, (String, Option<String>)> = state
-        .store
-        .list_products()
-        .await?
-        .into_iter()
-        .map(|product| (product.id, (product.name, product.sku)))
-        .collect();
-    let resolved = prepared.resolved;
+    let products = products(&state).await?;
 
     let mut reader = state.store.read_snapshot().await?;
+    let report = inventory_report(reader.as_mut(), &prepared, &products).await?;
+    drop(reader);
+
+    Ok(Json(report))
+}
+
+/// The inventory report of `prepared`, read through `reader`.
+async fn inventory_report(
+    reader: &mut dyn ReportReader,
+    prepared: &Prepared,
+    products: &Products,
+) -> Result<InventoryReport, ApiError> {
+    let resolved = prepared.resolved;
     let figures = build_inventory(
-        reader.as_mut(),
+        reader,
         resolved.as_of,
         resolved.range,
         prepared.previous.map(|(_, range)| range.to),
     )
     .await?;
-    drop(reader);
 
     let lang = resolved.lang;
     let mut rows = Vec::with_capacity(figures.stock.len());
@@ -1906,7 +2122,7 @@ pub async fn inventory(
         .iter()
         .map(|(id, figures)| ShrinkageRowDto {
             product_id: *id,
-            name: product_name(&products, *id, lang),
+            name: product_name(products, *id, lang),
             quantity: figures.quantity,
             amount: figures.amount,
         })
@@ -1924,13 +2140,13 @@ pub async fn inventory(
             date: line.date,
             operation_id: line.operation_id,
             product_id: line.product_id,
-            name: product_name(&products, line.product_id, lang),
+            name: product_name(products, line.product_id, lang),
             quantity: line.quantity,
             cost_out: line.cost_out,
             value_in: line.value_in,
         })
         .collect();
-    Ok(Json(InventoryReport {
+    Ok(InventoryReport {
         as_of: resolved.as_of,
         period: prepared.current_period(),
         currency: prepared.currency(),
@@ -1946,7 +2162,7 @@ pub async fn inventory(
             unclassified_label: text(lang, Label::UnclassifiedAdjustments).to_owned(),
             unclassified,
         },
-    }))
+    })
 }
 
 /// One open item with its ageing.
@@ -2038,17 +2254,28 @@ fn bucket_label(bucket: Bucket) -> Label {
     }
 }
 
-async fn open_items_report(
+async fn open_items_response(
     state: AppState,
     request: ReportQuery,
     kind: OpenItemKind,
 ) -> Result<Json<OpenItemsReport>, ApiError> {
     let prepared = Prepared::new(&state, request, ReportKind::PointInTime).await?;
-    let as_of = prepared.resolved.as_of;
 
     let mut reader = state.store.read_snapshot().await?;
-    let figures = build_open_items(reader.as_mut(), kind, as_of).await?;
+    let report = open_items_report(reader.as_mut(), &prepared, kind).await?;
     drop(reader);
+
+    Ok(Json(report))
+}
+
+/// The receivables or payables report of `prepared`, read through `reader`.
+async fn open_items_report(
+    reader: &mut dyn ReportReader,
+    prepared: &Prepared,
+    kind: OpenItemKind,
+) -> Result<OpenItemsReport, ApiError> {
+    let as_of = prepared.resolved.as_of;
+    let figures = build_open_items(reader, kind, as_of).await?;
 
     let lang = prepared.resolved.lang;
     let rows = figures
@@ -2096,7 +2323,7 @@ async fn open_items_report(
             total: contact.totals.total,
         })
         .collect();
-    Ok(Json(OpenItemsReport {
+    Ok(OpenItemsReport {
         as_of,
         currency: prepared.currency(),
         lang,
@@ -2104,7 +2331,7 @@ async fn open_items_report(
         buckets,
         contacts,
         total: figures.totals.total,
-    }))
+    })
 }
 
 /// What customers owed at a date, aged by due date. Any signed-in user can read it.
@@ -2134,7 +2361,7 @@ pub async fn receivables(
     _user: AuthUser,
     ApiQuery(request): ApiQuery<ReportQuery>,
 ) -> Result<Json<OpenItemsReport>, ApiError> {
-    open_items_report(state, request, OpenItemKind::Receivable).await
+    open_items_response(state, request, OpenItemKind::Receivable).await
 }
 
 /// What the business owed at a date, aged by due date. Any signed-in user can read it.
@@ -2160,7 +2387,7 @@ pub async fn payables(
     _user: AuthUser,
     ApiQuery(request): ApiQuery<ReportQuery>,
 ) -> Result<Json<OpenItemsReport>, ApiError> {
-    open_items_report(state, request, OpenItemKind::Payable).await
+    open_items_response(state, request, OpenItemKind::Payable).await
 }
 
 /// One money movement.
@@ -2248,17 +2475,36 @@ pub async fn money_accounts(
 ) -> Result<Json<MoneyAccountsReport>, ApiError> {
     let prepared = Prepared::new(&state, request, ReportKind::PointInTime).await?;
     // Display data, read before the snapshot opens (see `Prepared::new`).
-    let accounts: HashMap<Uuid, (String, Currency)> = state
+    let accounts = account_names(&state).await?;
+
+    let mut reader = state.store.read_snapshot().await?;
+    let report = money_report(reader.as_mut(), &prepared, &accounts).await?;
+    drop(reader);
+
+    Ok(Json(report))
+}
+
+/// Every money account's name and currency, by id: display data, read through the store before
+/// a snapshot opens.
+type AccountNames = HashMap<Uuid, (String, Currency)>;
+
+async fn account_names(state: &AppState) -> Result<AccountNames, ApiError> {
+    Ok(state
         .store
         .list_money_accounts()
         .await?
         .into_iter()
         .map(|account| (account.id, (account.name, account.currency)))
-        .collect();
+        .collect())
+}
 
-    let mut reader = state.store.read_snapshot().await?;
-    let figures = build_money(reader.as_mut(), prepared.resolved.range, MOVEMENT_LIMIT).await?;
-    drop(reader);
+/// The money accounts report of `prepared`, read through `reader`.
+async fn money_report(
+    reader: &mut dyn ReportReader,
+    prepared: &Prepared,
+    accounts: &AccountNames,
+) -> Result<MoneyAccountsReport, ApiError> {
+    let figures = build_money(reader, prepared.resolved.range, MOVEMENT_LIMIT).await?;
 
     let truncated = figures.truncated;
     let rows = figures
@@ -2293,13 +2539,13 @@ pub async fn money_accounts(
             })
         })
         .collect();
-    Ok(Json(MoneyAccountsReport {
+    Ok(MoneyAccountsReport {
         period: prepared.current_period(),
         currency: prepared.currency(),
         lang: prepared.resolved.lang,
         accounts: rows,
         movements_truncated: truncated,
-    }))
+    })
 }
 
 /// One fixed asset at the report's date. Amounts are in minor units of the base currency.
@@ -2377,11 +2623,21 @@ pub async fn fixed_assets(
     ApiQuery(request): ApiQuery<ReportQuery>,
 ) -> Result<Json<FixedAssetsReport>, ApiError> {
     let prepared = Prepared::new(&state, request, ReportKind::PointInTime).await?;
-    let resolved = prepared.resolved;
 
     let mut reader = state.store.read_snapshot().await?;
-    let figures = build_assets(reader.as_mut(), resolved.as_of, resolved.range).await?;
+    let report = assets_report(reader.as_mut(), &prepared).await?;
     drop(reader);
+
+    Ok(Json(report))
+}
+
+/// The fixed assets report of `prepared`, read through `reader`.
+async fn assets_report(
+    reader: &mut dyn ReportReader,
+    prepared: &Prepared,
+) -> Result<FixedAssetsReport, ApiError> {
+    let resolved = prepared.resolved;
+    let figures = build_assets(reader, resolved.as_of, resolved.range).await?;
 
     let lang = resolved.lang;
     let rows = figures
@@ -2399,13 +2655,302 @@ pub async fn fixed_assets(
             status_label: text(lang, state_label(figures.state)).to_owned(),
         })
         .collect();
-    Ok(Json(FixedAssetsReport {
+    Ok(FixedAssetsReport {
         as_of: resolved.as_of,
         period: prepared.current_period(),
         currency: prepared.currency(),
         lang,
         rows,
-    }))
+    })
+}
+
+/// The expense breakdown as a PDF, on A4 pages in the business's colours. Any signed-in user can
+/// read it.
+///
+/// Takes the query of `GET /reports/expenses`, whose figures it prints: the total expenses with their comparatives, then each level and its lines with their share of
+/// the total and the amounts of the comparison periods, and the notes.
+/// A stored logo that cannot be drawn is left out.
+///
+/// The download is named `desglose-de-gastos-<period>.pdf` / `expense-breakdown-<period>.pdf` (`2027-03`,
+/// `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every request
+/// and never cached (`Cache-Control: no-store`).
+#[utoipa::path(
+    get,
+    path = "/reports/expenses/pdf",
+    tag = "reports",
+    security(("bearer" = [])),
+    params(ReportQuery),
+    responses(
+        (status = 200, description = "The expense breakdown as a PDF document", content(("application/pdf"))),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = "The period is missing, incomplete, has fields its kind does not take, is not a valid date range, is longer than five years, or a parameter is invalid or unknown, `as_of` included (`validation_error`)", body = ErrorBody),
+        (status = 500, description = "The storage backend failed, or the PDF could not be rendered", body = ErrorBody),
+    )
+)]
+pub async fn expenses_pdf(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiQuery(request): ApiQuery<ReportQuery>,
+) -> Result<Response, ApiError> {
+    pdf_download(&state, Template::Expenses, request).await
+}
+
+/// Sales by revenue category and by product as a PDF, on A4 pages in the business's colours. Any signed-in user can
+/// read it.
+///
+/// Takes the query of `GET /reports/sales`, whose figures it prints: revenue, cost and gross profit with the change of revenue against the comparison periods, then
+/// a table by category and one by product.
+/// A stored logo that cannot be drawn is left out.
+///
+/// The download is named `ventas-<period>.pdf` / `sales-<period>.pdf` (`2027-03`,
+/// `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every request
+/// and never cached (`Cache-Control: no-store`).
+#[utoipa::path(
+    get,
+    path = "/reports/sales/pdf",
+    tag = "reports",
+    security(("bearer" = [])),
+    params(ReportQuery),
+    responses(
+        (status = 200, description = "Sales by category and product as a PDF document", content(("application/pdf"))),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = "The period is missing, incomplete, has fields its kind does not take, is not a valid date range, is longer than five years, or a parameter is invalid or unknown, `as_of` included (`validation_error`)", body = ErrorBody),
+        (status = 500, description = "The storage backend failed, or the PDF could not be rendered", body = ErrorBody),
+    )
+)]
+pub async fn sales_pdf(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiQuery(request): ApiQuery<ReportQuery>,
+) -> Result<Response, ApiError> {
+    pdf_download(&state, Template::Sales, request).await
+}
+
+/// The inventory as a PDF, on A4 pages in the business's colours. Any signed-in user can
+/// read it.
+///
+/// Takes the query of `GET /reports/inventory`, whose figures it prints: the stock and its value at `as_of`, then the shrinkage of the period and the adjustments whose
+/// kind was never recorded, when there are any.
+/// A stored logo that cannot be drawn is left out.
+///
+/// The download is named `inventario-<period>.pdf` / `inventory-<period>.pdf` (`2027-03`,
+/// `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every request
+/// and never cached (`Cache-Control: no-store`).
+#[utoipa::path(
+    get,
+    path = "/reports/inventory/pdf",
+    tag = "reports",
+    security(("bearer" = [])),
+    params(ReportQuery),
+    responses(
+        (status = 200, description = "The inventory as a PDF document", content(("application/pdf"))),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = point_in_time_errors!(), body = ErrorBody),
+        (status = 500, description = "The storage backend failed, or the PDF could not be rendered", body = ErrorBody),
+    )
+)]
+pub async fn inventory_pdf(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiQuery(request): ApiQuery<ReportQuery>,
+) -> Result<Response, ApiError> {
+    pdf_download(&state, Template::Inventory, request).await
+}
+
+/// VAT on a cash basis as a PDF, on A4 pages in the business's colours. Any signed-in user can
+/// read it.
+///
+/// Takes the query of `GET /reports/vat`, whose figures it prints: VAT collected, VAT paid and the balance with its comparatives, month by month, then what is
+/// still pending at the end of the period.
+/// A stored logo that cannot be drawn is left out.
+///
+/// The download is named `iva-<period>.pdf` / `vat-<period>.pdf` (`2027-03`,
+/// `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every request
+/// and never cached (`Cache-Control: no-store`).
+#[utoipa::path(
+    get,
+    path = "/reports/vat/pdf",
+    tag = "reports",
+    security(("bearer" = [])),
+    params(ReportQuery),
+    responses(
+        (status = 200, description = "VAT on a cash basis as a PDF document", content(("application/pdf"))),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = "The period is missing, incomplete, has fields its kind does not take, is not a valid date range, is longer than five years, or a parameter is invalid or unknown, `as_of` included (`validation_error`)", body = ErrorBody),
+        (status = 500, description = "The storage backend failed, or the PDF could not be rendered", body = ErrorBody),
+    )
+)]
+pub async fn vat_pdf(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiQuery(request): ApiQuery<ReportQuery>,
+) -> Result<Response, ApiError> {
+    pdf_download(&state, Template::Vat, request).await
+}
+
+/// The receivables as a PDF, on A4 pages in the business's colours. Any signed-in user can
+/// read it.
+///
+/// Takes the query of `GET /reports/receivables`, whose figures it prints: the total at `as_of`, the ageing by bucket and by contact, then every open item.
+/// A stored logo that cannot be drawn is left out.
+///
+/// The download is named `cuentas-por-cobrar-<period>.pdf` / `receivables-<period>.pdf` (`2027-03`,
+/// `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every request
+/// and never cached (`Cache-Control: no-store`).
+#[utoipa::path(
+    get,
+    path = "/reports/receivables/pdf",
+    tag = "reports",
+    security(("bearer" = [])),
+    params(ReportQuery),
+    responses(
+        (status = 200, description = "Receivables as a PDF document", content(("application/pdf"))),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = point_in_time_errors!(), body = ErrorBody),
+        (status = 500, description = "The storage backend failed, or the PDF could not be rendered", body = ErrorBody),
+    )
+)]
+pub async fn receivables_pdf(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiQuery(request): ApiQuery<ReportQuery>,
+) -> Result<Response, ApiError> {
+    pdf_download(&state, Template::Receivables, request).await
+}
+
+/// The payables as a PDF, on A4 pages in the business's colours. Any signed-in user can
+/// read it.
+///
+/// Takes the query of `GET /reports/payables`, whose figures it prints: the total at `as_of`, the ageing by bucket and by contact, then every open item.
+/// A stored logo that cannot be drawn is left out.
+///
+/// The download is named `cuentas-por-pagar-<period>.pdf` / `payables-<period>.pdf` (`2027-03`,
+/// `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every request
+/// and never cached (`Cache-Control: no-store`).
+#[utoipa::path(
+    get,
+    path = "/reports/payables/pdf",
+    tag = "reports",
+    security(("bearer" = [])),
+    params(ReportQuery),
+    responses(
+        (status = 200, description = "Payables as a PDF document", content(("application/pdf"))),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = point_in_time_errors!(), body = ErrorBody),
+        (status = 500, description = "The storage backend failed, or the PDF could not be rendered", body = ErrorBody),
+    )
+)]
+pub async fn payables_pdf(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiQuery(request): ApiQuery<ReportQuery>,
+) -> Result<Response, ApiError> {
+    pdf_download(&state, Template::Payables, request).await
+}
+
+/// The money accounts as a PDF, on A4 pages in the business's colours. Any signed-in user can
+/// read it.
+///
+/// Takes the query of `GET /reports/money-accounts`, whose figures it prints: each account's opening balance, inflows, outflows and closing balance, then the movements of
+/// each account that had any (at most 1000 in all, as in the JSON).
+/// A stored logo that cannot be drawn is left out.
+///
+/// The download is named `cuentas-de-dinero-<period>.pdf` / `money-accounts-<period>.pdf` (`2027-03`,
+/// `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every request
+/// and never cached (`Cache-Control: no-store`).
+#[utoipa::path(
+    get,
+    path = "/reports/money-accounts/pdf",
+    tag = "reports",
+    security(("bearer" = [])),
+    params(ReportQuery),
+    responses(
+        (status = 200, description = "Money accounts as a PDF document", content(("application/pdf"))),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = point_in_time_errors!(), body = ErrorBody),
+        (status = 500, description = "The storage backend failed, or the PDF could not be rendered", body = ErrorBody),
+    )
+)]
+pub async fn money_accounts_pdf(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiQuery(request): ApiQuery<ReportQuery>,
+) -> Result<Response, ApiError> {
+    pdf_download(&state, Template::MoneyAccounts, request).await
+}
+
+/// The fixed assets as a PDF, on A4 pages in the business's colours. Any signed-in user can
+/// read it.
+///
+/// Takes the query of `GET /reports/fixed-assets`, whose figures it prints: the totals, then each asset's cost, accumulated depreciation, book value and depreciation of the
+/// period, with its state.
+/// A stored logo that cannot be drawn is left out.
+///
+/// The download is named `activos-fijos-<period>.pdf` / `fixed-assets-<period>.pdf` (`2027-03`,
+/// `2027-t1` / `2027-q1`, `2027`, or `2027-01-01_2027-06-30`). It is generated on every request
+/// and never cached (`Cache-Control: no-store`).
+#[utoipa::path(
+    get,
+    path = "/reports/fixed-assets/pdf",
+    tag = "reports",
+    security(("bearer" = [])),
+    params(ReportQuery),
+    responses(
+        (status = 200, description = "Fixed assets as a PDF document", content(("application/pdf"))),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = point_in_time_errors!(), body = ErrorBody),
+        (status = 500, description = "The storage backend failed, or the PDF could not be rendered", body = ErrorBody),
+    )
+)]
+pub async fn fixed_assets_pdf(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiQuery(request): ApiQuery<ReportQuery>,
+) -> Result<Response, ApiError> {
+    pdf_download(&state, Template::FixedAssets, request).await
+}
+
+/// Every report of spec §8.2 in one PDF: a cover with the logo, the business and the period, then
+/// the income statement, the expense breakdown, sales, the inventory, VAT, receivables, payables,
+/// money accounts and fixed assets, in that order, each from a new page with its own header. Any
+/// signed-in user can read it.
+///
+/// Takes the query of the income statement: `period` is required and `as_of` is refused. The
+/// point-in-time reports (inventory, receivables, payables, money accounts, fixed assets) are
+/// read at the period's end, or today when the period ends later, as their own endpoints read
+/// them for the same period. Every section prints the figures its own endpoint answers with,
+/// all read through one snapshot. A stored logo that cannot be drawn is left out.
+///
+/// The download is named `paquete-de-reportes-<period>.pdf` / `report-package-<period>.pdf`. It is
+/// generated on every request and never cached (`Cache-Control: no-store`).
+#[utoipa::path(
+    get,
+    path = "/reports/package/pdf",
+    tag = "reports",
+    security(("bearer" = [])),
+    params(ReportQuery),
+    responses(
+        (status = 200, description = "Every report as one PDF document", content(("application/pdf"))),
+        (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
+        (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 422, description = "The period is missing, incomplete, has fields its kind does not take, is not a valid date range, is longer than five years, or a parameter is invalid or unknown, `as_of` included (`validation_error`)", body = ErrorBody),
+        (status = 500, description = "The storage backend failed, or the PDF could not be rendered", body = ErrorBody),
+    )
+)]
+pub async fn package_pdf(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    ApiQuery(request): ApiQuery<ReportQuery>,
+) -> Result<Response, ApiError> {
+    pdf_download(&state, Template::Package, request).await
 }
 
 #[cfg(test)]
@@ -2418,8 +2963,59 @@ mod tests {
             change_bp,
             trend,
         };
-        let printed = kpi_change(&change, "vs. x".to_owned());
+        let printed = kpi_change(&change, "vs. x".to_owned(), Better::Higher);
         (printed.arrow, printed.tone, printed.change)
+    }
+
+    #[test]
+    fn kpi_changes_that_print_as_zero_have_no_arrow() {
+        for (bp, trend) in [
+            (1, TrendDto::Up),
+            (4, TrendDto::Up),
+            (-1, TrendDto::Down),
+            (-4, TrendDto::Down),
+        ] {
+            assert_eq!(
+                printed(Some(bp), trend),
+                ("–", "flat", "0.0%".to_owned()),
+                "{bp}"
+            );
+        }
+        assert_eq!(
+            printed(Some(5), TrendDto::Up),
+            ("▲", "good", "+0.1%".to_owned())
+        );
+        assert_eq!(
+            printed(Some(-5), TrendDto::Down),
+            ("▼", "bad", "-0.1%".to_owned())
+        );
+    }
+
+    #[test]
+    fn kpi_change_colours_follow_which_way_is_better() {
+        let rise = ChangeDto {
+            amount: 100,
+            change_bp: Some(1250),
+            trend: TrendDto::Up,
+        };
+        let tone = |better| kpi_change(&rise, String::new(), better).tone;
+        assert_eq!(tone(Better::Higher), "good");
+        assert_eq!(tone(Better::Lower), "bad");
+        assert_eq!(tone(Better::Neither), "flat");
+        assert_eq!(kpi_change(&rise, String::new(), Better::Neither).arrow, "▲");
+    }
+
+    #[test]
+    fn income_statement_notes_and_their_marks() {
+        assert_eq!(note_mark(Note::IsrEstimate, false), Some(ESTIMATE_MARK));
+        assert_eq!(
+            note_mark(Note::IsrRecordedInformative, true),
+            Some(INFORMATIVE_MARK)
+        );
+        assert_eq!(note_mark(Note::IsrRecordedInformative, false), Some(""));
+        assert_eq!(note_mark(Note::IsrConfigInvalid, true), Some(""));
+        assert_eq!(note_mark(Note::UnpostedDepreciation, true), Some(""));
+        assert_eq!(note_mark(Note::SankeyUnavailable, true), None);
     }
 
     #[test]

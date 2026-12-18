@@ -36,6 +36,28 @@ use crate::error::ApiError;
 /// table helpers.
 const BASE: &str = include_str!("../../../../templates/base.typ");
 const INCOME_STATEMENT: &str = include_str!("../../../../templates/income_statement.typ");
+const EXPENSES: &str = include_str!("../../../../templates/expenses.typ");
+const SALES: &str = include_str!("../../../../templates/sales.typ");
+const INVENTORY: &str = include_str!("../../../../templates/inventory.typ");
+const VAT: &str = include_str!("../../../../templates/vat.typ");
+/// Receivables and payables share one layout.
+const OPEN_ITEMS: &str = include_str!("../../../../templates/open_items.typ");
+const MONEY_ACCOUNTS: &str = include_str!("../../../../templates/money_accounts.typ");
+const FIXED_ASSETS: &str = include_str!("../../../../templates/fixed_assets.typ");
+const PACKAGE: &str = include_str!("../../../../templates/package.typ");
+
+/// Every report's own layout, in the order of the package (spec §8.2). Each file only defines
+/// the function that lays out its report's body.
+const REPORT_LAYOUTS: [&str; 8] = [
+    INCOME_STATEMENT,
+    EXPENSES,
+    SALES,
+    INVENTORY,
+    VAT,
+    OPEN_ITEMS,
+    MONEY_ACCOUNTS,
+    FIXED_ASSETS,
+];
 
 /// The file the data of a report is read from.
 pub const DATA_FILE: &str = "data.json";
@@ -47,19 +69,54 @@ const MAIN_FILE: &str = "main.typ";
 /// dropped, so that a long-running server does not keep every report it ever rendered.
 const CACHE_MAX_AGE: usize = 10;
 
-/// A report layout.
+/// A report layout: one per report of spec §8.2, and the package of all of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Template {
     IncomeStatement,
+    Expenses,
+    Sales,
+    Inventory,
+    Vat,
+    Receivables,
+    Payables,
+    MoneyAccounts,
+    FixedAssets,
+    /// A cover, then every other report in the order above, each from a new page.
+    Package,
 }
 
 impl Template {
-    /// The Typst source: the shared layout followed by the report's own page.
+    /// The Typst source: the shared layout, the layouts the report needs, then the document,
+    /// which reads `data.json` and lays it out on the report's pages.
     fn source(self) -> String {
-        let own = match self {
-            Template::IncomeStatement => INCOME_STATEMENT,
+        let (layouts, body): (&[&str], &str) = match self {
+            Template::IncomeStatement => (&[INCOME_STATEMENT], "income-statement-body"),
+            Template::Expenses => (&[EXPENSES], "expenses-body"),
+            Template::Sales => (&[SALES], "sales-body"),
+            Template::Inventory => (&[INVENTORY], "inventory-body"),
+            Template::Vat => (&[VAT], "vat-body"),
+            Template::Receivables | Template::Payables => (&[OPEN_ITEMS], "open-items-body"),
+            Template::MoneyAccounts => (&[MONEY_ACCOUNTS], "money-accounts-body"),
+            Template::FixedAssets => (&[FIXED_ASSETS], "fixed-assets-body"),
+            Template::Package => (&REPORT_LAYOUTS, "package-body"),
         };
-        format!("{BASE}\n{own}")
+        let page = match self {
+            Template::Package => "report-pages",
+            _ => "report",
+        };
+        let mut source = String::from(BASE);
+        for layout in layouts {
+            source.push('\n');
+            source.push_str(layout);
+        }
+        if self == Template::Package {
+            source.push('\n');
+            source.push_str(PACKAGE);
+        }
+        source.push_str(&format!(
+            "\n#let data = json(\"{DATA_FILE}\")\n#show: {page}.with(data)\n#{body}(data)\n"
+        ));
+        source
     }
 }
 
@@ -292,18 +349,20 @@ pub struct DocumentSummary {
     /// The runs of text of every page, in order, joined without separators. Text inside the
     /// pictures (the Sankey) is not included.
     pub text: String,
+    /// The same, page by page.
+    pub page_texts: Vec<String>,
     /// The size of each page in millimetres, rounded (A4 is 210 × 297).
     pub pages_mm: Vec<(i64, i64)>,
     /// How many pictures the pages show (the logo and the Sankey).
     pub images: usize,
 }
 
-fn walk(frame: &Frame, summary: &mut DocumentSummary) {
+fn walk(frame: &Frame, text: &mut String, images: &mut usize) {
     for (_, item) in frame.items() {
         match item {
-            FrameItem::Group(group) => walk(&group.frame, summary),
-            FrameItem::Text(run) => summary.text.push_str(&run.text),
-            FrameItem::Image(..) => summary.images += 1,
+            FrameItem::Group(group) => walk(&group.frame, text, images),
+            FrameItem::Text(run) => text.push_str(&run.text),
+            FrameItem::Image(..) => *images += 1,
             _ => {}
         }
     }
@@ -312,6 +371,7 @@ fn walk(frame: &Frame, summary: &mut DocumentSummary) {
 fn summarise(document: &PagedDocument) -> DocumentSummary {
     let mut summary = DocumentSummary {
         text: String::new(),
+        page_texts: Vec::new(),
         pages_mm: Vec::new(),
         images: 0,
     };
@@ -320,7 +380,10 @@ fn summarise(document: &PagedDocument) -> DocumentSummary {
         summary
             .pages_mm
             .push((size.x.to_mm().round() as i64, size.y.to_mm().round() as i64));
-        walk(&page.frame, &mut summary);
+        let mut text = String::new();
+        walk(&page.frame, &mut text, &mut summary.images);
+        summary.text.push_str(&text);
+        summary.page_texts.push(text);
     }
     summary
 }
@@ -459,11 +522,13 @@ pub struct ReportFrame {
 /// How a KPI compares with another period, as `kpi-card` of `base.typ` prints it.
 #[derive(Debug, Clone, Serialize)]
 pub struct KpiChange {
-    /// `▲`, `▼` or `–`.
+    /// `▲`, `▼`, `–` (a change that prints as 0.0 %) or `""` (no comparable amount: the other
+    /// amount is 0).
     pub arrow: &'static str,
     /// The change as a signed percentage, such as `+12.5%`, or `—` when the other amount is 0.
     pub change: String,
-    /// `good` (green), `bad` (red) or `flat`.
+    /// `good` (green), `bad` (red) or `flat` (grey: no change, or a figure that is neither
+    /// better nor worse when higher).
     pub tone: &'static str,
     /// What it is compared with, such as `vs. periodo anterior`.
     pub against: String,
@@ -497,6 +562,8 @@ pub enum RowKind {
     Estimate,
     /// A figure shown for information only, italic and grey.
     Informative,
+    /// A row of a plain list, such as a product of the sales report: regular, not indented.
+    Item,
 }
 
 /// A row of `money-table`: the label and one printed value per amount column.
@@ -514,6 +581,39 @@ pub struct MoneyTable {
     pub header: Vec<String>,
     pub rows: Vec<MoneyRow>,
     pub widths: Vec<u32>,
+}
+
+/// How the cells of a [`DataTable`] column are aligned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Align {
+    Left,
+    Right,
+}
+
+/// A column of a [`DataTable`].
+#[derive(Debug, Clone, Serialize)]
+pub struct TableColumn {
+    pub title: String,
+    /// The width in millimetres; 0 takes what the other columns leave.
+    pub width: u32,
+    pub align: Align,
+}
+
+/// A row of a [`DataTable`]: its style and one printed cell per column.
+#[derive(Debug, Clone, Serialize)]
+pub struct TableRow {
+    pub kind: RowKind,
+    pub cells: Vec<String>,
+}
+
+/// A titled table of `data-table` in `base.typ`, with any columns. Its header row repeats on
+/// every page the table runs over.
+#[derive(Debug, Clone, Serialize)]
+pub struct DataTable {
+    pub title: String,
+    pub columns: Vec<TableColumn>,
+    pub rows: Vec<TableRow>,
 }
 
 #[cfg(test)]
