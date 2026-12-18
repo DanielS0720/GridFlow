@@ -718,15 +718,45 @@ pub struct OperationDetail {
     pub entry: JournalEntry,
 }
 
-/// Narrows [`Store::list_operations`](crate::Store::list_operations). Every field left as
-/// `None` matches everything; `from` and `to` are inclusive.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// Narrows and pages [`Store::list_operations`](crate::Store::list_operations). Every filter
+/// left as `None` matches everything; `from` and `to` are inclusive.
+///
+/// The list is ordered by date descending, then id descending. `after` continues it past a row
+/// and `limit` caps the page, so a caller reads a long list page by page, each page starting
+/// after the last row of the previous one.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OperationFilter {
     pub kind: Option<OperationKind>,
     pub from: Option<NaiveDate>,
     pub to: Option<NaiveDate>,
     pub status: Option<OperationStatus>,
     pub contact_id: Option<Uuid>,
+    /// Only operations that come after this `(date, id)` in the list order: a smaller date, or
+    /// the same date and a smaller id. The pair is exclusive and need not belong to an
+    /// operation.
+    pub after: Option<(NaiveDate, Uuid)>,
+    /// The most operations returned. The store applies any value it is given, so the caller
+    /// bounds it; the default is [`OperationFilter::DEFAULT_LIMIT`].
+    pub limit: u32,
+}
+
+impl OperationFilter {
+    /// The `limit` of a filter that does not set one.
+    pub const DEFAULT_LIMIT: u32 = 500;
+}
+
+impl Default for OperationFilter {
+    fn default() -> Self {
+        OperationFilter {
+            kind: None,
+            from: None,
+            to: None,
+            status: None,
+            contact_id: None,
+            after: None,
+            limit: Self::DEFAULT_LIMIT,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -998,9 +1028,11 @@ mod tests {
                 filter.from,
                 filter.to,
                 filter.status,
-                filter.contact_id
+                filter.contact_id,
+                filter.after,
+                filter.limit
             ),
-            (None, None, None, None, None)
+            (None, None, None, None, None, None, 500)
         );
     }
 }

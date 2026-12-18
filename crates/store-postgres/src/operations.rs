@@ -18,9 +18,6 @@ use uuid::Uuid;
 
 use crate::{backend, corrupt, is_violation};
 
-/// The most operations [`list_operations`] returns.
-const LIST_LIMIT: i64 = 500;
-
 fn decode_currency(code: &str) -> Result<Currency, StoreError> {
     Currency::parse(code).map_err(|error| corrupt("currency", code, error))
 }
@@ -422,6 +419,9 @@ pub(crate) async fn list_operations<'e>(
 ) -> Result<Vec<Operation>, StoreError> {
     let kind = filter.kind.map(|kind| kind.key());
     let status = filter.status.map(|status| status.key());
+    let after_date = filter.after.map(|(date, _)| date);
+    let after_id = filter.after.map(|(_, id)| id);
+    let limit = i64::from(filter.limit);
     sqlx::query_as!(
         OperationRow,
         "SELECT id, kind, op_date, contact_id, currency, rate_micro, memo, status, related_id,
@@ -430,13 +430,16 @@ pub(crate) async fn list_operations<'e>(
          WHERE ($1::TEXT IS NULL OR kind = $1) AND ($2::DATE IS NULL OR op_date >= $2)
            AND ($3::DATE IS NULL OR op_date <= $3) AND ($4::TEXT IS NULL OR status = $4)
            AND ($5::UUID IS NULL OR contact_id = $5)
-         ORDER BY op_date DESC, id DESC LIMIT $6",
+           AND ($6::DATE IS NULL OR (op_date, id) < ($6, $7::UUID))
+         ORDER BY op_date DESC, id DESC LIMIT $8",
         kind,
         filter.from,
         filter.to,
         status,
         filter.contact_id,
-        LIST_LIMIT
+        after_date,
+        after_id,
+        limit
     )
     .fetch_all(executor)
     .await

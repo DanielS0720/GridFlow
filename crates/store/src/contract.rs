@@ -80,6 +80,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(uncommitted_operation_leaves_nothing);
     run_check!(list_operations_filters);
     run_check!(list_operations_is_capped);
+    run_check!(list_operations_pages_without_gaps_or_repeats);
     run_check!(active_operation_queries);
     run_check!(dependents_follow_related_and_settlements);
     run_check!(lines_sourced_from_follow_kind_and_status);
@@ -3074,6 +3075,7 @@ async fn list_operations_filters<S: Store>(store: &S) {
             to: Some(date(2026, 12, 31)),
             status: Some(OperationStatus::Active),
             contact_id: Some(beto.id),
+            ..Default::default()
         })
         .await,
         vec![o4]
@@ -3117,6 +3119,109 @@ async fn list_operations_is_capped<S: Store>(store: &S) {
     assert_eq!(listed[250].id, op_id(251), "the last of the newer date");
     assert_eq!(listed[251].id, op_id(250), "the older date follows");
     assert_eq!(listed[499].id, op_id(2), "the oldest operation is cut off");
+}
+
+async fn list_operations_pages_without_gaps_or_repeats<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let rows = [
+        (0x01, date(2026, 12, 1)),
+        (0x02, date(2026, 12, 1)),
+        (0x09, date(2026, 12, 5)),
+        (0x0A, date(2026, 12, 5)),
+        (0x0F, date(2026, 12, 5)),
+        (0x10, date(2026, 12, 20)),
+        (0x1A, date(2026, 12, 20)),
+    ];
+    for (n, on) in rows {
+        write_operation(store, &drafted(&owner, n, OperationKind::Sale, on), &[]).await;
+    }
+    let full = store
+        .list_operations(OperationFilter::default())
+        .await
+        .expect("list_operations");
+    assert_eq!(
+        full.iter().map(|o| o.id).collect::<Vec<_>>(),
+        [0x1A, 0x10, 0x0F, 0x0A, 0x09, 0x02, 0x01].map(op_id),
+        "date descending, then id descending"
+    );
+
+    let page = |after: Option<(NaiveDate, Uuid)>, limit: u32| {
+        let filter = OperationFilter {
+            after,
+            limit,
+            ..Default::default()
+        };
+        async move {
+            store
+                .list_operations(filter.clone())
+                .await
+                .unwrap_or_else(|error| panic!("list_operations({filter:?}) failed: {error}"))
+        }
+    };
+    let cursor = |rows: &[Operation]| rows.last().map(|o| (o.date, o.id));
+
+    let first = page(None, 3).await;
+    assert_eq!(first, full[0..3], "the first page is the head of the list");
+    let second = page(cursor(&first), 3).await;
+    assert_eq!(
+        second,
+        full[3..6],
+        "a page boundary may fall inside one date"
+    );
+    let third = page(cursor(&second), 3).await;
+    assert_eq!(third, full[6..7], "the last page is the short one");
+    assert_eq!(page(cursor(&third), 3).await, Vec::new(), "nothing is left");
+    let walked: Vec<Operation> = [first, second, third].concat();
+    assert_eq!(walked, full, "the pages join into the full list");
+
+    let by_one = {
+        let mut walked = Vec::new();
+        let mut after = None;
+        loop {
+            let next = page(after, 1).await;
+            let Some(last) = next.last().map(|o| (o.date, o.id)) else {
+                break;
+            };
+            walked.extend(next);
+            after = Some(last);
+        }
+        walked
+    };
+    assert_eq!(by_one, full, "one row per page walks the same list");
+
+    assert_eq!(
+        page(Some((date(2026, 12, 5), op_id(0x0A))), 500).await,
+        full[4..],
+        "after is exclusive: the row at the cursor is not repeated"
+    );
+    assert_eq!(
+        page(Some((date(2026, 12, 5), Uuid::nil())), 500).await,
+        full[5..],
+        "the rows of the cursor date with a smaller id come after it, and none with a greater one"
+    );
+    assert_eq!(
+        page(Some((date(2026, 12, 6), Uuid::nil())), 2).await,
+        full[2..4],
+        "a cursor between two dates need not be a row"
+    );
+    assert_eq!(
+        page(Some((date(2026, 12, 1), Uuid::nil())), 500).await,
+        Vec::new(),
+        "nothing is older than the oldest date"
+    );
+    assert_eq!(
+        store
+            .list_operations(OperationFilter {
+                from: Some(date(2026, 12, 5)),
+                to: Some(date(2026, 12, 5)),
+                after: Some((date(2026, 12, 5), op_id(0x0F))),
+                limit: 1,
+                ..Default::default()
+            })
+            .await,
+        Ok(vec![full[3].clone()]),
+        "the cursor combines with the other filters"
+    );
 }
 
 async fn active_operation_queries<S: Store>(store: &S) {
