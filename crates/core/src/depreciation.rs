@@ -2,7 +2,7 @@ use chrono::{Datelike, Months, NaiveDate};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
-use crate::{CoreError, round_to_minor};
+use crate::{CoreError, DateRange, round_to_minor};
 
 /// The kind of fixed asset, which only decides the suggested depreciation rate (spec §7.9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -81,7 +81,7 @@ pub fn monthly_amount(cost: i64, rate_bp: u32) -> Result<i64, CoreError> {
 }
 
 /// The last day of the month that `date` falls in, or `None` past the end of the calendar.
-fn month_end(date: NaiveDate) -> Option<NaiveDate> {
+pub(crate) fn month_end(date: NaiveDate) -> Option<NaiveDate> {
     date.with_day(1)?
         .checked_add_months(Months::new(1))?
         .pred_opt()
@@ -135,6 +135,42 @@ pub fn depreciation_for(cost: i64, accumulated: i64, rate_bp: u32) -> Result<i64
     }
     let monthly = monthly_amount(cost, rate_bp)?;
     Ok(monthly.min(cost - accumulated))
+}
+
+/// The depreciation of one fixed asset that is not posted yet, for the months inside `range`.
+///
+/// `accumulated` is the depreciation already posted, up to `depreciated_through`. It walks
+/// [`months_due`] up to `range.to` and takes [`depreciation_for`] each month, carrying the
+/// running total, so the months before `range.from` still use up part of the cost. It returns the
+/// month ends from `range.from` on, each with its amount, in ascending order. A month with
+/// nothing left to depreciate is left out, so the asset's last month takes only what is left and
+/// no month after it appears.
+///
+/// The inputs are checked even when no month falls in the range: a negative `cost` or
+/// `accumulated`, or `accumulated > cost`, is [`CoreError::InvalidAmount`], and an invalid
+/// `rate_bp` is [`CoreError::InvalidDepreciationRate`].
+pub fn projected_depreciation(
+    cost: i64,
+    accumulated: i64,
+    rate_bp: u32,
+    in_service: NaiveDate,
+    depreciated_through: Option<NaiveDate>,
+    range: DateRange,
+) -> Result<Vec<(NaiveDate, i64)>, CoreError> {
+    depreciation_for(cost, accumulated, rate_bp)?;
+    let mut accumulated = accumulated;
+    let mut projected = Vec::new();
+    for end in months_due(in_service, depreciated_through, range.to) {
+        let amount = depreciation_for(cost, accumulated, rate_bp)?;
+        if amount == 0 {
+            break;
+        }
+        accumulated = accumulated.checked_add(amount).ok_or(CoreError::Overflow)?;
+        if end >= range.from {
+            projected.push((end, amount));
+        }
+    }
+    Ok(projected)
 }
 
 #[cfg(test)]
@@ -438,5 +474,144 @@ mod tests {
         }
         assert_eq!(accumulated, cost);
         assert_eq!(months, 41);
+    }
+
+    fn range(from: NaiveDate, to: NaiveDate) -> DateRange {
+        DateRange { from, to }
+    }
+
+    #[test]
+    fn projected_depreciation_inside_range() {
+        let in_service = date(2027, 1, 10);
+        let march_april = range(date(2027, 3, 1), date(2027, 4, 30));
+        assert_eq!(
+            projected_depreciation(2_000_000, 0, 3000, in_service, None, march_april),
+            Ok(vec![
+                (date(2027, 3, 31), 50_000),
+                (date(2027, 4, 30), 50_000)
+            ])
+        );
+        assert_eq!(
+            projected_depreciation(
+                2_000_000,
+                100_000,
+                3000,
+                in_service,
+                Some(date(2027, 3, 31)),
+                march_april
+            ),
+            Ok(vec![(date(2027, 4, 30), 50_000)])
+        );
+    }
+
+    #[test]
+    fn projected_depreciation_last_month_takes_only_what_is_left() {
+        let after_march = range(date(2027, 4, 1), date(2027, 8, 31));
+        assert_eq!(
+            projected_depreciation(
+                100_000,
+                99_000,
+                3000,
+                date(2027, 1, 10),
+                Some(date(2027, 3, 31)),
+                after_march
+            ),
+            Ok(vec![(date(2027, 4, 30), 1_000)])
+        );
+    }
+
+    #[test]
+    fn projected_depreciation_carries_the_months_before_the_range() {
+        let range = range(date(2030, 5, 1), date(2030, 12, 31));
+        assert_eq!(
+            projected_depreciation(100_001, 0, 3000, date(2027, 1, 10), None, range),
+            Ok(vec![(date(2030, 5, 31), 2_500), (date(2030, 6, 30), 1)])
+        );
+    }
+
+    #[test]
+    fn projected_depreciation_is_empty_when_nothing_falls_in_the_range() {
+        let in_service = date(2027, 1, 10);
+        assert_eq!(
+            projected_depreciation(
+                2_000_000,
+                0,
+                3000,
+                in_service,
+                None,
+                range(date(2026, 1, 1), date(2026, 12, 31))
+            ),
+            Ok(vec![])
+        );
+        assert_eq!(
+            projected_depreciation(
+                2_000_000,
+                0,
+                3000,
+                in_service,
+                None,
+                range(date(2027, 1, 1), date(2027, 1, 31))
+            ),
+            Ok(vec![])
+        );
+        assert_eq!(
+            projected_depreciation(
+                2_000_000,
+                2_000_000,
+                3000,
+                in_service,
+                Some(date(2030, 1, 31)),
+                range(date(2031, 1, 1), date(2031, 12, 31))
+            ),
+            Ok(vec![])
+        );
+        assert_eq!(
+            projected_depreciation(
+                2_000_000,
+                100_000,
+                3000,
+                in_service,
+                Some(date(2027, 3, 31)),
+                range(date(2027, 2, 1), date(2027, 3, 31))
+            ),
+            Ok(vec![])
+        );
+    }
+
+    #[test]
+    fn projected_depreciation_leaves_out_a_partial_last_month() {
+        assert_eq!(
+            projected_depreciation(
+                2_000_000,
+                0,
+                3000,
+                date(2027, 1, 10),
+                None,
+                range(date(2027, 3, 1), date(2027, 4, 29))
+            ),
+            Ok(vec![(date(2027, 3, 31), 50_000)])
+        );
+    }
+
+    #[test]
+    fn projected_depreciation_rejects_impossible_inputs() {
+        let march = range(date(2027, 3, 1), date(2027, 3, 31));
+        let in_service = date(2027, 1, 10);
+        assert_eq!(
+            projected_depreciation(1000, 1001, 3000, in_service, None, march),
+            Err(CoreError::InvalidAmount)
+        );
+        assert_eq!(
+            projected_depreciation(-1000, 0, 3000, in_service, None, march),
+            Err(CoreError::InvalidAmount)
+        );
+        assert_eq!(
+            projected_depreciation(1000, 0, 0, in_service, None, march),
+            Err(CoreError::InvalidDepreciationRate)
+        );
+        assert_eq!(
+            projected_depreciation(1000, 0, 10_001, in_service, None, march),
+            Err(CoreError::InvalidDepreciationRate)
+        );
     }
 }

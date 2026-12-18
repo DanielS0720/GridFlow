@@ -126,6 +126,7 @@ impl From<CoreError> for ApiError {
             CoreError::InvalidQuantity => "invalid quantity".to_owned(),
             CoreError::InvalidAmount => "invalid amount".to_owned(),
             CoreError::InvalidDepreciationRate => "invalid depreciation rate".to_owned(),
+            CoreError::InvalidPeriod => "invalid period".to_owned(),
             CoreError::InsufficientStock { .. } => {
                 return ApiError::Conflict("insufficient_stock");
             }
@@ -357,7 +358,8 @@ mod tests {
             CoreError::InvalidQuantity => 8,
             CoreError::InvalidAmount => 9,
             CoreError::InvalidDepreciationRate => 10,
-            CoreError::InsufficientStock { .. } => 11,
+            CoreError::InvalidPeriod => 11,
+            CoreError::InsufficientStock { .. } => 12,
         }
     }
 
@@ -401,6 +403,7 @@ mod tests {
                 CoreError::InvalidDepreciationRate,
                 "invalid depreciation rate",
             ),
+            (CoreError::InvalidPeriod, "invalid period"),
         ];
         let out_of_stock = CoreError::InsufficientStock {
             available: Quantity::from_milli(4500),
