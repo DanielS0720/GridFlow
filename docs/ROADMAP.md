@@ -86,7 +86,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T5 | Aviso de tipo de cambio sospechoso en cobros, pagos y transferencias (D2-B) | [#52](https://github.com/DanielS0720/GridFlow/pull/52) | ✅ |
 | T6 | Códigos y nombres de producto sin distinguir mayúsculas | [#53](https://github.com/DanielS0720/GridFlow/pull/53) | ✅ |
 | T7 | Números de serie reutilizables tras devolución a proveedor o baja | [#54](https://github.com/DanielS0720/GridFlow/pull/54) | ✅ |
-| T8 | Paginación de la lista de operaciones | — | ✅ |
+| T8 | Paginación de la lista de operaciones | [#55](https://github.com/DanielS0720/GridFlow/pull/55) | ✅ |
 | T9 | Periodos, comparativos y depreciación proyectada | — | 📝 |
 | T10 | Regímenes fiscales y estimado de ISR (D3-A) | — | 📝 |
 | T11 | Estado de resultados | — | 📝 |
