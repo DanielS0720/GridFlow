@@ -69,3 +69,12 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.tiny-skia]
 opt-level = 2
+
+# Argon2id is slow by design, and unoptimized it is about 50 times slower still: the API tests
+# hash and verify passwords in nearly every test, so the debug and test builds optimize these two
+# crates. The algorithm and its parameters are the same; release builds are unaffected.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
