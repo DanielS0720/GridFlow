@@ -7,7 +7,7 @@ Vista rápida del avance. El diseño completo está en [`specs/2026-12-16-gridfl
 ```mermaid
 flowchart LR
     F1["1 · Fundaciones<br/>✅"]:::done --> F2["2 · Compra-venta<br/>✅"]:::done
-    F2 --> F3["3 · Reportes<br/>📝"]:::todo
+    F2 --> F3["3 · Reportes<br/>🔄"]:::doing
     F3 --> F4["4 · App de escritorio<br/>📝"]:::todo
     F4 --> F5["5 · Producción<br/>📝"]:::todo
     F5 --> F6["6 · Distribución<br/>📝"]:::todo
@@ -22,7 +22,7 @@ flowchart LR
 |---|------|-------------|------|--------|
 | 1 | **Fundaciones** | Dinero, monedas, tipo de cambio, IVA, libro de partida doble, almacenamiento SQLite + PostgreSQL, API con configuración inicial, login y usuarios, CI | [phase-1-foundations](superpowers/plans/2026-12-16-phase-1-foundations.md) | ✅ 13/13 tareas |
 | 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | [phase-2-buy-sell](superpowers/plans/2026-12-17-phase-2-buy-sell.md) | ✅ 23/23 tareas |
-| 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA | — | 📝 |
+| 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA, régimen fiscal con ISR estimado, y los pendientes de la Fase 2 (fechas de salidas de inventario, avisos, series reutilizables, paginación) | [phase-3-reports](superpowers/plans/2026-12-17-phase-3-reports.md) | 🔄 1/25 tareas |
 | 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés | — | 📝 |
 | 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida | — | 📝 |
 | 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue, README | — | 📝 |
@@ -75,6 +75,36 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T22 | Recuperar contraseña del dueño (decisión 3C) | [#41](https://github.com/DanielS0720/GridFlow/pull/41) | ✅ |
 | T23 | Escenario completo de la ferretería + documentación | [#42](https://github.com/DanielS0720/GridFlow/pull/42) | ✅ |
 
+## Fase 3 — detalle
+
+| Tarea | Qué hace | PR | Estado |
+|-------|----------|----|--------|
+| T1 | Decisiones del dueño y hoja de ruta de la Fase 3 | [#48](https://github.com/DanielS0720/GridFlow/pull/48) | ✅ |
+| T2 | Avisos generales y saldos negativos en cuentas de dinero | — | 📝 |
+| T3 | Reglas de fechas: cobros, pagos, devoluciones y descuentos | — | 📝 |
+| T4 | Las salidas de inventario solo toman existencia de su fecha (D1-A) | — | 📝 |
+| T5 | Aviso de tipo de cambio sospechoso en cobros, pagos y transferencias (D2-B) | — | 📝 |
+| T6 | Códigos y nombres de producto sin distinguir mayúsculas | — | 📝 |
+| T7 | Números de serie reutilizables tras devolución a proveedor o baja | — | 📝 |
+| T8 | Paginación de la lista de operaciones | — | 📝 |
+| T9 | Periodos, comparativos y depreciación proyectada | — | 📝 |
+| T10 | Regímenes fiscales y estimado de ISR (D3-A) | — | 📝 |
+| T11 | Estado de resultados | — | 📝 |
+| T12 | Modelo del Sankey a partir del estado de resultados | — | 📝 |
+| T13 | Geometría del Sankey y detección de clics | — | 📝 |
+| T14 | Configuración de reportes: año fiscal, régimen fiscal e idioma | — | 📝 |
+| T15 | Identidad del negocio: perfil, colores y logo (D6-A) | — | 📝 |
+| T16 | Lecturas de reportes I: foto de solo lectura, totales del libro, líneas, ingresos en efectivo (D4-A) | — | 📝 |
+| T17 | Lecturas de reportes II: saldos a una fecha | — | 📝 |
+| T18 | Consulta de reportes, textos en español/inglés y endpoint del estado de resultados | — | 📝 |
+| T19 | Reportes de gastos, ventas e IVA | — | 📝 |
+| T20 | Reportes de inventario, por cobrar/por pagar, cuentas de dinero y activos fijos | — | 📝 |
+| T21 | Fuentes incluidas, Inter (D5-A), y SVG del Sankey | — | 📝 |
+| T22 | Endpoints del Sankey en SVG y PNG | — | 📝 |
+| T23 | Motor de PDF con Typst y PDF del estado de resultados | — | 📝 |
+| T24 | PDF de los otros siete reportes y el paquete completo | — | 📝 |
+| T25 | Escenario de un trimestre, documentación y tiempos | — | 📝 |
+
 ## Decisiones pendientes del dueño
 
 | Tema | Por qué importa | Cuándo decidir |
@@ -83,9 +113,9 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | Documentación `/docs` sin internet | Hoy la pantalla de `/docs` descarga su código de un CDN; en la app de escritorio sin internet no cargaría | Fase 4 |
 | ~~Checks obligatorios en `develop`~~ | **Decidido:** `lint` y `test-linux` obligatorios; Windows y macOS corren sin bloquear; el dueño puede saltar la regla (fallback Docker) | Activo desde 2026-12-17 |
 | Cuenta bot para los agentes | Hoy los agentes usan tu cuenta de GitHub | Opcional |
-| ~~Régimen fiscal~~ | **Decidido:** selector en la configuración con presets (RESICO PF, Actividad Empresarial, persona moral general) y opción "sin régimen" | Se implementa en la Fase 3 |
-| Plan de la Fase 3 (Reportes) | El loop se detiene al terminar una fase: el plan se escribe con la Fase 2 ya en `develop` y hay que aprobarlo | En preparación |
-| Release v0.2.0 | Primera versión en `main` (fases 1 y 2) | El dueño une el PR `develop → main` |
+| ~~Régimen fiscal~~ | **Decidido:** selector en la configuración con presets (RESICO PF, Actividad Empresarial, persona moral general) y opción "sin régimen" | Se implementa en la Fase 3 (T10 y T14) |
+| ~~Plan de la Fase 3 (Reportes)~~ y decisiones D1–D7 | **Aprobadas el 2026-12-18:** D1-A (salidas con fecha atrasada solo de capas con fecha ≤ la de la salida), D2-B (aviso de tipo de cambio contra el último registrado, 10 %), D3-A (con ISR estimado, la utilidad neta usa solo el estimado), D4-A (la BD suma, Rust arma el reporte), D5-A (fuente Inter), D6-A (logo dentro de la BD), D7-A (siempre calcular al pedir) | Se aplican en la Fase 3; D7-A se vuelve a evaluar si algún reporte pasa de 2 s (T25) |
+| ~~Release v0.2.0~~ | Primera versión en `main` (fases 1 y 2) | ✅ 2026-12-18 |
 
 ## Cómo funciona el loop
 

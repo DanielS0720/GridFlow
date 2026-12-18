@@ -242,9 +242,9 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
 
 **Interfaces:** none (docs).
 
-- [ ] **Step 1:** Append to spec §18 a block headed `**2026-12-17, al terminar la Fase 2** [Decisión del dueño]:`, numbered from 4. It holds one item each for Q1 (rule + D1 answer), Q2, Q3 (+ D2 answer), Q4 (codes and names), Q5, Q13, the tax regime (presets `none`, `resico_pf`, `actividad_empresarial`, `persona_moral_general`, `custom`; exact ISR still out of scope), close only over finished months (confirmed, already in Phase 2), the "se queda así" list (inventory adjustments, VAT on credit returns with mixed rates, cancelling a disposal after close, the accepted 1-cent rounding, zero-value lines, Q14, Q15), login rate limiting in Phase 6, branch protection (`lint` + `test-linux`, owner bypass), operations pagination, and one item per answered D3–D7.
-- [ ] **Step 2:** ROADMAP: Phase 3 row → plan link, 🔄, `0/25 tareas`. Add a "Fase 3 — detalle" table (T1–T25, one Spanish line each). In "Decisiones pendientes del dueño", strike the regime row as implemented in Phase 3 and replace the plan row with the D1–D7 status.
-- [ ] **Step 3:** Commit `docs: record owner decisions after phase 2 and plan phase 3`.
+- [x] **Step 1:** Append to spec §18 a block headed `**2026-12-17, al terminar la Fase 2** [Decisión del dueño]:`, numbered from 4. It holds one item each for Q1 (rule + D1 answer), Q2, Q3 (+ D2 answer), Q4 (codes and names), Q5, Q13, the tax regime (presets `none`, `resico_pf`, `actividad_empresarial`, `persona_moral_general`, `custom`; exact ISR still out of scope), close only over finished months (confirmed, already in Phase 2), the "se queda así" list (inventory adjustments, VAT on credit returns with mixed rates, cancelling a disposal after close, the accepted 1-cent rounding, zero-value lines, Q14, Q15), login rate limiting in Phase 6, branch protection (`lint` + `test-linux`, owner bypass), operations pagination, and one item per answered D3–D7.
+- [x] **Step 2:** ROADMAP: Phase 3 row → plan link, 🔄, `0/25 tareas`. Add a "Fase 3 — detalle" table (T1–T25, one Spanish line each). In "Decisiones pendientes del dueño", strike the regime row as implemented in Phase 3 and replace the plan row with the D1–D7 status.
+- [x] **Step 3:** Commit `docs: record owner decisions after phase 2 and plan phase 3`.
 
 ---
 
@@ -279,7 +279,7 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
 **Interfaces:**
 - Produces:
   - `StoreTx::operation_dates(&mut self, ids: &[Uuid]) -> Result<BTreeMap<Uuid, NaiveDate>, StoreError>`.
-  - Rules (all `422 validation_error`): a collection or payment dated before the date of the document of any open item it settles (`"date must not be before the date of the document it settles"`); a customer or supplier return, or a sale or purchase discount, dated before its source document. This is an agent extension of Q2 to the same mistake; the owner can veto it.
+  - Rules (all `422 validation_error`): a collection or payment dated before the date of the document of any open item it settles (`"date must not be before the date of the document it settles"`); a customer or supplier return, or a sale or purchase discount, dated before its source document. This extends Q2 to the same mistake; the owner accepted it on 2026-12-18.
 
 - [ ] **Step 1: Write the failing tests:** `collection_before_invoice_rejected` (sale 2027-02-10, collection 2027-02-09 → 422; on 2027-02-10 → 201); `payment_before_purchase_rejected`; `return_before_sale_rejected`; `discount_before_purchase_rejected`.
 - [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass (both engines).
