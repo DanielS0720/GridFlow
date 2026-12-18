@@ -127,6 +127,7 @@ impl From<CoreError> for ApiError {
             CoreError::InvalidAmount => "invalid amount".to_owned(),
             CoreError::InvalidDepreciationRate => "invalid depreciation rate".to_owned(),
             CoreError::InvalidPeriod => "invalid period".to_owned(),
+            CoreError::InvalidTaxRegime(reason) => format!("invalid tax regime: {reason}"),
             CoreError::InsufficientStock { .. } => {
                 return ApiError::Conflict("insufficient_stock");
             }
@@ -359,7 +360,8 @@ mod tests {
             CoreError::InvalidAmount => 9,
             CoreError::InvalidDepreciationRate => 10,
             CoreError::InvalidPeriod => 11,
-            CoreError::InsufficientStock { .. } => 12,
+            CoreError::InvalidTaxRegime(_) => 12,
+            CoreError::InsufficientStock { .. } => 13,
         }
     }
 
@@ -404,6 +406,10 @@ mod tests {
                 "invalid depreciation rate",
             ),
             (CoreError::InvalidPeriod, "invalid period"),
+            (
+                CoreError::InvalidTaxRegime("custom requires a basis"),
+                "invalid tax regime: custom requires a basis",
+            ),
         ];
         let out_of_stock = CoreError::InsufficientStock {
             available: Quantity::from_milli(4500),

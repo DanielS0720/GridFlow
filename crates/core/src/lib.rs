@@ -28,7 +28,10 @@ pub use ledger::{AccountRef, JournalEntry, JournalLine, SystemAccount};
 pub use money::Money;
 pub use posting::EntryBuilder;
 pub use quantity::Quantity;
-pub use report::{DateRange, FiscalCalendar, PeriodSpec, Trend, change_bp, margin_bp, trend};
+pub use report::{
+    DateRange, FiscalCalendar, IsrBasis, IsrConfig, IsrEstimate, PeriodSpec, RESICO_PF_BRACKETS,
+    TaxRegime, Trend, change_bp, estimate_isr, margin_bp, resico_month, trend,
+};
 pub use rounding::round_to_minor;
 pub use settle::{OpenBalance, Settlement, settle, split_paid};
 pub use share::{share, share_amount, share_remaining};
