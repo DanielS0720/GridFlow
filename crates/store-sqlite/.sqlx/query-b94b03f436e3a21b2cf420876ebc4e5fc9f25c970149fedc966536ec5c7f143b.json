@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT operation_id AS \"operation_id!: Hyphenated\", line_no AS \"line_no!\",\n                  product_id AS \"product_id?: Hyphenated\", category_id AS \"category_id?: Hyphenated\",\n                  fixed_asset_id AS \"fixed_asset_id?: Hyphenated\", description AS \"description!\",\n                  quantity AS \"quantity?: i64\", unit_price AS \"unit_price?: i64\",\n                  subtotal AS \"subtotal!: i64\", tax_kind AS \"tax_kind!\", tax_bp AS \"tax_bp?: i64\",\n                  tax AS \"tax!: i64\", total AS \"total!: i64\",\n                  subtotal_base AS \"subtotal_base!: i64\", tax_base AS \"tax_base!: i64\",\n                  cost_base AS \"cost_base!: i64\",\n                  source_operation_id AS \"source_operation_id?: Hyphenated\",\n                  source_line_no AS \"source_line_no?: i64\"\n           FROM operation_lines WHERE operation_id = ? ORDER BY line_no",
+  "query": "SELECT operation_id AS \"operation_id!: Hyphenated\", line_no AS \"line_no!\",\n                  product_id AS \"product_id?: Hyphenated\", category_id AS \"category_id?: Hyphenated\",\n                  fixed_asset_id AS \"fixed_asset_id?: Hyphenated\", description AS \"description!\",\n                  quantity AS \"quantity?: i64\", unit_price AS \"unit_price?: i64\",\n                  subtotal AS \"subtotal!: i64\", tax_kind AS \"tax_kind!\", tax_bp AS \"tax_bp?: i64\",\n                  tax AS \"tax!: i64\", total AS \"total!: i64\",\n                  subtotal_base AS \"subtotal_base!: i64\", tax_base AS \"tax_base!: i64\",\n                  cost_base AS \"cost_base!: i64\",\n                  source_operation_id AS \"source_operation_id?: Hyphenated\",\n                  source_line_no AS \"source_line_no?: i64\",\n                  adjustment_kind AS \"adjustment_kind?\"\n           FROM operation_lines WHERE operation_id = ? ORDER BY line_no",
   "describe": {
     "columns": [
       {
@@ -200,6 +200,17 @@
             "name": "source_line_no"
           }
         }
+      },
+      {
+        "name": "adjustment_kind?",
+        "ordinal": 18,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "adjustment_kind"
+          }
+        }
       }
     ],
     "parameters": {
@@ -223,8 +234,9 @@
       false,
       false,
       true,
+      true,
       true
     ]
   },
-  "hash": "5ac496a49ec3191a07d4cf49b1e5ca05f69f679b7569ace60764f97c9958bc8c"
+  "hash": "b94b03f436e3a21b2cf420876ebc4e5fc9f25c970149fedc966536ec5c7f143b"
 }

@@ -1,9 +1,10 @@
 mod common;
 
 use common::{
-    TestApp, assert_error, consumptions, created, engines, get, net, operations, patch, post,
-    product, serial_movements, serial_statuses, stock, vat16,
+    TestApp, assert_error, consumptions, created, engines, get, net, operation_id, operations,
+    patch, post, product, serial_movements, serial_statuses, stock, vat16,
 };
+use gridflow_store::AdjustmentKind;
 use serde_json::{Value, json};
 
 async fn buy(
@@ -74,6 +75,17 @@ fn serial_in(product_id: &str, serials: Value, value_base: i64) -> Value {
     })
 }
 
+async fn recorded_kinds(app: &TestApp, operation: &Value) -> Vec<Option<AdjustmentKind>> {
+    app.store()
+        .operation_detail(operation_id(operation))
+        .await
+        .unwrap()
+        .lines
+        .iter()
+        .map(|line| line.adjustment_kind)
+        .collect()
+}
+
 async fn adjustments_count(app: &TestApp, token: &str) -> usize {
     let (status, body) = get(app, "/operations?kind=inventory_adjustment", token).await;
     assert_eq!(status, 200, "{}: {body}", app.engine);
@@ -142,6 +154,10 @@ async fn shrinkage_goes_to_shrinkage_account() {
         assert_eq!(line["subtotal_base"], 0);
         assert_eq!(line["tax_base"], 0);
         assert_eq!(
+            recorded_kinds(&app, operation).await,
+            vec![Some(AdjustmentKind::Shrinkage)]
+        );
+        assert_eq!(
             consumptions(&app, operation).await,
             vec![(0, "5".to_owned(), 2_500), (0, "3".to_owned(), 3_600)]
         );
@@ -181,6 +197,10 @@ async fn count_shortage_goes_to_other_expenses() {
         assert_eq!(operation["lines"][0]["cost_base"], 3_750);
         assert_eq!(operation["lines"][0]["quantity"], "1.5");
         assert_eq!(
+            recorded_kinds(&app, operation).await,
+            vec![Some(AdjustmentKind::Count)]
+        );
+        assert_eq!(
             consumptions(&app, operation).await,
             vec![(0, "1.5".to_owned(), 3_750)]
         );
@@ -212,6 +232,10 @@ async fn count_surplus_creates_layer_and_other_income() {
         assert_eq!(line["total"], 4_500);
         assert_eq!(line["tax"], 0);
         assert_eq!(line["cost_base"], 0);
+        assert_eq!(
+            recorded_kinds(&app, operation).await,
+            vec![Some(AdjustmentKind::Count)]
+        );
         assert!(consumptions(&app, operation).await.is_empty());
         assert_eq!(stock(&app, &token, &cable).await, ("3".to_owned(), 4_500));
 

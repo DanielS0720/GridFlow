@@ -4,6 +4,7 @@ mod assets;
 mod inventory;
 mod keys;
 mod operations;
+mod report;
 mod tx;
 
 use std::fmt::Display;
@@ -17,14 +18,15 @@ use gridflow_store::{
     BusinessProfile, BusinessSettings, Category, Contact, ContactKind, FixedAsset, Logo,
     MoneyAccount, MoneyAccountKind, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser,
     OpenItem, OpenItemKind, Operation, OperationDetail, OperationFilter, Product, ProductKind,
-    Role, SerialItem, SerialStatus, Session, StockRow, Store, StoreError, StoreTx, User,
-    isr_columns, isr_from_columns, normalize_username, product_key,
+    ReportReader, Role, SerialItem, SerialStatus, Session, StockRow, Store, StoreError, StoreTx,
+    User, isr_columns, isr_from_columns, normalize_username, product_key,
 };
 use sqlx::error::ErrorKind;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
+use crate::report::PgReader;
 use crate::tx::PgTx;
 
 /// The PostgreSQL implementation of [`Store`].
@@ -466,6 +468,16 @@ impl Store for PgStore {
         Ok(Box::new(PgTx {
             tx: self.begin_read_committed().await?,
         }))
+    }
+
+    async fn read_snapshot(&self) -> Result<Box<dyn ReportReader>, StoreError> {
+        // Every statement of the reader sees the snapshot its first statement took.
+        let tx = self
+            .pool
+            .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .await
+            .map_err(backend)?;
+        Ok(Box::new(PgReader { tx }))
     }
 
     async fn is_initialized(&self) -> Result<bool, StoreError> {
@@ -1254,20 +1266,7 @@ impl Store for PgStore {
         account: &AccountRef,
         up_to: NaiveDate,
     ) -> Result<i64, StoreError> {
-        let (account_kind, account_key) = encode_account(account);
-        // `SUM` of a BIGINT is a NUMERIC, so the totals are exact beyond 2^53. The difference is
-        // cast back to BIGINT, which fails loudly instead of wrapping if it does not fit.
-        sqlx::query_scalar!(
-            r#"SELECT COALESCE(SUM(l.debit) - SUM(l.credit), 0)::BIGINT AS "balance!"
-               FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
-               WHERE l.account_kind = $1 AND l.account_key = $2 AND e.entry_date <= $3"#,
-            account_kind,
-            account_key,
-            up_to
-        )
-        .fetch_one(&self.pool)
-        .await
-        .map_err(backend)
+        report::account_balance(&self.pool, account, up_to).await
     }
 
     async fn stock(&self) -> Result<Vec<StockRow>, StoreError> {

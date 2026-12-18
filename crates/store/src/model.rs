@@ -348,12 +348,14 @@ fn assign_keys<'a>(
 
 /// Defines a snake_case enum that is stored as, and serialized to, the same fixed strings.
 macro_rules! keyed_enum {
-    ($(#[$meta:meta])* $name:ident { $($variant:ident => $key:literal),+ $(,)? }) => {
+    ($(#[$meta:meta])* $name:ident {
+        $($(#[$variant_meta:meta])* $variant:ident => $key:literal),+ $(,)?
+    }) => {
         $(#[$meta])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
         #[serde(rename_all = "snake_case")]
         pub enum $name {
-            $($variant),+
+            $($(#[$variant_meta])* $variant),+
         }
 
         impl $name {
@@ -527,6 +529,17 @@ impl OperationKind {
 }
 
 keyed_enum! {
+    /// Why an inventory adjustment line changed stock (spec §7.7).
+    AdjustmentKind {
+        /// Goods lost, damaged or spoiled: posted to Shrinkage. Only takes stock out.
+        Shrinkage => "shrinkage",
+        /// A physical count that differs from the system: a shortage goes to Other expenses, a
+        /// surplus to Other income.
+        Count => "count",
+    }
+}
+
+keyed_enum! {
     /// Whether an operation still counts. A cancelled operation keeps its rows and its entry,
     /// and the cancellation operation holds the reversing entry.
     OperationStatus {
@@ -596,6 +609,10 @@ pub struct OperationLine {
     /// The operation and line number this line reduces or reverses, such as the sale line a
     /// return is about.
     pub source: Option<(Uuid, i32)>,
+    /// Why an `inventory_adjustment` line changed stock. `None` on every other line, and on
+    /// adjustment lines written before it was recorded whose kind could not be told from the
+    /// ledger ("unclassified").
+    pub adjustment_kind: Option<AdjustmentKind>,
 }
 
 /// An amount owed to the business (receivable) or by it (payable) that settlements pay down.

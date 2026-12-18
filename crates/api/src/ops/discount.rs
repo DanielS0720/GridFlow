@@ -327,6 +327,7 @@ async fn record_discount(
             tax_base,
             cost_base: 0,
             source: Some((source.id, src.line_no)),
+            adjustment_kind: None,
         });
     }
     let amount_doc = checked_sum(op_lines.iter().map(|line| line.total))?;

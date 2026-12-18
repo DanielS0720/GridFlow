@@ -522,6 +522,7 @@ async fn record_return(
             tax_base,
             cost_base: cost,
             source: Some((source.id, src.line_no)),
+            adjustment_kind: None,
         });
     }
     let amount_doc = checked_sum(op_lines.iter().map(|line| line.total))?;

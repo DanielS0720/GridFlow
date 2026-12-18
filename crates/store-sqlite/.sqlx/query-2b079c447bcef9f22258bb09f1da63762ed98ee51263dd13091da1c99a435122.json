@@ -1,0 +1,78 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT o.kind AS \"kind!\", o.op_date AS \"op_date!\",\n                      s.effective_until AS \"effective_until?: String\",\n                      (SELECT COALESCE(SUM(st.paid_base), 0)\n                       FROM settlements st JOIN open_items i ON i.id = st.open_item_id\n                       WHERE st.operation_id = o.id AND i.kind = 'receivable') AS \"paid!: i64\",\n                      (SELECT COALESCE(SUM(st.vat_base), 0)\n                       FROM settlements st JOIN open_items i ON i.id = st.open_item_id\n                       WHERE st.operation_id = o.id AND i.kind = 'receivable') AS \"vat!: i64\",\n                      (SELECT COALESCE(SUM(m.amount_base), 0) FROM money_movements m\n                       WHERE m.operation_id = o.id) AS \"moved!: i64\",\n                      (SELECT COALESCE(SUM(j.debit), 0) FROM journal_lines j\n                       WHERE j.entry_id = o.journal_entry_id AND j.account_kind = 'system'\n                             AND j.account_key = 'vat_output_collected') AS \"vat_debit!: i64\"\n               FROM operations o JOIN operation_spans s ON s.id = o.id\n               WHERE o.kind IN ('sale', 'collection', 'customer_return', 'sale_discount')\n                     AND (o.op_date BETWEEN ? AND ? OR s.effective_until BETWEEN ? AND ?)",
+  "describe": {
+    "columns": [
+      {
+        "name": "kind!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "op_date!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "op_date"
+          }
+        }
+      },
+      {
+        "name": "effective_until?: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "op_date"
+          }
+        }
+      },
+      {
+        "name": "paid!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "vat!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "moved!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "vat_debit!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "2b079c447bcef9f22258bb09f1da63762ed98ee51263dd13091da1c99a435122"
+}

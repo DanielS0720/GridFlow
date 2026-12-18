@@ -1,0 +1,67 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.account_kind AS \"account_kind!\", l.account_key AS \"account_key!\",\n                      l.category_id, SUM(l.debit)::BIGINT AS \"debit!\",\n                      SUM(l.credit)::BIGINT AS \"credit!\"\n               FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id\n               WHERE e.entry_date BETWEEN $1 AND $2\n               GROUP BY l.account_kind, l.account_key, l.category_id\n               ORDER BY l.account_kind, l.account_key, l.category_id NULLS FIRST",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "account_kind!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "journal_lines",
+            "name": "account_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "account_key!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "journal_lines",
+            "name": "account_key"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "category_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "journal_lines",
+            "name": "category_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "debit!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "credit!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Date",
+        "Date"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "0aa36d02f74aebf7ef89c4c074b69ecf52f77948009817e757597900c5471c54"
+}

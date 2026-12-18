@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COALESCE(SUM(l.debit - l.credit), 0) AS \"balance!: i64\"\n           FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id\n           WHERE l.account_kind = ? AND l.account_key = ? AND e.entry_date <= ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "balance!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9887d8cede4f58e30e9880c82970a30a7b05d28d4bcee80908e90f60c10e28a9"
+}

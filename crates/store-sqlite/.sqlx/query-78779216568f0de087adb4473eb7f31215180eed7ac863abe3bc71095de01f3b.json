@@ -1,0 +1,64 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT l.account_kind AS \"account_kind!\", l.account_key AS \"account_key!\",\n                      l.category_id AS \"category_id?: Hyphenated\",\n                      SUM(l.debit) AS \"debit!: i64\", SUM(l.credit) AS \"credit!: i64\"\n               FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id\n               WHERE e.entry_date BETWEEN ? AND ?\n               GROUP BY l.account_kind, l.account_key, l.category_id\n               ORDER BY l.account_kind, l.account_key, l.category_id NULLS FIRST",
+  "describe": {
+    "columns": [
+      {
+        "name": "account_kind!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "journal_lines",
+            "name": "account_kind"
+          }
+        }
+      },
+      {
+        "name": "account_key!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "journal_lines",
+            "name": "account_key"
+          }
+        }
+      },
+      {
+        "name": "category_id?: Hyphenated",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "journal_lines",
+            "name": "category_id"
+          }
+        }
+      },
+      {
+        "name": "debit!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "credit!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "78779216568f0de087adb4473eb7f31215180eed7ac863abe3bc71095de01f3b"
+}

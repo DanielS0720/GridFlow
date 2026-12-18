@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT COALESCE(SUM(l.debit) - SUM(l.credit), 0)::BIGINT AS \"balance!\"\n               FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id\n               WHERE l.account_kind = $1 AND l.account_key = $2 AND e.entry_date <= $3",
+  "query": "SELECT COALESCE(SUM(l.debit) - SUM(l.credit), 0)::BIGINT AS \"balance!\"\n           FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id\n           WHERE l.account_kind = $1 AND l.account_key = $2 AND e.entry_date <= $3",
   "describe": {
     "columns": [
       {
@@ -21,5 +21,5 @@
       null
     ]
   },
-  "hash": "309d4b3df7c26286d835240c7f256c7fd0fffc423d00e2219b0fd74da990383b"
+  "hash": "58b89f31dbad10b029fa04906eb1def640ecb31b8b9598f8d8c5b5429aa9dcdd"
 }

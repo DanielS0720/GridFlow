@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use chrono::NaiveDate;
 use gridflow_core::{Currency, ExchangeRate, Quantity, TaxTreatment};
 use gridflow_store::{
-    MoneyMovement, OpenItem, OpenItemKind, Operation, OperationFilter, OperationKind,
-    OperationLine, OperationStatus, SettlementRow, StoreError,
+    AdjustmentKind, MoneyMovement, OpenItem, OpenItemKind, Operation, OperationFilter,
+    OperationKind, OperationLine, OperationStatus, SettlementRow, StoreError,
 };
 use sqlx::error::ErrorKind;
 use sqlx::{Executor, Sqlite, SqliteConnection};
@@ -72,25 +72,26 @@ impl OperationRow {
     }
 }
 
-struct LineRow {
-    operation_id: Hyphenated,
-    line_no: i64,
-    product_id: Option<Hyphenated>,
-    category_id: Option<Hyphenated>,
-    fixed_asset_id: Option<Hyphenated>,
-    description: String,
-    quantity: Option<i64>,
-    unit_price: Option<i64>,
-    subtotal: i64,
-    tax_kind: String,
-    tax_bp: Option<i64>,
-    tax: i64,
-    total: i64,
-    subtotal_base: i64,
-    tax_base: i64,
-    cost_base: i64,
-    source_operation_id: Option<Hyphenated>,
-    source_line_no: Option<i64>,
+pub(crate) struct LineRow {
+    pub(crate) operation_id: Hyphenated,
+    pub(crate) line_no: i64,
+    pub(crate) product_id: Option<Hyphenated>,
+    pub(crate) category_id: Option<Hyphenated>,
+    pub(crate) fixed_asset_id: Option<Hyphenated>,
+    pub(crate) description: String,
+    pub(crate) quantity: Option<i64>,
+    pub(crate) unit_price: Option<i64>,
+    pub(crate) subtotal: i64,
+    pub(crate) tax_kind: String,
+    pub(crate) tax_bp: Option<i64>,
+    pub(crate) tax: i64,
+    pub(crate) total: i64,
+    pub(crate) subtotal_base: i64,
+    pub(crate) tax_base: i64,
+    pub(crate) cost_base: i64,
+    pub(crate) source_operation_id: Option<Hyphenated>,
+    pub(crate) source_line_no: Option<i64>,
+    pub(crate) adjustment_kind: Option<String>,
 }
 
 pub(crate) fn decode_line_no(value: i64) -> Result<i32, StoreError> {
@@ -98,7 +99,7 @@ pub(crate) fn decode_line_no(value: i64) -> Result<i32, StoreError> {
 }
 
 impl LineRow {
-    fn into_line(self) -> Result<OperationLine, StoreError> {
+    pub(crate) fn into_line(self) -> Result<OperationLine, StoreError> {
         let treatment = match (self.tax_kind.as_str(), self.tax_bp) {
             ("rate", Some(basis_points)) => TaxTreatment::Rate {
                 basis_points: u32::try_from(basis_points)
@@ -120,6 +121,13 @@ impl LineRow {
                 ));
             }
         };
+        let adjustment_kind = self
+            .adjustment_kind
+            .map(|key| {
+                AdjustmentKind::from_key(&key)
+                    .ok_or_else(|| corrupt("adjustment kind", &key, "unknown kind"))
+            })
+            .transpose()?;
         Ok(OperationLine {
             operation_id: self.operation_id.into_uuid(),
             line_no: decode_line_no(self.line_no)?,
@@ -137,6 +145,7 @@ impl LineRow {
             tax_base: self.tax_base,
             cost_base: self.cost_base,
             source,
+            adjustment_kind,
         })
     }
 }
@@ -225,7 +234,8 @@ pub(crate) async fn fetch_lines<'e>(
                   subtotal_base AS "subtotal_base!: i64", tax_base AS "tax_base!: i64",
                   cost_base AS "cost_base!: i64",
                   source_operation_id AS "source_operation_id?: Hyphenated",
-                  source_line_no AS "source_line_no?: i64"
+                  source_line_no AS "source_line_no?: i64",
+                  adjustment_kind AS "adjustment_kind?"
            FROM operation_lines WHERE operation_id = ? ORDER BY line_no"#,
         operation_id.hyphenated()
     )
@@ -312,7 +322,8 @@ pub(crate) async fn fetch_lines_sourced_from<'e>(
                   l.subtotal_base AS "subtotal_base!: i64", l.tax_base AS "tax_base!: i64",
                   l.cost_base AS "cost_base!: i64",
                   l.source_operation_id AS "source_operation_id?: Hyphenated",
-                  l.source_line_no AS "source_line_no?: i64"
+                  l.source_line_no AS "source_line_no?: i64",
+                  l.adjustment_kind AS "adjustment_kind?"
            FROM operation_lines l JOIN operations o ON o.id = l.operation_id
            WHERE l.source_operation_id = ? AND o.kind = ? AND o.status = 'active'
            ORDER BY l.operation_id, l.line_no"#,
@@ -611,8 +622,8 @@ pub(crate) async fn insert_lines(
             "INSERT INTO operation_lines
                  (operation_id, line_no, product_id, category_id, fixed_asset_id, description,
                   quantity, unit_price, subtotal, tax_kind, tax_bp, tax, total, subtotal_base,
-                  tax_base, cost_base, source_operation_id, source_line_no)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                  tax_base, cost_base, source_operation_id, source_line_no, adjustment_kind)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             line.operation_id.hyphenated(),
             line.line_no,
             optional_hyphenated(line.product_id),
@@ -630,7 +641,8 @@ pub(crate) async fn insert_lines(
             line.tax_base,
             line.cost_base,
             optional_hyphenated(line.source.map(|(operation_id, _)| operation_id)),
-            line.source.map(|(_, line_no)| line_no)
+            line.source.map(|(_, line_no)| line_no),
+            line.adjustment_kind.map(|kind| kind.key())
         )
         .execute(&mut *conn)
         .await

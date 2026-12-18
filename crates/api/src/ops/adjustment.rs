@@ -20,7 +20,8 @@ use crate::ops::document::{
 use crate::ops::stock::{StockOut, add_stock, holds, moves_stock, read_units};
 use crate::ops::{PostingContext, checked_sum, referenced};
 
-/// Why stock changes.
+/// Why stock changes. The request-side mirror of [`gridflow_store::AdjustmentKind`], which the
+/// lines record; this one only adds the OpenAPI schema.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AdjustmentKind {
@@ -82,6 +83,18 @@ enum Change {
     Shrinkage,
     CountShortage,
     CountSurplus { value_base: i64 },
+}
+
+impl Change {
+    /// The kind the line records.
+    fn kind(self) -> gridflow_store::AdjustmentKind {
+        match self {
+            Change::Shrinkage => gridflow_store::AdjustmentKind::Shrinkage,
+            Change::CountShortage | Change::CountSurplus { .. } => {
+                gridflow_store::AdjustmentKind::Count
+            }
+        }
+    }
 }
 
 /// A request line after the checks that need no stored data: serial numbers trimmed.
@@ -261,6 +274,7 @@ pub async fn adjust(
             tax_base: 0,
             cost_base: cost,
             source: None,
+            adjustment_kind: Some(line.change.kind()),
         });
     }
     if checked_sum(moved)? == 0 {

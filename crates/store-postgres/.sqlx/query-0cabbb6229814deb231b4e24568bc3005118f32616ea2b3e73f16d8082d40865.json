@@ -1,0 +1,81 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.kind, o.op_date, s.effective_until AS \"effective_until?\",\n                      (SELECT COALESCE(SUM(st.paid_base), 0)::BIGINT\n                       FROM settlements st JOIN open_items i ON i.id = st.open_item_id\n                       WHERE st.operation_id = o.id AND i.kind = 'receivable') AS \"paid!\",\n                      (SELECT COALESCE(SUM(st.vat_base), 0)::BIGINT\n                       FROM settlements st JOIN open_items i ON i.id = st.open_item_id\n                       WHERE st.operation_id = o.id AND i.kind = 'receivable') AS \"vat!\",\n                      (SELECT COALESCE(SUM(m.amount_base), 0)::BIGINT FROM money_movements m\n                       WHERE m.operation_id = o.id) AS \"moved!\",\n                      (SELECT COALESCE(SUM(j.debit), 0)::BIGINT FROM journal_lines j\n                       WHERE j.entry_id = o.journal_entry_id AND j.account_kind = 'system'\n                             AND j.account_key = 'vat_output_collected') AS \"vat_debit!\"\n               FROM operations o JOIN operation_spans s ON s.id = o.id\n               WHERE o.kind IN ('sale', 'collection', 'customer_return', 'sale_discount')\n                     AND (o.op_date BETWEEN $1 AND $2 OR s.effective_until BETWEEN $1 AND $2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "op_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "op_date"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "effective_until?",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "operation_spans",
+            "name": "effective_until"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "paid!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "vat!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "moved!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "vat_debit!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Date",
+        "Date"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "0cabbb6229814deb231b4e24568bc3005118f32616ea2b3e73f16d8082d40865"
+}
