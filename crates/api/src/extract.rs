@@ -1,7 +1,8 @@
 //! Request extractors whose rejections are the API's own JSON errors.
 
 use axum::Json;
-use axum::extract::rejection::PathRejection;
+use axum::body::Bytes;
+use axum::extract::rejection::{BytesRejection, PathRejection};
 use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
@@ -29,6 +30,35 @@ where
             Ok(Json(value)) => Ok(ApiJson(value)),
             Err(rejection) => Err(ApiError::Validation(rejection.body_text())),
         }
+    }
+}
+
+/// A raw request body, such as an uploaded image, that is rejected with an [`ApiError`] instead
+/// of axum's plain-text rejection.
+///
+/// A body over the route's limit (axum's `DefaultBodyLimit`) becomes `413 payload_too_large`;
+/// any other failure to read it becomes `422 validation_error`.
+pub struct ApiBytes(pub Bytes);
+
+impl<S> FromRequest<S> for ApiBytes
+where
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        match Bytes::from_request(request, state).await {
+            Ok(bytes) => Ok(ApiBytes(bytes)),
+            Err(rejection) => Err(bytes_rejection_to_error(&rejection)),
+        }
+    }
+}
+
+fn bytes_rejection_to_error(rejection: &BytesRejection) -> ApiError {
+    if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        ApiError::PayloadTooLarge
+    } else {
+        ApiError::Validation(rejection.body_text())
     }
 }
 
@@ -180,6 +210,29 @@ mod tests {
                 "{uri}: {error:?}"
             );
         }
+    }
+
+    async fn bytes(body: Vec<u8>) -> Result<Bytes, ApiError> {
+        let request = Request::builder()
+            .method(Method::PUT)
+            .uri("/")
+            .body(Body::from(body))
+            .unwrap();
+        ApiBytes::from_request(request, &())
+            .await
+            .map(|ApiBytes(bytes)| bytes)
+    }
+
+    #[tokio::test]
+    async fn a_raw_body_within_the_limit_is_extracted() {
+        let body = bytes(vec![7; 16]).await.unwrap();
+        assert_eq!(body.as_ref(), &[7; 16]);
+    }
+
+    #[tokio::test]
+    async fn a_raw_body_over_the_default_limit_is_payload_too_large() {
+        let error = bytes(vec![7; 2 * 1024 * 1024 + 1]).await.unwrap_err();
+        assert!(matches!(error, ApiError::PayloadTooLarge), "{error:?}");
     }
 
     #[tokio::test]

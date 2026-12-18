@@ -1,11 +1,13 @@
 //! The HTTP routes, all mounted under `/api/v1`.
 
-use utoipa_axum::router::OpenApiRouter;
+use axum::extract::DefaultBodyLimit;
+use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouterExt};
 use utoipa_axum::routes;
 
 use crate::AppState;
 
 pub mod auth;
+pub mod business_profile;
 pub mod categories;
 pub mod contacts;
 pub mod discounts;
@@ -43,6 +45,18 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(users::update_user))
         .routes(routes!(users::set_password))
         .routes(routes!(settings::get_settings, settings::update_settings))
+        .routes(routes!(
+            business_profile::get_business_profile,
+            business_profile::update_business_profile
+        ))
+        .routes(routes!(
+            business_profile::get_logo,
+            business_profile::delete_logo
+        ))
+        .routes(
+            routes!(business_profile::put_logo)
+                .layer(DefaultBodyLimit::max(crate::logo::MAX_BYTES)),
+        )
         .routes(routes!(
             categories::list_categories,
             categories::create_category

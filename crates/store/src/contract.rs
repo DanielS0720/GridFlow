@@ -19,13 +19,13 @@ use gridflow_core::{
 use uuid::Uuid;
 
 use crate::{
-    AssetStatus, BusinessSettings, Category, Consumption, Contact, ContactKind, CostAdjustment,
-    CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD, Direction, FixedAsset, InventoryLayer, MoneyAccount,
-    MoneyAccountKind, MoneyMovement, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser,
-    OpenItem, OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind,
-    OperationLine, OperationStatus, Product, ProductKind, REVERSED_ENTRY_NOT_FOUND, Role,
-    SerialItem, SerialMovement, SerialStatus, Session, SettlementRow, StockRow, Store, StoreError,
-    StoreTx, User,
+    AssetStatus, BusinessProfile, BusinessSettings, Category, Consumption, Contact, ContactKind,
+    CostAdjustment, CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD, Direction, FixedAsset,
+    InventoryLayer, Logo, MoneyAccount, MoneyAccountKind, MoneyMovement, NewCategory, NewContact,
+    NewMoneyAccount, NewProduct, NewUser, OpenItem, OpenItemKind, Operation, OperationDetail,
+    OperationFilter, OperationKind, OperationLine, OperationStatus, Product, ProductKind,
+    REVERSED_ENTRY_NOT_FOUND, Role, SerialItem, SerialMovement, SerialStatus, Session,
+    SettlementRow, StockRow, Store, StoreError, StoreTx, User,
 };
 
 /// Runs every contract check, each against a fresh empty store from `make`.
@@ -74,6 +74,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(tx_product_locks_serialize);
     run_check!(settings_can_be_updated);
     run_check!(settings_report_fields_round_trip);
+    run_check!(profile_and_logo_round_trip);
     run_check!(operations_round_trip);
     run_check!(open_item_settlement_round_trip);
     run_check!(money_balances_sum_movements);
@@ -2400,6 +2401,103 @@ async fn settings_report_fields_round_trip<S: Store>(store: &S) {
         store.settings().await,
         Ok(renamed),
         "a refused update changes nothing"
+    );
+}
+
+async fn profile_and_logo_round_trip<S: Store>(store: &S) {
+    let at = DateTime::from_timestamp(1_800_000_000, 0).expect("timestamp");
+    let logo = |media_type: &str, bytes: Vec<u8>, seed: u8| Logo {
+        media_type: media_type.to_owned(),
+        bytes,
+        sha256: [seed; 32],
+        updated_at: at,
+    };
+    let defaults = BusinessProfile {
+        legal_name: None,
+        tax_id: None,
+        address: None,
+        phone: None,
+        email: None,
+        website: None,
+        brand_primary: "#1F2937".to_owned(),
+        brand_secondary: "#4B5563".to_owned(),
+        brand_accent: "#1565C0".to_owned(),
+    };
+    assert_eq!(
+        store.business_profile().await,
+        Err(StoreError::NotFound),
+        "business_profile before initialize"
+    );
+    assert_eq!(
+        store.update_business_profile(defaults.clone()).await,
+        Err(StoreError::NotFound),
+        "update_business_profile before initialize"
+    );
+    assert_eq!(store.logo().await, Ok(None), "logo before initialize");
+    assert_eq!(
+        store
+            .set_logo(Some(logo("image/png", vec![1, 2, 3], 1)))
+            .await,
+        Err(StoreError::NotFound),
+        "set_logo before initialize"
+    );
+    assert_eq!(store.logo().await, Ok(None), "a refused logo is not stored");
+
+    init_owner(store).await;
+    assert_eq!(
+        store.business_profile().await,
+        Ok(defaults.clone()),
+        "the profile exists after initialize, with the default colours"
+    );
+    assert_eq!(store.logo().await, Ok(None), "no logo after initialize");
+
+    let full = BusinessProfile {
+        legal_name: Some("Contract Co S.A. de C.V.".to_owned()),
+        tax_id: Some("CCO010101AB1".to_owned()),
+        address: Some("Av. Siempre Viva 742, Ciudad de México".to_owned()),
+        phone: Some("+52 55 1234 5678".to_owned()),
+        email: Some("hola@contract.example".to_owned()),
+        website: Some("https://contract.example".to_owned()),
+        brand_primary: "#112233".to_owned(),
+        brand_secondary: "#445566".to_owned(),
+        brand_accent: "#ABCDEF".to_owned(),
+    };
+    assert_eq!(
+        store.update_business_profile(full.clone()).await,
+        Ok(full.clone()),
+        "returned profile"
+    );
+    assert_eq!(
+        store.business_profile().await,
+        Ok(full.clone()),
+        "stored profile"
+    );
+    let cleared = BusinessProfile {
+        legal_name: None,
+        email: None,
+        ..full.clone()
+    };
+    assert_eq!(
+        store.update_business_profile(cleared.clone()).await,
+        Ok(cleared.clone()),
+        "fields can be cleared"
+    );
+    assert_eq!(store.business_profile().await, Ok(cleared.clone()));
+
+    let png = logo("image/png", vec![0x89, b'P', b'N', b'G', 0, 255, 7], 7);
+    assert_eq!(store.set_logo(Some(png.clone())).await, Ok(()), "set");
+    assert_eq!(store.logo().await, Ok(Some(png)), "stored logo");
+    let large: Vec<u8> = (0..1_048_576_u32).map(|i| (i % 251) as u8).collect();
+    let svg = logo("image/svg+xml", large, 9);
+    assert_eq!(store.set_logo(Some(svg.clone())).await, Ok(()), "replace");
+    assert_eq!(store.logo().await, Ok(Some(svg)), "the newest logo wins");
+    assert_eq!(store.set_logo(None).await, Ok(()), "remove");
+    assert_eq!(store.logo().await, Ok(None), "removed");
+    assert_eq!(store.set_logo(None).await, Ok(()), "removing twice is fine");
+    assert_eq!(
+        store.business_profile().await,
+        Ok(cleared),
+        "the logo does not touch the profile"
     );
 }
 

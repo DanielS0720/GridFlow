@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM business_profile WHERE id = 1) AS \"initialized!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "initialized!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c073a534a93f925c6a95c72437bb1dcd3e7a8bd7281d086741b7ea1990c28486"
+}

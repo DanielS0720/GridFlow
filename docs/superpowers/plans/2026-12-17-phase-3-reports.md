@@ -587,9 +587,9 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
     - SVG: parsed with `usvg::Tree::from_data` using an `ImageHrefResolver` that refuses everything except embedded `data:image/png|jpeg` and an empty font database; size ≤ 4096; re-serialised with `usvg::Tree::to_string(&WriteOptions::default())`. The output contains no scripts, event handlers or external references.
   - `GET /business-profile/logo` (any user) → bytes with its `Content-Type`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`; 404 when none. `DELETE /business-profile/logo` (owner) → 204.
 
-- [ ] **Step 1: Write the failing tests:** contract `profile_and_logo_round_trip`; API `owner_sets_profile_and_colours`; `bad_colour_422`; `png_logo_round_trip` (a 2 × 2 PNG built in the test); `png_bytes_with_svg_type_422`; `svg_script_and_handlers_removed` (`<svg onload=…><script>…</script><rect …/></svg>` → stored bytes contain neither `script` nor `onload`, but contain a path); `svg_external_href_not_loaded` (`<image href="file:///etc/passwd">` → stored SVG has no `file:`); `oversize_logo_413`; `huge_dimensions_422` (a PNG header claiming 10 000 × 10 000); `viewer_cannot_upload_403`; `logo_served_with_nosniff_and_csp`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): business profile, brand colours and logo upload`.
+- [x] **Step 1: Write the failing tests:** contract `profile_and_logo_round_trip`; API `owner_sets_profile_and_colours`; `bad_colour_422`; `png_logo_round_trip` (a 2 × 2 PNG built in the test); `png_bytes_with_svg_type_422`; `svg_script_and_handlers_removed` (`<svg onload=…><script>…</script><rect …/></svg>` → stored bytes contain neither `script` nor `onload`, but contain a path); `svg_external_href_not_loaded` (`<image href="file:///etc/passwd">` → stored SVG has no `file:`); `oversize_logo_413`; `huge_dimensions_422` (a PNG header claiming 10 000 × 10 000); `viewer_cannot_upload_403`; `logo_served_with_nosniff_and_csp`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): business profile, brand colours and logo upload`.
 
 ---
 

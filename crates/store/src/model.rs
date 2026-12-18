@@ -118,6 +118,51 @@ impl BusinessSettings {
     }
 }
 
+/// The business identity printed on reports: who the business is and its brand colours.
+///
+/// There is one profile, written by [`Store::initialize`](crate::Store::initialize) with every
+/// text field empty and the default colours. Checking the values (lengths, `#RRGGBB` colours) is
+/// the API's job.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BusinessProfile {
+    pub legal_name: Option<String>,
+    pub tax_id: Option<String>,
+    pub address: Option<String>,
+    pub phone: Option<String>,
+    pub email: Option<String>,
+    pub website: Option<String>,
+    /// `#RRGGBB`, upper case. New installs start at `#1F2937`.
+    pub brand_primary: String,
+    /// `#RRGGBB`, upper case. New installs start at `#4B5563`.
+    pub brand_secondary: String,
+    /// `#RRGGBB`, upper case. New installs start at `#1565C0`.
+    pub brand_accent: String,
+}
+
+/// The business logo, kept in the database so that it travels with backups (owner decision
+/// D6-A). The API stores it only after checking and, for SVG, sanitising it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Logo {
+    /// `image/png`, `image/jpeg` or `image/svg+xml`.
+    pub media_type: String,
+    pub bytes: Vec<u8>,
+    /// The SHA-256 digest of `bytes`.
+    pub sha256: [u8; 32],
+    pub updated_at: DateTime<Utc>,
+}
+
+/// The bytes are left out: a logo can be a megabyte.
+impl std::fmt::Debug for Logo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Logo")
+            .field("media_type", &self.media_type)
+            .field("len", &self.bytes.len())
+            .field("sha256", &self.sha256)
+            .field("updated_at", &self.updated_at)
+            .finish()
+    }
+}
+
 /// The stored form of an [`IsrConfig`]: the regime key, the rate and the basis key, as the
 /// `tax_regime`, `isr_rate_bp` and `isr_basis` columns hold them.
 pub fn isr_columns(isr: &IsrConfig) -> (&'static str, Option<u32>, Option<&'static str>) {

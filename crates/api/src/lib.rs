@@ -17,6 +17,7 @@ pub mod dto;
 pub mod error;
 pub mod extract;
 pub mod fx;
+pub mod logo;
 pub mod openapi;
 pub mod ops;
 pub mod routes;
