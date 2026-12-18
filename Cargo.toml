@@ -47,3 +47,12 @@ utoipa = "6"
 utoipa-axum = "0.3"
 utoipa-scalar = { version = "0.4", features = ["axum"] }
 uuid = { version = "1.29", features = ["v7", "serde"] }
+
+# Argon2id is slow by design, and unoptimized it is about 50 times slower still: the API tests
+# hash and verify passwords in nearly every test, so the debug and test builds optimize these two
+# crates. The algorithm and its parameters are the same; release builds are unaffected.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
