@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use chrono::{NaiveDate, TimeDelta, Utc};
 use gridflow_core::{AccountRef, Currency, JournalEntry, JournalLine, SystemAccount};
@@ -9,6 +10,7 @@ use gridflow_store_sqlite::SqliteStore;
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use sqlx::{AssertSqlSafe, Connection, SqliteConnection};
+use tracing_subscriber::fmt::MakeWriter;
 use uuid::Uuid;
 
 fn scratch_dir() -> PathBuf {
@@ -101,7 +103,7 @@ async fn file_backed_data_survives_reconnect() {
 
     let second = SqliteStore::connect(&url(&path)).await.unwrap();
     assert_eq!(second.is_initialized().await, Ok(true));
-    assert_eq!(second.schema_version().await, Ok(4));
+    assert_eq!(second.schema_version().await, Ok(5));
     assert_eq!(second.settings().await, Ok(settings));
     assert_eq!(second.user_by_id(created.id).await.unwrap(), created);
     drop(second);
@@ -208,7 +210,7 @@ async fn backs_up_before_a_pending_migration() {
     assert_eq!(phase_2_tables, 0, "the backup predates migration 2");
     backup.close().await.unwrap();
 
-    assert_eq!(store.schema_version().await, Ok(4));
+    assert_eq!(store.schema_version().await, Ok(5));
     assert_eq!(
         store.settings().await.unwrap().business_name,
         "Acme",
@@ -250,7 +252,7 @@ async fn no_backup_for_a_new_file_or_an_up_to_date_file() {
     drop(first);
 
     let second = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(second.schema_version().await, Ok(4));
+    assert_eq!(second.schema_version().await, Ok(5));
     assert_eq!(backups_in(&dir), Vec::<PathBuf>::new(), "up-to-date file");
     drop(second);
     std::fs::remove_dir_all(&dir).ok();
@@ -353,13 +355,13 @@ async fn phase_2_database(path: &Path) {
          INSERT INTO users VALUES ('u', 'boss', 'Boss', 'h', 'owner', 1, '2023-01-01T00:00:00Z');
          INSERT INTO journal_entries VALUES ('j', '2023-01-01', '', NULL, '2023-01-01T00:00:00Z');
          INSERT INTO products (id, name, kind, serial_tracked, unit, active, created_at)
-             VALUES ('p', 'Phone', 'resale', 1, 'pza', 1, '2023-01-01T00:00:00Z');
+             VALUES ('00000000-0000-7000-8000-0000000000a1', 'Phone', 'resale', 1, 'pza', 1, '2023-01-01T00:00:00Z');
          INSERT INTO operations (id, kind, op_date, currency, memo, status, journal_entry_id,
                                  created_by, created_at)
              VALUES ('o', 'purchase', '2023-01-01', 'MXN', '', 'cancelled', 'j', 'u',
                      '2023-01-01T00:00:00Z');
-         INSERT INTO serial_items VALUES ('s1', 'p', 'SN-1', 100, 'cancelled');
-         INSERT INTO serial_items VALUES ('s2', 'p', 'SN-2', 200, 'in_stock');
+         INSERT INTO serial_items VALUES ('s1', '00000000-0000-7000-8000-0000000000a1', 'SN-1', 100, 'cancelled');
+         INSERT INTO serial_items VALUES ('s2', '00000000-0000-7000-8000-0000000000a1', 'SN-2', 200, 'in_stock');
          INSERT INTO serial_movements VALUES ('s1', 'o', 0, 'in', 100);
          INSERT INTO serial_movements VALUES ('s2', 'o', 0, 'in', 200);
          INSERT INTO cost_adjustments VALUES ('o', NULL, 's1', 5);
@@ -379,7 +381,7 @@ async fn migration_4_frees_cancelled_serials_and_keeps_references() {
     phase_2_database(&path).await;
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(4));
+    assert_eq!(store.schema_version().await, Ok(5));
     drop(store);
 
     let options = SqliteConnectOptions::from_str(&url(&path))
@@ -394,7 +396,7 @@ async fn migration_4_frees_cancelled_serials_and_keeps_references() {
     let row = |id: &str, serial: &str, cost: i64, status: &str| {
         (
             id.to_owned(),
-            "p".to_owned(),
+            "00000000-0000-7000-8000-0000000000a1".to_owned(),
             serial.to_owned(),
             cost,
             status.to_owned(),
@@ -424,14 +426,14 @@ async fn migration_4_frees_cancelled_serials_and_keeps_references() {
 
     run(
         &mut conn,
-        "INSERT INTO serial_items VALUES ('s3', 'p', 'SN-1', 300, 'in_stock')".into(),
+        "INSERT INTO serial_items VALUES ('s3', '00000000-0000-7000-8000-0000000000a1', 'SN-1', 300, 'in_stock')".into(),
     )
     .await
     .expect("the serial of a cancelled item is free");
     assert!(
         rejected(
             &mut conn,
-            "INSERT INTO serial_items VALUES ('s4', 'p', 'SN-2', 400, 'in_stock')".into()
+            "INSERT INTO serial_items VALUES ('s4', '00000000-0000-7000-8000-0000000000a1', 'SN-2', 400, 'in_stock')".into()
         )
         .await,
         "a live serial stays unique"
@@ -439,7 +441,7 @@ async fn migration_4_frees_cancelled_serials_and_keeps_references() {
     assert!(
         rejected(
             &mut conn,
-            "INSERT INTO serial_items VALUES ('s5', 'p', 'SN-1', 500, 'sold')".into()
+            "INSERT INTO serial_items VALUES ('s5', '00000000-0000-7000-8000-0000000000a1', 'SN-1', 500, 'sold')".into()
         )
         .await,
         "the reused serial is live again"
@@ -460,6 +462,266 @@ async fn migration_4_frees_cancelled_serials_and_keeps_references() {
         .await,
         "cost_adjustments still references serial_items"
     );
+    conn.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+async fn v4_database_with_products(path: &Path, products: &[(u32, &str, Option<&str>)]) {
+    let migrations = path.with_extension("v4-migrations");
+    std::fs::create_dir_all(&migrations).unwrap();
+    for (name, sql) in [
+        ("0001_init.sql", include_str!("../migrations/0001_init.sql")),
+        (
+            "0002_buy_sell.sql",
+            include_str!("../migrations/0002_buy_sell.sql"),
+        ),
+        (
+            "0003_cancellations.sql",
+            include_str!("../migrations/0003_cancellations.sql"),
+        ),
+        (
+            "0004_serial_reuse.sql",
+            include_str!("../migrations/0004_serial_reuse.sql"),
+        ),
+    ] {
+        std::fs::write(migrations.join(name), sql).unwrap();
+    }
+    let migrator = Migrator::new(migrations.as_path()).await.unwrap();
+    let options = SqliteConnectOptions::from_str(&url(path))
+        .unwrap()
+        .create_if_missing(true)
+        .foreign_keys(true)
+        .journal_mode(SqliteJournalMode::Wal);
+    let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+    migrator.run(&mut conn).await.unwrap();
+    for (number, name, sku) in products {
+        sqlx::query(
+            "INSERT INTO products (id, sku, name, kind, serial_tracked, unit, active, created_at)
+             VALUES (?, ?, ?, 'resale', 0, 'pza', 1, '2023-01-01T00:00:00.000000Z')",
+        )
+        .bind(format!("00000000-0000-7000-8000-{number:012}"))
+        .bind(sku)
+        .bind(name)
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    }
+    conn.close().await.unwrap();
+    std::fs::remove_dir_all(&migrations).unwrap();
+}
+
+#[derive(Clone, Default)]
+struct LogBuffer(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogBuffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> MakeWriter<'a> for LogBuffer {
+    type Writer = LogBuffer;
+
+    fn make_writer(&'a self) -> LogBuffer {
+        self.clone()
+    }
+}
+
+impl LogBuffer {
+    fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
+
+fn captured_logs() -> LogBuffer {
+    static LOGS: OnceLock<LogBuffer> = OnceLock::new();
+    LOGS.get_or_init(|| {
+        let buffer = LogBuffer::default();
+        tracing::subscriber::set_global_default(
+            tracing_subscriber::fmt()
+                .with_writer(buffer.clone())
+                .with_ansi(false)
+                .finish(),
+        )
+        .unwrap();
+        buffer
+    })
+    .clone()
+}
+
+async fn stored_product_keys(path: &Path) -> Vec<(String, Option<String>, Option<String>)> {
+    let options = SqliteConnectOptions::from_str(&url(path)).unwrap();
+    let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+    let rows = sqlx::query_as("SELECT name, sku_key, name_key FROM products ORDER BY id")
+        .fetch_all(&mut conn)
+        .await
+        .unwrap();
+    conn.close().await.unwrap();
+    rows
+}
+
+#[tokio::test]
+async fn backfill_renames_existing_duplicates() {
+    let dir = scratch_dir();
+    let path = dir.join("books.db");
+    v4_database_with_products(&path, &[(1, "Cable", None), (2, "CABLE", None)]).await;
+
+    let store = SqliteStore::connect(&url(&path)).await.unwrap();
+    assert_eq!(store.schema_version().await, Ok(5));
+    let names: Vec<String> = store
+        .list_products()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|product| product.name)
+        .collect();
+    assert_eq!(names, ["Cable", "CABLE (2)"]);
+    drop(store);
+    let row = |name: &str, key: &str| (name.to_owned(), None, Some(key.to_owned()));
+    let expected = vec![row("Cable", "cable"), row("CABLE (2)", "cable (2)")];
+    assert_eq!(stored_product_keys(&path).await, expected);
+
+    drop(SqliteStore::connect(&url(&path)).await.unwrap());
+    assert_eq!(
+        stored_product_keys(&path).await,
+        expected,
+        "a second start changes nothing"
+    );
+    assert_eq!(
+        backups_in(&dir).len(),
+        1,
+        "only the migrating start backs up"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn backfill_logs_a_warning_naming_each_renamed_product() {
+    let dir = scratch_dir();
+    let path = dir.join("books.db");
+    v4_database_with_products(
+        &path,
+        &[
+            (9001, "Cable", None),
+            (9002, "CABLE", None),
+            (9003, "Other", None),
+        ],
+    )
+    .await;
+    let logs = captured_logs();
+    let warned = |number: u32| {
+        let id = format!("00000000-0000-7000-8000-{number:012}");
+        logs.text()
+            .lines()
+            .filter(|line| line.contains("WARN") && line.contains(&id))
+            .count()
+    };
+
+    drop(SqliteStore::connect(&url(&path)).await.unwrap());
+    assert_eq!(
+        (warned(9001), warned(9002), warned(9003)),
+        (0, 1, 0),
+        "{}",
+        logs.text()
+    );
+
+    drop(SqliteStore::connect(&url(&path)).await.unwrap());
+    assert_eq!(warned(9002), 1, "a second start warns about nothing");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn backfill_keeps_first_products_and_skips_taken_suffixes() {
+    let dir = scratch_dir();
+    let path = dir.join("books.db");
+    v4_database_with_products(
+        &path,
+        &[
+            (1, "Cable", Some("abc-1")),
+            (2, "CABLE", Some("ABC-1")),
+            (3, "Cable (2)", None),
+            (4, "cable ", Some("ABC-1-2")),
+            (5, "Café", Some("cafe")),
+            (6, "Cafe", Some("café")),
+            (7, "Árbol", None),
+            (8, "árbol", None),
+        ],
+    )
+    .await;
+
+    let store = SqliteStore::connect(&url(&path)).await.unwrap();
+    let products = store.list_products().await.unwrap();
+    let stored: Vec<(&str, Option<&str>)> = products
+        .iter()
+        .map(|product| (product.name.as_str(), product.sku.as_deref()))
+        .collect();
+    assert_eq!(
+        stored,
+        [
+            ("Cable", Some("abc-1")),
+            ("CABLE (3)", Some("ABC-1-3")),
+            ("Cable (2)", None),
+            ("cable (4)", Some("ABC-1-2")),
+            ("Café", Some("cafe")),
+            ("Cafe", Some("café")),
+            ("Árbol", None),
+            ("árbol (2)", None),
+        ]
+    );
+    drop(store);
+
+    let keys = stored_product_keys(&path).await;
+    let expected: Vec<(String, Option<String>, Option<String>)> = [
+        ("Cable", Some("abc-1"), "cable"),
+        ("CABLE (3)", Some("abc-1-3"), "cable (3)"),
+        ("Cable (2)", None, "cable (2)"),
+        ("cable (4)", Some("abc-1-2"), "cable (4)"),
+        ("Café", Some("cafe"), "café"),
+        ("Cafe", Some("café"), "cafe"),
+        ("Árbol", None, "árbol"),
+        ("árbol (2)", None, "árbol (2)"),
+    ]
+    .into_iter()
+    .map(|(name, sku, key)| {
+        (
+            name.to_owned(),
+            sku.map(str::to_owned),
+            Some(key.to_owned()),
+        )
+    })
+    .collect();
+    assert_eq!(keys, expected);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn product_keys_are_unique_indexes_in_the_file() {
+    let dir = scratch_dir();
+    let path = dir.join("books.db");
+    drop(SqliteStore::connect(&url(&path)).await.unwrap());
+
+    let options = SqliteConnectOptions::from_str(&url(&path))
+        .unwrap()
+        .foreign_keys(true);
+    let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+    let insert = |id: &str, sku_key: &str, name_key: &str| {
+        format!(
+            "INSERT INTO products (id, name, kind, serial_tracked, unit, active, created_at, sku_key, name_key)
+             VALUES ('{id}', '{id}', 'resale', 0, 'pza', 1, '2023-01-01T00:00:00Z', {sku_key}, {name_key})"
+        )
+    };
+    run(&mut conn, insert("a", "'k'", "'one'")).await.unwrap();
+    assert!(rejected(&mut conn, insert("b", "'k'", "'two'")).await);
+    assert!(rejected(&mut conn, insert("c", "'other'", "'one'")).await);
+    run(&mut conn, insert("d", "NULL", "'three'"))
+        .await
+        .unwrap();
+    run(&mut conn, insert("e", "NULL", "'four'")).await.unwrap();
     conn.close().await.unwrap();
     std::fs::remove_dir_all(&dir).ok();
 }

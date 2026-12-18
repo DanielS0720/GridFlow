@@ -350,9 +350,9 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
   - `backfill_product_keys(pool)`: runs in `connect` after migrating, in one transaction, over products with NULL keys in id order. On a collision it renames the newer product: name → `"<name> (2)"`, `"(3)"`…, SKU → `"<sku>-2"`…, and logs a WARN naming the product id (agent decision, vetoable: never fail to start, never merge products).
   - Writes set both keys. Conflicts: `sku_taken`, `name_taken` (409).
 
-- [ ] **Step 1: Write the failing tests:** contract `product_sku_and_name_are_case_insensitive` (`"ABC-1"` then `"abc-1"` → `sku_taken`; name `"Cable USB"` then `"cable usb "` → `name_taken`; `"Árbol"` vs `"árbol"` → `name_taken`); file-backed `backfill_renames_existing_duplicates` (a v4 file with products `"Cable"` and `"CABLE"` → after connect: `"Cable"`, `"CABLE (2)"`; keys filled); API `create_product_with_other_case_sku_409`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass; `bash scripts/sqlx-check.sh`.
-- [ ] **Step 5:** Commit `feat(store): case-insensitive product codes and names`.
+- [x] **Step 1: Write the failing tests:** contract `product_sku_and_name_are_case_insensitive` (`"ABC-1"` then `"abc-1"` → `sku_taken`; name `"Cable USB"` then `"cable usb "` → `name_taken`; `"Árbol"` vs `"árbol"` → `name_taken`); file-backed `backfill_renames_existing_duplicates` (a v4 file with products `"Cable"` and `"CABLE"` → after connect: `"Cable"`, `"CABLE (2)"`; keys filled); API `create_product_with_other_case_sku_409`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass; `bash scripts/sqlx-check.sh`.
+- [x] **Step 5:** Commit `feat(store): case-insensitive product codes and names`.
 
 ---
 

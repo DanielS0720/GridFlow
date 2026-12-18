@@ -3,6 +3,7 @@
 mod assets;
 pub mod backup;
 mod inventory;
+mod keys;
 mod operations;
 mod tx;
 
@@ -20,6 +21,7 @@ use gridflow_store::{
     NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser, OpenItem, OpenItemKind,
     Operation, OperationDetail, OperationFilter, Product, ProductKind, Role, SerialItem,
     SerialStatus, Session, StockRow, Store, StoreError, StoreTx, User, normalize_username,
+    product_key,
 };
 use sqlx::error::ErrorKind;
 use sqlx::migrate::Migrator;
@@ -104,6 +106,7 @@ impl SqliteStore {
             .run(&pool)
             .await
             .map_err(|error| StoreError::Backend(error.to_string()))?;
+        keys::backfill_product_keys(&pool).await?;
         Ok(SqliteStore { pool })
     }
 
@@ -315,11 +318,16 @@ fn conflict_on_unique(code: &'static str) -> impl Fn(sqlx::Error) -> StoreError 
     }
 }
 
-/// A product write can break its unique SKU, its revenue category reference or the rule that a
-/// service is never serial tracked.
+/// A product write can break the unique SKU or name (compared without regard to case), its
+/// revenue category reference or the rule that a service is never serial tracked. When both the
+/// SKU and the name are taken, either conflict may be the one reported.
 fn product_write_error(error: sqlx::Error) -> StoreError {
     if is_violation(&error, ErrorKind::UniqueViolation) {
-        StoreError::Conflict("sku_taken")
+        let on_name = matches!(
+            &error,
+            sqlx::Error::Database(db_error) if db_error.message().ends_with("products.name_key")
+        );
+        StoreError::Conflict(if on_name { "name_taken" } else { "sku_taken" })
     } else if is_violation(&error, ErrorKind::ForeignKeyViolation) {
         StoreError::Invalid("revenue_category_id does not name a category".to_owned())
     } else if is_violation(&error, ErrorKind::CheckViolation) {
@@ -1093,13 +1101,18 @@ impl Store for SqliteStore {
         let id = Uuid::now_v7();
         let created_at = encode_timestamp(now())?;
         let revenue_category_id = product.revenue_category_id.map(|id| id.hyphenated());
+        let sku_key = product.sku.as_deref().map(product_key);
+        let name_key = product_key(&product.name);
         sqlx::query!(
             "INSERT INTO products
-                 (id, sku, name, kind, serial_tracked, unit, revenue_category_id, active, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)",
+                 (id, sku, sku_key, name, name_key, kind, serial_tracked, unit, revenue_category_id,
+                  active, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
             id.hyphenated(),
             product.sku,
+            sku_key,
             product.name,
+            name_key,
             product.kind.key(),
             product.serial_tracked,
             product.unit,
@@ -1129,14 +1142,18 @@ impl Store for SqliteStore {
         revenue_category_id: Option<Option<Uuid>>,
         active: Option<bool>,
     ) -> Result<Product, StoreError> {
+        let name_key = name.as_deref().map(product_key);
         let set_sku = sku.is_some();
         let sku = sku.flatten();
+        let sku_key = sku.as_deref().map(product_key);
         let set_revenue_category = revenue_category_id.is_some();
         let revenue_category_id = revenue_category_id.flatten().map(|id| id.hyphenated());
         sqlx::query_as!(
             ProductRow,
             r#"UPDATE products
-               SET name = COALESCE(?, name), sku = CASE WHEN ? THEN ? ELSE sku END,
+               SET name = COALESCE(?, name), name_key = COALESCE(?, name_key),
+                   sku = CASE WHEN ? THEN ? ELSE sku END,
+                   sku_key = CASE WHEN ? THEN ? ELSE sku_key END,
                    revenue_category_id = CASE WHEN ? THEN ? ELSE revenue_category_id END,
                    active = COALESCE(?, active)
                WHERE id = ?
@@ -1145,8 +1162,11 @@ impl Store for SqliteStore {
                          revenue_category_id AS "revenue_category_id?: Hyphenated",
                          active AS "active!: bool""#,
             name,
+            name_key,
             set_sku,
             sku,
+            set_sku,
+            sku_key,
             set_revenue_category,
             revenue_category_id,
             active,

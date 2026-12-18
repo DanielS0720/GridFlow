@@ -135,10 +135,12 @@ pub struct ProductResponse {
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateProductRequest {
-    /// The SKU, 1 to 64 characters after trimming. Unique. Leave it out or `null` for none.
+    /// The SKU, 1 to 64 characters after trimming. Unique, whatever the upper/lower case: `abc-1`
+    /// and `ABC-1` are the same SKU. Leave it out or `null` for none.
     #[schema(example = "CAB-USB-1M")]
     pub sku: Option<String>,
-    /// The name, 1 to 200 characters after trimming.
+    /// The name, 1 to 200 characters after trimming. Unique, whatever the upper/lower case:
+    /// `USB cable` and `usb CABLE` are the same name. Accents count, so `cafe` and `café` differ.
     #[schema(example = "USB cable 1 m")]
     pub name: String,
     /// One of `resale`, `raw_material`, `finished_good` or `service`. It cannot be changed later.
@@ -160,10 +162,10 @@ pub struct CreateProductRequest {
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateProductRequest {
-    /// The new name, 1 to 200 characters after trimming.
+    /// The new name, 1 to 200 characters after trimming. Unique, whatever the upper/lower case.
     pub name: Option<String>,
-    /// The new SKU, 1 to 64 characters after trimming. `null` removes it; leaving the field out
-    /// keeps it.
+    /// The new SKU, 1 to 64 characters after trimming. Unique, whatever the upper/lower case.
+    /// `null` removes it; leaving the field out keeps it.
     #[serde(default, deserialize_with = "nullable")]
     #[schema(value_type = Option<String>)]
     pub sku: Option<Option<String>>,
@@ -259,6 +261,8 @@ pub async fn list_serials(
 }
 
 /// Adds an active product. Owners and bookkeepers only.
+///
+/// The SKU and the name must each be new, ignoring upper/lower case and the spaces around them.
 #[utoipa::path(
     post,
     path = "/products",
@@ -269,7 +273,7 @@ pub async fn list_serials(
         (status = 201, description = "The product was created", body = ProductResponse),
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
-        (status = 409, description = "The SKU is taken (`sku_taken`), or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 409, description = "The SKU is taken (`sku_taken`) or the name is taken (`name_taken`), in either case, or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
         (status = 422, description = "A field is invalid, the kind is unknown, a service is serial tracked, the revenue category is not an active revenue category, or the body is not the expected JSON (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )
@@ -311,6 +315,9 @@ pub async fn create_product(
 
 /// Renames a product, changes its SKU or revenue category and/or turns it on or off. Owners and
 /// bookkeepers only.
+///
+/// A new SKU or name must be new as well, ignoring upper/lower case and the spaces around it; a
+/// product may change the case of its own.
 #[utoipa::path(
     patch,
     path = "/products/{id}",
@@ -323,7 +330,7 @@ pub async fn create_product(
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
         (status = 404, description = "There is no such product (`not_found`)", body = ErrorBody),
-        (status = 409, description = "The SKU is taken (`sku_taken`), or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 409, description = "The SKU is taken (`sku_taken`) or the name is taken (`name_taken`), in either case, or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
         (status = 422, description = "The id is not a UUID, a field is invalid or unknown, the revenue category is not an active revenue category, or the body is not the expected JSON (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )

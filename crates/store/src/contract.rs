@@ -69,6 +69,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(initialize_seeds_categories);
     run_check!(initialize_with_duplicate_seeds_writes_nothing);
     run_check!(master_data_round_trip);
+    run_check!(product_sku_and_name_are_case_insensitive);
     run_check!(tx_master_data_reads);
     run_check!(tx_product_locks_serialize);
     run_check!(settings_can_be_updated);
@@ -254,7 +255,7 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
         Ok(Vec::new()),
         "fresh store users"
     );
-    assert_eq!(store.schema_version().await, Ok(4), "schema_version");
+    assert_eq!(store.schema_version().await, Ok(5), "schema_version");
     assert_eq!(
         store
             .account_balance(
@@ -288,7 +289,7 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
     assert_eq!(store.settings().await, Ok(settings), "stored settings");
     assert_eq!(
         store.schema_version().await,
-        Ok(4),
+        Ok(5),
         "schema_version after use"
     );
 
@@ -1785,6 +1786,125 @@ async fn money_accounts_round_trip<S: Store>(store: &S) {
             .await,
         Err(StoreError::NotFound),
         "update_money_account of an unknown id"
+    );
+}
+
+async fn product_sku_and_name_are_case_insensitive<S: Store>(store: &S) {
+    let create = |sku: Option<&str>, name: &str| {
+        store.create_product(new_product(sku, name, ProductKind::Resale))
+    };
+    let cable = create(Some("ABC-1"), "Cable USB")
+        .await
+        .expect("the first product");
+    assert_eq!(
+        cable.sku.as_deref(),
+        Some("ABC-1"),
+        "the SKU keeps its case"
+    );
+    assert_eq!(cable.name, "Cable USB", "the name keeps its case");
+    assert_eq!(
+        create(Some("abc-1"), "Other").await,
+        Err(StoreError::Conflict("sku_taken")),
+        "the SKU in other case"
+    );
+    assert_eq!(
+        create(Some("  Abc-1\t"), "Other").await,
+        Err(StoreError::Conflict("sku_taken")),
+        "the SKU with spaces around it"
+    );
+    assert_eq!(
+        create(Some("ABC-2"), "cable usb ").await,
+        Err(StoreError::Conflict("name_taken")),
+        "the name in other case and with a trailing space"
+    );
+    assert_eq!(
+        create(Some("ABC-2"), "  CABLE USB").await,
+        Err(StoreError::Conflict("name_taken")),
+        "the name with a leading space"
+    );
+    let tree = create(None, "Árbol").await.expect("a name with an accent");
+    assert_eq!(
+        create(None, "árbol").await,
+        Err(StoreError::Conflict("name_taken")),
+        "an accented capital folds to its lowercase"
+    );
+    create(Some("CAFE"), "Cafe")
+        .await
+        .expect("a name without the accent");
+    create(Some("CAFÉ"), "Café")
+        .await
+        .expect("accents keep names and codes apart");
+    let unnamed = create(None, "Plain")
+        .await
+        .expect("a product without a SKU");
+    create(None, "Plain 2")
+        .await
+        .expect("products without a SKU never collide");
+    assert_eq!(unnamed.sku, None);
+
+    let other = create(Some("XYZ"), "Second")
+        .await
+        .expect("a second product");
+    assert_eq!(
+        store
+            .update_product(other.id, Some("CABLE usb".to_owned()), None, None, None)
+            .await,
+        Err(StoreError::Conflict("name_taken")),
+        "renaming onto a name in other case"
+    );
+    assert_eq!(
+        store
+            .update_product(other.id, None, Some(Some("abc-1".to_owned())), None, None)
+            .await,
+        Err(StoreError::Conflict("sku_taken")),
+        "a new SKU in other case"
+    );
+    assert_eq!(
+        store
+            .update_product(other.id, None, None, None, Some(false))
+            .await
+            .map(|product| (product.name, product.sku)),
+        Ok(("Second".to_owned(), Some("XYZ".to_owned()))),
+        "a refused update changes nothing"
+    );
+    let recased = store
+        .update_product(
+            cable.id,
+            Some("cable usb".to_owned()),
+            Some(Some("abc-1".to_owned())),
+            None,
+            None,
+        )
+        .await
+        .expect("a product may change the case of its own name and SKU");
+    assert_eq!(recased.name, "cable usb");
+    assert_eq!(recased.sku.as_deref(), Some("abc-1"));
+
+    store
+        .update_product(
+            cable.id,
+            Some("Wire".to_owned()),
+            Some(None),
+            None,
+            Some(false),
+        )
+        .await
+        .expect("rename and clear the SKU");
+    create(Some("Abc-1"), "CABLE USB")
+        .await
+        .expect("the old name and SKU are free once the product changes them");
+    assert_eq!(
+        create(Some("x"), "WIRE").await,
+        Err(StoreError::Conflict("name_taken")),
+        "an inactive product still holds its name"
+    );
+    assert_eq!(
+        store
+            .update_product(tree.id, Some("ÁRBOL".to_owned()), None, None, None)
+            .await
+            .map(|product| product.name),
+        Ok("ÁRBOL".to_owned()),
+        "a product may recase its own accented name"
     );
 }
 

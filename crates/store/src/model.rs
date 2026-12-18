@@ -1,5 +1,7 @@
 //! The rows a [`Store`](crate::Store) reads and writes.
 
+use std::collections::{HashMap, HashSet};
+
 use chrono::{DateTime, NaiveDate, Utc};
 use gridflow_core::{
     AssetCategory, CategoryLevel, Currency, ExchangeRate, JournalEntry, Quantity, TaxTreatment,
@@ -106,6 +108,149 @@ impl BusinessSettings {
 /// ` daniel ` are the same user.
 pub fn normalize_username(username: &str) -> String {
     username.trim().to_lowercase()
+}
+
+/// The comparison key of a product SKU or name: surrounding whitespace removed, then lower-cased
+/// with full Unicode case folding, so `ÁRBOL` and `árbol` are the same key. Accents stay
+/// significant: `cafe` and `café` are different keys.
+///
+/// Products are unique by key, not by the text as typed. The engines store the key next to the
+/// text because SQLite's `lower()` only folds ASCII, so the key is always computed here.
+pub fn product_key(text: &str) -> String {
+    text.trim().to_lowercase()
+}
+
+/// A product as the startup backfill of product keys sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProductKeyRow {
+    pub id: Uuid,
+    pub sku: Option<String>,
+    pub name: String,
+    pub sku_key: Option<String>,
+    pub name_key: Option<String>,
+}
+
+/// What the backfill writes for one product that had no keys yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProductKeyFix {
+    pub id: Uuid,
+    pub sku: Option<String>,
+    pub name: String,
+    pub sku_key: Option<String>,
+    pub name_key: String,
+    /// The name was already taken by an older product, so a number was added to it.
+    pub name_renamed: bool,
+    /// The SKU was already taken by an older product, so a number was added to it.
+    pub sku_renamed: bool,
+}
+
+/// Plans the keys for the products that have none, as the startup backfill writes them: in id
+/// order (ids are time-ordered, so oldest first), so the oldest product of a group that now
+/// collides keeps its name and SKU and every newer one is renamed, never merged and never
+/// refused.
+///
+/// A renamed name becomes `"<name> (2)"`, then `"(3)"` and so on, and a renamed SKU becomes
+/// `"<sku>-2"`, `"-3"`, taking the first number whose key is free. Names and SKUs that nobody
+/// else shares are kept as they are first, so a product already called `Cable (2)` is never
+/// renamed to make room for a duplicate of `Cable`. Products that already have keys keep them
+/// and reserve them; only products without keys appear in the result.
+pub fn plan_product_key_backfill(rows: &[ProductKeyRow]) -> Vec<ProductKeyFix> {
+    let mut rows: Vec<&ProductKeyRow> = rows.iter().collect();
+    rows.sort_by_key(|row| row.id);
+    let mut taken_names: HashSet<String> =
+        rows.iter().filter_map(|row| row.name_key.clone()).collect();
+    let mut taken_skus: HashSet<String> =
+        rows.iter().filter_map(|row| row.sku_key.clone()).collect();
+    let names = assign_keys(
+        &mut taken_names,
+        rows.iter()
+            .filter(|row| row.name_key.is_none())
+            .map(|row| (row.id, row.name.as_str())),
+        |name, n| format!("{} ({n})", name.trim()),
+    );
+    let skus = assign_keys(
+        &mut taken_skus,
+        rows.iter()
+            .filter(|row| row.sku_key.is_none())
+            .filter_map(|row| row.sku.as_deref().map(|sku| (row.id, sku))),
+        |sku, n| format!("{}-{n}", sku.trim()),
+    );
+
+    rows.iter()
+        .filter(|row| names.contains_key(&row.id) || skus.contains_key(&row.id))
+        .map(|row| {
+            let name = names.get(&row.id);
+            let sku = skus.get(&row.id);
+            ProductKeyFix {
+                id: row.id,
+                sku: sku.map_or_else(|| row.sku.clone(), |sku| Some(sku.text.clone())),
+                name: name.map_or_else(|| row.name.clone(), |name| name.text.clone()),
+                sku_key: sku
+                    .map(|sku| sku.key.clone())
+                    .or_else(|| row.sku_key.clone()),
+                name_key: name
+                    .map(|name| name.key.clone())
+                    .or_else(|| row.name_key.clone())
+                    .unwrap_or_default(),
+                name_renamed: name.is_some_and(|name| name.renamed),
+                sku_renamed: sku.is_some_and(|sku| sku.renamed),
+            }
+        })
+        .collect()
+}
+
+/// The text and key a name or SKU ends up with in the backfill, and whether it was renamed.
+struct Assigned {
+    text: String,
+    key: String,
+    renamed: bool,
+}
+
+/// Gives every `(id, text)` a key not in `taken`, and adds the keys it hands out to `taken`. The
+/// first of each group of equal keys keeps its text; the others get the first free
+/// `numbered(text, n)` for `n` = 2, 3, ….
+fn assign_keys<'a>(
+    taken: &mut HashSet<String>,
+    texts: impl Iterator<Item = (Uuid, &'a str)>,
+    numbered: impl Fn(&str, u64) -> String,
+) -> HashMap<Uuid, Assigned> {
+    let mut assigned = HashMap::new();
+    let mut collided = Vec::new();
+    for (id, text) in texts {
+        let key = product_key(text);
+        if taken.insert(key.clone()) {
+            assigned.insert(
+                id,
+                Assigned {
+                    text: text.to_owned(),
+                    key,
+                    renamed: false,
+                },
+            );
+        } else {
+            collided.push((id, text));
+        }
+    }
+    for (id, text) in collided {
+        let mut n = 2;
+        let (text, key) = loop {
+            let candidate = numbered(text, n);
+            let key = product_key(&candidate);
+            if taken.insert(key.clone()) {
+                break (candidate, key);
+            }
+            n += 1;
+        };
+        assigned.insert(
+            id,
+            Assigned {
+                text,
+                key,
+                renamed: true,
+            },
+        );
+    }
+    assigned
 }
 
 /// Defines a snake_case enum that is stored as, and serialized to, the same fixed strings.
@@ -223,7 +368,8 @@ pub struct NewMoneyAccount {
     pub currency: Currency,
 }
 
-/// Something the business buys, makes or sells. SKUs are unique when present.
+/// Something the business buys, makes or sells. SKUs (when present) and names are unique by
+/// [`product_key`], whatever their upper/lower case.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Product {
     pub id: Uuid,
@@ -584,6 +730,112 @@ mod tests {
             assert_eq!(json, format!("\"{}\"", key(variant)));
             assert_eq!(&serde_json::from_str::<T>(&json).unwrap(), variant);
         }
+    }
+
+    #[test]
+    fn product_keys_trim_and_fold_case_but_keep_accents() {
+        assert_eq!(product_key(" ABC-1\t"), "abc-1");
+        assert_eq!(product_key("Cable USB"), product_key("cable usb "));
+        assert_eq!(product_key("ÁRBOL"), "árbol");
+        assert_eq!(product_key("Árbol"), product_key("árbol"));
+        assert_ne!(product_key("cafe"), product_key("café"));
+        assert_eq!(product_key("  "), "");
+        let once = product_key(" ÁÉÍ x ");
+        assert_eq!(product_key(&once), once);
+    }
+
+    fn row(n: u128, name: &str, sku: Option<&str>) -> ProductKeyRow {
+        ProductKeyRow {
+            id: Uuid::from_u128(n),
+            sku: sku.map(str::to_owned),
+            name: name.to_owned(),
+            sku_key: None,
+            name_key: None,
+        }
+    }
+
+    fn texts(fixes: &[ProductKeyFix]) -> Vec<(&str, Option<&str>)> {
+        fixes
+            .iter()
+            .map(|fix| (fix.name.as_str(), fix.sku.as_deref()))
+            .collect()
+    }
+
+    #[test]
+    fn backfill_renames_the_newer_duplicate() {
+        let fixes = plan_product_key_backfill(&[row(2, "CABLE", None), row(1, "Cable", None)]);
+        assert_eq!(texts(&fixes), [("Cable", None), ("CABLE (2)", None)]);
+        assert_eq!(fixes[0].id, Uuid::from_u128(1), "oldest first");
+        assert_eq!(fixes[1].name_key, "cable (2)");
+        assert_eq!(fixes[1].sku_key, None);
+        assert!(!fixes[0].name_renamed && fixes[1].name_renamed);
+        assert!(!fixes[0].sku_renamed && !fixes[1].sku_renamed);
+    }
+
+    #[test]
+    fn backfill_never_renames_a_product_nobody_duplicates() {
+        let fixes = plan_product_key_backfill(&[
+            row(1, "Cable", Some("abc-1")),
+            row(2, "CABLE", Some("ABC-1")),
+            row(3, "Cable (2)", Some("ABC-1-2")),
+            row(4, "cable ", Some("Abc-1")),
+        ]);
+        assert_eq!(
+            texts(&fixes),
+            [
+                ("Cable", Some("abc-1")),
+                ("CABLE (3)", Some("ABC-1-3")),
+                ("Cable (2)", Some("ABC-1-2")),
+                ("cable (4)", Some("Abc-1-4")),
+            ]
+        );
+        assert_eq!(fixes[3].name_key, "cable (4)");
+        assert_eq!(fixes[3].sku_key.as_deref(), Some("abc-1-4"));
+        assert!(fixes[1].name_renamed && fixes[1].sku_renamed);
+    }
+
+    #[test]
+    fn backfill_leaves_products_with_keys_alone_and_respects_them() {
+        let keyed = ProductKeyRow {
+            sku_key: Some("abc-1".to_owned()),
+            name_key: Some("cable".to_owned()),
+            ..row(1, "Cable", Some("ABC-1"))
+        };
+        let fixes = plan_product_key_backfill(&[keyed, row(2, "CABLE", Some("abc-1"))]);
+        assert_eq!(texts(&fixes), [("CABLE (2)", Some("abc-1-2"))]);
+    }
+
+    #[test]
+    fn backfill_fills_only_the_missing_key_of_a_half_keyed_product() {
+        let half = ProductKeyRow {
+            name_key: Some("cable".to_owned()),
+            ..row(1, "Cable", Some("ABC-1"))
+        };
+        let fixes = plan_product_key_backfill(&[half]);
+        assert_eq!(fixes.len(), 1);
+        assert_eq!(fixes[0].name_key, "cable");
+        assert_eq!(fixes[0].sku_key.as_deref(), Some("abc-1"));
+        assert!(!fixes[0].name_renamed && !fixes[0].sku_renamed);
+        assert_eq!(plan_product_key_backfill(&[]), Vec::new());
+    }
+
+    #[test]
+    fn backfill_keeps_accents_apart_and_folds_accented_capitals() {
+        let fixes = plan_product_key_backfill(&[
+            row(1, "Café", None),
+            row(2, "Cafe", None),
+            row(3, "Árbol", None),
+            row(4, "árbol", None),
+        ]);
+        assert_eq!(
+            texts(&fixes),
+            [
+                ("Café", None),
+                ("Cafe", None),
+                ("Árbol", None),
+                ("árbol (2)", None)
+            ]
+        );
     }
 
     #[test]

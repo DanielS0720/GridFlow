@@ -1,5 +1,5 @@
 use std::panic::{AssertUnwindSafe, resume_unwind};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use chrono::NaiveDate;
 use futures::FutureExt;
@@ -7,6 +7,7 @@ use gridflow_core::{AccountRef, JournalEntry, JournalLine, SystemAccount};
 use gridflow_store::{Store, StoreError};
 use gridflow_store_postgres::PgStore;
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use tracing_subscriber::fmt::MakeWriter;
 use url::Url;
 use uuid::Uuid;
 
@@ -206,4 +207,264 @@ async fn refused_source_pairs(url: &str) {
     }
     admin.close().await.expect("close the connection");
     drop(store);
+}
+
+const LEGACY_PRODUCTS: [(u128, &str, Option<&str>); 8] = [
+    (1, "Cable", Some("abc-1")),
+    (2, "CABLE", Some("ABC-1")),
+    (3, "Cable (2)", None),
+    (4, "cable ", Some("ABC-1-2")),
+    (5, "Café", Some("cafe")),
+    (6, "Cafe", Some("café")),
+    (7, "Árbol", None),
+    (8, "árbol", None),
+];
+
+type KeyedProduct = (String, Option<String>, Option<String>, Option<String>);
+
+const MIGRATED_PRODUCTS: [(&str, Option<&str>, Option<&str>, &str); 8] = [
+    ("Cable", Some("abc-1"), Some("abc-1"), "cable"),
+    ("CABLE (3)", Some("ABC-1-3"), Some("abc-1-3"), "cable (3)"),
+    ("Cable (2)", None, None, "cable (2)"),
+    ("cable (4)", Some("ABC-1-2"), Some("abc-1-2"), "cable (4)"),
+    ("Café", Some("cafe"), Some("cafe"), "café"),
+    ("Cafe", Some("café"), Some("café"), "cafe"),
+    ("Árbol", None, None, "árbol"),
+    ("árbol (2)", None, None, "árbol (2)"),
+];
+
+#[derive(Clone, Default)]
+struct LogBuffer(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogBuffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> MakeWriter<'a> for LogBuffer {
+    type Writer = LogBuffer;
+
+    fn make_writer(&'a self) -> LogBuffer {
+        self.clone()
+    }
+}
+
+impl LogBuffer {
+    fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
+
+fn captured_logs() -> LogBuffer {
+    static LOGS: OnceLock<LogBuffer> = OnceLock::new();
+    LOGS.get_or_init(|| {
+        let buffer = LogBuffer::default();
+        tracing::subscriber::set_global_default(
+            tracing_subscriber::fmt()
+                .with_writer(buffer.clone())
+                .with_ansi(false)
+                .finish(),
+        )
+        .unwrap();
+        buffer
+    })
+    .clone()
+}
+
+async fn legacy_database(url: &str) {
+    legacy_database_with(url, &LEGACY_PRODUCTS).await;
+}
+
+async fn legacy_database_with(url: &str, products: &[(u128, &str, Option<&str>)]) {
+    drop(
+        PgStore::connect(url)
+            .await
+            .expect("connect to the test database"),
+    );
+    let mut admin = PgConnection::connect(url)
+        .await
+        .expect("connect to the test database");
+    for (number, name, sku) in products {
+        sqlx::query(
+            "INSERT INTO products (id, sku, name, kind, serial_tracked, unit, active, created_at)
+             VALUES ($1, $2, $3, 'resale', FALSE, 'pza', TRUE, now())",
+        )
+        .bind(Uuid::from_u128(*number))
+        .bind(sku)
+        .bind(name)
+        .execute(&mut admin)
+        .await
+        .expect("insert a product that has no keys yet");
+    }
+    admin.close().await.expect("close the connection");
+}
+
+async fn stored_keys(url: &str) -> Vec<KeyedProduct> {
+    let mut admin = PgConnection::connect(url)
+        .await
+        .expect("connect to the test database");
+    let rows = sqlx::query_as("SELECT name, sku, sku_key, name_key FROM products ORDER BY id")
+        .fetch_all(&mut admin)
+        .await
+        .expect("read the keys");
+    admin.close().await.expect("close the connection");
+    rows
+}
+
+fn expected_keys() -> Vec<KeyedProduct> {
+    MIGRATED_PRODUCTS
+        .iter()
+        .map(|(name, sku, sku_key, name_key)| {
+            (
+                (*name).to_owned(),
+                sku.map(str::to_owned),
+                sku_key.map(str::to_owned),
+                Some((*name_key).to_owned()),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn backfill_renames_existing_duplicates() {
+    let Ok(admin_url) = std::env::var(URL_VAR) else {
+        assert!(
+            std::env::var("CI").as_deref() != Ok("true"),
+            "{URL_VAR} must be set when CI=true"
+        );
+        println!("skipping: {URL_VAR} not set");
+        return;
+    };
+    let created = Mutex::new(Vec::new());
+    let url = fresh_database(&admin_url, &created).await;
+    let outcome = AssertUnwindSafe(backfilled_duplicates(&url))
+        .catch_unwind()
+        .await;
+    drop_databases(&admin_url, &created).await;
+    if let Err(payload) = outcome {
+        resume_unwind(payload);
+    }
+}
+
+async fn backfilled_duplicates(url: &str) {
+    legacy_database(url).await;
+    let store = PgStore::connect(url)
+        .await
+        .expect("connect to the test database");
+    let products = store.list_products().await.expect("list_products");
+    let stored: Vec<(&str, Option<&str>)> = products
+        .iter()
+        .map(|product| (product.name.as_str(), product.sku.as_deref()))
+        .collect();
+    let expected = expected_keys();
+    let texts: Vec<(&str, Option<&str>)> = MIGRATED_PRODUCTS
+        .iter()
+        .map(|(name, sku, _, _)| (*name, *sku))
+        .collect();
+    assert_eq!(stored, texts);
+    assert_eq!(stored_keys(url).await, expected);
+    drop(store);
+
+    drop(
+        PgStore::connect(url)
+            .await
+            .expect("connect to the test database"),
+    );
+    assert_eq!(
+        stored_keys(url).await,
+        expected,
+        "a second start changes nothing"
+    );
+}
+
+#[tokio::test]
+async fn servers_starting_together_backfill_once() {
+    let Ok(admin_url) = std::env::var(URL_VAR) else {
+        assert!(
+            std::env::var("CI").as_deref() != Ok("true"),
+            "{URL_VAR} must be set when CI=true"
+        );
+        println!("skipping: {URL_VAR} not set");
+        return;
+    };
+    let created = Mutex::new(Vec::new());
+    let url = fresh_database(&admin_url, &created).await;
+    let outcome = AssertUnwindSafe(concurrent_backfill(&url))
+        .catch_unwind()
+        .await;
+    drop_databases(&admin_url, &created).await;
+    if let Err(payload) = outcome {
+        resume_unwind(payload);
+    }
+}
+
+async fn concurrent_backfill(url: &str) {
+    legacy_database(url).await;
+    let (first, second, third) = tokio::join!(
+        PgStore::connect(url),
+        PgStore::connect(url),
+        PgStore::connect(url)
+    );
+    drop((
+        first.expect("the first server starts"),
+        second.expect("the second server starts"),
+        third.expect("the third server starts"),
+    ));
+    assert_eq!(stored_keys(url).await, expected_keys());
+}
+
+#[tokio::test]
+async fn backfill_logs_a_warning_naming_each_renamed_product() {
+    let Ok(admin_url) = std::env::var(URL_VAR) else {
+        assert!(
+            std::env::var("CI").as_deref() != Ok("true"),
+            "{URL_VAR} must be set when CI=true"
+        );
+        println!("skipping: {URL_VAR} not set");
+        return;
+    };
+    let created = Mutex::new(Vec::new());
+    let url = fresh_database(&admin_url, &created).await;
+    let outcome = AssertUnwindSafe(logged_renames(&url)).catch_unwind().await;
+    drop_databases(&admin_url, &created).await;
+    if let Err(payload) = outcome {
+        resume_unwind(payload);
+    }
+}
+
+async fn logged_renames(url: &str) {
+    legacy_database_with(
+        url,
+        &[
+            (9001, "Cable", None),
+            (9002, "CABLE", None),
+            (9003, "Other", None),
+        ],
+    )
+    .await;
+    let logs = captured_logs();
+    let warned = |number: u128| {
+        let id = Uuid::from_u128(number).to_string();
+        logs.text()
+            .lines()
+            .filter(|line| line.contains("WARN") && line.contains(&id))
+            .count()
+    };
+    drop(
+        PgStore::connect(url)
+            .await
+            .expect("connect to the test database"),
+    );
+    assert_eq!(
+        (warned(9001), warned(9002), warned(9003)),
+        (0, 1, 0),
+        "{}",
+        logs.text()
+    );
 }

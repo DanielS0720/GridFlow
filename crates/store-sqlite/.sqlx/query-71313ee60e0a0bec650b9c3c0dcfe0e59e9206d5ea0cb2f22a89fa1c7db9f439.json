@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "UPDATE products\n               SET name = COALESCE(?, name), sku = CASE WHEN ? THEN ? ELSE sku END,\n                   revenue_category_id = CASE WHEN ? THEN ? ELSE revenue_category_id END,\n                   active = COALESCE(?, active)\n               WHERE id = ?\n               RETURNING id AS \"id!: Hyphenated\", sku AS \"sku?\", name AS \"name!\", kind AS \"kind!\",\n                         serial_tracked AS \"serial_tracked!: bool\", unit AS \"unit!\",\n                         revenue_category_id AS \"revenue_category_id?: Hyphenated\",\n                         active AS \"active!: bool\"",
+  "query": "UPDATE products\n               SET name = COALESCE(?, name), name_key = COALESCE(?, name_key),\n                   sku = CASE WHEN ? THEN ? ELSE sku END,\n                   sku_key = CASE WHEN ? THEN ? ELSE sku_key END,\n                   revenue_category_id = CASE WHEN ? THEN ? ELSE revenue_category_id END,\n                   active = COALESCE(?, active)\n               WHERE id = ?\n               RETURNING id AS \"id!: Hyphenated\", sku AS \"sku?\", name AS \"name!\", kind AS \"kind!\",\n                         serial_tracked AS \"serial_tracked!: bool\", unit AS \"unit!\",\n                         revenue_category_id AS \"revenue_category_id?: Hyphenated\",\n                         active AS \"active!: bool\"",
   "describe": {
     "columns": [
       {
@@ -93,7 +93,7 @@
       }
     ],
     "parameters": {
-      "Right": 7
+      "Right": 10
     },
     "nullable": [
       false,
@@ -106,5 +106,5 @@
       false
     ]
   },
-  "hash": "36063fc21a89c5411a86b27dbedf9ef1383f481156f50f66cffc7fd376334543"
+  "hash": "71313ee60e0a0bec650b9c3c0dcfe0e59e9206d5ea0cb2f22a89fa1c7db9f439"
 }

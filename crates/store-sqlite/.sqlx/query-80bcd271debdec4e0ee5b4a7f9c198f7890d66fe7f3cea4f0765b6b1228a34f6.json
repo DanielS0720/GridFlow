@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE products SET name = ?, sku = ?, name_key = ?, sku_key = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "80bcd271debdec4e0ee5b4a7f9c198f7890d66fe7f3cea4f0765b6b1228a34f6"
+}

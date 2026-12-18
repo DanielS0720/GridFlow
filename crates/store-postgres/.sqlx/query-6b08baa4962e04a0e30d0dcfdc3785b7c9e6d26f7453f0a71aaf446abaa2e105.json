@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE products\n             SET name = COALESCE($2, name), sku = CASE WHEN $3 THEN $4 ELSE sku END,\n                 revenue_category_id = CASE WHEN $5 THEN $6 ELSE revenue_category_id END,\n                 active = COALESCE($7, active)\n             WHERE id = $1\n             RETURNING id, sku, name, kind, serial_tracked, unit, revenue_category_id, active",
+  "query": "UPDATE products\n             SET name = COALESCE($2, name), name_key = COALESCE($3, name_key),\n                 sku = CASE WHEN $4 THEN $5 ELSE sku END,\n                 sku_key = CASE WHEN $4 THEN $6 ELSE sku_key END,\n                 revenue_category_id = CASE WHEN $7 THEN $8 ELSE revenue_category_id END,\n                 active = COALESCE($9, active)\n             WHERE id = $1\n             RETURNING id, sku, name, kind, serial_tracked, unit, revenue_category_id, active",
   "describe": {
     "columns": [
       {
@@ -96,7 +96,9 @@
       "Left": [
         "Uuid",
         "Text",
+        "Text",
         "Bool",
+        "Text",
         "Text",
         "Bool",
         "Uuid",
@@ -114,5 +116,5 @@
       false
     ]
   },
-  "hash": "8469c6aaefadd4a366792f3593ad372e6db4dc2f810f304ebcb61969a3f943ee"
+  "hash": "6b08baa4962e04a0e30d0dcfdc3785b7c9e6d26f7453f0a71aaf446abaa2e105"
 }

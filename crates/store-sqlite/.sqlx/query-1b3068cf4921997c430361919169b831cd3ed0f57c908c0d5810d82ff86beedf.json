@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO products\n                 (id, sku, sku_key, name, name_key, kind, serial_tracked, unit, revenue_category_id,\n                  active, created_at)\n             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "1b3068cf4921997c430361919169b831cd3ed0f57c908c0d5810d82ff86beedf"
+}
