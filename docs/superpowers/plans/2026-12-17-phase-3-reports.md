@@ -4,9 +4,9 @@
 
 **Goal:** First, close the Phase 2 follow-ups the owner decided on 2026-12-17, so that reports sit on correct data. Then, through the REST API, a business gets the eight MVP reports of spec §8.2 for any month, fiscal quarter, fiscal year or custom range, with automatic comparatives, as JSON, as an income-statement Sankey in SVG and PNG, and as corporate PDFs in Spanish or English carrying its own logo, data and brand colours. The business also picks a tax regime that drives a clearly labelled ISR estimate.
 
-**Architecture:** Every number comes from the internal ledger (§7.8) and from the operation rows Phase 2 already writes. Owner-pending decision D4 (recommended): each engine sums in SQL only what is easy to keep the same in both (`GROUP BY` account and category over a date range, row reads for detail), inside one read-only snapshot transaction. Pure Rust in `gridflow-core` builds the statements: periods, comparatives, KPIs, the ISR estimate, the Sankey model and the Sankey geometry, computed once (§8.3). `gridflow-api/src/reports/` puts it together. It writes the Sankey SVG text, rasterises it to PNG with `resvg`, and compiles PDFs with the `typst` library from templates in `templates/`. The PDF embeds the same SVG, so the app, the PNG and the PDF show the same Sankey. Templates read their data only from a JSON file, never from strings pasted into Typst source.
+**Architecture:** Every number comes from the internal ledger (§7.8) and from the operation rows Phase 2 already writes. Owner decision D4-A (approved 2026-12-18): each engine sums in SQL only what is easy to keep the same in both (`GROUP BY` account and category over a date range, row reads for detail), inside one read-only snapshot transaction. Pure Rust in `gridflow-core` builds the statements: periods, comparatives, KPIs, the ISR estimate, the Sankey model and the Sankey geometry, computed once (§8.3). `gridflow-api/src/reports/` puts it together. It writes the Sankey SVG text, rasterises it to PNG with `resvg`, and compiles PDFs with the `typst` library from templates in `templates/`. The PDF embeds the same SVG, so the app, the PNG and the PDF show the same Sankey. Templates read their data only from a JSON file, never from strings pasted into Typst source.
 
-**Tech Stack:** As Phase 2 (Rust 2024, Tokio, Axum 0.8, SQLx 0.9 `query!` with committed `.sqlx`, rust_decimal, utoipa). New in `gridflow-api`: `typst` 0.15 + `typst-pdf` 0.15 (Apache-2.0; the spec already decided Typst embedded as a library, §5.3), `resvg` **0.47** (Apache-2.0 OR MIT; pinned to the `usvg` 0.47 that Typst 0.15 already pulls in, so the tree has one copy; it brings `tiny-skia`, BSD-3-Clause), and `image` 0.25 (MIT OR Apache-2.0, already in the tree through Typst) to read image headers. Fonts: Inter (SIL OFL 1.1, owner-pending decision D5), shipped as files with their licence. Check every version with `npx ctx7@latest` and crates.io before adding it. No network access at runtime: no Typst packages, no system fonts.
+**Tech Stack:** As Phase 2 (Rust 2024, Tokio, Axum 0.8, SQLx 0.9 `query!` with committed `.sqlx`, rust_decimal, utoipa). New in `gridflow-api`: `typst` 0.15 + `typst-pdf` 0.15 (Apache-2.0; the spec already decided Typst embedded as a library, §5.3), `resvg` **0.47** (Apache-2.0 OR MIT; pinned to the `usvg` 0.47 that Typst 0.15 already pulls in, so the tree has one copy; it brings `tiny-skia`, BSD-3-Clause), and `image` 0.25 (MIT OR Apache-2.0, already in the tree through Typst) to read image headers. Fonts: Inter (SIL OFL 1.1, owner decision D5-A, approved 2026-12-18), shipped as files with their licence. Check every version with `npx ctx7@latest` and crates.io before adding it. No network access at runtime: no Typst packages, no system fonts.
 
 **Spec:** `docs/superpowers/specs/2026-12-16-gridflow-design.md` (Spanish; cited as §N), especially §7.3, §7.4, §7.5, §7.8, §7.9, §8, §13, §14 item 3, §16, §17, §18.
 
@@ -25,9 +25,9 @@
 - **Release v0.2.0:** prepared by the agent, merged into `main` by the owner, tagged by the agent (outside this plan).
 - From the Phase 2 final review: `GET /operations` no longer truncates silently at 500 (Task 8).
 
-## Decisiones del dueño pendientes
+## Decisiones del dueño (aprobadas el 2026-12-18)
 
-Cada una tiene opciones, un ejemplo y mi recomendación. **El plan está escrito suponiendo la recomendación**, y las tareas afectadas lo indican con "(D#)". Si eliges otra opción, cambio esas tareas antes de que el loop empiece.
+El dueño aprobó el 2026-12-18 la recomendación de las siete: D1-A, D2-B (10 %), D3-A, D4-A, D5-A (Inter), D6-A, D7-A. Las tareas afectadas lo indican con "(D#)". También quedan aceptados el código 409 para `insufficient_stock_at_date` / `serial_unavailable_at_date` y el rechazo de devoluciones y descuentos con fecha anterior a su documento de origen (Tarea 3).
 
 ### D1 · Ventas con fecha atrasada: ¿de qué compras sale la mercancía? (Q1 · Tarea 4)
 
@@ -47,7 +47,7 @@ Ya decidiste rechazar una salida si "a esa fecha no había existencia". Falta de
   - ✅ Acepta más casos que A.
   - ❌ Una venta del día 5 podría llevar el costo de una compra del día 10: rompe PEPS.
 
-**Recomendación: A.** Es la única que respeta "los reportes ya entregados no cambian". Error nuevo: `409 insufficient_stock_at_date` (y `409 serial_unavailable_at_date` para piezas con serie). Uso 409 y no 422 para que sea igual a `insufficient_stock`, que ya existe; puedes vetarlo.
+**Decisión (aprobada): A.** Es la única que respeta "los reportes ya entregados no cambian". Error nuevo: `409 insufficient_stock_at_date` (y `409 serial_unavailable_at_date` para piezas con serie). Uso 409 y no 422 para que sea igual a `insufficient_stock`, que ya existe; puedes vetarlo.
 
 ### D2 · Tipo de cambio "sospechoso" en cobros y pagos: ¿contra qué comparar y con qué margen? (Q3 · Tarea 5)
 
@@ -65,7 +65,7 @@ Ya decidiste rechazar una salida si "a esa fecha no había existencia". Falta de
   - ❌ Necesita internet al registrar y la clave de Banxico. Sin ella no hay aviso.
 
 **Umbral:** 5 % (más avisos, algunos falsos), **10 %** (detecta errores de captura como un cero de más o de menos, con pocos avisos falsos) o 20 %.
-**Recomendación: B con 10 %, fijo en el código** (sin pantalla de configuración). Aplica también a transferencias entre cuentas de distinta moneda. El aviso es `rate_deviation`.
+**Decisión (aprobada): B con 10 %, fijo en el código** (sin pantalla de configuración). Aplica también a transferencias entre cuentas de distinta moneda. El aviso es `rate_deviation`.
 
 ### D3 · ISR pagado y "ISR estimado" en el mismo periodo (Tareas 10–11)
 
@@ -80,7 +80,7 @@ El diseño pide mostrar ambos "sin sumarlos dos veces" (§7.3). *Ejemplo:* en ab
 - **C. Restar ambos.**
   - ❌ Es justo el doble conteo que el diseño prohíbe.
 
-**Recomendación: A.** Sin régimen o sin estimación, la utilidad neta resta el ISR registrado como gasto.
+**Decisión (aprobada): A.** Sin régimen o sin estimación, la utilidad neta resta el ISR registrado como gasto.
 
 ### D4 · ¿Dónde se hacen las sumas de los reportes? (Tareas 16–17)
 
@@ -96,7 +96,7 @@ El diseño pide mostrar ambos "sin sumarlos dos veces" (§7.3). *Ejemplo:* en ab
   - ✅ Lo más rápido.
   - ❌ Duplica reglas contables en dos dialectos de SQL. Es justo lo que descartó la decisión 1B.
 
-**Recomendación: A**, y todas las lecturas de un reporte dentro de una misma "foto" de solo lectura, para que no se mezclen datos de antes y después de una venta que entra a la mitad.
+**Decisión (aprobada): A**, y todas las lecturas de un reporte dentro de una misma "foto" de solo lectura, para que no se mezclen datos de antes y después de una venta que entra a la mitad.
 
 ### D5 · Tipografía de los reportes (Tareas 21–23)
 
@@ -113,7 +113,7 @@ Para que el Sankey se vea idéntico en el PDF, el PNG y la app, la fuente debe v
 - **C. Las fuentes del sistema.**
   - ❌ Cada PC se ve distinto. Rompe "el Sankey idéntico" (§4).
 
-**Recomendación: A (Inter).**
+**Decisión (aprobada): A (Inter).**
 
 ### D6 · Logo: dónde se guarda, límites y seguridad (Tarea 15)
 
@@ -127,7 +127,7 @@ Para que el Sankey se vea idéntico en el PDF, el PNG y la app, la fuente debe v
 
 **Límites propuestos:** 1 MB y 4096 × 4096 px como máximo. PNG/JPG verificados por su contenido real, no por el nombre.
 **Seguridad del SVG:** un SVG puede traer código (scripts) o enlaces a archivos de tu PC. GridFlow lo "limpia" al subirlo: lo vuelve a escribir solo con formas, sin scripts ni referencias externas, y guarda la versión limpia.
-**Recomendación: A con esos límites.**
+**Decisión (aprobada): A con esos límites.**
 
 ### D7 · ¿Guardar reportes ya calculados (caché)? (Tareas 18–24)
 
@@ -140,7 +140,7 @@ Para que el Sankey se vea idéntico en el PDF, el PNG y la app, la fuente debe v
   - ✅ PDFs repetidos instantáneos.
   - ❌ Más código y el riesgo de servir un reporte desactualizado.
 
-**Recomendación: A.** Se mide en la Tarea 25. Si algún reporte pasa de 2 s, se replantea.
+**Decisión (aprobada): A.** Se mide en la Tarea 25. Si algún reporte pasa de 2 s, se replantea.
 
 ## Global Constraints
 
