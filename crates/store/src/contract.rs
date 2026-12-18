@@ -13,8 +13,8 @@ use chrono::{DateTime, Duration, Months, NaiveDate, Utc};
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use gridflow_core::{
-    AccountRef, AssetCategory, CategoryLevel, Currency, ExchangeRate, JournalEntry, JournalLine,
-    Quantity, SystemAccount, TaxTreatment,
+    AccountRef, AssetCategory, CategoryLevel, Currency, ExchangeRate, IsrBasis, IsrConfig,
+    JournalEntry, JournalLine, Quantity, SystemAccount, TaxRegime, TaxTreatment,
 };
 use uuid::Uuid;
 
@@ -73,6 +73,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(tx_master_data_reads);
     run_check!(tx_product_locks_serialize);
     run_check!(settings_can_be_updated);
+    run_check!(settings_report_fields_round_trip);
     run_check!(operations_round_trip);
     run_check!(open_item_settlement_round_trip);
     run_check!(money_balances_sum_movements);
@@ -257,7 +258,7 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
         Ok(Vec::new()),
         "fresh store users"
     );
-    assert_eq!(store.schema_version().await, Ok(6), "schema_version");
+    assert_eq!(store.schema_version().await, Ok(7), "schema_version");
     assert_eq!(
         store
             .account_balance(
@@ -291,7 +292,7 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
     assert_eq!(store.settings().await, Ok(settings), "stored settings");
     assert_eq!(
         store.schema_version().await,
-        Ok(6),
+        Ok(7),
         "schema_version after use"
     );
 
@@ -2205,19 +2206,21 @@ async fn tx_product_locks_serialize<S: Store>(store: &S) {
 
 async fn settings_can_be_updated<S: Store>(store: &S) {
     assert_eq!(
-        store.update_settings(Some("x".to_owned()), None).await,
+        store
+            .update_settings(Some("x".to_owned()), None, None, None, None)
+            .await,
         Err(StoreError::NotFound),
         "update_settings before initialize"
     );
     init_owner(store).await;
     let original = business("Contract Co", "MXN");
     assert_eq!(
-        store.update_settings(None, None).await,
+        store.update_settings(None, None, None, None, None).await,
         Ok(original.clone()),
         "no change"
     );
     let renamed = store
-        .update_settings(Some("New Name".to_owned()), None)
+        .update_settings(Some("New Name".to_owned()), None, None, None, None)
         .await
         .expect("rename");
     assert_eq!(renamed.business_name, "New Name");
@@ -2226,18 +2229,18 @@ async fn settings_can_be_updated<S: Store>(store: &S) {
         "an absent threshold is kept"
     );
     let off = store
-        .update_settings(None, Some(None))
+        .update_settings(None, Some(None), None, None, None)
         .await
         .expect("turn the threshold off");
     assert_eq!(off.serial_threshold, None);
     assert_eq!(off.business_name, "New Name", "the name is kept");
     let on = store
-        .update_settings(None, Some(Some(250)))
+        .update_settings(None, Some(Some(250)), None, None, None)
         .await
         .expect("set the threshold");
     assert_eq!(on.serial_threshold, Some(250));
     let both = store
-        .update_settings(Some("Third".to_owned()), Some(Some(7)))
+        .update_settings(Some("Third".to_owned()), Some(Some(7)), None, None, None)
         .await
         .expect("both");
     assert_eq!(both.business_name, "Third");
@@ -2250,6 +2253,153 @@ async fn settings_can_be_updated<S: Store>(store: &S) {
         store.settings().await,
         Ok(both),
         "what is returned is stored"
+    );
+}
+
+async fn settings_report_fields_round_trip<S: Store>(store: &S) {
+    init_owner(store).await;
+    let none = IsrConfig {
+        regime: TaxRegime::None,
+        rate_bp: None,
+        basis: None,
+    };
+    let defaults = store.settings().await.expect("settings");
+    assert_eq!(defaults.fiscal_year_start_month, 1, "default fiscal year");
+    assert_eq!(defaults.isr, none, "default tax regime");
+    assert_eq!(defaults.report_language, "es", "default language");
+
+    let april = store
+        .update_settings(None, None, Some(4), None, None)
+        .await
+        .expect("fiscal year");
+    assert_eq!(april.fiscal_year_start_month, 4);
+    assert_eq!(april.isr, none, "the regime is kept");
+    assert_eq!(april.report_language, "es", "the language is kept");
+    assert_eq!(april.business_name, defaults.business_name);
+    assert_eq!(april.serial_threshold, defaults.serial_threshold);
+
+    let regimes = [
+        IsrConfig {
+            regime: TaxRegime::ResicoPf,
+            rate_bp: None,
+            basis: None,
+        },
+        IsrConfig {
+            regime: TaxRegime::ActividadEmpresarial,
+            rate_bp: Some(3500),
+            basis: Some(IsrBasis::OperatingProfit),
+        },
+        IsrConfig {
+            regime: TaxRegime::PersonaMoralGeneral,
+            rate_bp: Some(3000),
+            basis: Some(IsrBasis::OperatingProfit),
+        },
+        IsrConfig {
+            regime: TaxRegime::Custom,
+            rate_bp: Some(1250),
+            basis: Some(IsrBasis::Income),
+        },
+        IsrConfig {
+            regime: TaxRegime::Custom,
+            rate_bp: Some(10_000),
+            basis: Some(IsrBasis::OperatingProfit),
+        },
+        none,
+    ];
+    for isr in regimes {
+        let updated = store
+            .update_settings(None, None, None, Some(isr), None)
+            .await
+            .unwrap_or_else(|error| panic!("update_settings({isr:?}) failed: {error}"));
+        assert_eq!(updated.isr, isr, "returned regime");
+        assert_eq!(
+            updated.fiscal_year_start_month, 4,
+            "the fiscal year is kept"
+        );
+        assert_eq!(
+            store.settings().await,
+            Ok(updated),
+            "stored regime: {isr:?}"
+        );
+    }
+
+    let english = store
+        .update_settings(None, None, None, None, Some("en".to_owned()))
+        .await
+        .expect("language");
+    assert_eq!(english.report_language, "en");
+    assert_eq!(english.fiscal_year_start_month, 4);
+    assert_eq!(english.isr, none);
+
+    let every_field = IsrConfig {
+        regime: TaxRegime::Custom,
+        rate_bp: Some(2000),
+        basis: Some(IsrBasis::Income),
+    };
+    let all = store
+        .update_settings(
+            Some("Everything".to_owned()),
+            Some(Some(9)),
+            Some(12),
+            Some(every_field),
+            Some("es".to_owned()),
+        )
+        .await
+        .expect("every field at once");
+    assert_eq!(all.business_name, "Everything");
+    assert_eq!(all.serial_threshold, Some(9));
+    assert_eq!(all.fiscal_year_start_month, 12);
+    assert_eq!(all.isr, every_field);
+    assert_eq!(all.report_language, "es");
+    assert_eq!(store.settings().await, Ok(all.clone()));
+
+    let renamed = store
+        .update_settings(Some("Renamed".to_owned()), None, None, None, None)
+        .await
+        .expect("rename");
+    assert_eq!(
+        renamed.fiscal_year_start_month, 12,
+        "a rename keeps the year"
+    );
+    assert_eq!(renamed.isr, every_field, "a rename keeps the regime");
+    assert_eq!(renamed.report_language, "es", "a rename keeps the language");
+
+    let out_of_range = [
+        (Some(0), None, None),
+        (Some(13), None, None),
+        (
+            None,
+            Some(IsrConfig {
+                regime: TaxRegime::Custom,
+                rate_bp: Some(0),
+                basis: Some(IsrBasis::Income),
+            }),
+            None,
+        ),
+        (
+            None,
+            Some(IsrConfig {
+                regime: TaxRegime::Custom,
+                rate_bp: Some(10_001),
+                basis: Some(IsrBasis::Income),
+            }),
+            None,
+        ),
+        (None, None, Some("fr".to_owned())),
+    ];
+    for (month, isr, language) in out_of_range {
+        let result = store
+            .update_settings(None, None, month, isr, language.clone())
+            .await;
+        assert!(
+            matches!(result, Err(StoreError::Backend(_))),
+            "the engine refuses {month:?} {isr:?} {language:?}: {result:?}"
+        );
+    }
+    assert_eq!(
+        store.settings().await,
+        Ok(renamed),
+        "a refused update changes nothing"
     );
 }
 

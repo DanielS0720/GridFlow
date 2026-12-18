@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE settings SET business_name = $1, serial_threshold = $2,\n                                 fiscal_year_start_month = $3, tax_regime = $4, isr_rate_bp = $5,\n                                 isr_basis = $6, report_language = $7\n             WHERE id = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Int4",
+        "Text",
+        "Int4",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "473a96709ad3ea82960c0e400cc916afaa31545a074b55ef61cc254532b82f33"
+}

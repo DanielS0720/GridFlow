@@ -3,9 +3,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use chrono::NaiveDate;
 use futures::FutureExt;
-use gridflow_core::{AccountRef, JournalEntry, JournalLine, SystemAccount};
-use gridflow_store::{Store, StoreError};
+use gridflow_core::{
+    AccountRef, Currency, IsrBasis, IsrConfig, JournalEntry, JournalLine, SystemAccount, TaxRegime,
+};
+use gridflow_store::{BusinessSettings, NewUser, Role, Store, StoreError};
 use gridflow_store_postgres::PgStore;
+use sqlx::migrate::Migrator;
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use tracing_subscriber::fmt::MakeWriter;
 use url::Url;
@@ -467,4 +470,329 @@ async fn logged_renames(url: &str) {
         "{}",
         logs.text()
     );
+}
+
+fn owner() -> NewUser {
+    NewUser {
+        username: "boss".to_owned(),
+        display_name: "Boss".to_owned(),
+        password_hash: "hash".to_owned(),
+        role: Role::Owner,
+    }
+}
+
+type ProfileRow = (i32, String, String, String);
+
+async fn profile_rows(conn: &mut PgConnection) -> Vec<ProfileRow> {
+    sqlx::query_as("SELECT id, brand_primary, brand_secondary, brand_accent FROM business_profile")
+        .fetch_all(conn)
+        .await
+        .expect("read the profile")
+}
+
+fn default_profile() -> Vec<ProfileRow> {
+    vec![(
+        1,
+        "#1F2937".to_owned(),
+        "#4B5563".to_owned(),
+        "#1565C0".to_owned(),
+    )]
+}
+
+async fn v6_database(url: &str, populated: bool) {
+    let dir = std::env::temp_dir().join(format!("gridflow-pg-v6-{}", Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).expect("create the scratch directory");
+    for (name, sql) in [
+        ("0001_init.sql", include_str!("../migrations/0001_init.sql")),
+        (
+            "0002_buy_sell.sql",
+            include_str!("../migrations/0002_buy_sell.sql"),
+        ),
+        (
+            "0003_cancellations.sql",
+            include_str!("../migrations/0003_cancellations.sql"),
+        ),
+        (
+            "0004_serial_reuse.sql",
+            include_str!("../migrations/0004_serial_reuse.sql"),
+        ),
+        (
+            "0005_product_keys.sql",
+            include_str!("../migrations/0005_product_keys.sql"),
+        ),
+        (
+            "0006_serial_reuse_live.sql",
+            include_str!("../migrations/0006_serial_reuse_live.sql"),
+        ),
+    ] {
+        std::fs::write(dir.join(name), sql).expect("write a migration");
+    }
+    let migrator = Migrator::new(dir.as_path()).await.expect("read migrations");
+    let mut conn = PgConnection::connect(url)
+        .await
+        .expect("connect to the test database");
+    migrator.run(&mut conn).await.expect("apply migrations 1-6");
+    if populated {
+        sqlx::raw_sql(
+            "INSERT INTO settings (id, business_name, base_currency, closed_through, serial_threshold)
+             VALUES (1, 'Old Acme', 'USD', '2026-06-30', 777);
+             INSERT INTO users (id, username, display_name, password_hash, role, active, created_at)
+             VALUES ('00000000-0000-7000-8000-0000000000b1', 'boss', 'Boss', 'hash', 'owner', TRUE,
+                     now());",
+        )
+        .execute(&mut conn)
+        .await
+        .expect("insert a v6 installation");
+    }
+    conn.close().await.expect("close the connection");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+async fn with_database<F, Fut>(check: F)
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let Ok(admin_url) = std::env::var(URL_VAR) else {
+        assert!(
+            std::env::var("CI").as_deref() != Ok("true"),
+            "{URL_VAR} must be set when CI=true"
+        );
+        println!("skipping: {URL_VAR} not set");
+        return;
+    };
+    let created = Mutex::new(Vec::new());
+    let url = fresh_database(&admin_url, &created).await;
+    let outcome = AssertUnwindSafe(check(url)).catch_unwind().await;
+    drop_databases(&admin_url, &created).await;
+    if let Err(payload) = outcome {
+        resume_unwind(payload);
+    }
+}
+
+#[tokio::test]
+async fn migration_7_gives_a_populated_database_a_profile_and_default_report_settings() {
+    with_database(|url| async move {
+        v6_database(&url, true).await;
+        let store = PgStore::connect(&url)
+            .await
+            .expect("connect to the test database");
+        assert_eq!(store.schema_version().await, Ok(7));
+        let settings = store.settings().await.expect("settings");
+        assert_eq!(settings.business_name, "Old Acme");
+        assert_eq!(settings.serial_threshold, Some(777));
+        assert_eq!(settings.fiscal_year_start_month, 1);
+        assert_eq!(settings.isr.regime, TaxRegime::None);
+        assert_eq!(settings.isr.rate_bp, None);
+        assert_eq!(settings.isr.basis, None);
+        assert_eq!(settings.report_language, "es");
+
+        let mut conn = PgConnection::connect(&url)
+            .await
+            .expect("connect to the test database");
+        assert_eq!(profile_rows(&mut conn).await, default_profile());
+        let logos: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM business_logo")
+            .fetch_one(&mut conn)
+            .await
+            .expect("count logos");
+        assert_eq!(logos, 0);
+        conn.close().await.expect("close the connection");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn migration_7_leaves_an_empty_database_without_a_profile_until_initialize() {
+    with_database(|url| async move {
+        v6_database(&url, false).await;
+        let store = PgStore::connect(&url)
+            .await
+            .expect("connect to the test database");
+        let mut conn = PgConnection::connect(&url)
+            .await
+            .expect("connect to the test database");
+        assert!(profile_rows(&mut conn).await.is_empty());
+        store
+            .initialize(
+                BusinessSettings::new("Acme".to_owned(), Currency::parse("MXN").unwrap()),
+                owner(),
+                Vec::new(),
+            )
+            .await
+            .expect("initialize");
+        assert_eq!(profile_rows(&mut conn).await, default_profile());
+        conn.close().await.expect("close the connection");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn initialize_writes_the_report_settings() {
+    with_database(|url| async move {
+        let store = PgStore::connect(&url)
+            .await
+            .expect("connect to the test database");
+        let mut settings =
+            BusinessSettings::new("Acme".to_owned(), Currency::parse("MXN").unwrap());
+        settings.fiscal_year_start_month = 7;
+        settings.isr = IsrConfig {
+            regime: TaxRegime::Custom,
+            rate_bp: Some(1500),
+            basis: Some(IsrBasis::Income),
+        };
+        settings.report_language = "en".to_owned();
+        store
+            .initialize(settings.clone(), owner(), Vec::new())
+            .await
+            .expect("initialize");
+        assert_eq!(store.settings().await, Ok(settings));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_failed_initialize_leaves_no_profile_row() {
+    with_database(|url| async move {
+        let store = PgStore::connect(&url)
+            .await
+            .expect("connect to the test database");
+        let duplicated = vec![
+            gridflow_store::NewCategory {
+                name: "Ventas".to_owned(),
+                level: gridflow_core::CategoryLevel::Revenue,
+            };
+            2
+        ];
+        assert_eq!(
+            store
+                .initialize(
+                    BusinessSettings::new("Acme".to_owned(), Currency::parse("MXN").unwrap()),
+                    owner(),
+                    duplicated,
+                )
+                .await,
+            Err(StoreError::Conflict("name_taken"))
+        );
+        let mut conn = PgConnection::connect(&url)
+            .await
+            .expect("connect to the test database");
+        assert!(profile_rows(&mut conn).await.is_empty());
+        conn.close().await.expect("close the connection");
+    })
+    .await;
+}
+
+async fn sql_state(conn: &mut PgConnection, sql: &str) -> Option<String> {
+    match sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
+        .execute(&mut *conn)
+        .await
+    {
+        Ok(_) => None,
+        Err(error) => error
+            .as_database_error()
+            .and_then(|error| error.code())
+            .map(|code| code.into_owned()),
+    }
+}
+
+#[tokio::test]
+async fn report_settings_and_identity_tables_enforce_their_checks() {
+    with_database(|url| async move {
+        let store = PgStore::connect(&url)
+            .await
+            .expect("connect to the test database");
+        let mut conn = PgConnection::connect(&url)
+            .await
+            .expect("connect to the test database");
+        sqlx::raw_sql(
+            "INSERT INTO settings (id, business_name, base_currency) VALUES (1, 'Acme', 'MXN')",
+        )
+        .execute(&mut conn)
+        .await
+        .expect("insert settings");
+        for set in [
+            "fiscal_year_start_month = 0",
+            "fiscal_year_start_month = 13",
+            "tax_regime = 'resico'",
+            "isr_rate_bp = 0",
+            "isr_rate_bp = 10001",
+            "isr_basis = 'revenue'",
+            "report_language = 'fr'",
+        ] {
+            assert_eq!(
+                sql_state(
+                    &mut conn,
+                    &format!("UPDATE settings SET {set} WHERE id = 1")
+                )
+                .await
+                .as_deref(),
+                Some("23514"),
+                "{set}"
+            );
+        }
+        for set in [
+            "fiscal_year_start_month = 12",
+            "tax_regime = 'custom', isr_rate_bp = 10000, isr_basis = 'income'",
+            "tax_regime = 'persona_moral_general', isr_rate_bp = 1, isr_basis = 'operating_profit'",
+            "tax_regime = 'none', isr_rate_bp = NULL, isr_basis = NULL",
+            "report_language = 'en'",
+        ] {
+            assert_eq!(
+                sql_state(
+                    &mut conn,
+                    &format!("UPDATE settings SET {set} WHERE id = 1")
+                )
+                .await,
+                None,
+                "{set}"
+            );
+        }
+        assert_eq!(
+            sql_state(&mut conn, "INSERT INTO business_profile (id) VALUES (2)")
+                .await
+                .as_deref(),
+            Some("23514"),
+            "there is only one profile"
+        );
+        assert_eq!(
+            sql_state(
+                &mut conn,
+                "INSERT INTO business_logo (id, media_type, bytes, sha256, updated_at)
+                 VALUES (2, 'image/png', '\\x00', '\\x00', now())"
+            )
+            .await
+            .as_deref(),
+            Some("23514"),
+            "there is only one logo"
+        );
+        assert_eq!(
+            sql_state(
+                &mut conn,
+                "INSERT INTO business_logo (id, media_type, bytes, sha256, updated_at)
+                 VALUES (1, 'image/gif', '\\x00', '\\x00', now())"
+            )
+            .await
+            .as_deref(),
+            Some("23514"),
+            "only PNG, JPEG and SVG logos"
+        );
+        for media_type in ["image/png", "image/jpeg", "image/svg+xml"] {
+            assert_eq!(
+                sql_state(
+                    &mut conn,
+                    &format!(
+                        "INSERT INTO business_logo (id, media_type, bytes, sha256, updated_at)
+                         VALUES (1, '{media_type}', '\\x00', '\\x00', now())
+                         ON CONFLICT (id) DO UPDATE SET media_type = EXCLUDED.media_type"
+                    )
+                )
+                .await,
+                None,
+                "{media_type}"
+            );
+        }
+        conn.close().await.expect("close the connection");
+        drop(store);
+    })
+    .await;
 }

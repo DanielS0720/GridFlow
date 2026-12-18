@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO settings (id, business_name, base_currency, closed_through, serial_threshold,\n                                   fiscal_year_start_month, tax_regime, isr_rate_bp, isr_basis,\n                                   report_language)\n             VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "836fce232a43291ebe5e2cca9a6d32b90ea94e85d5ebf04f4f4cee1e84af142b"
+}

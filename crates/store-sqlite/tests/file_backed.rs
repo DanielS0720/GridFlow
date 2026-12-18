@@ -103,7 +103,7 @@ async fn file_backed_data_survives_reconnect() {
 
     let second = SqliteStore::connect(&url(&path)).await.unwrap();
     assert_eq!(second.is_initialized().await, Ok(true));
-    assert_eq!(second.schema_version().await, Ok(6));
+    assert_eq!(second.schema_version().await, Ok(7));
     assert_eq!(second.settings().await, Ok(settings));
     assert_eq!(second.user_by_id(created.id).await.unwrap(), created);
     drop(second);
@@ -210,7 +210,7 @@ async fn backs_up_before_a_pending_migration() {
     assert_eq!(phase_2_tables, 0, "the backup predates migration 2");
     backup.close().await.unwrap();
 
-    assert_eq!(store.schema_version().await, Ok(6));
+    assert_eq!(store.schema_version().await, Ok(7));
     assert_eq!(
         store.settings().await.unwrap().business_name,
         "Acme",
@@ -252,7 +252,7 @@ async fn no_backup_for_a_new_file_or_an_up_to_date_file() {
     drop(first);
 
     let second = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(second.schema_version().await, Ok(6));
+    assert_eq!(second.schema_version().await, Ok(7));
     assert_eq!(backups_in(&dir), Vec::<PathBuf>::new(), "up-to-date file");
     drop(second);
     std::fs::remove_dir_all(&dir).ok();
@@ -381,7 +381,7 @@ async fn migration_4_frees_cancelled_serials_and_keeps_references() {
     phase_2_database(&path).await;
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(6));
+    assert_eq!(store.schema_version().await, Ok(7));
     drop(store);
 
     let options = SqliteConnectOptions::from_str(&url(&path))
@@ -572,7 +572,7 @@ async fn backfill_renames_existing_duplicates() {
     v4_database_with_products(&path, &[(1, "Cable", None), (2, "CABLE", None)]).await;
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(6));
+    assert_eq!(store.schema_version().await, Ok(7));
     let names: Vec<String> = store
         .list_products()
         .await
@@ -797,7 +797,7 @@ async fn migration_6_frees_returned_and_written_off_serials() {
     }
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(6));
+    assert_eq!(store.schema_version().await, Ok(7));
     drop(store);
 
     let options = SqliteConnectOptions::from_str(&url(&path))
@@ -846,6 +846,284 @@ async fn migration_6_frees_returned_and_written_off_serials() {
     .unwrap();
     assert_eq!(indexes, 1);
     conn.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+async fn v6_database(path: &Path, populated: bool) {
+    let migrations = path.with_extension("v6-migrations");
+    std::fs::create_dir_all(&migrations).unwrap();
+    for (name, sql) in [
+        ("0001_init.sql", include_str!("../migrations/0001_init.sql")),
+        (
+            "0002_buy_sell.sql",
+            include_str!("../migrations/0002_buy_sell.sql"),
+        ),
+        (
+            "0003_cancellations.sql",
+            include_str!("../migrations/0003_cancellations.sql"),
+        ),
+        (
+            "0004_serial_reuse.sql",
+            include_str!("../migrations/0004_serial_reuse.sql"),
+        ),
+        (
+            "0005_product_keys.sql",
+            include_str!("../migrations/0005_product_keys.sql"),
+        ),
+        (
+            "0006_serial_reuse_live.sql",
+            include_str!("../migrations/0006_serial_reuse_live.sql"),
+        ),
+    ] {
+        std::fs::write(migrations.join(name), sql).unwrap();
+    }
+    let migrator = Migrator::new(migrations.as_path()).await.unwrap();
+    let options = SqliteConnectOptions::from_str(&url(path))
+        .unwrap()
+        .create_if_missing(true)
+        .foreign_keys(true)
+        .journal_mode(SqliteJournalMode::Wal);
+    let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+    migrator.run(&mut conn).await.unwrap();
+    if populated {
+        sqlx::raw_sql(
+            "INSERT INTO settings (id, business_name, base_currency, closed_through, serial_threshold)
+             VALUES (1, 'Old Acme', 'USD', '2026-06-30', 777);
+             INSERT INTO users (id, username, display_name, password_hash, role, active, created_at)
+             VALUES ('00000000-0000-7000-8000-0000000000b1', 'boss', 'Boss', 'hash', 'owner', 1,
+                     '2023-01-01T00:00:00Z');",
+        )
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    }
+    conn.close().await.unwrap();
+    std::fs::remove_dir_all(&migrations).unwrap();
+}
+
+async fn profile_rows(conn: &mut SqliteConnection) -> Vec<(i64, String, String, String)> {
+    sqlx::query_as("SELECT id, brand_primary, brand_secondary, brand_accent FROM business_profile")
+        .fetch_all(conn)
+        .await
+        .unwrap()
+}
+
+const DEFAULT_BRAND: (&str, &str, &str) = ("#1F2937", "#4B5563", "#1565C0");
+
+#[tokio::test]
+async fn migration_7_gives_a_populated_database_a_profile_and_default_report_settings() {
+    let dir = scratch_dir();
+    let path = dir.join("books.db");
+    v6_database(&path, true).await;
+
+    let store = SqliteStore::connect(&url(&path)).await.unwrap();
+    assert_eq!(store.schema_version().await, Ok(7));
+    let settings = store.settings().await.unwrap();
+    assert_eq!(settings.business_name, "Old Acme");
+    assert_eq!(settings.serial_threshold, Some(777));
+    assert_eq!(settings.fiscal_year_start_month, 1);
+    assert_eq!(settings.isr.regime, gridflow_core::TaxRegime::None);
+    assert_eq!(settings.isr.rate_bp, None);
+    assert_eq!(settings.isr.basis, None);
+    assert_eq!(settings.report_language, "es");
+    drop(store);
+
+    let mut conn = open_read_only(&path).await;
+    assert_eq!(
+        profile_rows(&mut conn).await,
+        vec![(
+            1,
+            DEFAULT_BRAND.0.to_owned(),
+            DEFAULT_BRAND.1.to_owned(),
+            DEFAULT_BRAND.2.to_owned()
+        )],
+        "an existing installation gets its profile row"
+    );
+    let logos: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM business_logo")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(logos, 0, "no logo until one is uploaded");
+    conn.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn migration_7_leaves_an_empty_database_without_a_profile_until_initialize() {
+    let dir = scratch_dir();
+    let path = dir.join("books.db");
+    v6_database(&path, false).await;
+
+    let store = SqliteStore::connect(&url(&path)).await.unwrap();
+    assert_eq!(store.schema_version().await, Ok(7));
+    let mut conn = open_read_only(&path).await;
+    assert!(profile_rows(&mut conn).await.is_empty());
+    store
+        .initialize(
+            BusinessSettings::new("Acme".to_owned(), Currency::parse("MXN").unwrap()),
+            NewUser {
+                username: "boss".to_owned(),
+                display_name: "Boss".to_owned(),
+                password_hash: "hash".to_owned(),
+                role: Role::Owner,
+            },
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(profile_rows(&mut conn).await.len(), 1);
+    conn.close().await.unwrap();
+    drop(store);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn initialize_creates_the_profile_row_and_writes_the_report_settings() {
+    let dir = scratch_dir();
+    let path = dir.join("books.db");
+    let store = SqliteStore::connect(&url(&path)).await.unwrap();
+    let mut settings = BusinessSettings::new("Acme".to_owned(), Currency::parse("MXN").unwrap());
+    settings.fiscal_year_start_month = 7;
+    settings.isr = gridflow_core::IsrConfig {
+        regime: gridflow_core::TaxRegime::Custom,
+        rate_bp: Some(1500),
+        basis: Some(gridflow_core::IsrBasis::Income),
+    };
+    settings.report_language = "en".to_owned();
+    store
+        .initialize(
+            settings.clone(),
+            NewUser {
+                username: "boss".to_owned(),
+                display_name: "Boss".to_owned(),
+                password_hash: "hash".to_owned(),
+                role: Role::Owner,
+            },
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(store.settings().await, Ok(settings));
+    let mut conn = open_read_only(&path).await;
+    assert_eq!(profile_rows(&mut conn).await.len(), 1);
+    conn.close().await.unwrap();
+    drop(store);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn failed_initialize_leaves_no_profile_row() {
+    let dir = scratch_dir();
+    let path = dir.join("books.db");
+    let store = SqliteStore::connect(&url(&path)).await.unwrap();
+    let owner = || NewUser {
+        username: "boss".to_owned(),
+        display_name: "Boss".to_owned(),
+        password_hash: "hash".to_owned(),
+        role: Role::Owner,
+    };
+    let settings = BusinessSettings::new("Acme".to_owned(), Currency::parse("MXN").unwrap());
+    let duplicated = vec![
+        gridflow_store::NewCategory {
+            name: "Ventas".to_owned(),
+            level: gridflow_core::CategoryLevel::Revenue,
+        };
+        2
+    ];
+    assert_eq!(
+        store.initialize(settings, owner(), duplicated).await,
+        Err(StoreError::Conflict("name_taken"))
+    );
+    let mut conn = open_read_only(&path).await;
+    assert!(
+        profile_rows(&mut conn).await.is_empty(),
+        "the profile row is part of the same transaction"
+    );
+    conn.close().await.unwrap();
+    drop(store);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn report_settings_and_identity_tables_enforce_their_checks() {
+    let dir = scratch_dir();
+    let url = url(&dir.join("books.db"));
+    let store = SqliteStore::connect(&url).await.unwrap();
+    let mut conn = SqliteConnection::connect(&url).await.unwrap();
+
+    run(
+        &mut conn,
+        "INSERT INTO settings (id, business_name, base_currency) VALUES (1, 'Acme', 'MXN')".into(),
+    )
+    .await
+    .unwrap();
+    for set in [
+        "fiscal_year_start_month = 0",
+        "fiscal_year_start_month = 13",
+        "tax_regime = 'resico'",
+        "isr_rate_bp = 0",
+        "isr_rate_bp = 10001",
+        "isr_basis = 'revenue'",
+        "report_language = 'fr'",
+    ] {
+        assert!(
+            rejected(&mut conn, format!("UPDATE settings SET {set} WHERE id = 1")).await,
+            "{set}"
+        );
+    }
+    for set in [
+        "fiscal_year_start_month = 12",
+        "tax_regime = 'custom', isr_rate_bp = 10000, isr_basis = 'income'",
+        "tax_regime = 'persona_moral_general', isr_rate_bp = 1, isr_basis = 'operating_profit'",
+        "tax_regime = 'none', isr_rate_bp = NULL, isr_basis = NULL",
+        "report_language = 'en'",
+    ] {
+        run(&mut conn, format!("UPDATE settings SET {set} WHERE id = 1"))
+            .await
+            .unwrap_or_else(|error| panic!("{set}: {error}"));
+    }
+
+    assert!(
+        rejected(
+            &mut conn,
+            "INSERT INTO business_profile (id) VALUES (2)".into()
+        )
+        .await,
+        "there is only one profile"
+    );
+    assert!(
+        rejected(
+            &mut conn,
+            "INSERT INTO business_logo (id, media_type, bytes, sha256, updated_at)
+             VALUES (2, 'image/png', x'00', x'00', 'now')"
+                .into()
+        )
+        .await,
+        "there is only one logo"
+    );
+    assert!(
+        rejected(
+            &mut conn,
+            "INSERT INTO business_logo (id, media_type, bytes, sha256, updated_at)
+             VALUES (1, 'image/gif', x'00', x'00', 'now')"
+                .into()
+        )
+        .await,
+        "only PNG, JPEG and SVG logos"
+    );
+    for media_type in ["image/png", "image/jpeg", "image/svg+xml"] {
+        run(
+            &mut conn,
+            format!(
+                "INSERT OR REPLACE INTO business_logo (id, media_type, bytes, sha256, updated_at)
+                 VALUES (1, '{media_type}', x'00', x'00', 'now')"
+            ),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{media_type}: {error}"));
+    }
+    conn.close().await.unwrap();
+    drop(store);
     std::fs::remove_dir_all(&dir).ok();
 }
 

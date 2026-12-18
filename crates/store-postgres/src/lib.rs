@@ -11,14 +11,14 @@ use std::fmt::Display;
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, SubsecRound, Utc};
 use gridflow_core::{
-    AccountRef, CategoryLevel, Currency, JournalEntry, JournalLine, SystemAccount,
+    AccountRef, CategoryLevel, Currency, IsrConfig, JournalEntry, JournalLine, SystemAccount,
 };
 use gridflow_store::{
     BusinessSettings, Category, Contact, ContactKind, FixedAsset, MoneyAccount, MoneyAccountKind,
     NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser, OpenItem, OpenItemKind,
     Operation, OperationDetail, OperationFilter, Product, ProductKind, Role, SerialItem,
-    SerialStatus, Session, StockRow, Store, StoreError, StoreTx, User, normalize_username,
-    product_key,
+    SerialStatus, Session, StockRow, Store, StoreError, StoreTx, User, isr_columns,
+    isr_from_columns, normalize_username, product_key,
 };
 use sqlx::error::ErrorKind;
 use sqlx::postgres::PgPoolOptions;
@@ -125,19 +125,47 @@ struct SettingsRow {
     base_currency: String,
     closed_through: Option<NaiveDate>,
     serial_threshold: Option<i64>,
+    fiscal_year_start_month: i32,
+    tax_regime: String,
+    isr_rate_bp: Option<i32>,
+    isr_basis: Option<String>,
+    report_language: String,
 }
 
 impl SettingsRow {
     fn into_settings(self) -> Result<BusinessSettings, StoreError> {
         let base_currency = Currency::parse(&self.base_currency)
             .map_err(|error| corrupt("currency", &self.base_currency, error))?;
+        let fiscal_year_start_month =
+            u32::try_from(self.fiscal_year_start_month).map_err(|error| {
+                corrupt(
+                    "fiscal year start month",
+                    &self.fiscal_year_start_month.to_string(),
+                    error,
+                )
+            })?;
+        let isr = isr_from_columns(
+            &self.tax_regime,
+            self.isr_rate_bp.map(i64::from),
+            self.isr_basis.as_deref(),
+        )
+        .map_err(|reason| corrupt("tax regime", &self.tax_regime, reason))?;
         Ok(BusinessSettings {
             business_name: self.business_name,
             base_currency,
             closed_through: self.closed_through,
             serial_threshold: self.serial_threshold,
+            fiscal_year_start_month,
+            isr,
+            report_language: self.report_language,
         })
     }
+}
+
+/// A `u32` setting as the `INTEGER` column holds it. A value that does not fit becomes
+/// `i32::MAX`, which the column's CHECK refuses like any other out-of-range value.
+fn setting_int(value: u32) -> i32 {
+    i32::try_from(value).unwrap_or(i32::MAX)
 }
 
 /// Maps a unique violation to `Conflict(code)`; every other failure is a backend error.
@@ -403,17 +431,29 @@ impl Store for PgStore {
         if has_users {
             return Err(StoreError::AlreadyInitialized);
         }
+        let (tax_regime, isr_rate_bp, isr_basis) = isr_columns(&settings.isr);
         sqlx::query!(
-            "INSERT INTO settings (id, business_name, base_currency, closed_through, serial_threshold)
-             VALUES (1, $1, $2, $3, $4)",
+            "INSERT INTO settings (id, business_name, base_currency, closed_through, serial_threshold,
+                                   fiscal_year_start_month, tax_regime, isr_rate_bp, isr_basis,
+                                   report_language)
+             VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9)",
             settings.business_name,
             settings.base_currency.code(),
             settings.closed_through,
-            settings.serial_threshold
+            settings.serial_threshold,
+            setting_int(settings.fiscal_year_start_month),
+            tax_regime,
+            isr_rate_bp.map(setting_int),
+            isr_basis,
+            settings.report_language
         )
         .execute(&mut *tx)
         .await
         .map_err(backend)?;
+        sqlx::query!("INSERT INTO business_profile (id) VALUES (1)")
+            .execute(&mut *tx)
+            .await
+            .map_err(backend)?;
         let user = insert_user(&mut tx, &owner).await?;
         for category in &categories {
             insert_category(&mut tx, category).await?;
@@ -447,7 +487,8 @@ impl Store for PgStore {
     async fn settings(&self) -> Result<BusinessSettings, StoreError> {
         sqlx::query_as!(
             SettingsRow,
-            "SELECT business_name, base_currency, closed_through, serial_threshold
+            "SELECT business_name, base_currency, closed_through, serial_threshold,
+                    fiscal_year_start_month, tax_regime, isr_rate_bp, isr_basis, report_language
              FROM settings WHERE id = 1"
         )
         .fetch_optional(&self.pool)
@@ -756,13 +797,17 @@ impl Store for PgStore {
         &self,
         business_name: Option<String>,
         serial_threshold: Option<Option<i64>>,
+        fiscal_year_start_month: Option<u32>,
+        isr: Option<IsrConfig>,
+        report_language: Option<String>,
     ) -> Result<BusinessSettings, StoreError> {
         let mut tx = self.begin_read_committed().await?;
         // The settings row first, as the lock order of `StoreTx` requires: a period close or a
         // posting in flight finishes before this change, and later ones see it.
         let current = sqlx::query_as!(
             SettingsRow,
-            "SELECT business_name, base_currency, closed_through, serial_threshold
+            "SELECT business_name, base_currency, closed_through, serial_threshold,
+                    fiscal_year_start_month, tax_regime, isr_rate_bp, isr_basis, report_language
              FROM settings WHERE id = 1 FOR UPDATE"
         )
         .fetch_optional(&mut *tx)
@@ -773,12 +818,25 @@ impl Store for PgStore {
         let updated = BusinessSettings {
             business_name: business_name.unwrap_or(current.business_name),
             serial_threshold: serial_threshold.unwrap_or(current.serial_threshold),
+            fiscal_year_start_month: fiscal_year_start_month
+                .unwrap_or(current.fiscal_year_start_month),
+            isr: isr.unwrap_or(current.isr),
+            report_language: report_language.unwrap_or(current.report_language),
             ..current
         };
+        let (tax_regime, isr_rate_bp, isr_basis) = isr_columns(&updated.isr);
         sqlx::query!(
-            "UPDATE settings SET business_name = $1, serial_threshold = $2 WHERE id = 1",
+            "UPDATE settings SET business_name = $1, serial_threshold = $2,
+                                 fiscal_year_start_month = $3, tax_regime = $4, isr_rate_bp = $5,
+                                 isr_basis = $6, report_language = $7
+             WHERE id = 1",
             updated.business_name,
-            updated.serial_threshold
+            updated.serial_threshold,
+            setting_int(updated.fiscal_year_start_month),
+            tax_regime,
+            isr_rate_bp.map(setting_int),
+            isr_basis,
+            updated.report_language
         )
         .execute(&mut *tx)
         .await

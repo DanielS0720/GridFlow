@@ -14,14 +14,14 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, SubsecRound, Utc};
 use gridflow_core::{
-    AccountRef, CategoryLevel, Currency, JournalEntry, JournalLine, SystemAccount,
+    AccountRef, CategoryLevel, Currency, IsrConfig, JournalEntry, JournalLine, SystemAccount,
 };
 use gridflow_store::{
     BusinessSettings, Category, Contact, ContactKind, FixedAsset, MoneyAccount, MoneyAccountKind,
     NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser, OpenItem, OpenItemKind,
     Operation, OperationDetail, OperationFilter, Product, ProductKind, Role, SerialItem,
-    SerialStatus, Session, StockRow, Store, StoreError, StoreTx, User, normalize_username,
-    product_key,
+    SerialStatus, Session, StockRow, Store, StoreError, StoreTx, User, isr_columns,
+    isr_from_columns, normalize_username, product_key,
 };
 use sqlx::error::ErrorKind;
 use sqlx::migrate::Migrator;
@@ -254,7 +254,10 @@ async fn fetch_settings<'e>(
 ) -> Result<BusinessSettings, StoreError> {
     let row = sqlx::query!(
         r#"SELECT business_name AS "business_name!", base_currency AS "base_currency!",
-                  closed_through AS "closed_through?", serial_threshold AS "serial_threshold?: i64"
+                  closed_through AS "closed_through?", serial_threshold AS "serial_threshold?: i64",
+                  fiscal_year_start_month AS "fiscal_year_start_month!: i64",
+                  tax_regime AS "tax_regime!", isr_rate_bp AS "isr_rate_bp?: i64",
+                  isr_basis AS "isr_basis?", report_language AS "report_language!"
            FROM settings WHERE id = 1"#
     )
     .fetch_optional(executor)
@@ -263,11 +266,23 @@ async fn fetch_settings<'e>(
     .ok_or(StoreError::NotFound)?;
     let base_currency = Currency::parse(&row.base_currency)
         .map_err(|error| corrupt("currency", &row.base_currency, error))?;
+    let fiscal_year_start_month = u32::try_from(row.fiscal_year_start_month).map_err(|error| {
+        corrupt(
+            "fiscal year start month",
+            &row.fiscal_year_start_month.to_string(),
+            error,
+        )
+    })?;
+    let isr = isr_from_columns(&row.tax_regime, row.isr_rate_bp, row.isr_basis.as_deref())
+        .map_err(|reason| corrupt("tax regime", &row.tax_regime, reason))?;
     Ok(BusinessSettings {
         business_name: row.business_name,
         base_currency,
         closed_through: row.closed_through.as_deref().map(decode_date).transpose()?,
         serial_threshold: row.serial_threshold,
+        fiscal_year_start_month,
+        isr,
+        report_language: row.report_language,
     })
 }
 
@@ -586,17 +601,31 @@ impl Store for SqliteStore {
             return Err(StoreError::AlreadyInitialized);
         }
         let closed_through = settings.closed_through.map(encode_date).transpose()?;
+        let (tax_regime, isr_rate_bp, isr_basis) = isr_columns(&settings.isr);
+        let isr_rate_bp = isr_rate_bp.map(i64::from);
+        let fiscal_year_start_month = i64::from(settings.fiscal_year_start_month);
         sqlx::query!(
-            "INSERT INTO settings (id, business_name, base_currency, closed_through, serial_threshold)
-             VALUES (1, ?, ?, ?, ?)",
+            "INSERT INTO settings (id, business_name, base_currency, closed_through, serial_threshold,
+                                   fiscal_year_start_month, tax_regime, isr_rate_bp, isr_basis,
+                                   report_language)
+             VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             settings.business_name,
             settings.base_currency.code(),
             closed_through,
-            settings.serial_threshold
+            settings.serial_threshold,
+            fiscal_year_start_month,
+            tax_regime,
+            isr_rate_bp,
+            isr_basis,
+            settings.report_language
         )
         .execute(&mut *tx)
         .await
         .map_err(backend)?;
+        sqlx::query!("INSERT INTO business_profile (id) VALUES (1)")
+            .execute(&mut *tx)
+            .await
+            .map_err(backend)?;
         let user = insert_user(&mut tx, &owner).await?;
         for category in &categories {
             insert_category(&mut tx, category).await?;
@@ -900,18 +929,35 @@ impl Store for SqliteStore {
         &self,
         business_name: Option<String>,
         serial_threshold: Option<Option<i64>>,
+        fiscal_year_start_month: Option<u32>,
+        isr: Option<IsrConfig>,
+        report_language: Option<String>,
     ) -> Result<BusinessSettings, StoreError> {
         let mut tx = self.begin_write().await?;
         let current = fetch_settings(&mut *tx).await?;
         let updated = BusinessSettings {
             business_name: business_name.unwrap_or(current.business_name),
             serial_threshold: serial_threshold.unwrap_or(current.serial_threshold),
+            fiscal_year_start_month: fiscal_year_start_month
+                .unwrap_or(current.fiscal_year_start_month),
+            isr: isr.unwrap_or(current.isr),
+            report_language: report_language.unwrap_or(current.report_language),
             ..current
         };
+        let (tax_regime, isr_rate_bp, isr_basis) = isr_columns(&updated.isr);
+        let isr_rate_bp = isr_rate_bp.map(i64::from);
+        let fiscal_year_start_month = i64::from(updated.fiscal_year_start_month);
         sqlx::query!(
-            "UPDATE settings SET business_name = ?, serial_threshold = ? WHERE id = 1",
+            "UPDATE settings SET business_name = ?, serial_threshold = ?, fiscal_year_start_month = ?,
+                                 tax_regime = ?, isr_rate_bp = ?, isr_basis = ?, report_language = ?
+             WHERE id = 1",
             updated.business_name,
-            updated.serial_threshold
+            updated.serial_threshold,
+            fiscal_year_start_month,
+            tax_regime,
+            isr_rate_bp,
+            isr_basis,
+            updated.report_language
         )
         .execute(&mut *tx)
         .await

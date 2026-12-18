@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
-use gridflow_core::{AccountRef, JournalEntry};
+use gridflow_core::{AccountRef, IsrConfig, JournalEntry};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -19,8 +19,8 @@ pub use model::{
     MoneyAccountKind, MoneyMovement, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser,
     OpenItem, OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind,
     OperationLine, OperationStatus, Product, ProductKeyFix, ProductKeyRow, ProductKind, Role,
-    SerialItem, SerialMovement, SerialStatus, Session, SettlementRow, StockRow, User,
-    normalize_username, plan_product_key_backfill, product_key,
+    SerialItem, SerialMovement, SerialStatus, Session, SettlementRow, StockRow, User, isr_columns,
+    isr_from_columns, normalize_username, plan_product_key_backfill, product_key,
 };
 pub use tx::{REVERSED_ENTRY_NOT_FOUND, StoreTx, validate_entry};
 
@@ -82,16 +82,22 @@ pub trait Store: Send + Sync {
     /// The business settings, or [`StoreError::NotFound`] before [`Store::initialize`].
     async fn settings(&self) -> Result<BusinessSettings, StoreError>;
 
-    /// Changes the business name and/or the serial-number threshold and returns the settings
-    /// after the change.
+    /// Changes the business name, the serial-number threshold, the fiscal year start month, the
+    /// tax regime and/or the report language, and returns the settings after the change.
     ///
     /// `None` leaves a value as it is. For the threshold, `Some(None)` turns the suggestion off
-    /// and `Some(Some(n))` sets it. Checking the values is the caller's job.
-    /// [`StoreError::NotFound`] before [`Store::initialize`].
+    /// and `Some(Some(n))` sets it. A given `isr` replaces the whole regime setting, rate and
+    /// basis included. Checking the values is the caller's job; a month outside 1..=12, a rate
+    /// outside 1..=10 000 or a language other than `es` or `en` is refused by the database as a
+    /// [`StoreError::Backend`] and nothing is written. [`StoreError::NotFound`] before
+    /// [`Store::initialize`].
     async fn update_settings(
         &self,
         business_name: Option<String>,
         serial_threshold: Option<Option<i64>>,
+        fiscal_year_start_month: Option<u32>,
+        isr: Option<IsrConfig>,
+        report_language: Option<String>,
     ) -> Result<BusinessSettings, StoreError>;
 
     /// Creates an active user with a normalized username.
@@ -413,6 +419,59 @@ mod tests {
         let usd = BusinessSettings::new("Acme".into(), currency("USD"));
         assert_eq!(usd.serial_threshold, None);
         assert_eq!(usd.closed_through, None);
+    }
+
+    #[test]
+    fn new_installs_start_in_january_without_a_regime_in_spanish() {
+        let settings = BusinessSettings::new(
+            "Acme".into(),
+            gridflow_core::Currency::parse("MXN").unwrap(),
+        );
+        assert_eq!(settings.fiscal_year_start_month, 1);
+        assert_eq!(settings.isr.regime, gridflow_core::TaxRegime::None);
+        assert_eq!(settings.isr.rate_bp, None);
+        assert_eq!(settings.isr.basis, None);
+        assert_eq!(settings.report_language, "es");
+    }
+
+    #[test]
+    fn isr_columns_round_trip_and_corrupt_rows_are_named() {
+        use gridflow_core::{IsrBasis, IsrConfig, TaxRegime};
+        for isr in [
+            IsrConfig {
+                regime: TaxRegime::None,
+                rate_bp: None,
+                basis: None,
+            },
+            IsrConfig {
+                regime: TaxRegime::PersonaMoralGeneral,
+                rate_bp: Some(3000),
+                basis: Some(IsrBasis::OperatingProfit),
+            },
+            IsrConfig {
+                regime: TaxRegime::Custom,
+                rate_bp: Some(1),
+                basis: Some(IsrBasis::Income),
+            },
+        ] {
+            let (regime, rate_bp, basis) = isr_columns(&isr);
+            assert_eq!(
+                isr_from_columns(regime, rate_bp.map(i64::from), basis),
+                Ok(isr)
+            );
+        }
+        assert_eq!(
+            isr_from_columns("resico", None, None),
+            Err("unknown tax regime \"resico\"".to_owned())
+        );
+        assert_eq!(
+            isr_from_columns("custom", Some(-1), Some("income")),
+            Err("tax rate -1 is out of range".to_owned())
+        );
+        assert_eq!(
+            isr_from_columns("custom", Some(5), Some("revenue")),
+            Err("unknown tax basis \"revenue\"".to_owned())
+        );
     }
 
     #[test]
