@@ -11,8 +11,7 @@ use gridflow_core::{
     settle, split_paid,
 };
 use gridflow_store::{
-    MoneyAccount, MoneyMovement, OpenItem, OpenItemKind, OperationDetail, OperationKind,
-    SettlementRow, Store,
+    MoneyAccount, MoneyMovement, OpenItem, OpenItemKind, OperationKind, SettlementRow, Store,
 };
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -20,7 +19,7 @@ use uuid::Uuid;
 
 use crate::error::ApiError;
 use crate::ops::document::invalid;
-use crate::ops::{PostingContext, checked_sum, parse_rate, referenced};
+use crate::ops::{Posted, PostingContext, checked_sum, parse_rate, referenced};
 use crate::validate;
 
 /// The most open items one collection or payment may settle.
@@ -70,7 +69,7 @@ pub async fn collection(
     store: &Arc<dyn Store>,
     user_id: Uuid,
     request: SettlementRequest,
-) -> Result<OperationDetail, ApiError> {
+) -> Result<Posted, ApiError> {
     settle_items(
         store,
         user_id,
@@ -86,7 +85,7 @@ pub async fn payment(
     store: &Arc<dyn Store>,
     user_id: Uuid,
     request: SettlementRequest,
-) -> Result<OperationDetail, ApiError> {
+) -> Result<Posted, ApiError> {
     settle_items(
         store,
         user_id,
@@ -106,7 +105,7 @@ async fn settle_items(
     item_kind: OpenItemKind,
     op_kind: OperationKind,
     request: SettlementRequest,
-) -> Result<OperationDetail, ApiError> {
+) -> Result<Posted, ApiError> {
     let what = match item_kind {
         OpenItemKind::Receivable => "collection",
         OpenItemKind::Payable => "payment",
@@ -169,7 +168,7 @@ async fn settle_items(
     );
     ctx.record(&mut op, &[], entry).await?;
     write_settlement(&mut ctx, op.id, pending).await?;
-    ctx.commit(op.id).await
+    ctx.finish(op.id).await
 }
 
 /// One allocation, computed but not yet written.
@@ -528,15 +527,14 @@ pub async fn write_settlement(
         ctx.tx.insert_settlements(&rows).await?;
     }
     if let Some((account_id, amount, amount_base)) = pending.movement {
-        ctx.tx
-            .insert_money_movements(&[MoneyMovement {
-                id: Uuid::now_v7(),
-                operation_id: op_id,
-                account_id,
-                amount,
-                amount_base,
-            }])
-            .await?;
+        ctx.write_money_movements(&[MoneyMovement {
+            id: Uuid::now_v7(),
+            operation_id: op_id,
+            account_id,
+            amount,
+            amount_base,
+        }])
+        .await?;
     }
     Ok(())
 }

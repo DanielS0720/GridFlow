@@ -237,7 +237,14 @@ async fn payment_from_mxn_account_for_usd_payable() {
         let body = settlement(&cash, 1_900_000, None, &[(id(&item), 116_000)]);
         let (status, response) = post(&app, "/payments", &token, &body).await;
         assert_eq!(status, 201, "{}: {response}", app.engine);
-        assert_eq!(response["warnings"], json!([]));
+        assert_eq!(
+            response["warnings"],
+            json!([{
+                "code": "negative_balance",
+                "message": "money account Caja is at -19000.00 MXN",
+                "money_account_id": cash,
+            }])
+        );
         let payment = &response["operation"];
         assert_eq!(payment["kind"], "payment");
         assert_eq!(payment["currency"], "MXN");
@@ -713,5 +720,52 @@ async fn concurrent_collections_of_one_item_settle_it_once() {
         assert_eq!(balance(&app, &token, &bank).await, (116_000, 2_088_000));
         let (_, collections) = get(&app, "/operations?kind=collection", &token).await;
         assert_eq!(collections["operations"].as_array().unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn cash_expense_below_zero_warns() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let rent = category_id(&app, &token, "operating_expenses", "Renta").await;
+        let bank = account(&app, &token, "Banco", "MXN").await;
+        let body = json!({ "date": "2027-02-01", "money_account_id": bank, "amount": 500_000 });
+        created(&app, "/owner-contributions", &token, "operation", &body).await;
+        let body = json!({
+            "date": "2027-02-05",
+            "currency": "MXN",
+            "payment": { "type": "cash", "money_account_id": bank },
+            "lines": [{ "category_id": rent, "description": "Renta", "subtotal": 1_000_000, "tax": vat16() }],
+        });
+        let (status, response) = post(&app, "/expenses", &token, &body).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(
+            response["warnings"],
+            json!([{
+                "code": "negative_balance",
+                "message": "money account Banco is at -6600.00 MXN",
+                "money_account_id": bank,
+            }]),
+            "{}",
+            app.engine
+        );
+        assert_eq!(balance(&app, &token, &bank).await, (-660_000, -660_000));
+    }
+}
+
+#[tokio::test]
+async fn payment_within_balance_has_no_warning() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cash = account(&app, &token, "Caja", "MXN").await;
+        let body = json!({ "date": "2027-02-01", "money_account_id": cash, "amount": 116_000 });
+        created(&app, "/owner-contributions", &token, "operation", &body).await;
+        let expense = credit_expense(&app, &token, "MXN", None, 100_000).await;
+        let item = item_of(&app, &token, "payable", &expense).await;
+        let body = settlement(&cash, 116_000, None, &[(id(&item), 116_000)]);
+        let (status, response) = post(&app, "/payments", &token, &body).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(response["warnings"], json!([]), "{}", app.engine);
+        assert_eq!(balance(&app, &token, &cash).await, (0, 0));
     }
 }

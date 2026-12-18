@@ -23,7 +23,8 @@ use crate::routes::purchases::PostedOperationResponse;
 /// category; no goods or cost move. The sale's receivable is reduced first, taking its pending
 /// VAT off pending output VAT; whatever exceeds what is still owed is refunded from
 /// `refund_account_id`, taking its VAT off collected output VAT. Later returns of the line share
-/// what discounts left. `warnings` is always empty.
+/// what discounts left. `warnings` holds a `negative_balance` warning when the refund leaves
+/// `refund_account_id` below zero.
 #[utoipa::path(
     post,
     path = "/sale-discounts",
@@ -44,12 +45,12 @@ pub async fn create_sale_discount(
     Writer(user): Writer,
     ApiJson(request): ApiJson<DiscountRequest>,
 ) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let detail = sale_discount(&state.store, user.user.id, request).await?;
+    let (detail, warnings) = sale_discount(&state.store, user.user.id, request).await?;
     Ok((
         StatusCode::CREATED,
         Json(PostedOperationResponse {
             operation: detail.into(),
-            warnings: Vec::new(),
+            warnings,
         }),
     ))
 }
@@ -86,12 +87,12 @@ pub async fn create_purchase_discount(
     Writer(user): Writer,
     ApiJson(request): ApiJson<DiscountRequest>,
 ) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let detail = purchase_discount(&state.store, user.user.id, request).await?;
+    let (detail, warnings) = purchase_discount(&state.store, user.user.id, request).await?;
     Ok((
         StatusCode::CREATED,
         Json(PostedOperationResponse {
             operation: detail.into(),
-            warnings: Vec::new(),
+            warnings,
         }),
     ))
 }

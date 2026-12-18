@@ -13,14 +13,14 @@ use chrono::NaiveDate;
 use gridflow_core::{
     AccountRef, Currency, EntryBuilder, ExchangeRate, Money, SystemAccount, convert,
 };
-use gridflow_store::{MoneyAccount, MoneyMovement, OperationDetail, OperationKind, Store};
+use gridflow_store::{MoneyAccount, MoneyMovement, OperationKind, Store};
 use serde::Deserialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::error::ApiError;
 use crate::ops::document::invalid;
-use crate::ops::{PostingContext, parse_rate, referenced};
+use crate::ops::{Posted, PostingContext, parse_rate, referenced};
 use crate::validate;
 
 /// Money moved from one money account to another.
@@ -85,7 +85,7 @@ pub async fn transfer(
     store: &Arc<dyn Store>,
     user_id: Uuid,
     request: TransferRequest,
-) -> Result<OperationDetail, ApiError> {
+) -> Result<Posted, ApiError> {
     positive(request.amount_sent, "amount_sent")?;
     if let Some(received) = request.amount_received {
         positive(received, "amount_received")?;
@@ -132,13 +132,12 @@ pub async fn transfer(
         memo,
     );
     ctx.record(&mut op, &[], entry).await?;
-    ctx.tx
-        .insert_money_movements(&[
-            movement(op.id, from.id, -request.amount_sent, -value),
-            movement(op.id, to.id, received, value),
-        ])
-        .await?;
-    ctx.commit(op.id).await
+    ctx.write_money_movements(&[
+        movement(op.id, from.id, -request.amount_sent, -value),
+        movement(op.id, to.id, received, value),
+    ])
+    .await?;
+    ctx.finish(op.id).await
 }
 
 /// The owner puts money into a money account: debits the account and credits Owner equity.
@@ -146,7 +145,7 @@ pub async fn owner_contribution(
     store: &Arc<dyn Store>,
     user_id: Uuid,
     request: OwnerMovementRequest,
-) -> Result<OperationDetail, ApiError> {
+) -> Result<Posted, ApiError> {
     owner_movement(store, user_id, OperationKind::OwnerContribution, 1, request).await
 }
 
@@ -155,7 +154,7 @@ pub async fn owner_withdrawal(
     store: &Arc<dyn Store>,
     user_id: Uuid,
     request: OwnerMovementRequest,
-) -> Result<OperationDetail, ApiError> {
+) -> Result<Posted, ApiError> {
     owner_movement(store, user_id, OperationKind::OwnerWithdrawal, -1, request).await
 }
 
@@ -167,7 +166,7 @@ async fn owner_movement(
     kind: OperationKind,
     direction: i64,
     request: OwnerMovementRequest,
-) -> Result<OperationDetail, ApiError> {
+) -> Result<Posted, ApiError> {
     positive(request.amount, "amount")?;
     let memo = validate::memo(request.memo.as_deref())?;
     let rate = request.rate.as_deref().map(parse_rate).transpose()?;
@@ -187,15 +186,14 @@ async fn owner_movement(
         );
     let mut op = ctx.new_operation(kind, request.date, None, account.currency, rate, memo);
     ctx.record(&mut op, &[], entry).await?;
-    ctx.tx
-        .insert_money_movements(&[movement(
-            op.id,
-            account.id,
-            direction * request.amount,
-            direction * value,
-        )])
-        .await?;
-    ctx.commit(op.id).await
+    ctx.write_money_movements(&[movement(
+        op.id,
+        account.id,
+        direction * request.amount,
+        direction * value,
+    )])
+    .await?;
+    ctx.finish(op.id).await
 }
 
 fn positive(amount: i64, field: &str) -> Result<(), ApiError> {

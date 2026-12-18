@@ -262,11 +262,11 @@ crates/api/tests/        # reports_*.rs, business_profile.rs, scenario_quarter_r
   - `PostingContext::write_money_movements(&mut self, rows: &[MoneyMovement]) -> Result<(), ApiError>`: the only way ops write movements. It remembers the accounts that received a negative row.
   - `PostingContext::finish(self, op_id: Uuid) -> Result<(OperationDetail, Vec<Warning>), ApiError>`: before `commit`, a `negative_balance` warning for each remembered account whose balance is `< 0`, with the message `"money account <name> is at <amount> <currency>"`. `commit` stays as a thin wrapper.
 
-- [ ] **Step 1: Write the failing tests:** contract `money_account_balance_sees_own_writes`; API (both engines) `withdrawal_below_zero_warns` (account at 100.00, withdraw 150.00 → 201, one warning `negative_balance` with that account id, balance −5000); `transfer_below_zero_warns_only_for_the_source`; `cash_expense_below_zero_warns`; `payment_within_balance_has_no_warning`; `serial_suggested_warning_keeps_product_id` (existing shape plus `message`).
-- [ ] **Step 2:** `cargo test --workspace` → the new tests fail.
-- [ ] **Step 3:** Implement. Move `Warning` out of `purchase.rs`; route every movement write through `write_money_movements`.
-- [ ] **Step 4:** `cargo test --workspace` (PG URL set) → pass; `bash scripts/sqlx-check.sh` → pass.
-- [ ] **Step 5:** Commit `feat(api): warn when an operation leaves a money account below zero`.
+- [x] **Step 1: Write the failing tests:** contract `money_account_balance_sees_own_writes`; API (both engines) `withdrawal_below_zero_warns` (account at 100.00, withdraw 150.00 → 201, one warning `negative_balance` with that account id, balance −5000); `transfer_below_zero_warns_only_for_the_source`; `cash_expense_below_zero_warns`; `payment_within_balance_has_no_warning`; `serial_suggested_warning_keeps_product_id` (existing shape plus `message`).
+- [x] **Step 2:** `cargo test --workspace` → the new tests fail.
+- [x] **Step 3:** Implement. Move `Warning` out of `purchase.rs`; route every movement write through `write_money_movements`.
+- [x] **Step 4:** `cargo test --workspace` (PG URL set) → pass; `bash scripts/sqlx-check.sh` → pass.
+- [x] **Step 5:** Commit `feat(api): warn when an operation leaves a money account below zero`.
 
 ---
 

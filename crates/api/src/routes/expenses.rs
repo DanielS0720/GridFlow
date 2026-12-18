@@ -19,7 +19,8 @@ use crate::routes::purchases::PostedOperationResponse;
 /// item is created for it. A cash expense also pays that item in full from the money account in
 /// the same entry, and moves the VAT from pending to paid; paying a foreign-currency expense from
 /// a base-currency account books the difference to the carrying value as an exchange gain or
-/// loss. `warnings` is always empty.
+/// loss. `warnings` holds a `negative_balance` warning when a cash expense leaves the money
+/// account below zero.
 #[utoipa::path(
     post,
     path = "/expenses",
@@ -40,12 +41,12 @@ pub async fn create_expense(
     Writer(user): Writer,
     ApiJson(request): ApiJson<ExpenseRequest>,
 ) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let detail = expense(&state.store, user.user.id, request).await?;
+    let (detail, warnings) = expense(&state.store, user.user.id, request).await?;
     Ok((
         StatusCode::CREATED,
         Json(PostedOperationResponse {
             operation: detail.into(),
-            warnings: Vec::new(),
+            warnings,
         }),
     ))
 }

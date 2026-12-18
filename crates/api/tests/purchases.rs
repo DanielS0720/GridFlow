@@ -384,7 +384,11 @@ async fn serial_threshold_warning() {
         assert_eq!(status, 201, "{}: {response}", app.engine);
         assert_eq!(
             response["warnings"],
-            json!([{ "code": "serial_suggested", "product_id": press }]),
+            json!([{
+                "code": "serial_suggested",
+                "message": "product Press costs more than the serial-number threshold; tracking it by serial number is suggested",
+                "product_id": press,
+            }]),
             "{}",
             app.engine
         );
@@ -427,5 +431,28 @@ async fn operation_and_open_item_reads_validate_their_input() {
         )
         .await;
         assert_eq!((status, body), (200, json!({ "operations": [] })));
+    }
+}
+
+#[tokio::test]
+async fn serial_suggested_warning_keeps_product_id() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let press = product(&app, &token, "Press", false).await;
+        let body = purchase(json!([
+            { "product_id": press, "quantity": "1", "unit_price": 6_000_000, "tax": vat16() },
+        ]));
+        let (status, response) = post(&app, "/purchases", &token, &body).await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(
+            response["warnings"],
+            json!([{
+                "code": "serial_suggested",
+                "message": "product Press costs more than the serial-number threshold; tracking it by serial number is suggested",
+                "product_id": press,
+            }]),
+            "{}",
+            app.engine
+        );
     }
 }

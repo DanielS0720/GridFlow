@@ -26,7 +26,8 @@ use crate::routes::purchases::PostedOperationResponse;
 /// transfer never posts an exchange gain or loss and does not touch the income statement; the
 /// receiving account's movement records `amount_received` in its own currency with base value
 /// `B`. The operation's currency is the sending account's, and it has a rate only when `rate`
-/// was given. `warnings` is always empty.
+/// was given. `warnings` holds a `negative_balance` warning when the transfer leaves the sending
+/// account below zero; overdrafts exist, so the transfer is recorded anyway.
 #[utoipa::path(
     post,
     path = "/transfers",
@@ -47,12 +48,12 @@ pub async fn create_transfer(
     Writer(user): Writer,
     ApiJson(request): ApiJson<TransferRequest>,
 ) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let detail = transfer(&state.store, user.user.id, request).await?;
+    let (detail, warnings) = transfer(&state.store, user.user.id, request).await?;
     Ok((
         StatusCode::CREATED,
         Json(PostedOperationResponse {
             operation: detail.into(),
-            warnings: Vec::new(),
+            warnings,
         }),
     ))
 }
@@ -83,12 +84,12 @@ pub async fn create_owner_contribution(
     Writer(user): Writer,
     ApiJson(request): ApiJson<OwnerMovementRequest>,
 ) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let detail = owner_contribution(&state.store, user.user.id, request).await?;
+    let (detail, warnings) = owner_contribution(&state.store, user.user.id, request).await?;
     Ok((
         StatusCode::CREATED,
         Json(PostedOperationResponse {
             operation: detail.into(),
-            warnings: Vec::new(),
+            warnings,
         }),
     ))
 }
@@ -97,7 +98,7 @@ pub async fn create_owner_contribution(
 ///
 /// Works like a contribution in the other direction: the entry credits the money account and
 /// debits Owner equity, for the same base value. Nothing stops a withdrawal from taking an
-/// account below zero. `warnings` is always empty.
+/// account below zero: `warnings` then holds a `negative_balance` warning for it.
 #[utoipa::path(
     post,
     path = "/owner-withdrawals",
@@ -118,12 +119,12 @@ pub async fn create_owner_withdrawal(
     Writer(user): Writer,
     ApiJson(request): ApiJson<OwnerMovementRequest>,
 ) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let detail = owner_withdrawal(&state.store, user.user.id, request).await?;
+    let (detail, warnings) = owner_withdrawal(&state.store, user.user.id, request).await?;
     Ok((
         StatusCode::CREATED,
         Json(PostedOperationResponse {
             operation: detail.into(),
-            warnings: Vec::new(),
+            warnings,
         }),
     ))
 }

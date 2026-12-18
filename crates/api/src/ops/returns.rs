@@ -9,8 +9,8 @@ use std::sync::Arc;
 use chrono::NaiveDate;
 use gridflow_core::{AccountRef, EntryBuilder, Quantity, SystemAccount, share};
 use gridflow_store::{
-    Consumption, Direction, InventoryLayer, MoneyAccount, OpenItemKind, Operation, OperationDetail,
-    OperationKind, OperationLine, OperationStatus, Product, SerialMovement, SerialStatus, Store,
+    Consumption, Direction, InventoryLayer, MoneyAccount, OpenItemKind, Operation, OperationKind,
+    OperationLine, OperationStatus, Product, SerialMovement, SerialStatus, Store,
 };
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -20,7 +20,7 @@ use crate::error::ApiError;
 use crate::ops::document::{check_memo_and_lines, check_serials, distinct_serials, invalid};
 use crate::ops::settlement::{plan_reduction, write_settlement};
 use crate::ops::stock::{Units, moves_stock, read_units};
-use crate::ops::{PostingContext, checked_sum, referenced};
+use crate::ops::{Posted, PostingContext, checked_sum, referenced};
 use crate::validate;
 
 /// Goods a customer brings back from a sale.
@@ -81,7 +81,7 @@ pub async fn customer_return(
     store: &Arc<dyn Store>,
     user_id: Uuid,
     request: CustomerReturnRequest,
-) -> Result<OperationDetail, ApiError> {
+) -> Result<Posted, ApiError> {
     record_return(
         store,
         user_id,
@@ -103,7 +103,7 @@ pub async fn supplier_return(
     store: &Arc<dyn Store>,
     user_id: Uuid,
     request: SupplierReturnRequest,
-) -> Result<OperationDetail, ApiError> {
+) -> Result<Posted, ApiError> {
     record_return(
         store,
         user_id,
@@ -288,7 +288,7 @@ async fn record_return(
     side: Side,
     header: Header,
     lines: Vec<ReturnLine>,
-) -> Result<OperationDetail, ApiError> {
+) -> Result<Posted, ApiError> {
     let memo = check_memo_and_lines("return", header.memo.as_deref(), lines.len())?;
     let mut seen_lines = HashSet::with_capacity(lines.len());
     for line in &lines {
@@ -535,7 +535,7 @@ async fn record_return(
     ctx.record(&mut op, &op_lines, entry).await?;
     goods.write(&mut ctx, &op, side, &layers).await?;
     write_settlement(&mut ctx, op.id, pending).await?;
-    ctx.commit(op.id).await
+    ctx.finish(op.id).await
 }
 
 fn product_of(products: &HashMap<Uuid, Product>, id: Uuid) -> Result<&Product, ApiError> {

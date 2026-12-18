@@ -10,7 +10,8 @@ use crate::AppState;
 use crate::auth::extract::Writer;
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::ApiJson;
-use crate::ops::purchase::{PurchaseRequest, Warning, purchase};
+use crate::ops::Warning;
+use crate::ops::purchase::{PurchaseRequest, purchase};
 use crate::routes::operations::OperationDetailDto;
 
 /// A recorded operation and the warnings it raised.

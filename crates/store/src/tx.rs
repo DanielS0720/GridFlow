@@ -180,6 +180,11 @@ pub trait StoreTx: Send {
     /// failures are [`StoreError::Backend`], as for [`StoreTx::insert_operation`].
     async fn insert_money_movements(&mut self, rows: &[MoneyMovement]) -> Result<(), StoreError>;
 
+    /// The balance of a money account: the sums of `amount` and `amount_base` of its movements,
+    /// rows this transaction wrote included. `(0, 0)` for an account without movements. A sum
+    /// that does not fit in `i64` fails with [`StoreError::Backend`] instead of wrapping.
+    async fn money_account_balance(&mut self, id: Uuid) -> Result<(i64, i64), StoreError>;
+
     /// The money movements an operation made, in ascending id order.
     async fn money_movements_for_operation(
         &mut self,

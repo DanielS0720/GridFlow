@@ -47,12 +47,12 @@ pub async fn create_opening(
     OwnerOnly(owner): OwnerOnly,
     ApiJson(request): ApiJson<OpeningRequest>,
 ) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let detail = opening(&state.store, owner.user.id, request).await?;
+    let (detail, warnings) = opening(&state.store, owner.user.id, request).await?;
     Ok((
         StatusCode::CREATED,
         Json(PostedOperationResponse {
             operation: detail.into(),
-            warnings: Vec::new(),
+            warnings,
         }),
     ))
 }

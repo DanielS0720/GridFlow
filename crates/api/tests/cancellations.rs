@@ -1419,3 +1419,31 @@ async fn a_collection_racing_the_cancel_of_its_invoice_leaves_the_books_agreeing
         }
     }
 }
+
+#[tokio::test]
+async fn cancel_collection_below_zero_warns() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let (_, collection, dollars) = usd_sale_with_collection(&app, &token).await;
+        let body = json!({
+            "date": "2027-01-25",
+            "money_account_id": dollars,
+            "amount": 50_000,
+            "rate": "18",
+        });
+        created(&app, "/owner-withdrawals", &token, "operation", &body).await;
+        let (status, response) = cancel(&app, &token, &collection, "2027-03-01").await;
+        assert_eq!(status, 201, "{}: {response}", app.engine);
+        assert_eq!(
+            response["warnings"],
+            json!([{
+                "code": "negative_balance",
+                "message": "money account Banco USD is at -500.00 USD",
+                "money_account_id": dollars,
+            }]),
+            "{}",
+            app.engine
+        );
+        assert_eq!(balance(&app, &token, &dollars).await, (-50_000, -900_000));
+    }
+}

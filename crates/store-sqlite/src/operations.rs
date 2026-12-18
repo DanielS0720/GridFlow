@@ -482,6 +482,23 @@ pub(crate) async fn money_account_balances<'e>(
         .collect())
 }
 
+pub(crate) async fn money_account_balance<'e>(
+    executor: impl Executor<'e, Database = Sqlite>,
+    id: Uuid,
+) -> Result<(i64, i64), StoreError> {
+    // A sum that does not fit in i64 makes SQLite fail the query instead of wrapping.
+    let row = sqlx::query!(
+        r#"SELECT COALESCE(SUM(amount), 0) AS "amount!: i64",
+                  COALESCE(SUM(amount_base), 0) AS "amount_base!: i64"
+           FROM money_movements WHERE account_id = ?"#,
+        id.hyphenated()
+    )
+    .fetch_one(executor)
+    .await
+    .map_err(backend)?;
+    Ok((row.amount, row.amount_base))
+}
+
 pub(crate) async fn insert_operation(
     conn: &mut SqliteConnection,
     operation: &Operation,
