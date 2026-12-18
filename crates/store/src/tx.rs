@@ -6,12 +6,22 @@
 //!
 //! **Locking.** On PostgreSQL the lock methods take row locks, always in this order to avoid
 //! deadlocks: settings row → operations → products → serial items → open items → fixed assets,
-//! and within each kind by ascending id. SQLite takes the database write lock when the transaction begins
-//! (`BEGIN IMMEDIATE`), so there its lock methods are plain reads.
+//! and within each kind by ascending id. SQLite takes the database write lock when the
+//! transaction begins (`BEGIN IMMEDIATE`), so there its lock methods are plain reads.
+//!
+//! One exception to ascending id among operations: a cancellation locks the operation it
+//! cancels first and then that operation's `related_id` (the document a return or discount
+//! reduces, or the purchase of a disposed asset), whatever their ids. This cannot deadlock
+//! because no path locks a dependent operation after its source: returns, discounts and
+//! disposals lock only their source operation, and nothing that already holds a source goes on
+//! to lock an operation that refers to it.
 //!
 //! **Inventory.** The product lock is what serializes work on a product's stock: take it with
-//! [`StoreTx::lock_products`] before reading or writing the product's layers, so no method locks
-//! layers. Serial items are locked by [`StoreTx::serial_items`], always after their products.
+//! [`StoreTx::lock_products`] before reading the product's layers or serial items for any check,
+//! and before writing them, so no method locks layers. A layer or serial item read before its
+//! product was locked may already be stale and must be read again after the lock before a rule
+//! is checked on it. Serial items are locked by [`StoreTx::serial_items`] and
+//! [`StoreTx::lock_serial_items`], always after their products.
 
 use async_trait::async_trait;
 use chrono::NaiveDate;
