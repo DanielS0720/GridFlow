@@ -1826,3 +1826,198 @@ msgstr "Un periodo personalizado puede durar como máximo cinco años."
 
 msgid "The date must fall within the period."
 msgstr "La fecha debe caer dentro del periodo."
+
+msgid "A rate is repeated."
+msgstr "Una tasa está repetida."
+
+msgid "A token is saved."
+msgstr "Hay una clave guardada."
+
+msgid "Accent colour"
+msgstr "Color de acento"
+
+msgid "Address"
+msgstr "Dirección"
+
+msgid "Applied to"
+msgstr "Se aplica sobre"
+
+msgid "Asking for today's USD rate…"
+msgstr "Pidiendo el tipo de cambio del dólar de hoy…"
+
+msgid "Banxico could not be reached or gave an answer GridFlow cannot read. Check the token and your internet connection."
+msgstr "No se pudo contactar a Banxico o dio una respuesta que GridFlow no puede leer. Revisa la clave y tu conexión a internet."
+
+msgid "Banxico token"
+msgstr "Clave de Banxico"
+
+msgid "Base currency"
+msgstr "Moneda principal"
+
+msgid "Brand"
+msgstr "Marca"
+
+msgid "Business"
+msgstr "Negocio"
+
+msgid "Business activity (individuals)"
+msgstr "Actividad empresarial (personas físicas)"
+
+msgid "Choose logo…"
+msgstr "Elegir logo…"
+
+msgid "Currency and inventory"
+msgstr "Moneda e inventario"
+
+msgid "Email"
+msgstr "Correo electrónico"
+
+msgid "Exchange rate"
+msgstr "Tipo de cambio"
+
+msgid "Exchange-rate suggestions are off."
+msgstr "Las sugerencias de tipo de cambio están desactivadas."
+
+msgid "Fiscal year starts in"
+msgstr "El ejercicio fiscal empieza en"
+
+msgid "General regime (companies)"
+msgstr "Régimen general (personas morales)"
+
+msgid "GridFlow could not restart its local server with the new setting, so it is still running with the previous one. The change is saved and takes effect the next time GridFlow starts, or when you save it again."
+msgstr "GridFlow no pudo reiniciar su servidor local con la nueva configuración, así que sigue con la anterior. El cambio quedó guardado y se aplica la próxima vez que abras GridFlow, o cuando lo guardes de nuevo."
+
+msgid "GridFlow suggests the FIX rate of Banxico for USD. Get a free token from Banxico's SIE API and paste it here."
+msgstr "GridFlow sugiere el tipo de cambio FIX de Banxico para el dólar. Obtén una clave gratuita en la API del SIE de Banxico y pégala aquí."
+
+msgid "Header preview"
+msgstr "Vista previa del encabezado"
+
+msgid "Income"
+msgstr "Ingresos"
+
+msgid "ISR rate (%)"
+msgstr "Tasa de ISR (%)"
+
+msgid "It cannot be changed: every amount in the books is kept in this currency."
+msgstr "No se puede cambiar: todos los montos de la contabilidad se guardan en esta moneda."
+
+msgid "Leave it empty to turn the suggestion off."
+msgstr "Déjalo vacío para desactivar la sugerencia."
+
+msgid "Leave it empty to use the legal rate."
+msgstr "Déjala vacía para usar la tasa de la ley."
+
+msgid "Legal name"
+msgstr "Razón social"
+
+msgid "No regime (not registered with the SAT)"
+msgstr "Sin régimen (no inscrito ante el SAT)"
+
+msgid "No token is saved: suggestions are off and rates are typed by hand."
+msgstr "No hay clave guardada: las sugerencias están desactivadas y el tipo de cambio se captura a mano."
+
+msgid "Nothing changed."
+msgstr "No hubo cambios."
+
+msgid "Phone"
+msgstr "Teléfono"
+
+msgid "PNG, JPG or SVG, up to {} MB. It is shown in the header and printed on the reports."
+msgstr "PNG, JPG o SVG, de hasta {} MB. Se muestra en el encabezado y se imprime en los reportes."
+
+msgid "Primary colour"
+msgstr "Color principal"
+
+msgid "Regime"
+msgstr "Régimen"
+
+msgid "Remove logo"
+msgstr "Quitar logo"
+
+msgid "RESICO (individuals)"
+msgstr "RESICO (personas físicas)"
+
+msgid "Restarting the local server…"
+msgstr "Reiniciando el servidor local…"
+
+msgid "Save changes"
+msgstr "Guardar cambios"
+
+msgid "Save token"
+msgstr "Guardar clave"
+
+msgid "Saving restarts GridFlow's local server, which takes a moment. Save an empty field to remove the token."
+msgstr "Al guardar se reinicia el servidor local de GridFlow, lo que tarda un momento. Guarda el campo vacío para quitar la clave."
+
+msgid "Screen title"
+msgstr "Título de pantalla"
+
+msgid "Secondary colour"
+msgstr "Color secundario"
+
+msgid "Separate the rates with a comma and a space, such as 16, 8, 0, and write decimals with a point, such as 10.5. The first one is the default for new lines; \"Exempt\" is always offered."
+msgstr "Separa las tasas con una coma y un espacio, por ejemplo 16, 8, 0, y escribe los decimales con punto, por ejemplo 10.5. La primera es la predeterminada en las líneas nuevas; \"Exento\" siempre se ofrece."
+
+msgid "Suggest serial numbers above this unit cost"
+msgstr "Sugerir número de serie arriba de este costo unitario"
+
+msgid "Taxes"
+msgstr "Impuestos"
+
+msgid "Test"
+msgstr "Probar"
+
+msgid "The estimated ISR is only an estimate in the reports; it is never posted to the books."
+msgstr "El ISR estimado es solo una estimación en los reportes; nunca se registra en la contabilidad."
+
+msgid "The logo is larger than {} MB. Choose a smaller file."
+msgstr "El logo pesa más de {} MB. Elige un archivo más pequeño."
+
+msgid "The logo must be a PNG, JPG or SVG file."
+msgstr "El logo debe ser un archivo PNG, JPG o SVG."
+
+msgid "The logo was updated."
+msgstr "Se actualizó el logo."
+
+msgid "The server sets the exchange-rate source."
+msgstr "Lo configura el servidor: él define la fuente del tipo de cambio."
+
+msgid "The settings were saved."
+msgstr "Se guardó la configuración."
+
+msgid "The token could not be kept in this computer's secure store, so nothing changed."
+msgstr "No se pudo guardar la clave en el almacén seguro de esta computadora, así que nada cambió."
+
+msgid "The token was removed."
+msgstr "Se quitó la clave."
+
+msgid "The token was saved."
+msgstr "Se guardó la clave."
+
+msgid "This computer has no secure store: the token lasts for this session only."
+msgstr "Esta computadora no tiene almacén seguro: la clave solo dura esta sesión."
+
+msgid "USD {} (published for {})"
+msgstr "USD {} (publicado para el {})"
+
+msgid "VAT rates (%)"
+msgstr "Tasas de IVA (%)"
+
+msgid "Website"
+msgstr "Sitio web"
+
+msgid "Write a colour as #RRGGBB, such as #1F2937."
+msgstr "Escribe el color como #RRGGBB, por ejemplo #1F2937."
+
+msgid "Write a rate from 0 to 100."
+msgstr "Escribe una tasa de 0 a 100."
+
+msgid "Write each colour as #RRGGBB. The header, the titles and the accents use them; the colours that carry meaning (profit, cost) never change."
+msgstr "Escribe cada color como #RRGGBB. Se usan en el encabezado, los títulos y los acentos; los colores con significado (utilidad, costo) nunca cambian."
+
+msgid "The settings were saved, but the business details were not: {}"
+msgstr "Se guardó la configuración, pero no los datos del negocio: {}"
+
+msgid "Write decimals with a point, such as 10.5, and separate the rates with a comma and a space."
+msgstr "Escribe los decimales con punto, por ejemplo 10.5, y separa las tasas con una coma y un espacio."

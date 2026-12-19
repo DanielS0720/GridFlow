@@ -1,0 +1,621 @@
+import { Button, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+import { HelpButton } from "../widgets/help_button.slint";
+import { MoneyField } from "../widgets/money_field.slint";
+
+// The errors of the form: `Messages.field-error` codes, empty for none. `form` and `form-detail`
+// are a `Messages.error-text` code and its fallback.
+export struct SettingsErrors {
+    business-name: string,
+    legal-name: string,
+    tax-id: string,
+    address: string,
+    phone: string,
+    email: string,
+    website: string,
+    brand-primary: string,
+    brand-secondary: string,
+    brand-accent: string,
+    serial-threshold: string,
+    vat-rates: string,
+    regime-rate: string,
+    regime-basis: string,
+    form: string,
+    form-detail: string,
+}
+
+// What the settings screen shows, set from Rust (`controller::settings`).
+export global Settings {
+    in-out property <bool> loaded;
+    // What the last action did: `saved`, `unchanged`, `logo`, `token`, `no_token`; empty for
+    // nothing.
+    in-out property <string> status;
+    in-out property <SettingsErrors> errors;
+
+    // The business and its brand.
+    in-out property <string> business-name;
+    in-out property <string> legal-name;
+    in-out property <string> tax-id;
+    in-out property <string> address;
+    in-out property <string> phone;
+    in-out property <string> email;
+    in-out property <string> website;
+    in-out property <string> brand-primary;
+    in-out property <string> brand-secondary;
+    in-out property <string> brand-accent;
+    // The header as it will look with the colours being typed.
+    in-out property <color> preview-primary: Theme.brand-primary;
+    in-out property <color> preview-on-primary: Theme.brand-on-primary;
+    in-out property <color> preview-secondary: Theme.brand-secondary;
+    in-out property <color> preview-accent: Theme.brand-accent;
+    // A `Messages.error-text` code and detail of the last logo upload or removal.
+    in-out property <string> logo-error;
+    in-out property <string> logo-error-detail;
+
+    // Currency and inventory.
+    in-out property <string> base-currency;
+    in-out property <int> minor-units: 2;
+    in-out property <string> serial-threshold;
+
+    // Taxes. `regime-index` is an index of `TaxRegime::ALL`, `basis-index` of `IsrBasis::ALL`.
+    in-out property <string> vat-rates;
+    in-out property <int> regime-index;
+    in-out property <string> regime-rate;
+    in-out property <int> basis-index: 1;
+    in-out property <bool> takes-rate;
+    in-out property <bool> rate-optional;
+    in-out property <bool> takes-basis;
+    // 0 is January.
+    in-out property <int> fiscal-month-index;
+    // 0 Spanish, 1 English.
+    in-out property <int> report-language-index;
+
+    // The exchange rate. In local mode the token is kept in the secret store; in remote mode
+    // the server sets the source.
+    in-out property <bool> local-mode;
+    in-out property <bool> token-saved;
+    // The secret store does not outlive the app (D3-B).
+    in-out property <bool> session-only;
+    in-out property <string> token;
+    // `testing`, `ok`, `disabled` or `error`; empty before a test.
+    in-out property <string> probe-status;
+    in-out property <string> probe-rate;
+    in-out property <string> probe-date;
+    in-out property <string> probe-error;
+    in-out property <string> probe-error-detail;
+
+    callback colour-edited();
+    callback regime-changed();
+    callback save();
+    callback choose-logo();
+    callback remove-logo();
+    callback save-token();
+    callback probe();
+}
+
+component FieldError inherits Text {
+    in property <string> code;
+    text: Messages.field-error(root.code);
+    color: Theme.cost-or-loss;
+    font-size: Theme.font-size-small;
+    wrap: word-wrap;
+}
+
+component Hint inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.font-size-small;
+    wrap: word-wrap;
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> error;
+    in property <string> placeholder;
+    in-out property <string> text;
+    callback edited();
+
+    spacing: Theme.spacing-xs;
+    horizontal-stretch: 1;
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+    }
+    LineEdit {
+        text <=> root.text;
+        placeholder-text: root.placeholder;
+        accessible-label: root.label;
+        edited => {
+            root.edited();
+        }
+    }
+    if root.error != "": FieldError {
+        code: root.error;
+    }
+}
+
+component ColourField inherits VerticalLayout {
+    in property <string> label;
+    in property <string> error;
+    in property <color> swatch;
+    in-out property <string> text;
+
+    spacing: Theme.spacing-xs;
+    horizontal-stretch: 1;
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+    }
+    HorizontalLayout {
+        spacing: Theme.spacing-s;
+        Rectangle {
+            width: 28px;
+            background: root.swatch;
+            border-color: Theme.border;
+            border-width: 1px;
+            border-radius: 4px;
+        }
+        LineEdit {
+            text <=> root.text;
+            placeholder-text: "#1F2937";
+            accessible-label: root.label;
+            edited => {
+                Settings.colour-edited();
+            }
+        }
+    }
+    if root.error != "": FieldError {
+        code: root.error;
+    }
+}
+
+component Choice inherits VerticalLayout {
+    in property <string> label;
+    in property <[string]> model;
+    in property <string> error;
+    in-out property <int> current-index;
+    callback selected();
+
+    spacing: Theme.spacing-xs;
+    horizontal-stretch: 1;
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+    }
+    ComboBox {
+        model: root.model;
+        current-index <=> root.current-index;
+        accessible-label: root.label;
+        selected => {
+            root.selected();
+        }
+    }
+    if root.error != "": FieldError {
+        code: root.error;
+    }
+}
+
+component Section inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> topic;
+    in property <string> topic-2;
+
+    spacing: Theme.spacing-s;
+    Text {
+        text: root.title;
+        font-size: 16px;
+        font-weight: 700;
+        color: Theme.brand-secondary;
+        vertical-alignment: center;
+    }
+    if root.topic != "": HelpButton {
+        topic: root.topic;
+    }
+    if root.topic-2 != "": HelpButton {
+        topic: root.topic-2;
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+    }
+}
+
+// The settings of the business (owners only): the form scrolls; "Save changes" stays in view.
+export component SettingsScreen inherits VerticalLayout {
+    in property <bool> busy;
+    // The local server is restarting with a new exchange-rate setting.
+    in property <bool> restarting;
+    in property <bool> has-logo;
+    in property <image> logo;
+
+    spacing: Theme.spacing-m;
+
+    scroll := ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            width: scroll.visible-width;
+            padding-right: Theme.spacing-l;
+            spacing: Theme.spacing-s;
+            alignment: start;
+
+            Section {
+                title: @tr("Business");
+            }
+            HorizontalLayout {
+                spacing: Theme.spacing-m;
+                Field {
+                    label: @tr("Business name");
+                    text <=> Settings.business-name;
+                    error: Settings.errors.business-name;
+                }
+                Field {
+                    label: @tr("Legal name");
+                    text <=> Settings.legal-name;
+                    error: Settings.errors.legal-name;
+                }
+                Field {
+                    label: @tr("Tax ID (RFC)");
+                    text <=> Settings.tax-id;
+                    error: Settings.errors.tax-id;
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.spacing-m;
+                Field {
+                    label: @tr("Address");
+                    text <=> Settings.address;
+                    error: Settings.errors.address;
+                }
+                Field {
+                    label: @tr("Phone");
+                    text <=> Settings.phone;
+                    error: Settings.errors.phone;
+                }
+                Field {
+                    label: @tr("Email");
+                    text <=> Settings.email;
+                    error: Settings.errors.email;
+                }
+                Field {
+                    label: @tr("Website");
+                    text <=> Settings.website;
+                    error: Settings.errors.website;
+                }
+            }
+
+            Section {
+                title: @tr("Brand");
+            }
+            HorizontalLayout {
+                spacing: Theme.spacing-m;
+                ColourField {
+                    label: @tr("Primary colour");
+                    text <=> Settings.brand-primary;
+                    error: Settings.errors.brand-primary;
+                    swatch: Settings.preview-primary;
+                }
+                ColourField {
+                    label: @tr("Secondary colour");
+                    text <=> Settings.brand-secondary;
+                    error: Settings.errors.brand-secondary;
+                    swatch: Settings.preview-secondary;
+                }
+                ColourField {
+                    label: @tr("Accent colour");
+                    text <=> Settings.brand-accent;
+                    error: Settings.errors.brand-accent;
+                    swatch: Settings.preview-accent;
+                }
+            }
+            Hint {
+                text: @tr("Write each colour as #RRGGBB. The header, the titles and the accents use them; the colours that carry meaning (profit, cost) never change.");
+            }
+            // The header as it will look once saved.
+            Rectangle {
+                accessible-role: AccessibleRole.groupbox;
+                accessible-label: @tr("Header preview");
+                border-color: Theme.border;
+                border-width: 1px;
+                VerticalLayout {
+                    Rectangle {
+                        background: Settings.preview-primary;
+                        HorizontalLayout {
+                            padding: Theme.spacing-m;
+                            spacing: Theme.spacing-m;
+                            if root.has-logo: Image {
+                                source: root.logo;
+                                width: 40px;
+                                height: 40px;
+                                image-fit: contain;
+                            }
+                            Text {
+                                text: Settings.business-name;
+                                font-size: Theme.font-size-title;
+                                font-weight: 700;
+                                color: Settings.preview-on-primary;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 3px;
+                        background: Settings.preview-accent;
+                    }
+                    HorizontalLayout {
+                        padding: Theme.spacing-s;
+                        Text {
+                            text: @tr("Screen title");
+                            font-weight: 700;
+                            color: Settings.preview-secondary;
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.spacing-s;
+                alignment: start;
+                Button {
+                    text: @tr("Choose logo…");
+                    accessible-label: self.text;
+                    enabled: !root.busy;
+                    clicked => {
+                        Settings.choose-logo();
+                    }
+                }
+                Button {
+                    text: @tr("Remove logo");
+                    accessible-label: self.text;
+                    enabled: !root.busy && root.has-logo;
+                    clicked => {
+                        Settings.remove-logo();
+                    }
+                }
+                Hint {
+                    text: @tr("PNG, JPG or SVG, up to {} MB. It is shown in the header and printed on the reports.", Messages.max-logo-mb);
+                    vertical-alignment: center;
+                }
+            }
+            if Settings.logo-error != "": Text {
+                text: Messages.error-text(Settings.logo-error, Settings.logo-error-detail);
+                color: Theme.cost-or-loss;
+                wrap: word-wrap;
+            }
+
+            Section {
+                title: @tr("Currency and inventory");
+                topic: "serial_threshold";
+            }
+            HorizontalLayout {
+                spacing: Theme.spacing-xl;
+                VerticalLayout {
+                    spacing: Theme.spacing-xs;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: @tr("Base currency");
+                        color: Theme.text-muted;
+                    }
+                    Text {
+                        text: Settings.base-currency;
+                        font-weight: 700;
+                        color: Theme.text;
+                    }
+                    Hint {
+                        text: @tr("It cannot be changed: every amount in the books is kept in this currency.");
+                    }
+                }
+                VerticalLayout {
+                    spacing: Theme.spacing-xs;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: @tr("Suggest serial numbers above this unit cost");
+                        color: Theme.text-muted;
+                    }
+                    MoneyField {
+                        label: @tr("Serial number threshold");
+                        currency: Settings.base-currency;
+                        minor-units: Settings.minor-units;
+                        text <=> Settings.serial-threshold;
+                        error: Settings.errors.serial-threshold;
+                    }
+                    Hint {
+                        text: @tr("Leave it empty to turn the suggestion off.");
+                    }
+                }
+            }
+
+            Section {
+                title: @tr("Taxes");
+                topic: "cash_basis_vat";
+            }
+            HorizontalLayout {
+                spacing: Theme.spacing-m;
+                VerticalLayout {
+                    spacing: Theme.spacing-xs;
+                    horizontal-stretch: 1;
+                    Field {
+                        label: @tr("VAT rates (%)");
+                        placeholder: "16, 8, 0";
+                        text <=> Settings.vat-rates;
+                        error: Settings.errors.vat-rates;
+                    }
+                    Hint {
+                        text: @tr("Separate the rates with a comma and a space, such as 16, 8, 0, and write decimals with a point, such as 10.5. The first one is the default for new lines; \"Exempt\" is always offered.");
+                    }
+                }
+                Choice {
+                    label: @tr("Fiscal year starts in");
+                    model: [@tr("January"), @tr("February"), @tr("March"), @tr("April"), @tr("May"), @tr("June"), @tr("July"), @tr("August"), @tr("September"), @tr("October"), @tr("November"), @tr("December")];
+                    current-index <=> Settings.fiscal-month-index;
+                }
+                Choice {
+                    label: @tr("Report language");
+                    // Each language is named in its own language, so they are not translated.
+                    model: ["Español", "English"];
+                    current-index <=> Settings.report-language-index;
+                }
+            }
+
+            Section {
+                title: @tr("Tax regime");
+                topic: "tax_regime";
+                topic-2: "estimated_isr";
+            }
+            HorizontalLayout {
+                spacing: Theme.spacing-m;
+                // In the order of `TaxRegime::ALL`.
+                Choice {
+                    label: @tr("Regime");
+                    model: [@tr("No regime (not registered with the SAT)"), @tr("RESICO (individuals)"), @tr("Business activity (individuals)"), @tr("General regime (companies)"), @tr("Custom")];
+                    current-index <=> Settings.regime-index;
+                    selected => {
+                        Settings.regime-changed();
+                    }
+                }
+                if Settings.takes-rate: VerticalLayout {
+                    spacing: Theme.spacing-xs;
+                    horizontal-stretch: 1;
+                    Field {
+                        label: @tr("ISR rate (%)");
+                        text <=> Settings.regime-rate;
+                        error: Settings.errors.regime-rate;
+                    }
+                    if Settings.rate-optional: Hint {
+                        text: @tr("Leave it empty to use the legal rate.");
+                    }
+                }
+                // In the order of `IsrBasis::ALL`.
+                if Settings.takes-basis: Choice {
+                    label: @tr("Applied to");
+                    model: [@tr("Income"), @tr("Operating profit")];
+                    current-index <=> Settings.basis-index;
+                    error: Settings.errors.regime-basis;
+                }
+                if !Settings.takes-rate: Rectangle {
+                    horizontal-stretch: 1;
+                }
+            }
+            Hint {
+                text: @tr("The estimated ISR is only an estimate in the reports; it is never posted to the books.");
+            }
+
+            Section {
+                title: @tr("Exchange rate");
+                topic: "fix_rate";
+            }
+            if Settings.local-mode: VerticalLayout {
+                spacing: Theme.spacing-s;
+                Hint {
+                    text: @tr("GridFlow suggests the FIX rate of Banxico for USD. Get a free token from Banxico's SIE API and paste it here.");
+                }
+                Text {
+                    text: Settings.token-saved ? @tr("A token is saved.") : @tr("No token is saved: suggestions are off and rates are typed by hand.");
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                if Settings.session-only: Text {
+                    text: @tr("This computer has no secure store: the token lasts for this session only.");
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: Theme.spacing-s;
+                    VerticalLayout {
+                        spacing: Theme.spacing-xs;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: @tr("Banxico token");
+                            color: Theme.text-muted;
+                        }
+                        LineEdit {
+                            text <=> Settings.token;
+                            input-type: password;
+                            accessible-label: @tr("Banxico token");
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: end;
+                        Button {
+                            text: @tr("Save token");
+                            accessible-label: self.text;
+                            enabled: !root.busy;
+                            clicked => {
+                                Settings.save-token();
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: end;
+                        Button {
+                            text: @tr("Test");
+                            accessible-label: self.text;
+                            enabled: !root.busy && Settings.probe-status != "testing";
+                            clicked => {
+                                Settings.probe();
+                            }
+                        }
+                    }
+                }
+                Hint {
+                    text: @tr("Saving restarts GridFlow's local server, which takes a moment. Save an empty field to remove the token.");
+                }
+            }
+            if !Settings.local-mode: HorizontalLayout {
+                spacing: Theme.spacing-s;
+                Text {
+                    text: @tr("The server sets the exchange-rate source.");
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+                Button {
+                    text: @tr("Test");
+                    accessible-label: self.text;
+                    enabled: !root.busy && Settings.probe-status != "testing";
+                    clicked => {
+                        Settings.probe();
+                    }
+                }
+            }
+            if Settings.probe-status != "": Text {
+                accessible-role: AccessibleRole.text;
+                accessible-label: self.text;
+                text: Settings.probe-status == "testing" ? @tr("Asking for today's USD rate…") : Settings.probe-status == "ok" ? @tr("USD {} (published for {})", Settings.probe-rate, Settings.probe-date) : Settings.probe-status == "disabled" ? @tr("Exchange-rate suggestions are off.") : Messages.error-text(Settings.probe-error, Settings.probe-error-detail);
+                color: Settings.probe-status == "error" ? Theme.cost-or-loss : Theme.text;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    if Settings.errors.form != "": Text {
+        text: Messages.error-text(Settings.errors.form, Settings.errors.form-detail);
+        color: Theme.cost-or-loss;
+        wrap: word-wrap;
+        vertical-stretch: 0;
+    }
+    HorizontalLayout {
+        spacing: Theme.spacing-s;
+        vertical-stretch: 0;
+        Text {
+            text: root.restarting ? @tr("Restarting the local server…") : Settings.status == "saved" ? @tr("The settings were saved.") : Settings.status == "unchanged" ? @tr("Nothing changed.") : Settings.status == "logo" ? @tr("The logo was updated.") : Settings.status == "token" ? @tr("The token was saved.") : Settings.status == "no_token" ? @tr("The token was removed.") : "";
+            color: Theme.text-muted;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Button {
+            text: @tr("Save changes");
+            accessible-label: self.text;
+            primary: true;
+            enabled: !root.busy && Settings.loaded;
+            clicked => {
+                Settings.save();
+            }
+        }
+    }
+}

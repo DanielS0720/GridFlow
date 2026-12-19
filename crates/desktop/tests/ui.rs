@@ -9,6 +9,7 @@ mod ui {
     mod operations;
     mod reports;
     mod sale;
+    mod settings;
     mod settlements;
     mod shell;
     mod startup;

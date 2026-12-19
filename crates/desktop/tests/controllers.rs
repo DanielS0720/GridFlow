@@ -6,6 +6,7 @@ mod controllers {
     mod embedded;
     mod operations;
     mod reports;
+    mod settings;
     mod settlements;
     mod shell;
     mod startup;

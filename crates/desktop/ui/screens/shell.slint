@@ -15,6 +15,7 @@ import { AdjustmentScreen, FixedAssetScreen, OpeningScreen } from "assets.slint"
 import { OperationScreen } from "operations.slint";
 import { DashboardScreen } from "dashboard.slint";
 import { ReportScreen } from "reports.slint";
+import { SettingsScreen } from "settings.slint";
 
 export { DataTable, MoneyField, DateField, Toast, HelpButton }
 
@@ -33,6 +34,8 @@ export component Shell inherits Rectangle {
     // A correction (§7.7) is between its cancellation and its form: the screens stay closed,
     // so its form opens on its screen.
     in property <bool> correcting;
+    // The local server is restarting: the screens stay closed until it answers again.
+    in property <bool> restarting;
     in property <string> business-name;
     in property <bool> has-logo;
     in property <image> logo;
@@ -72,7 +75,8 @@ export component Shell inherits Rectangle {
     property <bool> shows-operations: root.current-screen == "operations";
     property <bool> shows-dashboard: root.current-screen == "dashboard";
     property <bool> shows-reports: root.current-screen == "reports";
-    property <bool> fills: root.shows-dashboard || root.shows-reports || root.shows-catalog || root.shows-document || root.shows-settlement || root.shows-adjustment || root.shows-assets || root.shows-opening || root.shows-operations;
+    property <bool> shows-settings: root.can-administer && root.current-screen == "settings";
+    property <bool> fills: root.shows-settings || root.shows-dashboard || root.shows-reports || root.shows-catalog || root.shows-document || root.shows-settlement || root.shows-adjustment || root.shows-assets || root.shows-opening || root.shows-operations;
     callback refresh();
     callback logout();
 
@@ -193,7 +197,7 @@ export component Shell inherits Rectangle {
                                 primary: key == root.current-screen;
                                 accessible-item-selectable: true;
                                 accessible-item-selected: key == root.current-screen;
-                                enabled: !root.correcting;
+                                enabled: !root.correcting && !root.restarting;
                                 clicked => {
                                     root.current-screen = key;
                                     root.navigate(key);
@@ -249,6 +253,13 @@ export component Shell inherits Rectangle {
                 if root.shows-reports: ReportScreen {
                     vertical-stretch: 1;
                     busy: root.busy;
+                }
+                if root.shows-settings: SettingsScreen {
+                    vertical-stretch: 1;
+                    busy: root.busy;
+                    restarting: root.restarting;
+                    has-logo: root.has-logo;
+                    logo: root.logo;
                 }
                 if root.shows-operations: OperationScreen {
                     vertical-stretch: 1;
