@@ -133,7 +133,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T22 | Catálogos: productos, categorías, contactos y cuentas de dinero | [#97](https://github.com/DanielS0720/GridFlow/pull/97) | ✅ |
 | T23 | Ventas y compras | [#98](https://github.com/DanielS0720/GridFlow/pull/98) | ✅ |
 | T24 | Gastos, devoluciones y descuentos | [#99](https://github.com/DanielS0720/GridFlow/pull/99) | ✅ |
-| T25 | Cobros, pagos, transferencias y movimientos del dueño | — | ✅ |
+| T25 | Cobros, pagos, transferencias y movimientos del dueño | [#100](https://github.com/DanielS0720/GridFlow/pull/100) | ✅ |
 | T26 | Ajustes de inventario, activos fijos y apertura | — | 📝 |
 | T27 | Operaciones: lista, detalle, cancelar y "Corregir" | — | 📝 |
 | T28 | Tablero: KPIs y Sankey del mes con detalle al pasar el mouse | — | 📝 |
