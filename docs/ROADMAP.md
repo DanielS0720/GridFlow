@@ -8,7 +8,7 @@ Vista rápida del avance. El diseño completo está en [`specs/2026-12-16-gridfl
 flowchart LR
     F1["1 · Fundaciones<br/>✅"]:::done --> F2["2 · Compra-venta<br/>✅"]:::done
     F2 --> F3["3 · Reportes<br/>✅"]:::done
-    F3 --> F4["4 · App de escritorio<br/>📝"]:::todo
+    F3 --> F4["4 · App de escritorio<br/>🔄"]:::doing
     F4 --> F5["5 · Producción<br/>📝"]:::todo
     F5 --> F6["6 · Distribución<br/>📝"]:::todo
     classDef done fill:#1f883d,color:#fff,stroke:#1f883d
@@ -23,7 +23,7 @@ flowchart LR
 | 1 | **Fundaciones** | Dinero, monedas, tipo de cambio, IVA, libro de partida doble, almacenamiento SQLite + PostgreSQL, API con configuración inicial, login y usuarios, CI | [phase-1-foundations](superpowers/plans/2026-12-16-phase-1-foundations.md) | ✅ 13/13 tareas |
 | 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | [phase-2-buy-sell](superpowers/plans/2026-12-17-phase-2-buy-sell.md) | ✅ 23/23 tareas |
 | 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA, régimen fiscal con ISR estimado, y los pendientes de la Fase 2 (fechas de salidas de inventario, avisos, series reutilizables, paginación) | [phase-3-reports](superpowers/plans/2026-12-17-phase-3-reports.md) | ✅ 25/25 tareas |
-| 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés | — | 📝 |
+| 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés, respaldo, sesiones de todos los usuarios para el dueño, mudanza de SQLite a PostgreSQL, y los pendientes de la Fase 3 (reportes sin caché, límite de renders, etiquetas del Sankey, `/docs` sin internet) | [phase-4-desktop](superpowers/plans/2026-12-18-phase-4-desktop.md) | 🔄 1/34 tareas |
 | 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida | — | 📝 |
 | 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue, README | — | 📝 |
 
@@ -105,16 +105,56 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T24 | PDF de los otros siete reportes y el paquete completo | [#72](https://github.com/DanielS0720/GridFlow/pull/72) | ✅ |
 | T25 | Escenario de un trimestre, documentación y tiempos | [#73](https://github.com/DanielS0720/GridFlow/pull/73) | ✅ |
 
+## Fase 4 — detalle
+
+| Tarea | Qué hace | PR | Estado |
+|-------|----------|----|--------|
+| T1 | Decisiones del dueño y hoja de ruta de la Fase 4 | [#76](https://github.com/DanielS0720/GridFlow/pull/76) | ✅ |
+| T2 | Reportes JSON y logo sin caché, y límite de renders pesados de PNG y PDF (M3, M4) | — | 📝 |
+| T3 | Sankey: agrupar las categorías pequeñas en "Otros" (D7-C) | — | 📝 |
+| T4 | Sankey: margen exterior y etiquetas que no se encimen, calculados en `core` (I3) | — | 📝 |
+| T5 | `/docs` funciona sin internet, con Swagger UI incluido (D8-B) | — | 📝 |
+| T6 | Tasas de IVA de la instalación como campo de la configuración | — | 📝 |
+| T7 | Los tipos de la API se pueden escribir y leer en ambos sentidos (D2-B) | — | 📝 |
+| T8 | Respaldo de la base SQLite que descarga el dueño (Q1) | — | 📝 |
+| T9 | El dueño ve y cierra las sesiones de todos los usuarios (Q4) | — | 📝 |
+| T10 | Herramienta de mudanza de SQLite a PostgreSQL, con punto de paro si la copia no es exacta (Q2) | — | 📝 |
+| T11 | Cliente de la API: errores, regla de la URL, versiones e inicio de sesión | — | 📝 |
+| T12 | Cliente de la API: catálogos, operaciones, configuración, usuarios, sesiones y respaldo | — | 📝 |
+| T13 | Cliente de la API: reportes y descargas | — | 📝 |
+| T14 | Montos: de texto a centavos enteros y de vuelta, en `core` (D6-A) | — | 📝 |
+| T15 | Esqueleto de la app: motor de dibujo, fuentes, "Acerca de", traducciones y CI de Linux (D1-A, D4-A) | — | 📝 |
+| T16 | Carpetas de datos, una sola app abierta y preferencias | — | 📝 |
+| T17 | API incrustada para el modo local | — | 📝 |
+| T18 | Almacén seguro de la sesión; sin almacén, no se guarda (D3-B) | — | 📝 |
+| T19 | Arranque: modo, versión, configuración inicial, inicio y cierre de sesión (D5-A) | — | 📝 |
+| T20 | Estructura de la app: menú por rol, idioma en caliente, errores y fin de sesión | — | 📝 |
+| T21 | Ayuda contextual en español e inglés | — | 📝 |
+| T22 | Catálogos: productos, categorías, contactos y cuentas de dinero | — | 📝 |
+| T23 | Ventas y compras | — | 📝 |
+| T24 | Gastos, devoluciones y descuentos | — | 📝 |
+| T25 | Cobros, pagos, transferencias y movimientos del dueño | — | 📝 |
+| T26 | Ajustes de inventario, activos fijos y apertura | — | 📝 |
+| T27 | Operaciones: lista, detalle, cancelar y "Corregir" | — | 📝 |
+| T28 | Tablero: KPIs y Sankey del mes con detalle al pasar el mouse | — | 📝 |
+| T29 | Reportes: ver y descargar | — | 📝 |
+| T30 | Configuración I: negocio, marca, logo, moneda, impuestos, régimen y tipo de cambio | — | 📝 |
+| T31 | Configuración II: cierre de periodo, usuarios, contraseña del dueño y el panel "Mi cuenta" (sesiones propias y preferencias de la app, para todos los roles) | — | 📝 |
+| T32 | Respaldo, sesiones y mudanza a un servidor desde la app (Q1, Q2, Q4) | — | 📝 |
+| T33 | Medir memoria, tiempo de dibujo y calidad de las curvas (D1-A, D9-B) | — | 📝 |
+| T34 | Escenario completo, tiempos, documentación y hoja de ruta | — | 📝 |
+
 ## Decisiones pendientes del dueño
 
 | Tema | Por qué importa | Cuándo decidir |
 |------|-----------------|----------------|
 | ~~Límite de intentos de login~~ | **Decidido (2A):** por IP y por usuario, con bloqueo temporal y respuesta 429 | Se implementa antes del modo servidor (Fase 6) |
-| Documentación `/docs` sin internet | Hoy la pantalla de `/docs` descarga su código de un CDN; en la app de escritorio sin internet no cargaría | Fase 4 |
+| ~~Documentación `/docs` sin internet~~ | **Decidido (D8-B):** Swagger UI con sus archivos incluidos en el programa, en lugar de Scalar con su CDN; cambia el aspecto de `/docs` | Se implementa en la Fase 4 (T5) |
 | ~~Checks obligatorios en `develop`~~ | **Decidido:** `lint` y `test-linux` obligatorios; Windows y macOS corren sin bloquear; el dueño puede saltar la regla (fallback Docker) | Activo desde 2026-12-17 |
 | Cuenta bot para los agentes | Hoy los agentes usan tu cuenta de GitHub | Opcional |
 | ~~Régimen fiscal~~ | **Decidido:** selector en la configuración con presets (RESICO PF, Actividad Empresarial, persona moral general) y opción "sin régimen" | Se implementa en la Fase 3 (T10 y T14) |
 | ~~Plan de la Fase 3 (Reportes)~~ y decisiones D1–D7 | **Aprobadas el 2026-12-18:** D1-A (salidas con fecha atrasada solo de capas con fecha ≤ la de la salida), D2-B (aviso de tipo de cambio contra el último registrado, 10 %), D3-A (con ISR estimado, la utilidad neta usa solo el estimado), D4-A (la BD suma, Rust arma el reporte), D5-A (fuente Inter), D6-A (logo dentro de la BD), D7-A (siempre calcular al pedir) | Aplicadas en la Fase 3. D7-A medido en T25 y en la revisión final (compilación release, SQLite / PostgreSQL). Con los índices de la migración 0010, con ~1 año de una tienda (2,000 líneas de compra y 20,000 de venta) el reporte de inventario tarda 0.10 s / 0.04 s y el paquete PDF anual 0.45 s / 0.26 s; con 4 veces ese volumen (8,000 y 80,000 líneas), 0.63 s / 0.44 s y 1.6 s / 0.9 s: el paquete en SQLite ya se acerca a los 2 s. Sin esos índices, el inventario tardaba 2.8 s / 5.7 s con 1 año y 215 s / 130 s con 4 |
+| ~~Plan de la Fase 4 (App de escritorio)~~ y decisiones D1–D9 | **Aprobadas el 2026-12-18 (§18 puntos 21 a 35):** D1-A (FemtoVG y, si falla, modo por software), D2-B (crate `gridflow-client`), D3-B (sin almacén seguro, la sesión no se guarda; reemplaza el "archivo cifrado" del §6), D4-A (traducción con `@tr()` y archivos `.po`), D5-A (pruebas sin ventana), D6-A (montos con "." y ","; otro formato, en un fork), D7-C (agrupar en "Otros" y acomodar etiquetas: 3 %, máximo 8 nodos), D8-B (Swagger UI incluido), D9-B (≤ 150 MB en reposo, optimizando lo más posible). También: respaldo y mudanza a PostgreSQL en la Fase 4 (la mudanza pasa a la Fase 5 si la copia no puede ser exacta, T10), solo el dueño cambia contraseñas y ve y cierra todas las sesiones, ventana mínima de 1280 × 720 | Se aplican en la Fase 4; D9 se mide en T33. Detalle en el §18 del diseño. El punto 36 (panel "Mi cuenta" para todos los roles) es una propuesta del agente que el dueño aún puede vetar |
 | ~~Release v0.2.0~~ | Primera versión en `main` (fases 1 y 2) | ✅ 2026-12-18 |
 
 ## Cómo funciona el loop

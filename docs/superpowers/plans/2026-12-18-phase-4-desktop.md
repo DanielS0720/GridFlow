@@ -197,11 +197,15 @@ Son prácticas de seguridad o de bajo nivel que el plan ya aplica:
 
 Las 1–12 no las vetaste. Las 13–17 son nuevas: salen de tus respuestas sobre respaldo, mudanza y sesiones, y también puedes vetarlas:
 
-13. **El respaldo es solo para el dueño y solo para SQLite.** La API da el archivo completo de la base local, copiado "en línea" (una foto consistente aunque alguien esté registrando una venta en ese momento). En PostgreSQL la API responde que se use `pg_dump`, la herramienta estándar de PostgreSQL, y el README explica cómo (Tarea 8).
+13. **El respaldo es solo para el dueño y solo para SQLite.** La API da el archivo completo de la base local, copiado con `VACUUM INTO` de SQLite (una foto consistente aunque alguien esté registrando una venta en ese momento; es el mismo mecanismo del respaldo automático antes de migrar, en lugar de la "API de respaldo en línea" que menciona el §9). En PostgreSQL la API responde que se use `pg_dump`, la herramienta estándar de PostgreSQL, y el README explica cómo (Tarea 8).
 14. **La mudanza a PostgreSQL es un comando de terminal y también un botón en la app (modo local).** El comando es `gridflow-api migrate-to-postgres`; el botón llama a la misma función de la API. Esto respeta el §5.1 ("la app nunca toca la base"): quien lee el SQLite y escribe en PostgreSQL es el código de la API, que en modo local ya corre dentro de la app; la pantalla solo pide la dirección y muestra el avance (Tareas 10 y 32).
 15. **La mudanza no copia las sesiones:** después de mudarse, cada usuario vuelve a iniciar sesión (con su misma contraseña). Así ningún token viejo sirve en el servidor nuevo.
 16. **La mudanza nunca modifica el archivo SQLite:** lo abre en solo lectura, saca antes un respaldo junto a él, y solo acepta una base PostgreSQL vacía de GridFlow. Si el SQLite viene de una versión anterior, primero hay que abrirlo una vez con esta versión de GridFlow (la app o la API lo actualizan con su respaldo automático); la herramienta no lo actualiza por su cuenta.
 17. **La dirección de PostgreSQL lleva contraseña:** el comando la acepta en `--postgres`, pero el README recomienda la variable `GRIDFLOW_TARGET_DATABASE_URL`, porque otros usuarios de la máquina pueden ver los argumentos de un programa en ejecución. Nunca se imprime la contraseña. En la app, la dirección no se guarda en ningún archivo.
+
+La 18 salió de la revisión del plan, después de tu aprobación; también puedes vetarla (§18 del diseño, punto 36):
+
+18. **Panel "Mi cuenta" en el encabezado, para todos los roles.** El capturista y el lector no tienen Configuración, pero sí deben poder ver y cerrar sus propias sesiones y cambiar las preferencias de la app (idioma, modo de compatibilidad gráfica, cambiar de modo). El panel también dice "solo un dueño cambia contraseñas" (Q3). Las herramientas solo del dueño (respaldo, todas las sesiones, mudanza a un servidor, usuarios) se quedan en Configuración (Tareas 20, 31 y 32).
 
 ### Respuestas del dueño (2026-12-18)
 
@@ -271,7 +275,7 @@ crates/desktop/          # gridflow-desktop, binary `gridflow`
   ui/app.slint           # AppWindow: screen switcher
   ui/theme.slint, ui/messages.slint (global Messages), ui/help.slint
   ui/widgets/{money_field,date_field,data_table,toast,help_button,sankey}.slint
-  ui/screens/{mode,setup,login,incompatible,shell,dashboard,catalogs,documents,settlements,assets,operations,reports,settings,users,maintenance,about}.slint
+  ui/screens/{mode,setup,login,incompatible,shell,dashboard,catalogs,documents,settlements,assets,operations,reports,settings,users,my_account,maintenance,about}.slint
   lang/es/LC_MESSAGES/gridflow-desktop.po
   src/main.rs, src/lib.rs
   src/paths.rs           # AppPaths, InstanceLock
@@ -280,10 +284,15 @@ crates/desktop/          # gridflow-desktop, binary `gridflow`
   src/embedded.rs        # EmbeddedApi
   src/bridge.rs          # Runtime handle, spawn_ui
   src/files.rs           # FilePicker, RfdPicker, FakePicker
+  src/help.rs            # HelpTopic, ALL, key (§11)
   src/sankey_view.rs     # SankeyScene from the income-statement JSON
-  src/controller/{mod,startup,catalogs,documents,settlements,assets,operations,dashboard,reports,settings,users,maintenance}.rs
-  tests/ui.rs + tests/ui/{common,startup,shell,sale,dashboard,scenario}.rs
+  src/controller/{mod,startup,catalogs,documents,settlements,assets,operations,dashboard,reports,settings,users,my_account,maintenance}.rs
+  tests/ui.rs + tests/ui/{common,about,i18n,startup,shell,sale,dashboard,scenario}.rs
+                         # about.rs: the Slint credit; i18n.rs: runtime language and help texts (testing backend)
+  tests/i18n.rs          # plain .po scan only: every @tr msgid has a Spanish msgstr
   tests/controllers.rs + tests/controllers/*.rs
+                         # incl. pg.rs: PostgreSQL test database helper
+  examples/seed_demo.rs  # a year of demo data for the memory measurement (D9)
 docker/ci.Dockerfile     # rust image + the Linux packages Slint needs
 scripts/linux-deps.sh    # the apt packages, shared by GitHub CI and the Docker image
 scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
@@ -301,14 +310,14 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
 
 **Interfaces:** none (docs).
 
-- [ ] **Step 1:** Append to spec §18 a block headed `**2026-12-18, al aprobar el plan de la Fase 4** [Decisión del dueño]:`, numbered from 21, in Spanish:
+- [x] **Step 1:** Append to spec §18 a block headed `**2026-12-18, al aprobar el plan de la Fase 4** [Decisión del dueño]:`, numbered from 21, in Spanish:
   - one item per D1–D9 with the owner's choice and one line on what was discarded and why: D1-A, D2-B, D3-B, D4-A, D5-A, D6-A (with the owner's remark that another format belongs in a fork), D7-C with its exact numbers, D8-B, D9-B (≤ 150 MB idle, with the owner's instruction to optimise as far as possible below it);
   - D3's item states that it **replaces** the "archivo cifrado" fallback of §6 (without a secure store the session is not kept);
   - one item for the agent decisions the owner did not veto, listed by number (1–17, minus any of 13–17 the owner vetoes before this task runs), naming the new ones in a few words: 13 backup owner-only and SQLite-only (`pg_dump` for PostgreSQL), 14 migration as a command and an app action that calls the API's code (consistent with §5.1), 15 sessions not migrated, 16 source never modified and must already be on the current schema, 17 the PostgreSQL URL preferably from `GRIDFLOW_TARGET_DATABASE_URL`;
   - the answers to the open questions: Q1 the backup button and export endpoint are built in Phase 4; Q2 the SQLite → PostgreSQL tool is built in Phase 4 if the copy can be exact, otherwise in Phase 5; Q3 only the owner changes passwords (capturista and lector cannot change their own; nothing is built); Q4 the owner sees and closes every user's sessions; the minimum window size is 1280 × 720;
   - in §9, the two `[Propuesta]` marks of "Herramienta de migración" and "Respaldos" become `[Decisión del dueño: Fase 4, §18 punto N]` with the item number of Q1/Q2. In §6, the "archivo cifrado" sentence gets `[Reemplazado: §18 punto N]` with D3's item number (the text stays, the mark points to the decision).
-- [ ] **Step 2:** ROADMAP: Phase 4 row → plan link, 🔄, `0/34 tareas`. Add a "Fase 4 — detalle" table (T1–T34, one Spanish line each). In "Decisiones pendientes del dueño", mark the `/docs` row as decided (D8), add the D1–D9 status row as approved, and mark the backup and migration rows (if present) as decided for Phase 4.
-- [ ] **Step 3:** Commit `docs: record owner decisions and plan phase 4`.
+- [x] **Step 2:** ROADMAP: Phase 4 row → plan link, 🔄, `0/34 tareas`. Add a "Fase 4 — detalle" table (T1–T34, one Spanish line each). In "Decisiones pendientes del dueño", mark the `/docs` row as decided (D8), add the D1–D9 status row as approved, and mark the backup and migration rows (if present) as decided for Phase 4.
+- [x] **Step 3:** Commit `docs: record owner decisions and plan phase 4`.
 
 ---
 
@@ -592,7 +601,7 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
 ### Task 15: Desktop crate skeleton, renderer, fonts, About, translations and Linux CI (D1, D4)
 
 **Files:**
-- Create: `crates/desktop/{Cargo.toml,build.rs}`, `crates/desktop/src/{main,lib}.rs`, `crates/desktop/ui/{app,theme,messages}.slint`, `crates/desktop/ui/screens/about.slint`, `crates/desktop/lang/es/LC_MESSAGES/gridflow-desktop.po`, `crates/desktop/tests/{ui.rs,ui/common.rs,ui/about.rs}`, `crates/desktop/tests/i18n.rs`, `scripts/linux-deps.sh`, `docker/ci.Dockerfile`
+- Create: `crates/desktop/{Cargo.toml,build.rs}`, `crates/desktop/src/{main,lib}.rs`, `crates/desktop/ui/{app,theme,messages}.slint`, `crates/desktop/ui/screens/about.slint`, `crates/desktop/lang/es/LC_MESSAGES/gridflow-desktop.po`, `crates/desktop/tests/{ui.rs,ui/common.rs,ui/about.rs,ui/i18n.rs}`, `crates/desktop/tests/i18n.rs` (plain `.po` scan only), `scripts/linux-deps.sh`, `docker/ci.Dockerfile`
 - Modify: workspace `Cargo.toml` (member), `.github/workflows/ci.yml` (`lint` and `test-linux` run `bash scripts/linux-deps.sh` first), `docker-compose.ci.yml` (`build: docker/ci.Dockerfile` instead of `image:`), `README.md`, `README.es.md` (Slint licence and credit)
 
 **Interfaces:**
@@ -608,7 +617,7 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
   - `tests/ui/common.rs`: `init()` (`i_slint_backend_testing::init_integration_test_with_system_time()` once per thread), `run_until(cond: impl Fn() -> bool, timeout: Duration)` (a 10 ms `slint::Timer` polls `cond` and calls `slint::quit_event_loop`; panics on timeout), `button(app, label) -> ElementHandle`, `click(app, label)`, `type_into(app, label, text)`, `text_of(app, label) -> String`.
   - `scripts/linux-deps.sh`: `apt-get install -y --no-install-recommends` of the packages the build needs. Start from Slint's documented list (`pkg-config libfontconfig1-dev libxkbcommon-dev`); build `gridflow-desktop` in a clean `rust:1.100.1-bookworm` container and keep exactly what the build asks for, one comment per package.
 
-- [ ] **Step 1: Write the failing tests:** `tests/ui/about.rs::about_shows_made_with_slint` (testing backend: `AboutWindow` has an element of type `AboutSlint` and the version text equals `env!("CARGO_PKG_VERSION")`); `renderer_choice_rules`; `tests/i18n.rs::po_translates_every_tr_string` (scan `ui/**/*.slint` for `@tr("…")` msgids, including `{}` placeholders and escaped quotes; every msgid has a non-empty `msgstr` in the es `.po` with the same placeholders); `tests/i18n.rs::spanish_is_selected_at_runtime` (testing backend: after `set_language("es")`, `Messages.error-text("network", "")` is the Spanish text; after `set_language("en")`, the English one).
+- [ ] **Step 1: Write the failing tests:** `tests/ui/about.rs::about_shows_made_with_slint` (testing backend: `AboutWindow` has an element of type `AboutSlint` and the version text equals `env!("CARGO_PKG_VERSION")`); `renderer_choice_rules`; `tests/i18n.rs::po_translates_every_tr_string` (scan `ui/**/*.slint` for `@tr("…")` msgids, including `{}` placeholders and escaped quotes; every msgid has a non-empty `msgstr` in the es `.po` with the same placeholders); `tests/ui/i18n.rs::spanish_is_selected_at_runtime` (testing backend: after `set_language("es")`, `Messages.error-text("network", "")` is the Spanish text; after `set_language("en")`, the English one).
 - [ ] **Step 2:** `cargo test -p gridflow-desktop` → fail. **Step 3:** implement.
 - [ ] **Step 4:** `cargo test -p gridflow-desktop` → pass; `bash scripts/ci.sh lint` → pass; Docker CI → exit 0.
 - [ ] **Step 5: Measure the CI impact.** Record in the PR: the cold and warm `cargo build -p gridflow-desktop` times, the `test-linux` and `lint` job times before (last `develop` run) and after, and the Docker CI warm time. If warm `test-linux` exceeds 12 minutes, stop and report to the owner before merging.
@@ -712,9 +721,10 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
   - `pub fn handle_error(error: &ClientError) -> UiError` (`enum UiError { SessionEnded, Message { code: String, fallback: String } }`); every controller result goes through it; `SessionEnded` deletes the stored token and switches to the login screen with `LoginNotice::SessionEnded`.
   - `MoneyField` widget: a `LineEdit` with `in property <string> currency`, `in property <int> minor-units`, `callback edited(string)`, and an error line; parsing happens in Rust (`parse_amount`), never in Slint.
   - `DateField`: a `LineEdit` (`AAAA-MM-DD`) with Slint's `DatePickerPopup`.
-  - Header: business name and logo, brand colour (§8.4), user and role, language switch (es/en, saved to `Prefs`, applied with `set_language`), "Acerca de", "Cerrar sesión".
+  - Header: business name and logo, brand colour (§8.4), user and role, language switch (es/en, saved to `Prefs`, applied with `set_language`), "Mi cuenta" (every role; agent decision 18), "Acerca de", "Cerrar sesión".
+  - "Mi cuenta" entry point: a header button that raises `callback open-my-account()` and toggles `AppWindow.my-account-open` (`in-out property <bool>`, forwarded to the shell). `ui/screens/shell.slint` declares the side panel slot, titled "Mi cuenta" and shown while `my-account-open` is true. The slot is empty until Task 31 puts `MyAccountPanel` in it (own sessions, app preferences, the password note).
 
-- [ ] **Step 1: Write the failing tests:** controllers `screens_by_role` (viewer has no Sales; bookkeeper has no Settings; owner has all 16); `unauthenticated_becomes_session_ended` (and the stored token is deleted from the `MemoryStore`); UI `ui/shell.rs::viewer_sees_no_write_actions` (no "Nueva venta"/"New sale" button for a viewer); `ui/shell.rs::switch_language_at_runtime` (nav labels change from English to Spanish and back without restarting; the choice is in `Prefs`); `ui/shell.rs::expired_session_returns_to_login` (revoke the token through another client, trigger a refresh → login screen with the session-ended notice).
+- [ ] **Step 1: Write the failing tests:** controllers `screens_by_role` (viewer has no Sales; bookkeeper has no Settings; owner has all 16); `unauthenticated_becomes_session_ended` (and the stored token is deleted from the `MemoryStore`); UI `ui/shell.rs::viewer_sees_no_write_actions` (no "Nueva venta"/"New sale" button for a viewer); `ui/shell.rs::every_role_has_my_account_entry` (an owner, a bookkeeper and a viewer each have a "Mi cuenta"/"My account" header button, and pressing it opens the panel slot); `ui/shell.rs::switch_language_at_runtime` (nav labels change from English to Spanish and back without restarting; the choice is in `Prefs`); `ui/shell.rs::expired_session_returns_to_login` (revoke the token through another client, trigger a refresh → login screen with the session-ended notice).
 - [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
 - [ ] **Step 5:** Commit `feat(desktop): app shell, role navigation and runtime language switch`.
 
@@ -725,7 +735,7 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
 **Files:**
 - Create: `crates/desktop/ui/help.slint`, `crates/desktop/ui/widgets/help_button.slint`, `crates/desktop/src/help.rs`
 - Modify: the es `.po`
-- Test: `crates/desktop/tests/i18n.rs`
+- Test: `crates/desktop/tests/ui/i18n.rs` (testing backend), `crates/desktop/tests/i18n.rs` (plain)
 
 **Interfaces:**
 - Produces:
@@ -733,7 +743,7 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
   - `help.slint`: `export global Help { pure public function title(key: string) -> string; pure public function body(key: string) -> string; }` (every text `@tr`). Each body answers "¿Qué es esto y cómo afecta mis números?" with a worked example with numbers (§11). The `EstimatedIsr` body says it is an estimate, not the tax owed (§4).
   - `HelpButton { in property <string> topic; }` opens a side panel; each screen places it next to the concept (Tasks 22–31 use these keys).
 
-- [ ] **Step 1: Write the failing tests:** `every_help_topic_has_both_languages` (testing backend: for each `HelpTopic::ALL`, title and body non-empty in en and es, bodies differ between languages, each body contains a digit); `help_keys_are_unique`.
+- [ ] **Step 1: Write the failing tests:** `tests/ui/i18n.rs::every_help_topic_has_both_languages` (testing backend: for each `HelpTopic::ALL`, title and body non-empty in en and es, bodies differ between languages, each body contains a digit); `tests/i18n.rs::help_keys_are_unique` (plain).
 - [ ] **Step 2:** fail. **Step 3:** write the texts. **Step 4:** pass, plus `po_translates_every_tr_string`.
 - [ ] **Step 5:** Commit `feat(desktop): contextual help for every accounting concept`.
 
@@ -889,22 +899,26 @@ Each screen task: a controller with plain Rust view data and form types, its `.s
 
 ---
 
-### Task 31: Settings II: period close, users, owner password reset (§18 item 3), app preferences
+### Task 31: Settings II: period close, users, owner password reset (§18 item 3), "Mi cuenta" panel
 
 **Files:**
-- Create: `crates/desktop/src/controller/users.rs`, `crates/desktop/ui/screens/users.slint`, `crates/desktop/tests/controllers/users.rs`
-- Modify: `crates/desktop/src/controller/settings.rs`, `crates/desktop/ui/screens/settings.slint`
+- Create: `crates/desktop/src/controller/users.rs`, `crates/desktop/ui/screens/users.slint`, `crates/desktop/tests/controllers/users.rs`, `crates/desktop/src/controller/my_account.rs`, `crates/desktop/ui/screens/my_account.slint`, `crates/desktop/tests/controllers/my_account.rs`
+- Modify: `crates/desktop/src/controller/settings.rs`, `crates/desktop/ui/screens/settings.slint`, `crates/desktop/ui/screens/shell.slint` (the "Mi cuenta" slot declared there by Task 20, bound to `AppWindow.my-account-open`, gets `MyAccountPanel`), `ui/messages.slint`, the es `.po`
 
 **Interfaces:**
-- Consumes: Task 12 (`close_period`, `users`, `create_user`, `update_user`, `set_password`).
+- Consumes: Task 11 (`sessions`, `revoke_session`), Task 12 (`close_period`, `users`, `create_user`, `update_user`, `set_password`), Task 16 (`Prefs`, `Mode`, `AppPaths`), Task 18 (`SecretStore`), Task 19 (`Session`, `StartupState`, `LoginNotice`, `logout`), Task 20 (the "Mi cuenta" header button and the panel slot in `shell.slint`, `screens_for`, `can_administer`, `handle_error`).
 - Produces:
   - `ClosePeriodForm { through: String }` → `ClosePeriodRequest`; the screen shows `closed_through`, explains with `HelpTopic::PeriodClose` that the close cannot be undone, and asks for confirmation by typing the month name.
   - `UserForm` → `CreateUserRequest` (password twice, 10–128 characters); role and active toggles → `UpdateUserRequest`; `last_owner` explained.
-  - `PasswordResetForm { user_id, password, password_again }` → `SetPasswordRequest` (the owner-password-reset screen of §18 item 3: an owner sets a new password for any user, another owner included). Resetting one's own password ends the session → login with `LoginNotice::PasswordChanged`. The screen also says that when no owner can sign in, `gridflow-api reset-owner <usuario>` is run on the server or the PC (§18 item 3). Only owners change passwords (Q3): a bookkeeper or viewer has no password option anywhere in the app, their own included; the users screen tells them to ask an owner.
-  - App preferences: language (Task 20), "modo de compatibilidad gráfica" (`Prefs.software_renderer`, applied at next start, D1), and "cambiar de modo" (back to the mode picker; logs out first).
-- [ ] **Step 1: Write the failing tests:** `close_period_needs_confirmation`; `future_month_close_shows_the_api_message`; `create_user_and_change_role`; `last_owner_is_explained`; `owner_resets_another_owners_password` (the other owner's old token → `Unauthenticated`); `resetting_own_password_returns_to_login`; `non_owner_has_no_password_option` (the users view for a bookkeeper and a viewer offers no password action).
+  - `PasswordResetForm { user_id, password, password_again }` → `SetPasswordRequest` (the owner-password-reset screen of §18 item 3: an owner sets a new password for any user, another owner included). Resetting one's own password ends the session → login with `LoginNotice::PasswordChanged`. The screen also says that when no owner can sign in, `gridflow-api reset-owner <usuario>` is run on the server or the PC (§18 item 3). Only owners change passwords (Q3): a bookkeeper or viewer has no password option anywhere in the app, their own included; the "Mi cuenta" panel tells them to ask an owner.
+  - "Mi cuenta" panel (agent decision 18; every role; opened from the Task 20 header button, in the slot of `shell.slint` shown while `AppWindow.my-account-open`): `MyAccountPanel` in `ui/screens/my_account.slint`, driven by `controller/my_account.rs`.
+    - View: `pub struct MyAccountView { pub sessions: Vec<SessionRow>, pub language: String, pub software_renderer: bool, pub show_password_note: bool /* true for every role */, pub show_users_link: bool /* owners only: points to the users screen */ }`; `MyAccountView::new(role: Role, sessions: Vec<SessionRow>, prefs: &Prefs) -> MyAccountView`; `load_my_account(session: &Session, prefs: &Prefs) -> Result<MyAccountView, UiError>` (calls `load_own_sessions`). The view has no password action for any role.
+    - Own sessions: `pub struct SessionRow { pub id: Uuid, pub user: Option<String> /* "Display name (username)"; set only in the owner's all-sessions view of Task 32 */, pub role: Option<Role>, pub created_at: String, pub last_seen_at: String, pub expires_at: String, pub user_agent: String, pub current: bool }`; `load_own_sessions(session: &Session) -> Result<Vec<SessionRow>, UiError>` (`sessions`; `user` and `role` are `None`); `close_own_session(session: &Session, row: &SessionRow) -> Result<(), UiError>` (`revoke_session`; closing the current session goes to the login screen with `LoginNotice::SessionEnded`). The list refreshes after each close. Owners see their own sessions here too; every user's sessions are in Task 32's Configuración tab.
+    - App preferences: language (the same setter as the Task 20 header switch), "modo de compatibilidad gráfica" (`Prefs.software_renderer`, applied at next start, D1), and "cambiar de modo" (back to the mode picker; logs out first): `pub async fn change_mode(current: Session, prefs: &mut Prefs, paths: &AppPaths, secrets: &dyn SecretStore) -> Result<StartupState, UiError>` (`logout` of Task 19 deletes the stored token, `prefs.mode = None` is saved, returns `StartupState::ChooseMode`).
+    - The password note, `@tr("Only an owner changes passwords; ask an owner if you need yours changed")`, shown to every role (es: "Solo un dueño cambia contraseñas; pídele a un dueño que cambie la tuya"). Owners also get a pointer to the users screen.
+- [ ] **Step 1: Write the failing tests:** `close_period_needs_confirmation`; `future_month_close_shows_the_api_message`; `create_user_and_change_role`; `last_owner_is_explained`; `owner_resets_another_owners_password` (the other owner's old token → `Unauthenticated`); `resetting_own_password_returns_to_login`; `non_owner_has_no_password_option` (`screens_for` a bookkeeper and a viewer has no `Screen::Users`; their `MyAccountView` has `show_password_note` true and `show_users_link` false; an owner's has `show_users_link` true); `bookkeeper_sees_own_sessions_in_my_account` (a bookkeeper signed in twice and an owner signed in: `load_own_sessions` returns exactly the bookkeeper's two sessions, `user` is `None`, `current` marks the one in use, and the owner's session is not listed); `closing_own_current_session_from_my_account_returns_to_login` (`SessionEnded`, the stored token is deleted); `change_mode_logs_out_and_clears_the_mode` (the token is gone from the `MemoryStore`, `Prefs.mode` is `None` on disk, the state is `ChooseMode`).
 - [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(desktop): period close, users and password reset`.
+- [ ] **Step 5:** Commit `feat(desktop): period close, users, password reset and my-account panel`.
 
 ---
 
@@ -915,16 +929,16 @@ Each screen task: a controller with plain Rust view data and form types, its `.s
 - Modify: `crates/desktop/ui/screens/settings.slint` (the "Respaldo y sesiones" tab), `ui/messages.slint`, the es `.po`, `crates/desktop/Cargo.toml` (dev: `gridflow-store-postgres`, `sqlx` with `postgres`, for the helper)
 
 **Interfaces:**
-- Consumes: Task 12 (`sessions`, `revoke_session`, `all_sessions`, `revoke_any_session`, `backup`); Task 8 (`gridflow_api::backup_file_name`); Task 10 (`gridflow_api::migrate::{sqlite_to_postgres, MigrateProgress, MigrationSummary, MigrateError}`); Tasks 16 (`Prefs`, `Mode`), 17 (`EmbeddedApi`), 18 (`SecretStore`), 19 (`connect`, `Backend`, `Session`), 20 (`handle_error`), 29 (`FilePicker`).
+- Consumes: Task 12 (`all_sessions`, `revoke_any_session`, `backup`); Task 31 (`SessionRow`; the "Mi cuenta" panel already lists and closes every role's own sessions); Task 8 (`gridflow_api::backup_file_name`); Task 10 (`gridflow_api::migrate::{sqlite_to_postgres, MigrateProgress, MigrationSummary, MigrateError}`); Tasks 16 (`Prefs`, `Mode`), 17 (`EmbeddedApi`), 18 (`SecretStore`), 19 (`connect`, `Backend`, `Session`), 20 (`handle_error`), 29 (`FilePicker`).
 - Produces:
   - `pub struct MaintenanceView { pub show_backup: bool, pub show_all_sessions: bool, pub show_move_to_server: bool }`; `MaintenanceView::new(role: Role, mode: &Mode) -> MaintenanceView` (backup and all sessions: owners only; move to server: owners in local mode only).
-  - Sessions: `pub struct SessionRow { pub id: Uuid, pub user: Option<String> /* "Display name (username)", owners only */, pub role: Option<Role>, pub created_at: String, pub last_seen_at: String, pub expires_at: String, pub user_agent: String, pub current: bool }`; `load_sessions(session: &Session) -> Result<Vec<SessionRow>, UiError>` (owner → `all_sessions`, grouped by user, own first; others → `sessions`); `close_session(session: &Session, row: &SessionRow) -> Result<(), UiError>` (owner → `revoke_any_session`; others → `revoke_session`). Closing one's own current session goes to the login screen with `LoginNotice::SessionEnded`. The list refreshes after each close.
+  - All sessions (owners only; the "Respaldo y sesiones" tab of Configuración): `load_all_sessions(session: &Session) -> Result<Vec<SessionRow>, UiError>` (`all_sessions`, grouped by user, own first; `user` and `role` set; `SessionRow` is Task 31's); `close_any_session(session: &Session, row: &SessionRow) -> Result<(), UiError>` (`revoke_any_session`). Closing one's own current session goes to the login screen with `LoginNotice::SessionEnded`. The list refreshes after each close. A capturista or lector has no such list: their own sessions are in "Mi cuenta" (Task 31).
   - Backup ("Respaldo", owners only): `backup(session: &Session, picker: &dyn FilePicker, lang: Lang, today: NaiveDate) -> Result<Option<PathBuf>, UiError>`: suggests `backup_file_name(lang, today)`, `None` when the dialog is cancelled, else `client.backup(Some(lang), path)` with a busy state; success shows the path and size. On a PostgreSQL server, `backup_not_supported` shows `Messages.error-text("backup_not_supported")`: "Este servidor guarda los datos en PostgreSQL; respáldalo con `pg_dump` (ver README)".
   - Move to a server ("Mudar a servidor (PostgreSQL)", owners in local mode only): `pub struct MoveForm { pub pg_url: String, pub understood: bool }`; the screen explains in plain words what happens (the local file is copied, not moved, and stays as it is; a backup is made next to it; the target must be an empty PostgreSQL database; sessions are not copied, so everyone signs in again with the same password; the app's local API pauses during the copy) and needs the "entiendo" box ticked. The URL field hides its text like a password field and is never saved to `Prefs` or logged (agent decision 17).
   - `pub async fn move_to_postgres(backend: &mut Backend, database: &Path, banxico: Option<BanxicoConfig>, form: &MoveForm, progress: impl Fn(MigrateProgress) + Send + Sync + 'static) -> Result<MigrationSummary, UiError>`: stops the embedded API (no writes during the copy), runs `sqlite_to_postgres(database, &form.pg_url, &progress)` on the Tokio runtime, then starts the embedded API again on the same file whatever the outcome (the client's base URL is updated, as in Task 30). Progress goes to a progress bar with the table name through `slint::invoke_from_event_loop`. Each `MigrateError::code()` has a `Messages.error-text` (`target_not_empty`, `source_schema`, `not_postgres`, `inexact`, `mismatch`, `source_missing`, `source_not_initialized`; others → the API message).
   - After success the screen shows the summary (rows per table, sessions not copied, where the backup is) and two choices. "Seguir en modo local": nothing changes; a note says that what is recorded locally from now on will not be on the server. "Cambiar a modo servidor": asks for the **server's** URL (the GridFlow API started with `GRIDFLOW_DATABASE_URL` pointing to that PostgreSQL, which the screen explains is not the PostgreSQL address, with the README link); `switch_to_remote(url: &str, prefs: &mut Prefs, paths: &AppPaths, secrets: &dyn SecretStore, current: Session) -> Result<StartupState, UiError>` checks it with `connect` (health, compatibility, initialized), logs out of the local session (its token is deleted), stops the embedded API, saves `Prefs.mode = Remote { url }` only after the check passes, and returns the login state for the server.
   - `tests/controllers/pg.rs`: `fresh_pg_database() -> Option<PgTestDatabase { url: String }>` — like the API tests: `GRIDFLOW_TEST_PG_URL` unset → `None` and the test prints that it skips, but with `GRIDFLOW_REQUIRE_PG=1` a missing URL panics; the database is dropped on `Drop`.
-- [ ] **Step 1: Write the failing tests:** `owner_downloads_backup` (local mode, a sale; `FakePicker` → the file starts with `SQLite format 3\0`, the suggested name is `gridflow-respaldo-<today>.db`; opened with `SqliteStore::connect_existing` it holds the sale); `cancelled_backup_writes_nothing`; `capturista_has_no_backup_button` (`MaintenanceView::new(Role::Bookkeeper, local)` and `(Role::Viewer, …)` → no backup, no all-sessions, no move; owner in remote mode → no move); `owner_closes_another_users_session` (owner and bookkeeper signed in; the owner's list names the bookkeeper; closing it → the bookkeeper's next call is `SessionEnded`); `non_owner_sees_only_own_sessions` (a bookkeeper's rows are all theirs, `user` is `None`); `closing_own_session_returns_to_login`; PostgreSQL-gated `remote_postgres_backup_shows_pg_dump_message` (an in-process `gridflow_api::serve` on a `PgStore` as the remote server → `backup_not_supported` message); PostgreSQL-gated `migrate_to_postgres_then_switch_to_remote` (local mode with a sale and a bookkeeper → `move_to_postgres` into a fresh database → summary counts > 0, the embedded API answers again; an in-process `gridflow_api::serve` on that database as the server; `switch_to_remote` with its URL → login state, `Prefs.mode` is `Remote`; the owner logs in with the same password and the sale is in `operations`); PostgreSQL-gated `move_refuses_a_non_empty_target` (`target_not_empty` message; the local API still runs and `Prefs.mode` is unchanged); `move_needs_the_understood_box` (no call made).
+- [ ] **Step 1: Write the failing tests:** `owner_downloads_backup` (local mode, a sale; `FakePicker` → the file starts with `SQLite format 3\0`, the suggested name is `gridflow-respaldo-<today>.db`; opened with `SqliteStore::connect_existing` it holds the sale); `cancelled_backup_writes_nothing`; `capturista_has_no_backup_button` (`MaintenanceView::new(Role::Bookkeeper, local)` and `(Role::Viewer, …)` → no backup, no all-sessions, no move; owner in remote mode → no move); `owner_closes_another_users_session` (owner and bookkeeper signed in; the owner's list names the bookkeeper; closing it → the bookkeeper's next call is `SessionEnded`); `closing_own_session_returns_to_login` (an owner closes their own current session from the all-sessions list); PostgreSQL-gated `remote_postgres_backup_shows_pg_dump_message` (an in-process `gridflow_api::serve` on a `PgStore` as the remote server → `backup_not_supported` message); PostgreSQL-gated `migrate_to_postgres_then_switch_to_remote` (local mode with a sale and a bookkeeper → `move_to_postgres` into a fresh database → summary counts > 0, the embedded API answers again; an in-process `gridflow_api::serve` on that database as the server; `switch_to_remote` with its URL → login state, `Prefs.mode` is `Remote`; the owner logs in with the same password and the sale is in `operations`); PostgreSQL-gated `move_refuses_a_non_empty_target` (`target_not_empty` message; the local API still runs and `Prefs.mode` is unchanged); `move_needs_the_understood_box` (no call made).
 - [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test -p gridflow-desktop` with and without `GRIDFLOW_TEST_PG_URL` → pass.
 - [ ] **Step 5:** Commit `feat(desktop): backup, session management and move to a postgresql server`.
 
@@ -983,7 +997,7 @@ Each screen task: a controller with plain Rust view data and form types, its `.s
 
 - Tasks 1–34 are merged to `develop` with green CI (`lint`, `test-linux`; Windows and macOS non-blocking) or the local Docker CI as the documented fallback.
 - The owner's answers to D1–D9 and to the open questions (backup, migration, own passwords, sessions, window size) are recorded in spec §18.
-- An owner can download a SQLite backup from the app and the API, and see and close any user's session; non-owners cannot.
+- An owner can download a SQLite backup from the app and the API, and see and close every user's session in Configuración; every role sees and closes its own sessions in the "Mi cuenta" panel; non-owners can neither download a backup nor see another user's sessions.
 - A local database can be moved to an empty PostgreSQL database with the command or the app, with identical reports on both engines; or, if Task 10 hit its stop point, the owner moved the tool to Phase 5.
 - In local mode a new user can go from first start to a recorded sale, the dashboard Sankey and a downloaded PDF without leaving the app or opening a terminal; in remote mode the same against an HTTPS server, with a clear message for an incompatible or unreachable one.
 - Every §11 screen except production exists in Spanish and English, every concept §11 names has its help, and the "Made with Slint" credit is in "Acerca de".
