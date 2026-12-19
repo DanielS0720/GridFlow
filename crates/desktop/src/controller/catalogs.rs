@@ -949,6 +949,9 @@ impl Controller {
         if screen != Some(Screen::Reports) {
             self.leave_reports();
         }
+        if screen != Some(Screen::Settings) {
+            self.leave_settings();
+        }
         self.open_catalog(key);
         self.open_documents(key);
         self.open_settlements(key);
@@ -958,6 +961,7 @@ impl Controller {
         self.open_operations(key);
         self.open_dashboard(key);
         self.open_reports(key);
+        self.open_settings(key);
     }
 
     /// Loads the catalog of the screen `key`, if it shows one; while it loads, the previous

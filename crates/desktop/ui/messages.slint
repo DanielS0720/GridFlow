@@ -8,6 +8,8 @@ export global Messages {
     // The most open items one collection or payment settles, set from Rust
     // (`gridflow_api::ops::settlement::MAX_ALLOCATIONS`).
     in property <int> max-allocations;
+    // The largest logo, in MiB, set from Rust (`gridflow_api::logo::MAX_BYTES`).
+    in property <int> max-logo-mb: 1;
 
     pure public function error-text(code: string, fallback: string) -> string {
         if code == "network" {
@@ -123,6 +125,21 @@ export global Messages {
         }
         if code == "opening_exists" {
             return @tr("The opening cannot be recorded: an opening already exists, or other operations were recorded first.");
+        }
+        if code == "logo_too_large" {
+            return @tr("The logo is larger than {} MB. Choose a smaller file.", max-logo-mb);
+        }
+        if code == "logo_type" {
+            return @tr("The logo must be a PNG, JPG or SVG file.");
+        }
+        if code == "fx_source_error" {
+            return @tr("Banxico could not be reached or gave an answer GridFlow cannot read. Check the token and your internet connection.");
+        }
+        if code == "restart_failed" {
+            return @tr("GridFlow could not restart its local server with the new token, so it is running with the previous setting. Try again.");
+        }
+        if code == "secret_store" {
+            return @tr("The token could not be kept in this computer's secure store, so nothing changed.");
         }
         if code == "not_posted" {
             return @tr("The document you left was not recorded: it had errors. Open its screen again to fix them.");
@@ -286,6 +303,15 @@ export global Messages {
         }
         if code == "rate_range" {
             return @tr("Write a rate from 0.01 to 100.");
+        }
+        if code == "invalid_colour" {
+            return @tr("Write a colour as #RRGGBB, such as #1F2937.");
+        }
+        if code == "percent_range" {
+            return @tr("Write a rate from 0 to 100.");
+        }
+        if code == "rate_repeated" {
+            return @tr("A rate is repeated.");
         }
         if code == "invalid_percent" {
             return @tr("Write the rate as a percent, such as 30 or 12.5.");

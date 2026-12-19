@@ -7,6 +7,7 @@ pub mod dashboard;
 pub mod documents;
 pub mod operations;
 pub mod reports;
+pub mod settings;
 pub mod settlements;
 pub mod startup;
 
@@ -365,6 +366,8 @@ struct Inner {
     dashboard: dashboard::DashboardData,
     /// What the report screen loaded and the Sankey laid out at its size.
     reports: reports::ReportData,
+    /// What the settings screen keeps.
+    settings: settings::SettingsData,
     /// The dialogs that ask where to save a file and which one to open.
     picker: Arc<dyn FilePicker>,
     /// Where the embedded API asks Banxico for suggested rates; `None` is Banxico's own URL.
@@ -447,6 +450,7 @@ impl Controller {
                 operations: operations::OperationsData::default(),
                 dashboard: dashboard::DashboardData::default(),
                 reports: reports::ReportData::default(),
+                settings: settings::SettingsData::default(),
                 picker: Arc::new(RfdPicker),
                 banxico_url,
             })),
@@ -493,6 +497,7 @@ impl Controller {
         self.wire_operations(app);
         self.wire_dashboard(app);
         self.wire_reports(app);
+        self.wire_settings(app);
         app.on_quit(|| {
             let _ = slint::quit_event_loop();
         });
@@ -824,6 +829,7 @@ impl Controller {
         self.open_operations(&current);
         self.open_dashboard(&current);
         self.open_reports(&current);
+        self.open_settings(&current);
     }
 
     /// Puts the shell back as it is before anyone signs in.
@@ -852,6 +858,7 @@ impl Controller {
         self.reset_operations(app);
         self.reset_dashboard(app);
         self.reset_reports(app);
+        self.reset_settings(app);
         apply_brand(app, None);
     }
 

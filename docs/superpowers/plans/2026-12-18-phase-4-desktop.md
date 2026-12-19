@@ -900,9 +900,9 @@ Each screen task: a controller with plain Rust view data and form types, its `.s
   - `TaxesForm { vat_rates: Vec<String> }` → `vat_rates_bp` via `parse_percent_bp` (`HelpTopic::CashBasisVat`).
   - `RegimeForm { regime, rate, basis }` → `TaxRegimeDto` (presets of §18 item 10; `HelpTopic::{TaxRegime, EstimatedIsr}`), plus `fiscal_year_start_month` and `report_language`.
   - Exchange rate: local mode → a Banxico token field saved with `SecretStore::set("banxico-token")`; saving restarts the embedded API (`EmbeddedApi::stop` then `start` with a `BanxicoConfig`; the client's base URL is updated) and a "probar" button calls `suggested_rate(USD, today)`. Remote mode → read-only text "lo configura el servidor" with the result of the same probe (`fx_source_disabled` → "desactivado").
-- [ ] **Step 1: Write the failing tests:** `profile_and_colours_round_trip`; `bad_colour_is_a_field_error`; `oversize_logo_refused_before_upload`; `vat_rates_from_percent_text` (`["16", "8", "0"]` → `[1600, 800, 0]`; `"16.555"` → field error); `resico_on_usd_business_shows_the_api_message`; `banxico_token_restarts_the_embedded_api` (a `BanxicoConfig` whose `url` is a local axum stub of the SIE series: after saving, the API runs on a new port and `suggested_rate(USD, today)` returns the stub's rate instead of `fx_source_disabled`).
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(desktop): business, tax and exchange-rate settings`.
+- [x] **Step 1: Write the failing tests:** `profile_and_colours_round_trip`; `bad_colour_is_a_field_error`; `oversize_logo_refused_before_upload`; `vat_rates_from_percent_text` (`["16", "8", "0"]` → `[1600, 800, 0]`; `"16.555"` → field error); `resico_on_usd_business_shows_the_api_message`; `banxico_token_restarts_the_embedded_api` (a `BanxicoConfig` whose `url` is a local axum stub of the SIE series: after saving, the API runs on a new port and `suggested_rate(USD, today)` returns the stub's rate instead of `fx_source_disabled`).
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(desktop): business, tax and exchange-rate settings`.
 
 ---
 

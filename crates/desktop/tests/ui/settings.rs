@@ -1,0 +1,175 @@
+use std::sync::Arc;
+
+use gridflow_desktop::controller::Controller;
+use gridflow_desktop::files::FakePicker;
+use gridflow_desktop::prefs::{Mode, Prefs};
+use gridflow_desktop::secrets::{BANXICO_TOKEN_KEY, MemoryStore, SecretStore};
+use gridflow_desktop::{AppWindow, Settings, StartupScreen, Theme};
+use i_slint_backend_testing::AccessibleRole;
+use slint::{Color, ComponentHandle};
+use tempfile::TempDir;
+
+use super::common::{fill, find, on_ui_thread, press, wait_for};
+use super::dashboard::{books, wait_until};
+
+async fn banxico_stub() -> String {
+    let router = axum::Router::new().route(
+        "/v1/series/SF43718/datos/{from}/{to}",
+        axum::routing::get(
+            |axum::extract::Path((_, to)): axum::extract::Path<(String, String)>| async move {
+                let day = chrono::NaiveDate::parse_from_str(&to, "%Y-%m-%d")
+                    .unwrap()
+                    .format("%d/%m/%Y")
+                    .to_string();
+                axum::Json(serde_json::json!({
+                    "bmx": { "series": [{
+                        "idSerie": "SF43718",
+                        "titulo": "FIX",
+                        "datos": [{ "fecha": day, "dato": "17.1234" }]
+                    }] }
+                }))
+            },
+        ),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, router).await.unwrap();
+    });
+    format!("http://{address}/v1")
+}
+
+fn in_view(app: &AppWindow, label: &str) {
+    let button = find(app, AccessibleRole::Button, label);
+    let (at, extent) = (button.absolute_position(), button.size());
+    let size = app.window().size().to_logical(app.window().scale_factor());
+    assert!(
+        at.x >= 0.0
+            && at.y >= 0.0
+            && at.x + extent.width <= size.width
+            && at.y + extent.height <= size.height,
+        "{label} is outside the window"
+    );
+}
+
+#[test]
+fn owner_saves_brand_logo_and_banxico_token() {
+    on_ui_thread(|| {
+        let (_dir, paths, bridge) = books();
+        let url = bridge.block_on(banxico_stub());
+        let logos = TempDir::new().unwrap();
+        let logo = logos.path().join("logo.svg");
+        std::fs::write(
+            &logo,
+            br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#2E7D32"/></svg>"##,
+        )
+        .unwrap();
+        let secrets = Arc::new(MemoryStore::new());
+        let app = AppWindow::new().unwrap();
+        app.show().unwrap();
+        app.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        let prefs = Prefs {
+            mode: Some(Mode::Local {
+                database: paths.default_database(),
+            }),
+            ..Prefs::default()
+        };
+        let controller = Controller::install_with_banxico_url(
+            &app,
+            bridge,
+            paths,
+            prefs,
+            Some(secrets.clone()),
+            Some(url),
+        );
+        controller.set_file_picker(Arc::new(FakePicker::new(None, Some(logo))));
+        wait_for(&app, StartupScreen::Login);
+        fill(&app, "User name", "daniel");
+        fill(&app, "Password", "correct horse battery");
+        press(&app, "Sign in");
+        wait_for(&app, StartupScreen::Ready);
+
+        press(&app, "Settings");
+        wait_until(&app, |app| app.global::<Settings>().get_loaded());
+        in_view(&app, "Save changes");
+        let settings = app.global::<Settings>();
+        assert_eq!(settings.get_base_currency(), "MXN");
+        assert_eq!(settings.get_vat_rates(), "16, 8, 0");
+        assert!(settings.get_local_mode());
+
+        app.window()
+            .set_size(slint::LogicalSize::new(1280.0, 2000.0));
+        fill(&app, "Primary colour", "#12345");
+        assert_eq!(settings.get_errors().brand_primary, "invalid_colour");
+        press(&app, "Save changes");
+        assert_eq!(settings.get_errors().brand_primary, "invalid_colour");
+        assert_eq!(settings.get_status(), "");
+
+        fill(&app, "Primary colour", "#c62828");
+        let red = Color::from_rgb_u8(0xC6, 0x28, 0x28);
+        assert_eq!(settings.get_errors().brand_primary, "");
+        assert_eq!(settings.get_preview_primary(), red);
+        assert_ne!(app.global::<Theme>().get_brand_primary(), red);
+        press(&app, "Save changes");
+        wait_until(&app, |app| app.global::<Settings>().get_status() == "saved");
+        assert_eq!(app.global::<Theme>().get_brand_primary(), red);
+        assert_eq!(settings.get_brand_primary(), "#C62828");
+        press(&app, "Save changes");
+        assert_eq!(settings.get_status(), "unchanged");
+
+        settings.set_regime_index(4);
+        settings.invoke_regime_changed();
+        assert!(settings.get_takes_rate() && settings.get_takes_basis());
+        assert_eq!(
+            find(&app, AccessibleRole::Combobox, "Regime")
+                .accessible_value()
+                .unwrap_or_default(),
+            "Custom"
+        );
+        settings.set_regime_index(0);
+        settings.invoke_regime_changed();
+        assert!(!settings.get_takes_rate());
+
+        press(&app, "Choose logo…");
+        wait_until(&app, |app| {
+            app.get_has_logo() && app.global::<Settings>().get_status() == "logo"
+        });
+
+        assert!(!settings.get_token_saved());
+        fill(&app, "Banxico token", "stub-token");
+        press(&app, "Save token");
+        assert!(app.get_restarting());
+        assert!(app.get_busy());
+        assert_eq!(settings.get_token(), "");
+        assert_eq!(
+            find(&app, AccessibleRole::Button, "Sales").accessible_enabled(),
+            Some(false)
+        );
+        wait_until(&app, |app| !app.get_restarting());
+        assert_eq!(settings.get_status(), "token");
+        assert!(settings.get_token_saved());
+        assert!(settings.get_session_only());
+        assert_eq!(
+            secrets.get(BANXICO_TOKEN_KEY).unwrap().as_deref(),
+            Some("stub-token")
+        );
+        assert_eq!(
+            find(&app, AccessibleRole::Button, "Sales").accessible_enabled(),
+            Some(true)
+        );
+
+        press(&app, "Test");
+        wait_until(&app, |app| {
+            app.global::<Settings>().get_probe_status() == "ok"
+        });
+        assert_eq!(settings.get_probe_rate(), "17.123400");
+
+        press(&app, "Dashboard");
+        wait_until(&app, |app| !app.get_busy());
+        assert_eq!(app.get_toast_code(), "");
+
+        drop(app);
+        controller.shutdown();
+    });
+}

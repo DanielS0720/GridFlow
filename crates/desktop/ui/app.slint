@@ -15,9 +15,10 @@ import { Adjustments, AdjustmentLine, AdjustmentErrors, FixedAssets, AssetErrors
 import { Operations, OperationErrors, OperationLineRow, MoneyRow, EntryRow } from "screens/operations.slint";
 import { Dashboard, KpiCard } from "screens/dashboard.slint";
 import { Reports, ReportChange, ReportKpi, ReportColumn, ReportRow, ReportTable, ReportErrors } from "screens/reports.slint";
+import { Settings, SettingsErrors } from "screens/settings.slint";
 import { BandItem, NodeItem, LabelItem, MemberRow } from "widgets/sankey.slint";
 
-export { Theme, Messages, Help, AboutWindow, SetupErrors, Catalogs, CatalogErrors, Documents, DocumentErrors, DocumentLine, Credits, CreditErrors, CreditLine, Settlements, SettlementErrors, OpenItemLine, PostedWarning, Adjustments, AdjustmentLine, AdjustmentErrors, FixedAssets, AssetErrors, DisposalErrors, OpeningWizard, OpeningMoneyLine, OpeningStockLine, OpeningItemLine, OpeningAssetLine, OpeningErrors, Operations, OperationErrors, OperationLineRow, MoneyRow, EntryRow, Dashboard, KpiCard, BandItem, NodeItem, LabelItem, MemberRow, Reports, ReportChange, ReportKpi, ReportColumn, ReportRow, ReportTable, ReportErrors }
+export { Theme, Messages, Help, AboutWindow, SetupErrors, Catalogs, CatalogErrors, Documents, DocumentErrors, DocumentLine, Credits, CreditErrors, CreditLine, Settlements, SettlementErrors, OpenItemLine, PostedWarning, Adjustments, AdjustmentLine, AdjustmentErrors, FixedAssets, AssetErrors, DisposalErrors, OpeningWizard, OpeningMoneyLine, OpeningStockLine, OpeningItemLine, OpeningAssetLine, OpeningErrors, Operations, OperationErrors, OperationLineRow, MoneyRow, EntryRow, Dashboard, KpiCard, BandItem, NodeItem, LabelItem, MemberRow, Reports, ReportChange, ReportKpi, ReportColumn, ReportRow, ReportTable, ReportErrors, Settings, SettingsErrors }
 
 // Which part of the startup flow the window shows.
 export enum StartupScreen {
@@ -44,6 +45,8 @@ export component AppWindow inherits Window {
     in-out property <bool> busy;
     // A correction (§7.7) is between its cancellation and its form: no other screen opens.
     in-out property <bool> correcting;
+    // The local server is restarting with a new exchange-rate setting: no other screen opens.
+    in-out property <bool> restarting;
 
     // Mode picker.
     in-out property <string> default-database;
@@ -204,6 +207,7 @@ export component AppWindow inherits Window {
         height: 100%;
         busy: root.busy;
         correcting: root.correcting;
+        restarting: root.restarting;
         business-name: root.business-name;
         has-logo: root.has-logo;
         logo: root.business-logo;
