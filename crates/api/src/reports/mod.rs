@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use gridflow_core::sankey::SankeyNodeId;
+use gridflow_core::sankey::{SankeyModel, SankeyNodeId};
 use gridflow_core::{DateRange, FiscalCalendar, LineKey, PeriodSpec, TaxRegime};
 use gridflow_store::BusinessProfile;
 use uuid::Uuid;
@@ -142,13 +142,30 @@ pub fn line_label(key: LineKey, names: &CategoryNames, lang: Lang) -> String {
     text(lang, label).to_owned()
 }
 
-/// What a Sankey node is called: a category's name ("Sin categoría" without one), or the fixed
-/// text of the node.
-pub fn node_label(id: SankeyNodeId, names: &CategoryNames, lang: Lang) -> String {
+/// What a Sankey node of `model` is called: a category's name ("Sin categoría" without one),
+/// "Otros (n)" / "Others (n)" with the number of categories folded into it (from
+/// [`SankeyModel::groups`]), or the fixed text of the node. The JSON report, the SVG/PNG and the
+/// PDF all name nodes through this one function.
+pub fn node_label(
+    model: &SankeyModel,
+    id: SankeyNodeId,
+    names: &CategoryNames,
+    lang: Lang,
+) -> String {
     let label = match id {
         SankeyNodeId::RevenueCategory(category)
         | SankeyNodeId::CostCategory(category)
         | SankeyNodeId::OpexCategory(category) => return category_name(names, category, lang),
+        SankeyNodeId::OtherRevenueCategories
+        | SankeyNodeId::OtherCostCategories
+        | SankeyNodeId::OtherOpexCategories => {
+            let count = model
+                .groups
+                .iter()
+                .find(|group| model.nodes.get(group.node).map(|node| node.id) == Some(id))
+                .map_or(0, |group| group.members.len());
+            return text(lang, Label::OtherCategories).replace("{n}", &count.to_string());
+        }
         SankeyNodeId::Revenue => Label::Revenue,
         SankeyNodeId::OtherIncome => Label::OtherIncome,
         SankeyNodeId::NetLoss => Label::NetLoss,
@@ -215,6 +232,7 @@ mod tests {
     use chrono::NaiveDate;
 
     use super::*;
+    use gridflow_core::sankey::{SankeyGroup, SankeyNode};
 
     fn range(from: (i32, u32, u32), to: (i32, u32, u32)) -> DateRange {
         DateRange::new(
@@ -280,17 +298,58 @@ mod tests {
             line_label(LineKey::Category(Uuid::from_u128(8)), &names, Lang::Es),
             "Sin categoría"
         );
+        let empty = SankeyModel::default();
         assert_eq!(
-            node_label(SankeyNodeId::RevenueCategory(None), &names, Lang::En),
+            node_label(
+                &empty,
+                SankeyNodeId::RevenueCategory(None),
+                &names,
+                Lang::En
+            ),
             "Uncategorized"
         );
         assert_eq!(
-            node_label(SankeyNodeId::OpexCategory(Some(id)), &names, Lang::Es),
+            node_label(
+                &empty,
+                SankeyNodeId::OpexCategory(Some(id)),
+                &names,
+                Lang::Es
+            ),
             "Ventas"
         );
         assert_eq!(
-            node_label(SankeyNodeId::ProfitBeforeTax, &names, Lang::Es),
+            node_label(&empty, SankeyNodeId::ProfitBeforeTax, &names, Lang::Es),
             "Utilidad antes de impuestos"
+        );
+    }
+
+    #[test]
+    fn others_labels_count_their_members() {
+        let others = SankeyNodeId::OtherOpexCategories;
+        let node = |id: SankeyNodeId, value| SankeyNode {
+            id,
+            kind: id.kind(),
+            column: id.column(),
+            value,
+        };
+        let model = SankeyModel {
+            nodes: vec![node(SankeyNodeId::OpexCategory(None), 5), node(others, 6)],
+            links: Vec::new(),
+            groups: vec![SankeyGroup {
+                node: 1,
+                members: vec![
+                    (SankeyNodeId::OpexCategory(Some(Uuid::from_u128(1))), 3),
+                    (SankeyNodeId::OpexCategory(Some(Uuid::from_u128(2))), 2),
+                    (SankeyNodeId::OpexCategory(Some(Uuid::from_u128(3))), 1),
+                ],
+            }],
+        };
+        let names = CategoryNames::new();
+        assert_eq!(node_label(&model, others, &names, Lang::Es), "Otros (3)");
+        assert_eq!(node_label(&model, others, &names, Lang::En), "Others (3)");
+        assert_eq!(
+            node_label(&model, SankeyNodeId::OtherCostCategories, &names, Lang::Es),
+            "Otros (0)"
         );
     }
 

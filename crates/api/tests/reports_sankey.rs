@@ -3,7 +3,7 @@ mod common;
 use chrono::NaiveDate;
 use common::{TestApp, assert_error, category_id, created, engines_at, get, post, spawn_app_at};
 use gridflow_core::sankey::{
-    LayoutOptions, SankeyLink, SankeyModel, SankeyNode, SankeyNodeId, layout,
+    LayoutOptions, SankeyGroup, SankeyLink, SankeyModel, SankeyNode, SankeyNodeId, layout,
 };
 use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
@@ -177,7 +177,28 @@ fn model_of(report: &Value) -> SankeyModel {
             value: link["value"].as_i64().unwrap(),
         })
         .collect();
-    SankeyModel { nodes, links }
+    let groups = report["sankey"]["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| SankeyGroup {
+            node: group["node"].as_u64().unwrap() as usize,
+            members: group["members"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|member| {
+                    let id = SankeyNodeId::from_key(member["id"].as_str().unwrap()).unwrap();
+                    (id, member["value"].as_i64().unwrap())
+                })
+                .collect(),
+        })
+        .collect();
+    SankeyModel {
+        nodes,
+        links,
+        groups,
+    }
 }
 
 async fn node_centre(app: &TestApp, token: &str, key: &str, scale: u32) -> (u32, u32) {
@@ -397,7 +418,10 @@ async fn negative_totals_say_why_the_sankey_is_unavailable() {
         )
         .await;
         assert_eq!(report["notes"], json!(["sankey_unavailable"]));
-        assert_eq!(report["sankey"], json!({ "nodes": [], "links": [] }));
+        assert_eq!(
+            report["sankey"],
+            json!({ "nodes": [], "links": [], "groups": [] })
+        );
 
         let text = svg(&app, &token, february).await.text();
         assert_eq!(texts(&text), vec![UNAVAILABLE_ES], "{}: {text}", app.engine);
@@ -448,42 +472,98 @@ async fn expense_category(app: &TestApp, token: &str, index: usize) {
 }
 
 #[tokio::test]
-async fn a_crowded_column_renders_the_too_many_categories_picture() {
+async fn a_crowded_month_folds_into_others_and_renders() {
     for app in engines_at(today()).await {
         let token = app.owner_token().await;
         let sales = category_id(&app, &token, "revenue", "Ventas").await;
         let repair = service(&app, &token, "Repair", &sales).await;
         sell(&app, &token, "2027-03-05", &repair, 500_000).await;
-        for index in 0..37 {
+        for index in 0..38 {
             expense_category(&app, &token, index).await;
         }
 
         let report = crowded_report(&app, &token).await;
-        assert_eq!(largest_column(&report), 38, "{}", app.engine);
+        assert_eq!(largest_column(&report), 2, "{}", app.engine);
         let drawn = svg(&app, &token, MARCH).await.text();
-        assert!(drawn.contains(">Gasto 36</text>"), "{}", app.engine);
+        assert!(drawn.contains(">Otros (38)</text>"), "{}", app.engine);
+        assert!(!drawn.contains(">Gasto 37</text>"));
         assert!(!drawn.contains(TOO_MANY_ES) && !drawn.contains(UNAVAILABLE_ES));
-        let picture = png(&app, &token, MARCH).await;
-        assert_eq!(dimensions(&picture.body), (2400, 1200));
-
-        expense_category(&app, &token, 37).await;
-        let report = crowded_report(&app, &token).await;
-        assert_eq!(largest_column(&report), 39, "{}", app.engine);
-        let text = svg(&app, &token, MARCH).await.text();
-        assert_eq!(texts(&text), vec![TOO_MANY_ES], "{}: {text}", app.engine);
         let english = svg(&app, &token, &format!("{MARCH}&lang=en")).await.text();
-        assert_eq!(texts(&english), vec![TOO_MANY_EN]);
+        assert!(english.contains(">Others (38)</text>"));
+        assert!(!english.contains(TOO_MANY_EN));
+        let short = svg(&app, &token, &format!("{MARCH}&height=300"))
+            .await
+            .text();
+        assert!(short.contains(">Otros (38)</text>"));
+        assert!(!short.contains(TOO_MANY_ES));
         let picture = png(&app, &token, MARCH).await;
         assert_eq!(dimensions(&picture.body), (2400, 1200));
         assert!(image::load_from_memory(&picture.body).is_ok());
-        assert_eq!(rgb(&picture.body, 5, 5), [255, 255, 255]);
+    }
+}
 
-        let tall = svg(&app, &token, &format!("{MARCH}&height=3000"))
-            .await
-            .text();
-        assert!(tall.contains(">Gasto 37</text>"), "{}", app.engine);
-        assert!(!tall.contains(TOO_MANY_ES) && !tall.contains(UNAVAILABLE_ES));
-        assert!(texts(&tall).len() > 80);
+#[tokio::test]
+async fn sankey_json_lists_group_members() {
+    for app in engines_at(today()).await {
+        let token = app.owner_token().await;
+        let sales = category_id(&app, &token, "revenue", "Ventas").await;
+        let repair = service(&app, &token, "Repair", &sales).await;
+        sell(&app, &token, "2027-03-05", &repair, 500_000).await;
+        for index in 0..12 {
+            expense_category(&app, &token, index).await;
+        }
+        let names: Vec<String> = (0..12).map(|index| format!("Gasto {index}")).collect();
+
+        for (lang, label) in [("es", "Otros (12)"), ("en", "Others (12)")] {
+            let (status, report) = get(
+                &app,
+                &format!("/reports/income-statement?{MARCH}&compare=none&lang={lang}"),
+                &token,
+            )
+            .await;
+            assert_eq!(status, 200, "{}: {report}", app.engine);
+            let nodes = report["sankey"]["nodes"].as_array().unwrap();
+            let others: Vec<usize> = nodes
+                .iter()
+                .enumerate()
+                .filter(|(_, node)| node["id"].as_str().unwrap().ends_with(":others"))
+                .map(|(index, _)| index)
+                .collect();
+            assert_eq!(others.len(), 1, "{}: {report}", app.engine);
+            let node = &nodes[others[0]];
+            assert_eq!(node["id"], "opex_category:others");
+            assert_eq!(node["label"], label);
+            assert_eq!(node["value"], 12_000);
+            assert!(!nodes.iter().any(|n| n["label"] == "Gasto 0"));
+
+            let groups = report["sankey"]["groups"].as_array().unwrap();
+            assert_eq!(groups.len(), 1);
+            assert_eq!(groups[0]["node"], others[0]);
+            let members = groups[0]["members"].as_array().unwrap();
+            let mut labels: Vec<String> = members
+                .iter()
+                .map(|m| m["label"].as_str().unwrap().to_owned())
+                .collect();
+            labels.sort();
+            let mut expected = names.clone();
+            expected.sort();
+            assert_eq!(labels, expected, "{lang}");
+            assert!(members.iter().all(|m| m["value"] == 1_000));
+            assert!(members.iter().all(|m| {
+                m["id"].as_str().unwrap().starts_with("opex_category:")
+                    && SankeyNodeId::from_key(m["id"].as_str().unwrap()).is_some()
+            }));
+
+            let model = model_of(&report);
+            assert_eq!(model.groups[0].members.len(), 12);
+            layout(&model, &LayoutOptions::default()).unwrap();
+        }
+
+        let drawn = svg(&app, &token, MARCH).await.text();
+        assert!(drawn.contains(">Otros (12)</text>"), "{}", app.engine);
+        assert!(!drawn.contains(">Gasto 0</text>"));
+        let english = svg(&app, &token, &format!("{MARCH}&lang=en")).await.text();
+        assert!(english.contains(">Others (12)</text>"));
     }
 }
 

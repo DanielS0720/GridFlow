@@ -361,9 +361,9 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
   - Labels: `Label::OtherCategories` → es `"Otros ({n})"`, en `"Others ({n})"` with the member count.
   - `SankeyModelDto` gains `groups: Vec<SankeyGroupDto { node: usize, members: Vec<SankeyGroupMemberDto { id: String, label: String, value: i64 }> }>` (an added field; existing clients unaffected).
 
-- [ ] **Step 1: Write the failing tests:** `small_categories_fold_into_others` (revenue 100 000; opex categories 40 000, 20 000, 2 000, 1 000, 500 → nodes 40 000, 20 000, Otros 3 500 with 3 members); `a_single_small_category_stays_itself`; `at_most_eight_nodes_per_section` (15 opex categories of 5 000 each, revenue 1 000 000 → 7 + Otros, Depreciation still separate); `fixed_lines_never_fold`; `grouped_model_validates_and_keeps_totals` (each section's node values sum to the section total); `other_keys_round_trip`; `zero_revenue_uses_the_section_total`; API `sankey_json_lists_group_members` (an income statement with 12 small expense categories → one `opex_category:others` node, `groups[0].members` holds the 12 names in es and en).
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` → pass (re-bless `tests/golden/sankey_reference.svg` only if the reference model changes, and say so in the PR).
-- [ ] **Step 5:** Commit `feat(core): group small sankey categories into others`.
+- [x] **Step 1: Write the failing tests:** `small_categories_fold_into_others` (revenue 100 000; opex categories 40 000, 20 000, 2 000, 1 000, 500 → nodes 40 000, 20 000, Otros 3 500 with 3 members); `a_single_small_category_stays_itself`; `at_most_eight_nodes_per_section` (15 opex categories of 5 000 each, revenue 1 000 000 → 7 + Otros, Depreciation still separate); `fixed_lines_never_fold`; `grouped_model_validates_and_keeps_totals` (each section's node values sum to the section total); `other_keys_round_trip`; `zero_revenue_uses_the_section_total`; API `sankey_json_lists_group_members` (an income statement with 12 small expense categories → one `opex_category:others` node, `groups[0].members` holds the 12 names in es and en).
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` → pass (re-bless `tests/golden/sankey_reference.svg` only if the reference model changes, and say so in the PR).
+- [x] **Step 5:** Commit `feat(core): group small sankey categories into others`.
 
 ---
 

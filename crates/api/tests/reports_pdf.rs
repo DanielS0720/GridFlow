@@ -487,11 +487,16 @@ async fn an_unavailable_sankey_is_explained_in_the_pdf() {
     }
     pdf(&app, &token, MARCH).await;
     let crowded = document(&app, MARCH).await;
-    assert!(crowded.sankey_svg.is_none());
+    let drawn = crowded.sankey_svg.as_deref().unwrap();
+    assert!(
+        drawn.contains(&format!(">Otros ({})</text>", room + 1)),
+        "{drawn}"
+    );
     let inspected = crowded.inspect().unwrap();
-    assert_eq!(inspected.images, 0);
-    assert!(inspected.text.contains(TOO_MANY_ES), "{}", inspected.text);
+    assert_eq!(inspected.images, 1);
+    assert!(!inspected.text.contains(TOO_MANY_ES), "{}", inspected.text);
     assert!(inspected.text.contains("Gasto 0"));
+    assert!(inspected.text.contains(&format!("Gasto {room}")));
     assert!(!inspected.text.contains(UNAVAILABLE_ES));
 }
 

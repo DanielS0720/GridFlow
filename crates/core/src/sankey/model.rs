@@ -10,6 +10,8 @@ use crate::{CoreError, IncomeStatement, LineKey, Section};
 pub enum SankeyNodeId {
     /// A revenue category; `None` is the revenue posted without a category.
     RevenueCategory(Option<Uuid>),
+    /// "Otros": the small revenue categories folded together (owner decision D7-C).
+    OtherRevenueCategories,
     Revenue,
     OtherIncome,
     NetLoss,
@@ -17,11 +19,15 @@ pub enum SankeyNodeId {
     GrossProfit,
     /// A cost-of-sales category; `None` is the cost posted without a category.
     CostCategory(Option<Uuid>),
+    /// "Otros": the small cost-of-sales categories folded together (owner decision D7-C).
+    OtherCostCategories,
     Shrinkage,
     OperatingExpenses,
     OperatingProfit,
     /// An operating-expense category; `None` is the expense posted without a category.
     OpexCategory(Option<Uuid>),
+    /// "Otros": the small operating-expense categories folded together (owner decision D7-C).
+    OtherOpexCategories,
     Depreciation,
     ProfitBeforeTax,
     OtherExpenses,
@@ -37,6 +43,9 @@ const REVENUE_CATEGORY: &str = "revenue_category:";
 const COST_CATEGORY: &str = "cost_category:";
 const OPEX_CATEGORY: &str = "opex_category:";
 
+/// The suffix of the "Otros" node of a section, e.g. `"opex_category:others"`.
+const OTHERS: &str = "others";
+
 fn category_key(prefix: &str, id: Option<Uuid>) -> String {
     match id {
         Some(id) => format!("{prefix}{}", id.hyphenated()),
@@ -46,12 +55,16 @@ fn category_key(prefix: &str, id: Option<Uuid>) -> String {
 
 impl SankeyNodeId {
     /// The stable string form, e.g. `"revenue"`, `"revenue_category:<uuid>"` (lowercase,
-    /// hyphenated) or `"revenue_category:none"`. Never change an existing value.
+    /// hyphenated), `"revenue_category:none"` or `"revenue_category:others"`. Never change an
+    /// existing value.
     pub fn key(&self) -> String {
         let fixed = match self {
             SankeyNodeId::RevenueCategory(id) => return category_key(REVENUE_CATEGORY, *id),
             SankeyNodeId::CostCategory(id) => return category_key(COST_CATEGORY, *id),
             SankeyNodeId::OpexCategory(id) => return category_key(OPEX_CATEGORY, *id),
+            SankeyNodeId::OtherRevenueCategories => return format!("{REVENUE_CATEGORY}{OTHERS}"),
+            SankeyNodeId::OtherCostCategories => return format!("{COST_CATEGORY}{OTHERS}"),
+            SankeyNodeId::OtherOpexCategories => return format!("{OPEX_CATEGORY}{OTHERS}"),
             SankeyNodeId::Revenue => "revenue",
             SankeyNodeId::OtherIncome => "other_income",
             SankeyNodeId::NetLoss => "net_loss",
@@ -72,14 +85,27 @@ impl SankeyNodeId {
 
     /// The inverse of [`SankeyNodeId::key`]: only the exact forms it produces are accepted.
     pub fn from_key(key: &str) -> Option<SankeyNodeId> {
-        let categories: [(&str, MakeCategory); 3] = [
-            (REVENUE_CATEGORY, SankeyNodeId::RevenueCategory),
-            (COST_CATEGORY, SankeyNodeId::CostCategory),
-            (OPEX_CATEGORY, SankeyNodeId::OpexCategory),
+        let categories: [(&str, MakeCategory, SankeyNodeId); 3] = [
+            (
+                REVENUE_CATEGORY,
+                SankeyNodeId::RevenueCategory,
+                SankeyNodeId::OtherRevenueCategories,
+            ),
+            (
+                COST_CATEGORY,
+                SankeyNodeId::CostCategory,
+                SankeyNodeId::OtherCostCategories,
+            ),
+            (
+                OPEX_CATEGORY,
+                SankeyNodeId::OpexCategory,
+                SankeyNodeId::OtherOpexCategories,
+            ),
         ];
-        for (prefix, make) in categories {
+        for (prefix, make, others) in categories {
             if let Some(rest) = key.strip_prefix(prefix) {
                 let id = match rest {
+                    OTHERS => return Some(others),
                     "none" => None,
                     _ => Some(Uuid::parse_str(rest).ok()?),
                 };
@@ -111,14 +137,17 @@ impl SankeyNodeId {
     pub fn kind(&self) -> SankeyNodeKind {
         match self {
             SankeyNodeId::RevenueCategory(_)
+            | SankeyNodeId::OtherRevenueCategories
             | SankeyNodeId::Revenue
             | SankeyNodeId::OtherIncome => SankeyNodeKind::Revenue,
             SankeyNodeId::NetLoss => SankeyNodeKind::Loss,
             SankeyNodeId::CostOfSales
             | SankeyNodeId::CostCategory(_)
+            | SankeyNodeId::OtherCostCategories
             | SankeyNodeId::Shrinkage
             | SankeyNodeId::OperatingExpenses
             | SankeyNodeId::OpexCategory(_)
+            | SankeyNodeId::OtherOpexCategories
             | SankeyNodeId::Depreciation
             | SankeyNodeId::OtherExpenses => SankeyNodeKind::Cost,
             SankeyNodeId::GrossProfit
@@ -132,14 +161,16 @@ impl SankeyNodeId {
     /// The column the node is drawn in, 0 (revenue categories) to 5 (tax and net profit).
     pub fn column(&self) -> u8 {
         match self {
-            SankeyNodeId::RevenueCategory(_) => 0,
+            SankeyNodeId::RevenueCategory(_) | SankeyNodeId::OtherRevenueCategories => 0,
             SankeyNodeId::Revenue | SankeyNodeId::OtherIncome | SankeyNodeId::NetLoss => 1,
             SankeyNodeId::CostOfSales | SankeyNodeId::GrossProfit => 2,
             SankeyNodeId::CostCategory(_)
+            | SankeyNodeId::OtherCostCategories
             | SankeyNodeId::Shrinkage
             | SankeyNodeId::OperatingExpenses
             | SankeyNodeId::OperatingProfit => 3,
             SankeyNodeId::OpexCategory(_)
+            | SankeyNodeId::OtherOpexCategories
             | SankeyNodeId::Depreciation
             | SankeyNodeId::OtherExpenses
             | SankeyNodeId::ProfitBeforeTax => 4,
@@ -178,11 +209,46 @@ pub struct SankeyLink {
     pub value: i64,
 }
 
-/// The nodes (ordered by column, then top to bottom) and links of the income-statement Sankey.
+/// The categories an "Otros" node stands for, so that hovering it can name each one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SankeyGroup {
+    /// The index of the "Otros" node in [`SankeyModel::nodes`].
+    pub node: usize,
+    /// The folded categories and their values, in descending value (ties in line order). They
+    /// add up to the node's value.
+    pub members: Vec<(SankeyNodeId, i64)>,
+}
+
+/// The nodes (ordered by column, then top to bottom) and links of the income-statement Sankey,
+/// and the categories behind each "Otros" node.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SankeyModel {
     pub nodes: Vec<SankeyNode>,
     pub links: Vec<SankeyLink>,
+    pub groups: Vec<SankeyGroup>,
+}
+
+/// How small categories are folded into "Otros" (owner decision D7-C). See
+/// [`from_statement_grouped`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GroupingOptions {
+    /// A category below this share of the period's revenue, in basis points, is folded.
+    pub min_share_bp: u32,
+    /// The most category nodes a section shows, "Otros" included.
+    pub max_per_section: usize,
+    /// "Otros" is only made when it gathers at least this many categories.
+    pub min_members: usize,
+}
+
+impl Default for GroupingOptions {
+    /// 3 % of revenue, at most 8 nodes per section, "Otros" with at least 2 categories.
+    fn default() -> Self {
+        GroupingOptions {
+            min_share_bp: 300,
+            max_per_section: 8,
+            min_members: 2,
+        }
+    }
 }
 
 fn add(total: &mut i64, value: i64) -> Result<(), CoreError> {
@@ -329,6 +395,73 @@ fn breakdown(
     Ok(children)
 }
 
+/// A line that is never folded into "Otros" (Mermas, Depreciación) and does not count toward
+/// [`GroupingOptions::max_per_section`].
+fn is_fixed_line(id: SankeyNodeId) -> bool {
+    matches!(id, SankeyNodeId::Shrinkage | SankeyNodeId::Depreciation)
+}
+
+/// The nodes of a section after grouping, and what its "Otros" node holds when one is made.
+type Grouped = (Vec<(SankeyNodeId, i64)>, Option<Vec<(SankeyNodeId, i64)>>);
+
+/// Folds the small categories of one section into its "Otros" node `others` (see
+/// [`from_statement_grouped`]). Returns the section's nodes, with "Otros" last when it is made,
+/// and the folded members in descending value. `base` is the amount the share is measured
+/// against.
+fn group(
+    children: Vec<(SankeyNodeId, i64)>,
+    others: SankeyNodeId,
+    base: i64,
+    options: &GroupingOptions,
+) -> Result<Grouped, CoreError> {
+    let threshold = i128::from(options.min_share_bp) * i128::from(base);
+    let categories: Vec<usize> = (0..children.len())
+        .filter(|&index| !is_fixed_line(children[index].0))
+        .collect();
+    let mut folded: Vec<bool> = categories
+        .iter()
+        .map(|&index| i128::from(children[index].1) * 10_000 < threshold)
+        .collect();
+    // Children come in line order (descending value), so the smallest kept one is the last.
+    loop {
+        let count = folded.iter().filter(|f| **f).count();
+        let shown = if count >= options.min_members {
+            categories.len() - count + 1
+        } else {
+            categories.len()
+        };
+        if shown <= options.max_per_section {
+            break;
+        }
+        match folded.iter().rposition(|f| !*f) {
+            Some(smallest) => folded[smallest] = true,
+            None => break,
+        }
+    }
+    if folded.iter().filter(|f| **f).count() < options.min_members.max(1) {
+        return Ok((children, None));
+    }
+    let mut members = Vec::new();
+    let mut kept = Vec::new();
+    let mut total = 0i64;
+    let mut position = 0;
+    for (index, child) in children.into_iter().enumerate() {
+        if categories.get(position) == Some(&index) {
+            let fold = folded[position];
+            position += 1;
+            if fold {
+                add(&mut total, child.1)?;
+                members.push(child);
+                continue;
+            }
+        }
+        kept.push(child);
+    }
+    members.sort_by_key(|(_, value)| Reverse(*value));
+    kept.push((others, total));
+    Ok((kept, Some(members)))
+}
+
 fn revenue_child(key: LineKey) -> Option<SankeyNodeId> {
     match key {
         LineKey::Category(id) => Some(SankeyNodeId::RevenueCategory(Some(id))),
@@ -377,7 +510,27 @@ fn opex_child(key: LineKey) -> Option<SankeyNodeId> {
 /// A negative section total (revenue, cost of sales, operating expenses, other income, other
 /// expenses or the applied ISR) cannot be drawn as a flow and is [`CoreError::InvalidAmount`], as
 /// is a statement whose totals do not add up. An empty statement gives an empty model.
+///
+/// Small categories are folded into "Otros" with the owner's rules (D7-C, see
+/// [`GroupingOptions::default`] and [`from_statement_grouped`]).
 pub fn from_statement(s: &IncomeStatement) -> Result<SankeyModel, CoreError> {
+    from_statement_grouped(s, &GroupingOptions::default())
+}
+
+/// [`from_statement`] with explicit grouping rules.
+///
+/// In each section with category nodes (revenue, cost of sales, operating expenses), a category
+/// is a candidate for "Otros" when `amount × 10 000 < min_share_bp × revenue` (with a revenue of
+/// zero or less, the section's own total is used). If the section would still show more than
+/// `max_per_section` category nodes, "Otros" counted as one, the smallest categories are added
+/// until `max_per_section − 1` remain. The candidates are folded only when there are at least
+/// `min_members` of them; otherwise every category keeps its node. Mermas and Depreciación are
+/// never folded and do not count toward `max_per_section`. "Otros" goes last in its section,
+/// and [`SankeyModel::groups`] lists what each one holds.
+pub fn from_statement_grouped(
+    s: &IncomeStatement,
+    options: &GroupingOptions,
+) -> Result<SankeyModel, CoreError> {
     let (tax_id, tax) = match &s.isr_estimate {
         Some(estimate) => (SankeyNodeId::EstimatedIncomeTax, estimate.amount),
         None => (SankeyNodeId::IncomeTax, s.income_tax_recorded.total),
@@ -403,9 +556,30 @@ pub fn from_statement(s: &IncomeStatement) -> Result<SankeyModel, CoreError> {
         .ok_or(CoreError::Overflow)?
         .max(0);
 
-    let revenue_children = breakdown(&s.revenue, revenue_child)?;
-    let cost_children = breakdown(&s.cost_of_sales, cost_child)?;
-    let opex_children = breakdown(&s.operating_expenses, opex_child)?;
+    let base = |section: i64| if revenue > 0 { revenue } else { section };
+    let mut groups = Vec::new();
+    let mut grouped = |children, others, section_total| -> Result<_, CoreError> {
+        let (children, members) = group(children, others, base(section_total), options)?;
+        if let Some(members) = members {
+            groups.push((others, members));
+        }
+        Ok(children)
+    };
+    let revenue_children = grouped(
+        breakdown(&s.revenue, revenue_child)?,
+        SankeyNodeId::OtherRevenueCategories,
+        revenue,
+    )?;
+    let cost_children = grouped(
+        breakdown(&s.cost_of_sales, cost_child)?,
+        SankeyNodeId::OtherCostCategories,
+        cost,
+    )?;
+    let opex_children = grouped(
+        breakdown(&s.operating_expenses, opex_child)?,
+        SankeyNodeId::OtherOpexCategories,
+        opex,
+    )?;
 
     let mut flows = Flows::default();
     flows.0.extend(
@@ -525,7 +699,20 @@ pub fn from_statement(s: &IncomeStatement) -> Result<SankeyModel, CoreError> {
             })
         })
         .collect::<Result<Vec<_>, CoreError>>()?;
-    let model = SankeyModel { nodes, links };
+    let groups = groups
+        .into_iter()
+        .map(|(others, members)| {
+            Ok(SankeyGroup {
+                node: index_of(others)?,
+                members,
+            })
+        })
+        .collect::<Result<Vec<_>, CoreError>>()?;
+    let model = SankeyModel {
+        nodes,
+        links,
+        groups,
+    };
     model.validate()?;
     Ok(model)
 }
@@ -1002,6 +1189,7 @@ mod tests {
                 target: 1,
                 value: link,
             }],
+            groups: Vec::new(),
         }
     }
 
@@ -1020,6 +1208,7 @@ mod tests {
                     target: 1,
                     value: 10,
                 }],
+                groups: Vec::new(),
             },
             SankeyModel {
                 nodes: vec![node(N::Revenue, 1, 10)],
@@ -1028,6 +1217,7 @@ mod tests {
                     target: 1,
                     value: 10,
                 }],
+                groups: Vec::new(),
             },
             SankeyModel {
                 nodes: vec![node(N::Revenue, 1, 10), node(N::Revenue, 2, 10)],
@@ -1036,11 +1226,329 @@ mod tests {
                     target: 1,
                     value: 10,
                 }],
+                groups: Vec::new(),
             },
         ];
         for model in bad {
             assert_eq!(model.validate(), Err(CoreError::InvalidAmount), "{model:?}");
         }
+    }
+
+    fn opex_statement(revenue: i64, opex: &[(u128, i64)], depreciation: i64) -> IncomeStatement {
+        let mut totals = vec![credit(SystemAccount::Revenue, Some(CAT_A), revenue)];
+        totals.extend(
+            opex.iter()
+                .map(|(cat, amount)| debit(SystemAccount::OperatingExpenses, Some(*cat), *amount)),
+        );
+        if depreciation > 0 {
+            totals.push(debit(SystemAccount::Depreciation, None, depreciation));
+        }
+        statement(&totals, 0)
+    }
+
+    fn is_opex_child(id: SankeyNodeId) -> bool {
+        matches!(
+            id,
+            N::OpexCategory(_) | N::OtherOpexCategories | N::Depreciation
+        )
+    }
+
+    fn is_cost_child(id: SankeyNodeId) -> bool {
+        matches!(
+            id,
+            N::CostCategory(_) | N::OtherCostCategories | N::Shrinkage
+        )
+    }
+
+    fn is_revenue_child(id: SankeyNodeId) -> bool {
+        matches!(id, N::RevenueCategory(_) | N::OtherRevenueCategories)
+    }
+
+    fn children(m: &SankeyModel, is_child: fn(SankeyNodeId) -> bool) -> Vec<(SankeyNodeId, i64)> {
+        m.nodes
+            .iter()
+            .filter(|n| is_child(n.id))
+            .map(|n| (n.id, n.value))
+            .collect()
+    }
+
+    fn group_of(m: &SankeyModel, other: SankeyNodeId) -> &SankeyGroup {
+        m.groups
+            .iter()
+            .find(|g| m.nodes[g.node].id == other)
+            .unwrap()
+    }
+
+    #[test]
+    fn small_categories_fold_into_others() {
+        let s = opex_statement(
+            100_000,
+            &[
+                (0x101, 40_000),
+                (0x102, 20_000),
+                (0x103, 2_000),
+                (0x104, 1_000),
+                (0x105, 500),
+            ],
+            0,
+        );
+        let m = from_statement(&s).unwrap();
+        m.validate().unwrap();
+        assert_eq!(
+            children(&m, is_opex_child),
+            vec![
+                (N::OpexCategory(id(0x101)), 40_000),
+                (N::OpexCategory(id(0x102)), 20_000),
+                (N::OtherOpexCategories, 3_500),
+            ]
+        );
+        assert_eq!(m.groups.len(), 1);
+        let group = group_of(&m, N::OtherOpexCategories);
+        assert_eq!(m.nodes[group.node].value, 3_500);
+        assert_eq!(
+            group.members,
+            vec![
+                (N::OpexCategory(id(0x103)), 2_000),
+                (N::OpexCategory(id(0x104)), 1_000),
+                (N::OpexCategory(id(0x105)), 500),
+            ]
+        );
+        assert_eq!(
+            flow(&m, N::OperatingExpenses, N::OtherOpexCategories),
+            Some(3_500)
+        );
+    }
+
+    #[test]
+    fn a_single_small_category_stays_itself() {
+        let s = opex_statement(
+            100_000,
+            &[(0x101, 40_000), (0x102, 20_000), (0x103, 2_000)],
+            0,
+        );
+        let m = from_statement(&s).unwrap();
+        m.validate().unwrap();
+        assert_eq!(
+            children(&m, is_opex_child),
+            vec![
+                (N::OpexCategory(id(0x101)), 40_000),
+                (N::OpexCategory(id(0x102)), 20_000),
+                (N::OpexCategory(id(0x103)), 2_000),
+            ]
+        );
+        assert!(m.groups.is_empty());
+    }
+
+    #[test]
+    fn at_most_eight_nodes_per_section() {
+        let opex: Vec<(u128, i64)> = (0..15).map(|i| (0x101 + i, 5_000)).collect();
+        let s = opex_statement(100_000, &opex, 1_000);
+        let m = from_statement(&s).unwrap();
+        m.validate().unwrap();
+        let mut expected: Vec<(SankeyNodeId, i64)> = (0..7)
+            .map(|i| (N::OpexCategory(id(0x101 + i)), 5_000))
+            .collect();
+        expected.push((N::Depreciation, 1_000));
+        expected.push((N::OtherOpexCategories, 40_000));
+        assert_eq!(children(&m, is_opex_child), expected);
+        let group = group_of(&m, N::OtherOpexCategories);
+        assert_eq!(
+            group.members,
+            (7..15)
+                .map(|i| (N::OpexCategory(id(0x101 + i)), 5_000))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn cap_counts_otros_as_a_node() {
+        let mut opex: Vec<(u128, i64)> = (0..8).map(|i| (0x101 + i, 50_000)).collect();
+        opex.extend([(0x201, 1_000), (0x202, 1_000)]);
+        let s = opex_statement(1_000_000, &opex, 0);
+        let m = from_statement(&s).unwrap();
+        m.validate().unwrap();
+        let nodes = children(&m, is_opex_child);
+        assert_eq!(nodes.len(), 8);
+        assert_eq!(nodes[7], (N::OtherOpexCategories, 52_000));
+        assert_eq!(
+            group_of(&m, N::OtherOpexCategories).members,
+            vec![
+                (N::OpexCategory(id(0x108)), 50_000),
+                (N::OpexCategory(id(0x201)), 1_000),
+                (N::OpexCategory(id(0x202)), 1_000),
+            ]
+        );
+    }
+
+    fn fixed_lines_statement() -> IncomeStatement {
+        statement(
+            &[
+                credit(SystemAccount::Revenue, Some(CAT_A), 1_000_000),
+                debit(SystemAccount::CostOfSales, Some(0x301), 500_000),
+                debit(SystemAccount::CostOfSales, Some(0x302), 5_000),
+                debit(SystemAccount::CostOfSales, Some(0x303), 4_000),
+                debit(SystemAccount::Shrinkage, None, 1_000),
+                debit(SystemAccount::OperatingExpenses, Some(0x101), 100_000),
+                debit(SystemAccount::OperatingExpenses, Some(0x102), 3_000),
+                debit(SystemAccount::OperatingExpenses, Some(0x103), 2_000),
+                debit(SystemAccount::Depreciation, None, 1_000),
+            ],
+            0,
+        )
+    }
+
+    #[test]
+    fn fixed_lines_never_fold() {
+        let m = from_statement(&fixed_lines_statement()).unwrap();
+        m.validate().unwrap();
+        assert_eq!(
+            children(&m, is_cost_child),
+            vec![
+                (N::CostCategory(id(0x301)), 500_000),
+                (N::Shrinkage, 1_000),
+                (N::OtherCostCategories, 9_000),
+            ]
+        );
+        assert_eq!(
+            children(&m, is_opex_child),
+            vec![
+                (N::OpexCategory(id(0x101)), 100_000),
+                (N::Depreciation, 1_000),
+                (N::OtherOpexCategories, 5_000),
+            ]
+        );
+
+        let everything = GroupingOptions {
+            min_share_bp: 10_000,
+            max_per_section: 1,
+            min_members: 2,
+        };
+        let m = from_statement_grouped(&fixed_lines_statement(), &everything).unwrap();
+        m.validate().unwrap();
+        assert_eq!(
+            children(&m, is_cost_child),
+            vec![(N::Shrinkage, 1_000), (N::OtherCostCategories, 509_000)]
+        );
+        assert_eq!(
+            children(&m, is_opex_child),
+            vec![(N::Depreciation, 1_000), (N::OtherOpexCategories, 105_000)]
+        );
+        assert_eq!(group_of(&m, N::OtherCostCategories).members.len(), 3);
+        assert_eq!(group_of(&m, N::OtherOpexCategories).members.len(), 3);
+    }
+
+    #[test]
+    fn grouping_options_default_to_owner_decision_d7() {
+        assert_eq!(
+            GroupingOptions::default(),
+            GroupingOptions {
+                min_share_bp: 300,
+                max_per_section: 8,
+                min_members: 2,
+            }
+        );
+        for s in all_statements() {
+            assert_eq!(
+                from_statement(&s).unwrap(),
+                from_statement_grouped(&s, &GroupingOptions::default()).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn grouped_model_validates_and_keeps_totals() {
+        let revenue: Vec<AccountTotal> = (0..12)
+            .map(|i| credit(SystemAccount::Revenue, Some(0x401 + i), 1_000 + i as i64))
+            .chain([credit(SystemAccount::Revenue, Some(CAT_B), 900_000)])
+            .collect();
+        let mut statements = all_statements();
+        statements.extend([
+            fixed_lines_statement(),
+            statement(&revenue, 0),
+            opex_statement(100_000, &[(0x101, 40_000), (0x102, 500), (0x103, 400)], 0),
+        ]);
+        for s in statements {
+            let m = from_statement(&s).unwrap();
+            m.validate().unwrap();
+            for (is_child, total) in [
+                (
+                    is_revenue_child as fn(SankeyNodeId) -> bool,
+                    s.revenue.total,
+                ),
+                (is_cost_child, s.cost_of_sales.total),
+                (is_opex_child, s.operating_expenses.total),
+            ] {
+                let nodes = children(&m, is_child);
+                if !nodes.is_empty() {
+                    assert_eq!(nodes.iter().map(|(_, v)| v).sum::<i64>(), total);
+                }
+            }
+            for group in &m.groups {
+                assert!(group.members.len() >= 2);
+                let sum: i64 = group.members.iter().map(|(_, v)| v).sum();
+                assert_eq!(m.nodes[group.node].value, sum);
+                assert!(group.members.windows(2).all(|w| w[0].1 >= w[1].1));
+            }
+        }
+        let m = from_statement(&statement(&revenue, 0)).unwrap();
+        assert_eq!(group_of(&m, N::OtherRevenueCategories).members.len(), 12);
+        assert_eq!(
+            flow(&m, N::OtherRevenueCategories, N::Revenue),
+            Some(12_066)
+        );
+    }
+
+    #[test]
+    fn other_keys_round_trip() {
+        let cases = [
+            (
+                N::OtherRevenueCategories,
+                "revenue_category:others",
+                SankeyNodeKind::Revenue,
+                0,
+            ),
+            (
+                N::OtherCostCategories,
+                "cost_category:others",
+                SankeyNodeKind::Cost,
+                3,
+            ),
+            (
+                N::OtherOpexCategories,
+                "opex_category:others",
+                SankeyNodeKind::Cost,
+                4,
+            ),
+        ];
+        for (node, key, kind, column) in cases {
+            assert_eq!(node.key(), key);
+            assert_eq!(N::from_key(key), Some(node));
+            assert_eq!(node.kind(), kind);
+            assert_eq!(node.column(), column);
+        }
+        for bad in ["revenue_category:Others", "opex_category:other", "others"] {
+            assert_eq!(N::from_key(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn zero_revenue_uses_the_section_total() {
+        let s = opex_statement(
+            0,
+            &[(0x101, 40_000), (0x102, 20_000), (0x103, 500), (0x104, 400)],
+            0,
+        );
+        assert_eq!(s.revenue.total, 0);
+        let m = from_statement(&s).unwrap();
+        m.validate().unwrap();
+        assert_eq!(
+            children(&m, is_opex_child),
+            vec![
+                (N::OpexCategory(id(0x101)), 40_000),
+                (N::OpexCategory(id(0x102)), 20_000),
+                (N::OtherOpexCategories, 900),
+            ]
+        );
     }
 
     #[test]

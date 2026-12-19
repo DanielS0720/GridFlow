@@ -61,6 +61,9 @@ pub enum Label {
     NetProfit,
     Uncategorized,
     OtherUncategorized,
+    /// The "Otros" Sankey node of small categories (D7-C). `{n}` stands for how many it holds;
+    /// see [`crate::reports::node_label`].
+    OtherCategories,
     FxGain,
     FxLoss,
     ColumnItem,
@@ -218,6 +221,7 @@ impl Label {
         Label::NetProfit,
         Label::Uncategorized,
         Label::OtherUncategorized,
+        Label::OtherCategories,
         Label::FxGain,
         Label::FxLoss,
         Label::ColumnItem,
@@ -381,6 +385,7 @@ impl Label {
             Label::NetProfit => ("Utilidad neta", "Net profit"),
             Label::Uncategorized => ("Sin categoría", "Uncategorized"),
             Label::OtherUncategorized => ("Otros sin categoría", "Other, uncategorized"),
+            Label::OtherCategories => ("Otros ({n})", "Others ({n})"),
             Label::FxGain => ("Ganancia cambiaria", "Exchange gain"),
             Label::FxLoss => ("Pérdida cambiaria", "Exchange loss"),
             Label::ColumnItem => ("Concepto", "Item"),
@@ -607,6 +612,8 @@ mod tests {
             text(Lang::En, Label::OtherUncategorized),
             "Other, uncategorized"
         );
+        assert_eq!(text(Lang::Es, Label::OtherCategories), "Otros ({n})");
+        assert_eq!(text(Lang::En, Label::OtherCategories), "Others ({n})");
         assert_eq!(
             text(Lang::Es, Label::ProfitBeforeTax),
             "Utilidad antes de impuestos"

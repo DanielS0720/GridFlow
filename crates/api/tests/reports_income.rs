@@ -677,7 +677,10 @@ async fn cancelled_closed_period_sale_lands_in_later_month() {
             app.engine
         );
         assert_eq!(february["statement"]["net_profit"], -12_000);
-        assert_eq!(february["sankey"], json!({ "nodes": [], "links": [] }));
+        assert_eq!(
+            february["sankey"],
+            json!({ "nodes": [], "links": [], "groups": [] })
+        );
         assert_eq!(notes(&february), vec!["sankey_unavailable".to_owned()]);
 
         let quarter = report(&app, &token, "period=quarter&year=2027&quarter=1").await;
@@ -806,7 +809,10 @@ async fn viewer_can_read_reports() {
         for token in [&viewer, &bookkeeper, &owner] {
             let body = report(&app, token, "period=month&year=2027&month=3").await;
             assert_eq!(body["statement"]["net_profit"], 0, "{}", app.engine);
-            assert_eq!(body["sankey"], json!({ "nodes": [], "links": [] }));
+            assert_eq!(
+                body["sankey"],
+                json!({ "nodes": [], "links": [], "groups": [] })
+            );
             assert_eq!(kpi(&body, "revenue")["margin_bp"], Value::Null);
         }
         let response = app

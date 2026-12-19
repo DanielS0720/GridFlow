@@ -364,7 +364,7 @@ impl<'a> PdfPage<'a> {
         let options = PDF_SANKEY.layout();
         let (sankey_svg, sankey_note) = match drawable_sankey(&built.current, &options) {
             Ok(model) => {
-                let names = |id: &SankeyNodeId| node_label(*id, &prepared.names, lang);
+                let names = |id: &SankeyNodeId| node_label(&model, *id, &prepared.names, lang);
                 (Some(draw_sankey(&model, &names, &style, &options)?), None)
             }
             Err(Unavailable::NegativeTotal) => (None, Some(Label::NoteSankeyUnavailable)),
