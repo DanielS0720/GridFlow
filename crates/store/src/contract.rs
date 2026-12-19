@@ -56,6 +56,8 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(role_change_revokes_sessions);
     run_check!(noop_update_changes_nothing);
     run_check!(sessions_expire_and_revoke);
+    run_check!(list_all_sessions_spans_users);
+    run_check!(revoke_any_session_rules);
     run_check!(inactive_user_sessions_invalid);
     run_check!(set_password_revokes_sessions);
     run_check!(set_password_activation);
@@ -782,6 +784,103 @@ async fn sessions_expire_and_revoke<S: Store>(store: &S) {
     assert!(
         lookup(store, 4, at).await.is_some(),
         "other users stay valid"
+    );
+}
+
+async fn list_all_sessions_spans_users<S: Store>(store: &S) {
+    let at = now();
+    let expires = at + Duration::hours(1);
+    let owner = init_owner(store).await;
+    let bookkeeper = add_user(store, "bookkeeper", Role::Bookkeeper).await;
+
+    let owner_live = open_session(store, &owner, 1, expires).await;
+    let owner_revoked = open_session(store, &owner, 2, expires).await;
+    let bookkeeper_live = open_session(store, &bookkeeper, 3, expires).await;
+    let bookkeeper_expired = open_session(store, &bookkeeper, 4, at - Duration::hours(1)).await;
+    let bookkeeper_seen = open_session(store, &bookkeeper, 5, expires).await;
+    store
+        .revoke_session(owner.id, owner_revoked.id)
+        .await
+        .expect("revoke_session");
+    let later = at + Duration::minutes(10);
+    assert!(lookup(store, 5, later).await.is_some());
+
+    let listed = store
+        .list_all_sessions(at)
+        .await
+        .expect("list_all_sessions");
+    let ids: Vec<Uuid> = listed.iter().map(|(session, _)| session.id).collect();
+    assert_eq!(
+        ids.len(),
+        3,
+        "only the live sessions are listed, not the revoked or expired ones"
+    );
+    assert_eq!(
+        ids[0], bookkeeper_seen.id,
+        "the most recently seen session comes first"
+    );
+    assert_eq!(
+        ids[1..].iter().copied().collect::<HashSet<_>>(),
+        HashSet::from([owner_live.id, bookkeeper_live.id])
+    );
+    assert!(!ids.contains(&owner_revoked.id));
+    assert!(!ids.contains(&bookkeeper_expired.id));
+    for (session, user) in &listed {
+        assert_eq!(session.user_id, user.id, "each session comes with its user");
+        let expected = if user.id == owner.id {
+            &owner
+        } else {
+            &bookkeeper
+        };
+        assert_eq!(essentials(user), essentials(expected));
+    }
+    assert_eq!(listed[0].0.last_seen_at, later);
+    assert!(
+        store
+            .list_all_sessions(at + Duration::hours(2))
+            .await
+            .expect("list_all_sessions")
+            .is_empty(),
+        "nothing is active after every expiry"
+    );
+}
+
+async fn revoke_any_session_rules<S: Store>(store: &S) {
+    let at = now();
+    let expires = at + Duration::hours(1);
+    let owner = init_owner(store).await;
+    let bookkeeper = add_user(store, "bookkeeper", Role::Bookkeeper).await;
+    open_session(store, &owner, 1, expires).await;
+    let doomed = open_session(store, &bookkeeper, 2, expires).await;
+    open_session(store, &bookkeeper, 3, expires).await;
+
+    store
+        .revoke_any_session(doomed.id)
+        .await
+        .expect("revoke another user's session");
+    assert!(lookup(store, 2, at).await.is_none(), "revoked session");
+    assert!(lookup(store, 3, at).await.is_some(), "siblings stay valid");
+    assert!(
+        lookup(store, 1, at).await.is_some(),
+        "the owner stays valid"
+    );
+    assert!(
+        !store
+            .list_all_sessions(at)
+            .await
+            .expect("list_all_sessions")
+            .iter()
+            .any(|(session, _)| session.id == doomed.id)
+    );
+
+    store
+        .revoke_any_session(doomed.id)
+        .await
+        .expect("revoking twice is harmless");
+    assert_eq!(
+        store.revoke_any_session(Uuid::from_u128(0xDEAD)).await,
+        Err(StoreError::NotFound),
+        "revoking an unknown session"
     );
 }
 

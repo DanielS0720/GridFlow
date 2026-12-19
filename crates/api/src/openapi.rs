@@ -19,6 +19,7 @@ use crate::AppState;
         (name = "health", description = "Server liveness and compatibility"),
         (name = "setup", description = "First-run setup of the business and its owner"),
         (name = "auth", description = "Login, logout and the caller's sessions"),
+        (name = "sessions", description = "Every user's active sessions, for owners only"),
         (name = "users", description = "User accounts and roles, for owners only"),
         (name = "settings", description = "Business-wide settings: any signed-in user reads, owners change"),
         (name = "business-profile", description = "The business identity printed on reports: legal name, contact details, brand colours and logo. Any signed-in user reads, owners change"),

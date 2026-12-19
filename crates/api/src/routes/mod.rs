@@ -28,6 +28,7 @@ pub mod purchases;
 pub mod reports;
 pub mod returns;
 pub mod sales;
+pub mod sessions;
 pub mod settings;
 pub mod settlements;
 pub mod setup;
@@ -43,6 +44,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(auth::me))
         .routes(routes!(auth::list_sessions))
         .routes(routes!(auth::revoke_session))
+        .routes(routes!(sessions::list_all_sessions))
+        .routes(routes!(sessions::revoke_any_session))
         .routes(routes!(users::list_users, users::create_user))
         .routes(routes!(users::update_user))
         .routes(routes!(users::set_password))

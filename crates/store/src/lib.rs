@@ -220,6 +220,17 @@ pub trait Store: Send + Sync {
     /// Revokes a session of `user_id`. [`StoreError::NotFound`] if the session is not theirs.
     async fn revoke_session(&self, user_id: Uuid, session_id: Uuid) -> Result<(), StoreError>;
 
+    /// Every session that is neither revoked nor expired at `now`, whoever owns it, with its
+    /// user; the most recently seen first, then by id.
+    async fn list_all_sessions(
+        &self,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<(Session, User)>, StoreError>;
+
+    /// Revokes a session whoever owns it. [`StoreError::NotFound`] for an unknown id; an already
+    /// revoked session stays revoked and succeeds.
+    async fn revoke_any_session(&self, session_id: Uuid) -> Result<(), StoreError>;
+
     /// Creates an active category. `Conflict("name_taken")` if the level already has one with
     /// that name.
     async fn create_category(&self, category: NewCategory) -> Result<Category, StoreError>;

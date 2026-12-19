@@ -813,6 +813,66 @@ impl Store for PgStore {
         Ok(())
     }
 
+    async fn list_all_sessions(
+        &self,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<(Session, User)>, StoreError> {
+        let rows = sqlx::query!(
+            r#"SELECT s.id AS "session_id!", s.user_id AS "user_id!",
+                      s.created_at AS "session_created_at!", s.expires_at AS "expires_at!",
+                      s.last_seen_at AS "last_seen_at!", s.user_agent AS "user_agent?",
+                      u.username AS "username!", u.display_name AS "display_name!",
+                      u.role AS "role!", u.active AS "active!",
+                      u.created_at AS "user_created_at!"
+               FROM sessions s JOIN users u ON u.id = s.user_id
+               WHERE s.revoked_at IS NULL AND s.expires_at > $1
+               ORDER BY s.last_seen_at DESC, s.id"#,
+            now.trunc_subsecs(6)
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(backend)?;
+        rows.into_iter()
+            .map(|row| {
+                let session = SessionRow {
+                    id: row.session_id,
+                    user_id: row.user_id,
+                    created_at: row.session_created_at,
+                    expires_at: row.expires_at,
+                    last_seen_at: row.last_seen_at,
+                    user_agent: row.user_agent,
+                }
+                .into_session();
+                let user = UserRow {
+                    id: row.user_id,
+                    username: row.username,
+                    display_name: row.display_name,
+                    role: row.role,
+                    active: row.active,
+                    created_at: row.user_created_at,
+                }
+                .into_user()?;
+                Ok((session, user))
+            })
+            .collect()
+    }
+
+    async fn revoke_any_session(&self, session_id: Uuid) -> Result<(), StoreError> {
+        // Keeps the first revocation time, so revoking twice is harmless.
+        let result = sqlx::query!(
+            "UPDATE sessions SET revoked_at = COALESCE(revoked_at, $1) WHERE id = $2",
+            now(),
+            session_id
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(backend)?;
+        if result.rows_affected() == 0 {
+            return Err(StoreError::NotFound);
+        }
+        Ok(())
+    }
+
     async fn update_settings(
         &self,
         business_name: Option<String>,
