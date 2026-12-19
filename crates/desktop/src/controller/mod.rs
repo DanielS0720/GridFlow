@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use gridflow_api::auth::password::{MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS};
 use gridflow_client::{ApiClient, ClientError, Compatibility};
 use slint::ComponentHandle;
+use tokio::task::JoinHandle;
 
 use crate::bridge::Bridge;
 use crate::embedded::BanxicoConfig;
@@ -30,6 +31,12 @@ struct Inner {
     session: Option<Session>,
     /// The "no secure store" notice is shown once per start (D3-B).
     store_notice_shown: bool,
+    /// Counts connects; a connect whose number is no longer current is stale.
+    generation: u64,
+    /// Connects still running on the bridge, so that [`Controller::shutdown`] can wait for them.
+    connecting: Vec<JoinHandle<()>>,
+    /// Set by [`Controller::shutdown`]: a connect that finishes afterwards stops its own server.
+    closing: bool,
 }
 
 /// The startup flow on screen: mode picker, version check, first-run setup, login and logout.
@@ -76,6 +83,9 @@ impl Controller {
                 client: None,
                 session: None,
                 store_notice_shown: false,
+                generation: 0,
+                connecting: Vec::new(),
+                closing: false,
             })),
         };
         controller.wire(app);
@@ -224,13 +234,25 @@ impl Controller {
 
     /// Stops the previous backend, reaches `mode` and shows where the flow stands. The mode is
     /// saved to the preferences only once its API answered the health check.
+    ///
+    /// The backend is stored by the background work itself, not on the UI thread, so that
+    /// [`Controller::shutdown`] finds it even when the event loop has already stopped. A connect
+    /// that was superseded by another one, or that ends after the shutdown, stops its own server.
     fn connect(&self, mode: Mode) {
-        let (old, secrets) = {
+        let (old, secrets, generation) = {
             let mut inner = self.lock();
+            if inner.closing {
+                return;
+            }
             inner.session = None;
             inner.client = None;
             inner.mode = Some(mode.clone());
-            (inner.backend.take(), inner.secrets.clone())
+            inner.generation += 1;
+            (
+                inner.backend.take(),
+                inner.secrets.clone(),
+                inner.generation,
+            )
         };
         let secrets = secrets.unwrap_or_else(|| Arc::new(crate::secrets::MemoryStore::new()));
         self.with_window(|app| {
@@ -238,52 +260,54 @@ impl Controller {
             app.set_screen(StartupScreen::Starting);
         });
         let this = self.clone();
+        let worker = self.clone();
         let work_mode = mode.clone();
-        self.bridge.spawn_ui(
+        let handle = self.bridge.spawn_ui(
             async move {
-                if let Some(Backend::Local(api)) = old
-                    && let Err(error) = api.stop().await
-                {
-                    tracing::warn!(%error, "the previous local server did not stop cleanly");
-                }
+                stop_backend(old).await;
                 let banxico = match &work_mode {
-                    Mode::Local { .. } => secrets
-                        .get(BANXICO_TOKEN_KEY)
-                        .ok()
-                        .flatten()
-                        .filter(|token| !token.trim().is_empty())
-                        .map(BanxicoConfig::new),
+                    Mode::Local { .. } => read_banxico_token(secrets.clone()).await,
                     Mode::Remote { .. } => None,
                 };
-                startup::connect(&work_mode, secrets.as_ref(), banxico).await
+                let (backend, client, state) =
+                    startup::connect(&work_mode, secrets.as_ref(), banxico).await;
+                worker.store_backend(generation, backend, client).await;
+                state
             },
-            move |(backend, client, state)| this.connected(mode, backend, client, state),
+            move |state| this.connected(generation, mode, state),
         );
+        let mut inner = self.lock();
+        inner.connecting.retain(|running| !running.is_finished());
+        inner.connecting.push(handle);
     }
 
-    fn connected(
-        &self,
-        mode: Mode,
-        backend: Option<Backend>,
-        client: ApiClient,
-        state: StartupState,
-    ) {
+    /// Keeps what a connect produced, unless that connect is stale or the app is closing; then
+    /// its server is stopped here.
+    async fn store_backend(&self, generation: u64, backend: Option<Backend>, client: ApiClient) {
+        let unused = {
+            let mut inner = self.lock();
+            if inner.closing || inner.generation != generation {
+                backend
+            } else {
+                inner.backend = backend;
+                inner.client = Some(client);
+                None
+            }
+        };
+        stop_backend(unused).await;
+    }
+
+    fn connected(&self, generation: u64, mode: Mode, state: StartupState) {
         let reached = matches!(
             state,
             StartupState::Setup | StartupState::Login { .. } | StartupState::Ready(_)
         );
         {
             let mut inner = self.lock();
-            if inner.mode.as_ref() != Some(&mode) {
+            if inner.closing || inner.generation != generation {
                 // The user picked another mode meanwhile; this result is stale.
-                drop(inner);
-                if let Some(Backend::Local(api)) = backend {
-                    self.bridge.spawn_ui(api.stop(), |_| {});
-                }
                 return;
             }
-            inner.backend = backend;
-            inner.client = Some(client);
             if reached && inner.prefs.mode.as_ref() != Some(&mode) {
                 inner.prefs.mode = Some(mode);
                 if let Err(error) = inner.prefs.save(&self.paths) {
@@ -483,19 +507,57 @@ impl Controller {
         );
     }
 
-    /// Stops the embedded API, if any, and waits for it (at most 5 s). Call once the window has
-    /// closed, from the thread that ran it. Logging out does not stop it; closing the app does.
+    /// Waits for any connect still running, then stops the embedded API, if any (at most 5 s
+    /// for the stop). Call once the window has closed, from the thread that ran it, and before
+    /// the data folder lock is released: afterwards no server of this app has the database open.
+    /// Logging out does not stop the server; closing the app does.
     pub fn shutdown(&self) {
+        let connecting = {
+            let mut inner = self.lock();
+            inner.closing = true;
+            std::mem::take(&mut inner.connecting)
+        };
+        self.bridge.block_on(async {
+            for running in connecting {
+                if let Err(error) = running.await {
+                    tracing::warn!(%error, "a connect ended abnormally");
+                }
+            }
+        });
         let backend = {
             let mut inner = self.lock();
             inner.session = None;
             inner.client = None;
             inner.backend.take()
         };
-        if let Some(Backend::Local(api)) = backend
-            && let Err(error) = self.bridge.block_on(api.stop())
-        {
-            tracing::warn!(%error, "the local server did not stop cleanly");
+        self.bridge.block_on(stop_backend(backend));
+    }
+}
+
+/// Stops the embedded API, if `backend` is one.
+async fn stop_backend(backend: Option<Backend>) {
+    if let Some(Backend::Local(api)) = backend
+        && let Err(error) = api.stop().await
+    {
+        tracing::warn!(%error, "the local server did not stop cleanly");
+    }
+}
+
+/// The Banxico token from the secret store, read on a blocking thread (the store may wait on
+/// D-Bus or the Keychain).
+async fn read_banxico_token(secrets: Arc<dyn SecretStore>) -> Option<BanxicoConfig> {
+    let token = tokio::task::spawn_blocking(move || secrets.get(BANXICO_TOKEN_KEY)).await;
+    match token {
+        Ok(Ok(token)) => token
+            .filter(|token| !token.trim().is_empty())
+            .map(BanxicoConfig::new),
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "the Banxico token could not be read");
+            None
+        }
+        Err(error) => {
+            tracing::warn!(%error, "the Banxico token could not be read");
+            None
         }
     }
 }

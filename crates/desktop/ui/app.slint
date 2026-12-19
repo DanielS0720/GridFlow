@@ -119,6 +119,7 @@ export component AppWindow inherits Window {
     }
 
     if root.screen == StartupScreen.incompatible: IncompatibleScreen {
+        busy: root.busy;
         update-app: root.incompatible-update-app;
         server-version: root.server-version;
         app-version: root.app-version;

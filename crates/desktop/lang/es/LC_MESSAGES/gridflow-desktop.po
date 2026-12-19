@@ -210,3 +210,16 @@ msgstr "Repite la contraseña"
 
 msgid "Create business"
 msgstr "Crear negocio"
+
+msgid "GridFlow cannot use its data folder: {}"
+msgstr "GridFlow no puede usar su carpeta de datos: {}"
+
+msgid ""
+"GridFlow could not start its background tasks. Close other programs and open "
+"GridFlow again."
+msgstr ""
+"GridFlow no pudo iniciar sus tareas en segundo plano. Cierra otros programas "
+"y abre GridFlow de nuevo."
+
+msgid "The server did not accept the data: {}"
+msgstr "El servidor no aceptó los datos: {}"

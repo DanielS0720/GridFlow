@@ -96,3 +96,38 @@ fn local_first_run_setup_login_logout() {
         controller.shutdown();
     });
 }
+
+#[test]
+fn shutdown_waits_for_a_connect_in_flight() {
+    on_ui_thread(|| {
+        let dir = TempDir::new().unwrap();
+        let paths = AppPaths::at(dir.path());
+        let database = paths.default_database();
+        let prefs = Prefs {
+            mode: Some(Mode::Local {
+                database: database.clone(),
+            }),
+            ..Prefs::default()
+        };
+        let app = AppWindow::new().unwrap();
+        let controller = Controller::install(
+            &app,
+            Arc::new(Bridge::new().unwrap()),
+            paths,
+            prefs,
+            Some(Arc::new(MemoryStore::new())),
+        );
+        assert_eq!(app.get_screen(), StartupScreen::Starting);
+
+        controller.shutdown();
+
+        assert!(database.is_file());
+        let leftovers: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with("-wal") || name.ends_with("-shm"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        std::fs::rename(&database, dir.path().join("moved.db")).unwrap();
+    });
+}

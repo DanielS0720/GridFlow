@@ -61,8 +61,10 @@ impl LoginNotice {
 }
 
 /// Where the startup flow stands.
-// One value per start or sign-in, moved a few times: boxing `Ready` would buy nothing.
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one value per start or sign-in, moved a few times: boxing `Ready` buys nothing"
+)]
 #[derive(Debug)]
 pub enum StartupState {
     /// No mode chosen yet.
@@ -219,7 +221,7 @@ async fn check_server(
         return StartupState::Setup;
     }
     let key = mode.secret_key();
-    let token = secrets.get(&key).unwrap_or_else(|error| {
+    let token = off_worker(|| secrets.get(&key)).unwrap_or_else(|error| {
         tracing::warn!(%error, "the remembered session could not be read");
         None
     });
@@ -258,8 +260,24 @@ fn placeholder_client() -> ApiClient {
     ApiClient::new(url).expect("an HTTP client with the app's fixed settings builds")
 }
 
+/// Runs a call into the secret store without holding up a Tokio worker: the operating system's
+/// store may wait on D-Bus or the Keychain, and the two workers also serve the embedded API.
+///
+/// The store is borrowed (`&dyn SecretStore`, as the flow's functions take it), so it cannot move
+/// to `spawn_blocking`; `block_in_place` hands the worker's other tasks to another thread for the
+/// duration instead. It needs a multi-thread runtime; anywhere else the call runs as it is.
+fn off_worker<T>(call: impl FnOnce() -> T) -> T {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    match Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(call)
+        }
+        _ => call(),
+    }
+}
+
 fn forget_token(secrets: &dyn SecretStore, key: &str) {
-    if let Err(error) = secrets.delete(key) {
+    if let Err(error) = off_worker(|| secrets.delete(key)) {
         tracing::warn!(%error, "the stale session could not be deleted from the secret store");
     }
 }
@@ -364,7 +382,7 @@ pub fn remember_session(client: &ApiClient, secrets: &dyn SecretStore, mode: &Mo
     if !secrets.persistent() {
         return false;
     }
-    match secrets.set(&mode.secret_key(), &token) {
+    match off_worker(|| secrets.set(&mode.secret_key(), &token)) {
         Ok(()) => true,
         Err(error) => {
             tracing::warn!(%error, "the session could not be saved: signed in for this run only");

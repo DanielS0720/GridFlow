@@ -4,6 +4,7 @@ import { Messages } from "../messages.slint";
 
 // The app and the server (or the local database) cannot work together: say which to update.
 export component IncompatibleScreen inherits VerticalBox {
+    in property <bool> busy;
     in property <bool> update-app;
     in property <string> server-version;
     in property <string> app-version;
@@ -41,6 +42,7 @@ export component IncompatibleScreen inherits VerticalBox {
         Button {
             text: @tr("Try again");
             accessible-label: self.text;
+            enabled: !root.busy;
             clicked => {
                 root.retry();
             }
@@ -48,6 +50,7 @@ export component IncompatibleScreen inherits VerticalBox {
         Button {
             text: @tr("Change mode");
             accessible-label: self.text;
+            enabled: !root.busy;
             clicked => {
                 root.change-mode();
             }

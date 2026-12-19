@@ -5,6 +5,7 @@ use std::future::Future;
 use std::io;
 
 use tokio::runtime::{Builder, Runtime};
+use tokio::task::JoinHandle;
 
 /// The number of Tokio worker threads: HTTP calls and the embedded API share them.
 const WORKERS: usize = 2;
@@ -27,18 +28,19 @@ impl Bridge {
     }
 
     /// Runs `work` on Tokio, then `done` with its result on the UI thread. When the event loop is
-    /// gone (the app is closing) `done` is dropped without running.
+    /// gone (the app is closing) `done` is dropped without running. The handle finishes once
+    /// `work` has and `done` was queued; awaiting it is how the app waits for the work at exit.
     pub fn spawn_ui<T: Send + 'static>(
         &self,
         work: impl Future<Output = T> + Send + 'static,
         done: impl FnOnce(T) + Send + 'static,
-    ) {
+    ) -> JoinHandle<()> {
         self.rt.spawn(async move {
             let value = work.await;
             if let Err(error) = slint::invoke_from_event_loop(move || done(value)) {
                 tracing::debug!(%error, "the UI is gone: a result was dropped");
             }
-        });
+        })
     }
 
     /// Runs `work` to completion on the calling thread, which must not be a Tokio thread. For the

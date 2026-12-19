@@ -43,6 +43,15 @@ export global Messages {
         if code == "local_server" {
             return @tr("GridFlow could not start its local server.");
         }
+        if code == "paths" {
+            return @tr("GridFlow cannot use its data folder: {}", fallback);
+        }
+        if code == "runtime" {
+            return @tr("GridFlow could not start its background tasks. Close other programs and open GridFlow again.");
+        }
+        if code == "validation_error" {
+            return @tr("The server did not accept the data: {}", fallback);
+        }
         if code == "already_running" {
             return @tr("GridFlow is already open with this data folder.");
         }

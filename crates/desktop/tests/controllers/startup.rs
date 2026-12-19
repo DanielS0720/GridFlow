@@ -154,8 +154,9 @@ async fn revoked_token_goes_to_login_with_session_ended() {
     let other = ApiClient::new(client.base_url()).unwrap();
     other.set_token(Some(token));
     other.logout().await.unwrap();
+    stop(backend).await;
 
-    let (_, client, state) = connect(&mode, &store, None).await;
+    let (backend, client, state) = connect(&mode, &store, None).await;
     assert!(
         matches!(
             state,
