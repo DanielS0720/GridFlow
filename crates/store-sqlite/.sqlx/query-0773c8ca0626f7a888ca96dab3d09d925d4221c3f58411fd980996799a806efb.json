@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT business_name AS \"business_name!\", base_currency AS \"base_currency!\",\n                  closed_through AS \"closed_through?\", serial_threshold AS \"serial_threshold?: i64\",\n                  fiscal_year_start_month AS \"fiscal_year_start_month!: i64\",\n                  tax_regime AS \"tax_regime!\", isr_rate_bp AS \"isr_rate_bp?: i64\",\n                  isr_basis AS \"isr_basis?\", report_language AS \"report_language!\"\n           FROM settings WHERE id = 1",
+  "query": "SELECT business_name AS \"business_name!\", base_currency AS \"base_currency!\",\n                  closed_through AS \"closed_through?\", serial_threshold AS \"serial_threshold?: i64\",\n                  fiscal_year_start_month AS \"fiscal_year_start_month!: i64\",\n                  tax_regime AS \"tax_regime!\", isr_rate_bp AS \"isr_rate_bp?: i64\",\n                  isr_basis AS \"isr_basis?\", report_language AS \"report_language!\",\n                  vat_rates_bp AS \"vat_rates_bp!\"\n           FROM settings WHERE id = 1",
   "describe": {
     "columns": [
       {
@@ -101,6 +101,17 @@
             "name": "report_language"
           }
         }
+      },
+      {
+        "name": "vat_rates_bp!",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "settings",
+            "name": "vat_rates_bp"
+          }
+        }
       }
     ],
     "parameters": {
@@ -115,8 +126,9 @@
       false,
       true,
       true,
+      false,
       false
     ]
   },
-  "hash": "8b341b9623fbfb6e1fd02d4cc234622d60a1ff41440ff4a9b16882377eb45fd3"
+  "hash": "0773c8ca0626f7a888ca96dab3d09d925d4221c3f58411fd980996799a806efb"
 }

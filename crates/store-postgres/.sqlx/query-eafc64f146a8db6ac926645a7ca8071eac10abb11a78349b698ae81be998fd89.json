@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT business_name, base_currency, closed_through, serial_threshold,\n                    fiscal_year_start_month, tax_regime, isr_rate_bp, isr_basis, report_language\n             FROM settings WHERE id = 1",
+  "query": "SELECT business_name, base_currency, closed_through, serial_threshold,\n                    fiscal_year_start_month, tax_regime, isr_rate_bp, isr_basis, report_language,\n                    vat_rates_bp\n             FROM settings WHERE id = 1",
   "describe": {
     "columns": [
       {
@@ -101,6 +101,17 @@
             "name": "report_language"
           }
         }
+      },
+      {
+        "ordinal": 9,
+        "name": "vat_rates_bp",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "settings",
+            "name": "vat_rates_bp"
+          }
+        }
       }
     ],
     "parameters": {
@@ -115,8 +126,9 @@
       false,
       true,
       true,
+      false,
       false
     ]
   },
-  "hash": "d37c3478e1c0189d6de2b4c973828000587d035dd18ed056c2b38e88f548c569"
+  "hash": "eafc64f146a8db6ac926645a7ca8071eac10abb11a78349b698ae81be998fd89"
 }

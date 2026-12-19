@@ -16,13 +16,14 @@ mod tx;
 
 pub use model::{
     AdjustmentKind, AssetStatus, BusinessProfile, BusinessSettings, Category, Consumption, Contact,
-    ContactKind, CostAdjustment, CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD, Direction, FixedAsset,
-    InventoryLayer, Logo, MoneyAccount, MoneyAccountKind, MoneyMovement, NewCategory, NewContact,
-    NewMoneyAccount, NewProduct, NewUser, OpenItem, OpenItemKind, Operation, OperationDetail,
-    OperationFilter, OperationKind, OperationLine, OperationStatus, Product, ProductKeyFix,
-    ProductKeyRow, ProductKind, Role, SerialItem, SerialMovement, SerialStatus, Session,
-    SettlementRow, StockRow, User, isr_columns, isr_from_columns, normalize_username,
-    plan_product_key_backfill, product_key,
+    ContactKind, CostAdjustment, CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD, DEFAULT_VAT_RATES_BP,
+    Direction, FixedAsset, InventoryLayer, Logo, MoneyAccount, MoneyAccountKind, MoneyMovement,
+    NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser, OpenItem, OpenItemKind,
+    Operation, OperationDetail, OperationFilter, OperationKind, OperationLine, OperationStatus,
+    Product, ProductKeyFix, ProductKeyRow, ProductKind, Role, SerialItem, SerialMovement,
+    SerialStatus, Session, SettlementRow, StockRow, User, isr_columns, isr_from_columns,
+    normalize_username, plan_product_key_backfill, product_key, vat_rates_column,
+    vat_rates_from_column,
 };
 pub use report::{
     FixedAssetAt, LayerSums, MoneyMovementRow, OpenItemAt, ReportLine, ReportReader, SerialSums,
@@ -102,13 +103,16 @@ pub trait Store: Send + Sync {
     async fn settings(&self) -> Result<BusinessSettings, StoreError>;
 
     /// Changes the business name, the serial-number threshold, the fiscal year start month, the
-    /// tax regime and/or the report language, and returns the settings after the change.
+    /// tax regime, the report language and/or the VAT rate presets, and returns the settings
+    /// after the change.
     ///
     /// `None` leaves a value as it is. For the threshold, `Some(None)` turns the suggestion off
     /// and `Some(Some(n))` sets it. A given `isr` replaces the whole regime setting, rate and
-    /// basis included. Checking the values is the caller's job; a month outside 1..=12, a rate
-    /// outside 1..=10 000 or a language other than `es` or `en` is refused by the database as a
-    /// [`StoreError::Backend`] and nothing is written. [`StoreError::NotFound`] before
+    /// basis included; given `vat_rates_bp` replace the whole list, order included. Checking the
+    /// values is the caller's job; a month outside 1..=12, a rate outside 1..=10 000 or a
+    /// language other than `es` or `en` is refused by the database as a
+    /// [`StoreError::Backend`] and nothing is written. An empty VAT rate list cannot be stored
+    /// and is refused as [`StoreError::Invalid`]. [`StoreError::NotFound`] before
     /// [`Store::initialize`].
     async fn update_settings(
         &self,
@@ -117,6 +121,7 @@ pub trait Store: Send + Sync {
         fiscal_year_start_month: Option<u32>,
         isr: Option<IsrConfig>,
         report_language: Option<String>,
+        vat_rates_bp: Option<Vec<u32>>,
     ) -> Result<BusinessSettings, StoreError>;
 
     /// The business identity printed on reports, or [`StoreError::NotFound`] before
@@ -510,6 +515,51 @@ mod tests {
             isr_from_columns("custom", Some(5), Some("revenue")),
             Err("unknown tax basis \"revenue\"".to_owned())
         );
+    }
+
+    #[test]
+    fn vat_rates_column_round_trips_and_malformed_values_are_named() {
+        assert_eq!(vat_rates_column(&[1600, 800, 0]), "1600,800,0");
+        for rates in [vec![0], vec![800, 1600], vec![10_000, 1, 0]] {
+            assert_eq!(vat_rates_from_column(&vat_rates_column(&rates)), Ok(rates));
+        }
+        assert_eq!(vat_rates_from_column("1600,800,0"), Ok(vec![1600, 800, 0]));
+        for malformed in [
+            "",
+            ",",
+            "1600,",
+            ",1600",
+            "1600,,0",
+            " 1600",
+            "1600 ,0",
+            "+1600",
+            "-1",
+            "16.00",
+            "abc",
+            "4294967296",
+        ] {
+            assert!(
+                vat_rates_from_column(malformed).is_err(),
+                "{malformed:?} is malformed"
+            );
+        }
+        assert_eq!(
+            vat_rates_from_column("1600,x"),
+            Err("rate \"x\" is not a whole number of basis points".to_owned())
+        );
+        assert_eq!(
+            vat_rates_from_column(""),
+            Err("the list holds no rate".to_owned())
+        );
+    }
+
+    #[test]
+    fn new_installs_offer_16_8_and_0_percent_vat() {
+        let settings = BusinessSettings::new(
+            "Acme".into(),
+            gridflow_core::Currency::parse("USD").unwrap(),
+        );
+        assert_eq!(settings.vat_rates_bp, vec![1600, 800, 0]);
     }
 
     #[test]

@@ -75,6 +75,10 @@ pub struct Session {
 /// in minor units (spec §7.5, LISR art. 41, pending confirmation by an accountant).
 pub const DEFAULT_MXN_SERIAL_THRESHOLD: i64 = 5_000_000;
 
+/// The default [`BusinessSettings::vat_rates_bp`]: 16 %, 8 % and 0 %, the rates of the Mexican
+/// VAT law (spec §7.3). It matches the column default of migration 0011.
+pub const DEFAULT_VAT_RATES_BP: [u32; 3] = [1600, 800, 0];
+
 /// The business-wide settings, written by [`Store::initialize`](crate::Store::initialize).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BusinessSettings {
@@ -93,12 +97,17 @@ pub struct BusinessSettings {
     pub isr: IsrConfig,
     /// The language reports use unless the request asks for another: `es` or `en`.
     pub report_language: String,
+    /// The VAT rates, in basis points (1600 = 16 %), a line can pick from, in the order they are
+    /// offered. The first is the default for new lines. "Exempt" is not a rate: the app always
+    /// offers it besides these.
+    pub vat_rates_bp: Vec<u32>,
 }
 
 impl BusinessSettings {
     /// The settings of a new install: no period closed, the serial-number suggestion at
     /// [`DEFAULT_MXN_SERIAL_THRESHOLD`] when the base currency is MXN and off otherwise, a fiscal
-    /// year that starts in January, no tax regime and reports in Spanish.
+    /// year that starts in January, no tax regime, reports in Spanish and VAT rates of 16 %, 8 %
+    /// and 0 %.
     pub fn new(business_name: String, base_currency: Currency) -> BusinessSettings {
         let serial_threshold =
             (base_currency.code() == "MXN").then_some(DEFAULT_MXN_SERIAL_THRESHOLD);
@@ -114,6 +123,7 @@ impl BusinessSettings {
                 basis: None,
             },
             report_language: "es".to_owned(),
+            vat_rates_bp: DEFAULT_VAT_RATES_BP.to_vec(),
         }
     }
 }
@@ -193,6 +203,35 @@ pub fn isr_from_columns(
         rate_bp,
         basis,
     })
+}
+
+/// The stored form of [`BusinessSettings::vat_rates_bp`]: the rates as decimal numbers separated
+/// by commas, as the `vat_rates_bp` column holds them (`1600,800,0`).
+pub fn vat_rates_column(rates: &[u32]) -> String {
+    rates
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// The inverse of [`vat_rates_column`]. The text must be one or more `u32` written with ASCII
+/// digits only, separated by single commas: no spaces, signs or empty items. Anything else is a
+/// corrupt row and gives the reason.
+pub fn vat_rates_from_column(column: &str) -> Result<Vec<u32>, String> {
+    if column.is_empty() {
+        return Err("the list holds no rate".to_owned());
+    }
+    column
+        .split(',')
+        .map(|item| {
+            let digits = !item.is_empty() && item.bytes().all(|byte| byte.is_ascii_digit());
+            digits
+                .then(|| item.parse::<u32>().ok())
+                .flatten()
+                .ok_or_else(|| format!("rate {item:?} is not a whole number of basis points"))
+        })
+        .collect()
 }
 
 /// The canonical form of a username: surrounding whitespace removed, lower-cased.

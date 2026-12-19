@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO settings (id, business_name, base_currency, closed_through, serial_threshold,\n                                   fiscal_year_start_month, tax_regime, isr_rate_bp, isr_basis,\n                                   report_language, vat_rates_bp)\n             VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Date",
+        "Int8",
+        "Int4",
+        "Text",
+        "Int4",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7a0978c9b5f963e4ae2b2ffb924607e59e85203e71febaeb8ed67a2408e1e162"
+}

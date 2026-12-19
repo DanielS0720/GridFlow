@@ -76,6 +76,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(tx_product_locks_serialize);
     run_check!(settings_can_be_updated);
     run_check!(settings_report_fields_round_trip);
+    run_check!(settings_vat_rates_round_trip);
     run_check!(profile_and_logo_round_trip);
     run_check!(operations_round_trip);
     run_check!(open_item_settlement_round_trip);
@@ -295,7 +296,7 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
         Ok(Vec::new()),
         "fresh store users"
     );
-    assert_eq!(store.schema_version().await, Ok(10), "schema_version");
+    assert_eq!(store.schema_version().await, Ok(11), "schema_version");
     assert_eq!(
         store
             .account_balance(
@@ -329,7 +330,7 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
     assert_eq!(store.settings().await, Ok(settings), "stored settings");
     assert_eq!(
         store.schema_version().await,
-        Ok(10),
+        Ok(11),
         "schema_version after use"
     );
 
@@ -2244,7 +2245,7 @@ async fn tx_product_locks_serialize<S: Store>(store: &S) {
 async fn settings_can_be_updated<S: Store>(store: &S) {
     assert_eq!(
         store
-            .update_settings(Some("x".to_owned()), None, None, None, None)
+            .update_settings(Some("x".to_owned()), None, None, None, None, None)
             .await,
         Err(StoreError::NotFound),
         "update_settings before initialize"
@@ -2252,12 +2253,14 @@ async fn settings_can_be_updated<S: Store>(store: &S) {
     init_owner(store).await;
     let original = business("Contract Co", "MXN");
     assert_eq!(
-        store.update_settings(None, None, None, None, None).await,
+        store
+            .update_settings(None, None, None, None, None, None)
+            .await,
         Ok(original.clone()),
         "no change"
     );
     let renamed = store
-        .update_settings(Some("New Name".to_owned()), None, None, None, None)
+        .update_settings(Some("New Name".to_owned()), None, None, None, None, None)
         .await
         .expect("rename");
     assert_eq!(renamed.business_name, "New Name");
@@ -2266,18 +2269,25 @@ async fn settings_can_be_updated<S: Store>(store: &S) {
         "an absent threshold is kept"
     );
     let off = store
-        .update_settings(None, Some(None), None, None, None)
+        .update_settings(None, Some(None), None, None, None, None)
         .await
         .expect("turn the threshold off");
     assert_eq!(off.serial_threshold, None);
     assert_eq!(off.business_name, "New Name", "the name is kept");
     let on = store
-        .update_settings(None, Some(Some(250)), None, None, None)
+        .update_settings(None, Some(Some(250)), None, None, None, None)
         .await
         .expect("set the threshold");
     assert_eq!(on.serial_threshold, Some(250));
     let both = store
-        .update_settings(Some("Third".to_owned()), Some(Some(7)), None, None, None)
+        .update_settings(
+            Some("Third".to_owned()),
+            Some(Some(7)),
+            None,
+            None,
+            None,
+            None,
+        )
         .await
         .expect("both");
     assert_eq!(both.business_name, "Third");
@@ -2306,7 +2316,7 @@ async fn settings_report_fields_round_trip<S: Store>(store: &S) {
     assert_eq!(defaults.report_language, "es", "default language");
 
     let april = store
-        .update_settings(None, None, Some(4), None, None)
+        .update_settings(None, None, Some(4), None, None, None)
         .await
         .expect("fiscal year");
     assert_eq!(april.fiscal_year_start_month, 4);
@@ -2345,7 +2355,7 @@ async fn settings_report_fields_round_trip<S: Store>(store: &S) {
     ];
     for isr in regimes {
         let updated = store
-            .update_settings(None, None, None, Some(isr), None)
+            .update_settings(None, None, None, Some(isr), None, None)
             .await
             .unwrap_or_else(|error| panic!("update_settings({isr:?}) failed: {error}"));
         assert_eq!(updated.isr, isr, "returned regime");
@@ -2361,7 +2371,7 @@ async fn settings_report_fields_round_trip<S: Store>(store: &S) {
     }
 
     let english = store
-        .update_settings(None, None, None, None, Some("en".to_owned()))
+        .update_settings(None, None, None, None, Some("en".to_owned()), None)
         .await
         .expect("language");
     assert_eq!(english.report_language, "en");
@@ -2380,6 +2390,7 @@ async fn settings_report_fields_round_trip<S: Store>(store: &S) {
             Some(12),
             Some(every_field),
             Some("es".to_owned()),
+            None,
         )
         .await
         .expect("every field at once");
@@ -2391,7 +2402,7 @@ async fn settings_report_fields_round_trip<S: Store>(store: &S) {
     assert_eq!(store.settings().await, Ok(all.clone()));
 
     let renamed = store
-        .update_settings(Some("Renamed".to_owned()), None, None, None, None)
+        .update_settings(Some("Renamed".to_owned()), None, None, None, None, None)
         .await
         .expect("rename");
     assert_eq!(
@@ -2426,7 +2437,7 @@ async fn settings_report_fields_round_trip<S: Store>(store: &S) {
     ];
     for (month, isr, language) in out_of_range {
         let result = store
-            .update_settings(None, None, month, isr, language.clone())
+            .update_settings(None, None, month, isr, language.clone(), None)
             .await;
         assert!(
             matches!(result, Err(StoreError::Backend(_))),
@@ -2436,6 +2447,83 @@ async fn settings_report_fields_round_trip<S: Store>(store: &S) {
     assert_eq!(
         store.settings().await,
         Ok(renamed),
+        "a refused update changes nothing"
+    );
+}
+
+async fn settings_vat_rates_round_trip<S: Store>(store: &S) {
+    assert_eq!(
+        business("Acme", "MXN").vat_rates_bp,
+        vec![1600, 800, 0],
+        "new installs offer 16 %, 8 % and 0 %"
+    );
+    let settings = BusinessSettings {
+        vat_rates_bp: vec![800],
+        ..business("Contract Co", "MXN")
+    };
+    store
+        .initialize(settings.clone(), new_user("owner", Role::Owner), Vec::new())
+        .await
+        .expect("initialize");
+    assert_eq!(
+        store.settings().await,
+        Ok(settings.clone()),
+        "initialize writes the rates"
+    );
+
+    let reordered = store
+        .update_settings(None, None, None, None, None, Some(vec![800, 1600]))
+        .await
+        .expect("vat rates");
+    assert_eq!(reordered.vat_rates_bp, vec![800, 1600], "the order is kept");
+    assert_eq!(
+        reordered,
+        BusinessSettings {
+            vat_rates_bp: vec![800, 1600],
+            ..settings.clone()
+        },
+        "only the rates change"
+    );
+    assert_eq!(store.settings().await, Ok(reordered.clone()));
+
+    let renamed = store
+        .update_settings(Some("Renamed".to_owned()), None, None, None, None, None)
+        .await
+        .expect("rename");
+    assert_eq!(
+        renamed.vat_rates_bp,
+        vec![800, 1600],
+        "a rename keeps the rates"
+    );
+
+    for rates in [
+        vec![0],
+        vec![10_000, 0],
+        vec![1600, 1500, 1100, 1000, 800, 400, 100, 0],
+    ] {
+        let updated = store
+            .update_settings(None, None, None, None, None, Some(rates.clone()))
+            .await
+            .unwrap_or_else(|error| panic!("update_settings({rates:?}) failed: {error}"));
+        assert_eq!(updated.vat_rates_bp, rates, "returned rates");
+        assert_eq!(
+            store.settings().await,
+            Ok(updated),
+            "stored rates: {rates:?}"
+        );
+    }
+
+    let before = store.settings().await.expect("settings");
+    let result = store
+        .update_settings(None, None, None, None, None, Some(Vec::new()))
+        .await;
+    assert!(
+        matches!(result, Err(StoreError::Invalid(_))),
+        "an empty list is refused: {result:?}"
+    );
+    assert_eq!(
+        store.settings().await,
+        Ok(before),
         "a refused update changes nothing"
     );
 }

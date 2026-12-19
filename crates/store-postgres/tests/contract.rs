@@ -623,7 +623,7 @@ async fn migration_7_gives_a_populated_database_a_profile_and_default_report_set
         let store = PgStore::connect(&url)
             .await
             .expect("connect to the test database");
-        assert_eq!(store.schema_version().await, Ok(10));
+        assert_eq!(store.schema_version().await, Ok(11));
         let settings = store.settings().await.expect("settings");
         assert_eq!(settings.business_name, "Old Acme");
         assert_eq!(settings.serial_threshold, Some(777));
@@ -632,6 +632,7 @@ async fn migration_7_gives_a_populated_database_a_profile_and_default_report_set
         assert_eq!(settings.isr.rate_bp, None);
         assert_eq!(settings.isr.basis, None);
         assert_eq!(settings.report_language, "es");
+        assert_eq!(settings.vat_rates_bp, vec![1600, 800, 0]);
 
         let mut conn = PgConnection::connect(&url)
             .await
@@ -642,6 +643,52 @@ async fn migration_7_gives_a_populated_database_a_profile_and_default_report_set
             .await
             .expect("count logos");
         assert_eq!(logos, 0);
+        conn.close().await.expect("close the connection");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn malformed_stored_vat_rates_are_a_store_error() {
+    with_database(|url| async move {
+        let store = PgStore::connect(&url)
+            .await
+            .expect("connect to the test database");
+        store
+            .initialize(
+                BusinessSettings::new("Acme".to_owned(), Currency::parse("MXN").unwrap()),
+                NewUser {
+                    username: "boss".to_owned(),
+                    display_name: "Boss".to_owned(),
+                    password_hash: "hash".to_owned(),
+                    role: Role::Owner,
+                },
+                Vec::new(),
+            )
+            .await
+            .expect("initialize");
+        let mut conn = PgConnection::connect(&url)
+            .await
+            .expect("connect to the test database");
+        for stored in ["", "16%", "1600,,0", "1600, 800", "-1"] {
+            sqlx::query("UPDATE settings SET vat_rates_bp = $1 WHERE id = 1")
+                .bind(stored)
+                .execute(&mut conn)
+                .await
+                .expect("store a malformed value");
+            let read = store.settings().await;
+            assert!(
+                matches!(&read, Err(StoreError::Backend(message)) if message.contains("VAT rates")),
+                "{stored:?}: {read:?}"
+            );
+            let update = store
+                .update_settings(None, None, None, None, None, Some(vec![1600]))
+                .await;
+            assert!(
+                matches!(update, Err(StoreError::Backend(_))),
+                "{stored:?}: {update:?}"
+            );
+        }
         conn.close().await.expect("close the connection");
     })
     .await;
@@ -971,7 +1018,7 @@ async fn migration_8_backfills_adjustment_kind() {
         let store = PgStore::connect(&url)
             .await
             .expect("connect to the test database");
-        assert_eq!(store.schema_version().await, Ok(10));
+        assert_eq!(store.schema_version().await, Ok(11));
         assert_eq!(backfilled_kinds(&store).await, expected_backfill());
     })
     .await;
@@ -1285,7 +1332,7 @@ async fn migration_9_backfills_open_item_original_base() {
         let store = PgStore::connect(&url)
             .await
             .expect("connect to the test database");
-        assert_eq!(store.schema_version().await, Ok(10));
+        assert_eq!(store.schema_version().await, Ok(11));
         assert_backfilled_open_items(&store).await;
     })
     .await;
@@ -1303,7 +1350,7 @@ async fn migration_10_lets_stock_lookups_by_layer_and_serial_item_use_an_index()
         let store = PgStore::connect(&url)
             .await
             .expect("connect to the test database");
-        assert_eq!(store.schema_version().await, Ok(10));
+        assert_eq!(store.schema_version().await, Ok(11));
         drop(store);
         let mut conn = PgConnection::connect(&url).await.expect("connect");
         sqlx::raw_sql("SET enable_seqscan = off")
