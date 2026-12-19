@@ -280,10 +280,15 @@ crates/desktop/          # gridflow-desktop, binary `gridflow`
   src/embedded.rs        # EmbeddedApi
   src/bridge.rs          # Runtime handle, spawn_ui
   src/files.rs           # FilePicker, RfdPicker, FakePicker
+  src/help.rs            # HelpTopic, ALL, key (§11)
   src/sankey_view.rs     # SankeyScene from the income-statement JSON
   src/controller/{mod,startup,catalogs,documents,settlements,assets,operations,dashboard,reports,settings,users,maintenance}.rs
-  tests/ui.rs + tests/ui/{common,startup,shell,sale,dashboard,scenario}.rs
+  tests/ui.rs + tests/ui/{common,about,i18n,startup,shell,sale,dashboard,scenario}.rs
+                         # about.rs: the Slint credit; i18n.rs: runtime language and help texts (testing backend)
+  tests/i18n.rs          # plain .po scan only: every @tr msgid has a Spanish msgstr
   tests/controllers.rs + tests/controllers/*.rs
+                         # incl. pg.rs: PostgreSQL test database helper
+  examples/seed_demo.rs  # a year of demo data for the memory measurement (D9)
 docker/ci.Dockerfile     # rust image + the Linux packages Slint needs
 scripts/linux-deps.sh    # the apt packages, shared by GitHub CI and the Docker image
 scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
@@ -301,14 +306,14 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
 
 **Interfaces:** none (docs).
 
-- [ ] **Step 1:** Append to spec §18 a block headed `**2026-12-18, al aprobar el plan de la Fase 4** [Decisión del dueño]:`, numbered from 21, in Spanish:
+- [x] **Step 1:** Append to spec §18 a block headed `**2026-12-18, al aprobar el plan de la Fase 4** [Decisión del dueño]:`, numbered from 21, in Spanish:
   - one item per D1–D9 with the owner's choice and one line on what was discarded and why: D1-A, D2-B, D3-B, D4-A, D5-A, D6-A (with the owner's remark that another format belongs in a fork), D7-C with its exact numbers, D8-B, D9-B (≤ 150 MB idle, with the owner's instruction to optimise as far as possible below it);
   - D3's item states that it **replaces** the "archivo cifrado" fallback of §6 (without a secure store the session is not kept);
   - one item for the agent decisions the owner did not veto, listed by number (1–17, minus any of 13–17 the owner vetoes before this task runs), naming the new ones in a few words: 13 backup owner-only and SQLite-only (`pg_dump` for PostgreSQL), 14 migration as a command and an app action that calls the API's code (consistent with §5.1), 15 sessions not migrated, 16 source never modified and must already be on the current schema, 17 the PostgreSQL URL preferably from `GRIDFLOW_TARGET_DATABASE_URL`;
   - the answers to the open questions: Q1 the backup button and export endpoint are built in Phase 4; Q2 the SQLite → PostgreSQL tool is built in Phase 4 if the copy can be exact, otherwise in Phase 5; Q3 only the owner changes passwords (capturista and lector cannot change their own; nothing is built); Q4 the owner sees and closes every user's sessions; the minimum window size is 1280 × 720;
   - in §9, the two `[Propuesta]` marks of "Herramienta de migración" and "Respaldos" become `[Decisión del dueño: Fase 4, §18 punto N]` with the item number of Q1/Q2. In §6, the "archivo cifrado" sentence gets `[Reemplazado: §18 punto N]` with D3's item number (the text stays, the mark points to the decision).
-- [ ] **Step 2:** ROADMAP: Phase 4 row → plan link, 🔄, `0/34 tareas`. Add a "Fase 4 — detalle" table (T1–T34, one Spanish line each). In "Decisiones pendientes del dueño", mark the `/docs` row as decided (D8), add the D1–D9 status row as approved, and mark the backup and migration rows (if present) as decided for Phase 4.
-- [ ] **Step 3:** Commit `docs: record owner decisions and plan phase 4`.
+- [x] **Step 2:** ROADMAP: Phase 4 row → plan link, 🔄, `0/34 tareas`. Add a "Fase 4 — detalle" table (T1–T34, one Spanish line each). In "Decisiones pendientes del dueño", mark the `/docs` row as decided (D8), add the D1–D9 status row as approved, and mark the backup and migration rows (if present) as decided for Phase 4.
+- [x] **Step 3:** Commit `docs: record owner decisions and plan phase 4`.
 
 ---
 
