@@ -21,6 +21,7 @@ path = "src/main.rs"
 directories = "6.0"
 gridflow-api = { path = "../api" }
 gridflow-store = { path = "../store" }
+keyring = "4.2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }

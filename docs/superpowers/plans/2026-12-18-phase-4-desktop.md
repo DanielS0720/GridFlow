@@ -679,9 +679,9 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
   - `KeyringStore` (service `"GridFlow"`, account = key; check the 4.2 API in `/open-source-cooperative/keyring-rs/v4.2.0`); `MemoryStore` (a `Mutex<HashMap>`; `persistent() == false`); `pub fn open_secret_store() -> Box<dyn SecretStore>`: probes the keyring once (set, get and delete of `"probe"`); on any failure it returns a `MemoryStore` and logs one warning (D3-B: nothing is written to disk).
   - Keys: `Mode::secret_key()` for sessions; `"banxico-token"` for the Banxico token (agent decision 8).
 
-- [ ] **Step 1: Write the failing tests:** `memory_store_round_trip_and_delete`; `fallback_when_the_keyring_fails` (an injected failing backend → `persistent() == false`, values survive in memory); `missing_key_is_none`; `keyring_round_trip` marked `#[ignore]` (runs by hand on Windows, macOS and a Linux desktop; the PR states where it was run).
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(desktop): os secret store with in-memory fallback`.
+- [x] **Step 1: Write the failing tests:** `memory_store_round_trip_and_delete`; `fallback_when_the_keyring_fails` (an injected failing backend → `persistent() == false`, values survive in memory); `missing_key_is_none`; `keyring_round_trip` marked `#[ignore]` (runs by hand on Windows, macOS and a Linux desktop; the PR states where it was run).
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(desktop): os secret store with in-memory fallback`.
 
 ---
 
