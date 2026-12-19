@@ -3,8 +3,10 @@
 mod admin;
 mod auth;
 mod catalog;
+mod disposition;
 mod error;
 mod ops;
+mod reports;
 mod url;
 mod version;
 
@@ -22,6 +24,7 @@ pub use ::url::Url;
 pub use admin::{BackupSaved, LogoFile};
 pub use error::ClientError;
 pub use gridflow_api as api;
+pub use reports::{Download, ReportFile};
 pub use url::parse_server_url;
 pub use version::{Compatibility, MIN_SCHEMA_VERSION, check_compatibility};
 
@@ -30,7 +33,7 @@ use gridflow_api::error::ErrorBody;
 
 /// How long connecting to the server may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long a whole request, response body included, may take.
+/// How long a whole request, response body included, may take, unless it has its own limit.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A client for one GridFlow server.
@@ -69,9 +72,10 @@ impl ApiClient {
     /// `base` must come from [`parse_server_url`] or be the embedded server's own loopback URL
     /// (`http://127.0.0.1:<port>/`): this constructor does not check the https rule itself.
     ///
-    /// Connecting times out after 5 s and a whole request after 30 s. Redirects are never
-    /// followed, so the token cannot be sent to a host `base` did not name. TLS is rustls with the
-    /// `ring` provider, which this installs for the process if none is installed yet.
+    /// Connecting times out after 5 s and a whole request after 30 s, except the backup (600 s)
+    /// and report downloads (120 s). Redirects are never followed, so the token cannot be sent to
+    /// a host `base` did not name. TLS is rustls with the `ring` provider, which this installs for
+    /// the process if none is installed yet.
     pub fn new(base: Url) -> Result<ApiClient, ClientError> {
         gridflow_api::fx::install_crypto_provider();
         let http = reqwest::Client::builder()

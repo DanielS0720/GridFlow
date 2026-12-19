@@ -11,6 +11,9 @@ use std::thread::JoinHandle;
 use gridflow_api::clock::SystemClock;
 use gridflow_api::routes::setup::{Locale, SetupRequest};
 use gridflow_api::{AppState, RenderLimiter, open_store, serve};
+use gridflow_client::ApiClient;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -38,6 +41,10 @@ impl Drop for TestServer {
 }
 
 pub async fn spawn_api() -> TestServer {
+    spawn_api_with(RenderLimiter::default()).await
+}
+
+pub async fn spawn_api_with(render: RenderLimiter) -> TestServer {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("test.db");
     let database_url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
@@ -56,7 +63,7 @@ pub async fn spawn_api() -> TestServer {
                 store,
                 fx: None,
                 clock: Arc::new(SystemClock),
-                render: RenderLimiter::default(),
+                render,
             };
             serve(listener, state, async {
                 let _ = shutdown_signal.await;
@@ -83,4 +90,15 @@ pub fn setup_request() -> SetupRequest {
         password: OWNER_PASSWORD.into(),
         locale: Locale::Es,
     }
+}
+
+pub fn req<T: DeserializeOwned>(value: Value) -> T {
+    serde_json::from_value(value).unwrap()
+}
+
+pub async fn owner(server: &TestServer) -> ApiClient {
+    let client = ApiClient::new(server.url.clone()).unwrap();
+    client.setup(&setup_request()).await.unwrap();
+    client.login(OWNER_USERNAME, OWNER_PASSWORD).await.unwrap();
+    client
 }

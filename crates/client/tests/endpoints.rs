@@ -7,10 +7,9 @@ use axum::body::{Body, Bytes};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::get;
-use common::{OWNER_PASSWORD, OWNER_USERNAME, TestServer, setup_request, spawn_api};
+use common::{TestServer, owner, req, spawn_api};
 use gridflow_api::clock::{Clock, SystemClock};
 use gridflow_client::{ApiClient, ClientError};
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use url::Url;
@@ -18,19 +17,8 @@ use uuid::Uuid;
 
 const STAFF_PASSWORD: &str = "a good staff password";
 
-fn req<T: DeserializeOwned>(value: Value) -> T {
-    serde_json::from_value(value).unwrap()
-}
-
 fn text<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).unwrap()
-}
-
-async fn owner(server: &TestServer) -> ApiClient {
-    let client = ApiClient::new(server.url.clone()).unwrap();
-    client.setup(&setup_request()).await.unwrap();
-    client.login(OWNER_USERNAME, OWNER_PASSWORD).await.unwrap();
-    client
 }
 
 async fn staff(

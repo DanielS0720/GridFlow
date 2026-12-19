@@ -16,10 +16,11 @@ use gridflow_api::routes::users::{
     UpdateUserResponse, UsersResponse,
 };
 use reqwest::Method;
-use reqwest::header::{CONTENT_DISPOSITION, CONTENT_TYPE, HeaderMap};
+use reqwest::header::CONTENT_TYPE;
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
+use crate::disposition::attachment_name;
 use crate::{ApiClient, ClientError, On401, transport_error};
 
 /// How long the whole backup download may take, body included.
@@ -236,36 +237,9 @@ fn file_error(error: std::io::Error) -> ClientError {
     ClientError::File(error.to_string())
 }
 
-/// The `filename` of an `attachment` `Content-Disposition`, if it has a plain one.
-fn attachment_name(headers: &HeaderMap) -> Option<String> {
-    let value = headers.get(CONTENT_DISPOSITION)?.to_str().ok()?;
-    value.split(';').map(str::trim).find_map(|part| {
-        let name = part.strip_prefix("filename=")?;
-        let name = name.trim_matches('"');
-        (!name.is_empty()).then(|| name.to_owned())
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reqwest::header::HeaderValue;
-
-    #[test]
-    fn attachment_names() {
-        let mut headers = HeaderMap::new();
-        assert_eq!(attachment_name(&headers), None);
-        headers.insert(
-            CONTENT_DISPOSITION,
-            HeaderValue::from_static("attachment; filename=\"gridflow-backup-2027-01-31.db\""),
-        );
-        assert_eq!(
-            attachment_name(&headers).as_deref(),
-            Some("gridflow-backup-2027-01-31.db")
-        );
-        headers.insert(CONTENT_DISPOSITION, HeaderValue::from_static("attachment"));
-        assert_eq!(attachment_name(&headers), None);
-    }
 
     #[test]
     fn a_part_file_is_removed_unless_kept() {
