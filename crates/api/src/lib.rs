@@ -28,6 +28,7 @@ pub(crate) mod validate;
 
 pub use config::{Config, ConfigError, database_url_from_env, open_store};
 pub use error::ApiError;
+pub use reports::limit::RenderLimiter;
 
 /// What every handler can reach. Cheap to clone.
 #[derive(Clone)]
@@ -37,6 +38,8 @@ pub struct AppState {
     pub fx: Option<Arc<dyn FxSource>>,
     /// Where "today" comes from for business dates (the period close, the reports).
     pub clock: Arc<dyn Clock>,
+    /// The limit on concurrent PNG and PDF renders.
+    pub render: RenderLimiter,
 }
 
 /// The path prefix of every API route.

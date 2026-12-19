@@ -91,6 +91,10 @@ pub enum ApiError {
     /// credentials or answer.
     #[error("the exchange-rate source failed")]
     FxSourceError,
+    /// `503 server_busy`: every render permit stayed taken for the whole wait (see
+    /// [`crate::RenderLimiter`]). Sent with `Retry-After: 5`.
+    #[error("the server is busy rendering other reports; try again shortly")]
+    Busy,
     /// The detail is logged, never returned to the client.
     #[error("internal error")]
     Backend(String),
@@ -164,6 +168,7 @@ impl ApiError {
             ApiError::NotInitialized => (StatusCode::CONFLICT, "not_initialized"),
             ApiError::FxSourceDisabled => (StatusCode::CONFLICT, "fx_source_disabled"),
             ApiError::FxSourceError => (StatusCode::BAD_GATEWAY, "fx_source_error"),
+            ApiError::Busy => (StatusCode::SERVICE_UNAVAILABLE, "server_busy"),
             ApiError::Backend(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
         }
     }
@@ -176,6 +181,7 @@ impl IntoResponse for ApiError {
         }
         let (status, code) = self.status_and_code();
         let challenge = matches!(self, ApiError::Unauthenticated);
+        let busy = matches!(self, ApiError::Busy);
         let body = ErrorBody {
             code: code.to_owned(),
             message: self.to_string(),
@@ -185,6 +191,11 @@ impl IntoResponse for ApiError {
             response
                 .headers_mut()
                 .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        }
+        if busy {
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
         }
         response
     }
@@ -242,6 +253,7 @@ mod tests {
             (ApiError::NotInitialized, 409, "not_initialized"),
             (ApiError::FxSourceDisabled, 409, "fx_source_disabled"),
             (ApiError::FxSourceError, 502, "fx_source_error"),
+            (ApiError::Busy, 503, "server_busy"),
             (ApiError::Backend("boom".into()), 500, "internal_error"),
         ];
         for (error, status, code) in cases {
@@ -312,6 +324,20 @@ mod tests {
             let (_, headers, _) = render_with_headers(error).await;
             assert!(headers.get(header::WWW_AUTHENTICATE).is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn busy_error_maps_to_503() {
+        let (status, headers, body) = render_with_headers(ApiError::Busy).await;
+        assert_eq!(status.as_u16(), 503);
+        assert_eq!(body["code"], "server_busy");
+        assert_eq!(
+            body["message"],
+            "the server is busy rendering other reports; try again shortly"
+        );
+        assert_eq!(headers[header::RETRY_AFTER], "5");
+        let (_, headers, _) = render_with_headers(ApiError::NotFound).await;
+        assert!(headers.get(header::RETRY_AFTER).is_none());
     }
 
     #[tokio::test]

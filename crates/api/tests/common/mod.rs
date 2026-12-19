@@ -13,7 +13,7 @@ use std::time::Duration;
 use chrono::NaiveDate;
 use gridflow_api::clock::{Clock, FixedClock, SystemClock};
 use gridflow_api::fx::{FxSource, install_crypto_provider};
-use gridflow_api::{AppState, serve};
+use gridflow_api::{AppState, RenderLimiter, serve};
 use gridflow_store::Store;
 use gridflow_store_postgres::PgStore;
 use gridflow_store_sqlite::SqliteStore;
@@ -212,6 +212,7 @@ async fn start(
     database: Option<PgDatabase>,
     fx: Option<Arc<dyn FxSource>>,
     clock: Arc<dyn Clock>,
+    render: RenderLimiter,
 ) -> TestApp {
     install_crypto_provider();
     let (shutdown, shutdown_signal) = oneshot::channel();
@@ -226,7 +227,13 @@ async fn start(
             let store = connect(&server_target).await;
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             ready.send(listener.local_addr().unwrap()).unwrap();
-            serve(listener, AppState { store, fx, clock }, async {
+            let state = AppState {
+                store,
+                fx,
+                clock,
+                render,
+            };
+            serve(listener, state, async {
                 let _ = shutdown_signal.await;
             })
             .await
@@ -258,11 +265,32 @@ pub async fn spawn_app_at(today: NaiveDate) -> TestApp {
     spawn_sqlite_app(None, Arc::new(FixedClock(today))).await
 }
 
+pub async fn spawn_app_with_limiter(limiter: RenderLimiter) -> TestApp {
+    spawn_sqlite_app_with(None, Arc::new(SystemClock), limiter).await
+}
+
 async fn spawn_sqlite_app(fx: Option<Arc<dyn FxSource>>, clock: Arc<dyn Clock>) -> TestApp {
+    spawn_sqlite_app_with(fx, clock, RenderLimiter::default()).await
+}
+
+async fn spawn_sqlite_app_with(
+    fx: Option<Arc<dyn FxSource>>,
+    clock: Arc<dyn Clock>,
+    render: RenderLimiter,
+) -> TestApp {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("test.db");
     let url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
-    start("sqlite", Target::Sqlite(url), Some(dir), None, fx, clock).await
+    start(
+        "sqlite",
+        Target::Sqlite(url),
+        Some(dir),
+        None,
+        fx,
+        clock,
+        render,
+    )
+    .await
 }
 
 async fn spawn_postgres_app(
@@ -278,6 +306,7 @@ async fn spawn_postgres_app(
         Some(database),
         fx,
         clock,
+        RenderLimiter::default(),
     )
     .await
 }
