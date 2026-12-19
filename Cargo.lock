@@ -2322,9 +2322,12 @@ dependencies = [
  "directories",
  "gridflow-api",
  "gridflow-client",
+ "gridflow-core",
  "gridflow-store",
  "i-slint-backend-testing",
+ "image",
  "keyring",
+ "resvg 0.47.0",
  "serde",
  "serde_json",
  "slint",
@@ -2336,6 +2339,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "usvg 0.47.0",
 ]
 
 [[package]]

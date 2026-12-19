@@ -448,3 +448,45 @@ async fn backup_not_supported_writes_no_file() {
     }
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
+
+#[tokio::test]
+async fn an_oversized_logo_is_refused() {
+    let limit = gridflow_api::logo::MAX_BYTES;
+    let app = Router::new().route(
+        "/api/v1/business-profile/logo",
+        get(move || async move {
+            ([("content-type", "image/png")], vec![0u8; limit + 1]).into_response()
+        }),
+    );
+    let client = fake_backup(app).await;
+    let error = client.logo().await.unwrap_err();
+    assert!(matches!(error, ClientError::Decode(_)), "{error:?}");
+
+    let streamed = Router::new().route(
+        "/api/v1/business-profile/logo",
+        get(move || async move {
+            let chunks: Vec<Result<Bytes, std::io::Error>> = vec![
+                Ok(Bytes::from(vec![0u8; limit])),
+                Ok(Bytes::from_static(b"x")),
+            ];
+            (
+                [("content-type", "image/png")],
+                Body::from_stream(futures::stream::iter(chunks)),
+            )
+        }),
+    );
+    let client = fake_backup(streamed).await;
+    let error = client.logo().await.unwrap_err();
+    assert!(matches!(error, ClientError::Decode(_)), "{error:?}");
+
+    let fits =
+        Router::new().route(
+            "/api/v1/business-profile/logo",
+            get(move || async move {
+                ([("content-type", "image/png")], vec![7u8; limit]).into_response()
+            }),
+        );
+    let client = fake_backup(fits).await;
+    let logo = client.logo().await.unwrap().unwrap();
+    assert_eq!(logo.bytes.len(), limit);
+}

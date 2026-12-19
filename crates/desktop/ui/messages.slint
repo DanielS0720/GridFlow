@@ -1,6 +1,6 @@
 // Texts that Rust shows (errors and warnings) live here so that they are translated like the
 // rest of the UI. `code` is the API error code (or an app code); an unknown code shows
-// `fallback`, which is usually the API's English message.
+// `fallback`, usually the API's English message, inside a translated "Server error: …".
 export global Messages {
     // The password limits of the API, set from Rust (`gridflow_api::auth::password`).
     in property <int> min-password-chars;
@@ -61,7 +61,12 @@ export global Messages {
         if code == "username_taken" {
             return @tr("That user name is already taken.");
         }
-        return fallback;
+        // A code this version does not know: the server's English message, framed so the user
+        // sees in their language where it comes from.
+        if fallback == "" {
+            return @tr("Something went wrong. Try again.");
+        }
+        return @tr("Server error: {}", fallback);
     }
 
     // Errors of a form field, by the code Rust gives (`FormErrors`).
@@ -78,6 +83,21 @@ export global Messages {
         if code == "mismatch" {
             return @tr("The passwords do not match.");
         }
+        if code == "invalid_amount" {
+            return @tr("Write the amount as a number, such as 1,234.56.");
+        }
+        if code == "too_many_decimals" {
+            return @tr("This currency does not allow that many decimals.");
+        }
+        if code == "negative" {
+            return @tr("The amount cannot be negative.");
+        }
+        if code == "zero" {
+            return @tr("The amount must be greater than zero.");
+        }
+        if code == "too_large" {
+            return @tr("The amount is too large.");
+        }
         return @tr("This value is not valid.");
     }
 
@@ -93,6 +113,73 @@ export global Messages {
             return @tr("Your password was changed. Sign in with the new one.");
         }
         return "";
+    }
+
+    // The name of a screen, by `Screen::key`.
+    pure public function screen-title(key: string) -> string {
+        if key == "dashboard" {
+            return @tr("Dashboard");
+        }
+        if key == "sales" {
+            return @tr("Sales");
+        }
+        if key == "purchases" {
+            return @tr("Purchases");
+        }
+        if key == "expenses" {
+            return @tr("Expenses");
+        }
+        if key == "settlements" {
+            return @tr("Collections and payments");
+        }
+        if key == "money_accounts" {
+            return @tr("Money accounts");
+        }
+        if key == "products" {
+            return @tr("Products");
+        }
+        if key == "contacts" {
+            return @tr("Contacts");
+        }
+        if key == "categories" {
+            return @tr("Categories");
+        }
+        if key == "fixed_assets" {
+            return @tr("Fixed assets");
+        }
+        if key == "adjustments" {
+            return @tr("Inventory adjustments");
+        }
+        if key == "opening" {
+            return @tr("Opening balances");
+        }
+        if key == "operations" {
+            return @tr("Operations");
+        }
+        if key == "reports" {
+            return @tr("Reports");
+        }
+        if key == "settings" {
+            return @tr("Settings");
+        }
+        if key == "users" {
+            return @tr("Users");
+        }
+        return key;
+    }
+
+    // The name of a role (`owner`, `bookkeeper`, `viewer`).
+    pure public function role-text(role: string) -> string {
+        if role == "owner" {
+            return @tr("Owner");
+        }
+        if role == "bookkeeper" {
+            return @tr("Bookkeeper");
+        }
+        if role == "viewer" {
+            return @tr("Viewer");
+        }
+        return role;
     }
 
     pure public function warning-text(code: string, fallback: string) -> string {

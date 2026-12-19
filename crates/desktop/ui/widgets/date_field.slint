@@ -1,0 +1,59 @@
+import { Button, DatePickerPopup, LineEdit } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+
+// A date typed as YYYY-MM-DD or picked from a calendar. Rust checks the text.
+export component DateField inherits VerticalLayout {
+    in property <string> label;
+    in property <bool> enabled: true;
+    // A `Messages.field-error` code; empty for none.
+    in property <string> error;
+    in-out property <string> text;
+
+    callback edited(string);
+
+    pure function two-digits(value: int) -> string {
+        return value < 10 ? "0" + value : "" + value;
+    }
+
+    spacing: Theme.spacing-xs;
+
+    HorizontalLayout {
+        spacing: Theme.spacing-s;
+        LineEdit {
+            text <=> root.text;
+            enabled: root.enabled;
+            accessible-label: root.label;
+            placeholder-text: @tr("YYYY-MM-DD");
+            edited(text) => {
+                root.edited(text);
+            }
+        }
+        Button {
+            text: @tr("Calendar");
+            accessible-label: self.text;
+            enabled: root.enabled;
+            clicked => {
+                picker.show();
+            }
+        }
+    }
+    if root.error != "": Text {
+        text: Messages.field-error(root.error);
+        color: Theme.cost-or-loss;
+        font-size: Theme.font-size-small;
+        wrap: word-wrap;
+    }
+
+    picker := DatePickerPopup {
+        title: root.label;
+        accepted(date) => {
+            root.text = "" + date.year + "-" + root.two-digits(date.month) + "-" + root.two-digits(date.day);
+            picker.close();
+            root.edited(root.text);
+        }
+        canceled => {
+            picker.close();
+        }
+    }
+}

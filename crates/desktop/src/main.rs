@@ -97,6 +97,7 @@ fn open_and_run(paths: Result<AppPaths, PathsError>, prefs: Prefs) -> Result<boo
         .clone()
         .unwrap_or_else(|| initial_language(os_locale().as_deref()).to_owned());
     set_language(&language);
+    app.set_language(if language == "es" { "es" } else { "en" }.into());
     let locked = paths.and_then(|paths| paths.lock().map(|lock| (paths, lock)));
     let (paths, lock) = match locked {
         Ok(locked) => locked,

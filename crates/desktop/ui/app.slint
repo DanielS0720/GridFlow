@@ -6,6 +6,7 @@ import { ModeScreen } from "screens/mode.slint";
 import { SetupScreen, SetupErrors } from "screens/setup.slint";
 import { LoginScreen } from "screens/login.slint";
 import { IncompatibleScreen, UnreachableScreen } from "screens/incompatible.slint";
+import { Shell } from "screens/shell.slint";
 
 export { Theme, Messages, AboutWindow, SetupErrors }
 
@@ -70,9 +71,30 @@ export component AppWindow inherits Window {
     in-out property <string> login-password;
     callback submit-login();
 
-    // Signed in.
+    // Signed in: the shell.
     in-out property <string> business-name;
+    in-out property <bool> has-logo;
+    in-out property <image> business-logo;
     in-out property <string> user-name;
+    // `owner`, `bookkeeper` or `viewer`.
+    in-out property <string> user-role;
+    in-out property <bool> can-write;
+    in-out property <bool> can-administer;
+    // `es` or `en`: the language the UI shows, set from Rust.
+    in-out property <string> language: "en";
+    // `Screen::key` of every screen the role may open, in menu order.
+    in-out property <[string]> screens;
+    in-out property <string> current-screen: "dashboard";
+    in-out property <bool> my-account-open;
+    in-out property <bool> about-open;
+    in-out property <string> data-folder;
+    in-out property <string> preferences-folder;
+    in-out property <string> toast-code;
+    in-out property <string> toast-detail;
+    callback navigate(string);
+    callback switch-language(string);
+    callback open-my-account();
+    callback refresh();
     callback logout();
 
     // Cannot run.
@@ -161,32 +183,39 @@ export component AppWindow inherits Window {
         }
     }
 
-    // A minimal signed-in view until the shell (Task 20) replaces it.
-    if root.screen == StartupScreen.ready: VerticalBox {
-        alignment: start;
-        HorizontalLayout {
-            spacing: Theme.spacing-m;
-            Text {
-                text: root.business-name;
-                font-size: Theme.font-size-title;
-                font-weight: 700;
-                color: Theme.text;
-                vertical-alignment: center;
-            }
-            Text {
-                text: root.user-name;
-                color: Theme.text-muted;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-            }
-            Button {
-                text: @tr("Sign out");
-                accessible-label: self.text;
-                enabled: !root.busy;
-                clicked => {
-                    root.logout();
-                }
-            }
+    if root.screen == StartupScreen.ready: Shell {
+        width: 100%;
+        height: 100%;
+        busy: root.busy;
+        business-name: root.business-name;
+        has-logo: root.has-logo;
+        logo: root.business-logo;
+        user-name: root.user-name;
+        role: root.user-role;
+        language: root.language;
+        screens: root.screens;
+        current-screen <=> root.current-screen;
+        my-account-open <=> root.my-account-open;
+        about-open <=> root.about-open;
+        app-version: root.app-version;
+        data-folder: root.data-folder;
+        preferences-folder: root.preferences-folder;
+        toast-code <=> root.toast-code;
+        toast-detail: root.toast-detail;
+        navigate(key) => {
+            root.navigate(key);
+        }
+        switch-language(code) => {
+            root.switch-language(code);
+        }
+        open-my-account => {
+            root.open-my-account();
+        }
+        refresh => {
+            root.refresh();
+        }
+        logout => {
+            root.logout();
         }
     }
 

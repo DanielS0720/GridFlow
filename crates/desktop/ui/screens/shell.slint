@@ -1,0 +1,235 @@
+import { Button, ScrollView, VerticalBox } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+import { AboutView } from "about.slint";
+import { Toast } from "../widgets/toast.slint";
+import { DataTable } from "../widgets/data_table.slint";
+import { MoneyField } from "../widgets/money_field.slint";
+import { DateField } from "../widgets/date_field.slint";
+
+export { DataTable, MoneyField, DateField, Toast }
+
+// The signed-in app: the header, the navigation the user's role allows, the screen area, the
+// "My account" side panel and the About view.
+export component Shell inherits Rectangle {
+    in property <bool> busy;
+    in property <string> business-name;
+    in property <bool> has-logo;
+    in property <image> logo;
+    in property <string> user-name;
+    // `owner`, `bookkeeper` or `viewer`.
+    in property <string> role;
+    // `es` or `en`.
+    in property <string> language;
+    // `Screen::key` of every screen the role may open, in menu order.
+    in property <[string]> screens;
+    in-out property <string> current-screen;
+    in-out property <bool> my-account-open;
+    in-out property <bool> about-open;
+    in property <string> app-version;
+    in property <string> data-folder;
+    in property <string> preferences-folder;
+    // An error to show (`Messages.error-text` code and fallback); empty for none.
+    in-out property <string> toast-code;
+    in property <string> toast-detail;
+
+    callback navigate(string);
+    callback switch-language(string);
+    callback open-my-account();
+    callback refresh();
+    callback logout();
+
+    background: Theme.background;
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+
+        Rectangle {
+            background: Theme.brand-primary;
+            HorizontalLayout {
+                padding: Theme.spacing-m;
+                spacing: Theme.spacing-m;
+                if root.has-logo: Image {
+                    source: root.logo;
+                    width: 40px;
+                    height: 40px;
+                    image-fit: contain;
+                }
+                Text {
+                    text: root.business-name;
+                    font-size: Theme.font-size-title;
+                    font-weight: 700;
+                    color: Theme.brand-on-primary;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.user-name;
+                    color: Theme.brand-on-primary;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: Messages.role-text(root.role);
+                    color: Theme.brand-on-primary;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                // Each language is named in its own language, so it is not translated.
+                Button {
+                    text: root.language == "es" ? "English" : "Español";
+                    accessible-label: self.text;
+                    enabled: !root.busy;
+                    clicked => {
+                        root.switch-language(root.language == "es" ? "en" : "es");
+                    }
+                }
+                Button {
+                    text: @tr("Refresh");
+                    accessible-label: self.text;
+                    enabled: !root.busy;
+                    clicked => {
+                        root.refresh();
+                    }
+                }
+                Button {
+                    text: @tr("My account");
+                    accessible-label: self.text;
+                    // Not `checkable`: the Button would then flip its own `checked` and drop a
+                    // binding; the panel's state is `my-account-open` alone.
+                    primary: root.my-account-open;
+                    accessible-expandable: true;
+                    accessible-expanded: root.my-account-open;
+                    clicked => {
+                        root.my-account-open = !root.my-account-open;
+                        root.open-my-account();
+                    }
+                }
+                Button {
+                    text: @tr("About");
+                    accessible-label: self.text;
+                    clicked => {
+                        root.about-open = true;
+                    }
+                }
+                Button {
+                    text: @tr("Sign out");
+                    accessible-label: self.text;
+                    enabled: !root.busy;
+                    clicked => {
+                        root.logout();
+                    }
+                }
+            }
+        }
+        Rectangle {
+            height: 3px;
+            background: Theme.brand-accent;
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+
+            Rectangle {
+                width: 220px;
+                background: Theme.surface;
+                ScrollView {
+                    VerticalLayout {
+                        alignment: start;
+                        padding: Theme.spacing-s;
+                        spacing: Theme.spacing-xs;
+                        for key in root.screens: HorizontalLayout {
+                            spacing: Theme.spacing-xs;
+                            Rectangle {
+                                width: 3px;
+                                background: key == root.current-screen ? Theme.brand-accent : transparent;
+                            }
+                            Button {
+                                text: Messages.screen-title(key);
+                                accessible-label: self.text;
+                                horizontal-stretch: 1;
+                                // One-way bindings only: the current screen is `current-screen`.
+                                primary: key == root.current-screen;
+                                accessible-item-selectable: true;
+                                accessible-item-selected: key == root.current-screen;
+                                clicked => {
+                                    root.current-screen = key;
+                                    root.navigate(key);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            VerticalBox {
+                alignment: start;
+                horizontal-stretch: 1;
+                // Titles take a brand colour (§8.4).
+                Text {
+                    text: Messages.screen-title(root.current-screen);
+                    font-size: Theme.font-size-title;
+                    font-weight: 700;
+                    color: Theme.brand-secondary;
+                }
+            }
+
+            // Task 31 puts the "My account" panel here (own sessions, app preferences).
+            if root.my-account-open: my-account-panel := Rectangle {
+                width: 320px;
+                background: Theme.surface;
+                border-color: Theme.border;
+                border-width: 1px;
+                VerticalBox {
+                    alignment: start;
+                    Text {
+                        text: @tr("My account");
+                        font-size: Theme.font-size-title;
+                        font-weight: 700;
+                        color: Theme.text;
+                    }
+                }
+            }
+        }
+    }
+
+    if root.toast-code != "": Toast {
+        x: Theme.spacing-xl;
+        y: root.height - self.height - Theme.spacing-xl;
+        width: root.width - 2 * Theme.spacing-xl;
+        text: Messages.error-text(root.toast-code, root.toast-detail);
+        dismissed => {
+            root.toast-code = "";
+        }
+    }
+
+    if root.about-open: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #00000080;
+        TouchArea { }
+        Rectangle {
+            width: 520px;
+            height: self.preferred-height;
+            background: Theme.background;
+            border-radius: 8px;
+            VerticalLayout {
+                padding: Theme.spacing-l;
+                AboutView {
+                    version: root.app-version;
+                    data-folder: root.data-folder;
+                    preferences-folder: root.preferences-folder;
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    Button {
+                        text: @tr("Close");
+                        accessible-label: self.text;
+                        clicked => {
+                            root.about-open = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

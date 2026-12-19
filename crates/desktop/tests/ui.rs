@@ -4,5 +4,6 @@ mod ui {
 
     mod about;
     mod i18n;
+    mod shell;
     mod startup;
 }

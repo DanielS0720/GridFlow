@@ -1,0 +1,32 @@
+import { StandardTableView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+
+// A list of records: the rows come from Rust already formatted for display.
+export component DataTable inherits VerticalLayout {
+    // What the list holds, for screen readers and the UI tests.
+    in property <string> label;
+    // Shown instead of rows when there are none.
+    in property <string> empty-text;
+    in property <[TableColumn]> columns;
+    in property <[[StandardListViewItem]]> rows;
+    out property <int> current-row: table.current-row;
+
+    callback current-row-changed(int);
+
+    spacing: Theme.spacing-s;
+
+    table := StandardTableView {
+        columns: root.columns;
+        rows: root.rows;
+        accessible-label: root.label;
+        vertical-stretch: 1;
+        current-row-changed(row) => {
+            root.current-row-changed(row);
+        }
+    }
+    if root.rows.length == 0 && root.empty-text != "": Text {
+        text: root.empty-text;
+        color: Theme.text-muted;
+        wrap: word-wrap;
+    }
+}
