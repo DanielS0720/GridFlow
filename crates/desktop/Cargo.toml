@@ -18,10 +18,16 @@ name = "gridflow"
 path = "src/main.rs"
 
 [dependencies]
+directories = "6.0"
+serde = { workspace = true }
+serde_json = { workspace = true }
 slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }
+thiserror = { workspace = true }
+url = "2"
 
 [build-dependencies]
 slint-build = "1.19.1"
 
 [dev-dependencies]
 i-slint-backend-testing = "=1.19.1"
+tempfile = { workspace = true }

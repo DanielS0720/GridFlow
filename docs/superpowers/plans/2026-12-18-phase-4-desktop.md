@@ -641,9 +641,9 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
   - `Prefs::load(paths: &AppPaths) -> Prefs` (missing → default; unreadable or invalid JSON → the file is renamed `prefs.json.bad` and defaults are returned); `Prefs::save(&self, paths: &AppPaths) -> Result<(), PathsError>` (write `prefs.json.tmp`, then rename). No secrets in `Prefs`.
   - `pub fn os_locale() -> Option<String>` (the first set of `LC_ALL`, `LC_MESSAGES`, `LANG`; usually `None` on Windows) and `pub fn initial_language(os_locale: Option<&str>) -> &'static str` (`es*` → `"es"`; another value → `"en"`; `None` → `"es"`; agent decision 10).
 
-- [ ] **Step 1: Write the failing tests:** `prefs_round_trip`; `corrupt_prefs_are_set_aside` (`"{not json"` → defaults, `prefs.json.bad` exists); `a_second_lock_fails` (`AlreadyRunning` while the first is held; succeeds after drop); `data_dir_with_spaces_and_accents` (`AppPaths::at(tmp.join("José Pérez/datos"))` → ensure, lock, save and load work); `read_only_dir_is_reported` (Unix only, `#[cfg(unix)]`: mode 0o500 → `NotWritable`); `secret_keys_differ_by_mode`; `initial_language_rules`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(desktop): app paths, single instance lock and preferences`.
+- [x] **Step 1: Write the failing tests:** `prefs_round_trip`; `corrupt_prefs_are_set_aside` (`"{not json"` → defaults, `prefs.json.bad` exists); `a_second_lock_fails` (`AlreadyRunning` while the first is held; succeeds after drop); `data_dir_with_spaces_and_accents` (`AppPaths::at(tmp.join("José Pérez/datos"))` → ensure, lock, save and load work); `read_only_dir_is_reported` (Unix only, `#[cfg(unix)]`: mode 0o500 → `NotWritable`); `secret_keys_differ_by_mode`; `initial_language_rules`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(desktop): app paths, single instance lock and preferences`.
 
 ---
 

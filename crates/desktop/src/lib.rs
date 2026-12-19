@@ -2,6 +2,9 @@
 
 slint::include_modules!();
 
+pub mod paths;
+pub mod prefs;
+
 /// The environment variable that forces the software renderer (`GRIDFLOW_RENDERER=software`).
 pub const RENDERER_ENV: &str = "GRIDFLOW_RENDERER";
 
