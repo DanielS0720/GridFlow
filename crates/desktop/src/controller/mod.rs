@@ -728,6 +728,7 @@ impl Controller {
         app.set_business_logo(slint::Image::default());
         app.set_my_account_open(false);
         app.set_about_open(false);
+        app.global::<crate::Help>().set_open_topic("".into());
         app.set_toast_code("".into());
         app.set_toast_detail("".into());
         apply_brand(app, None);

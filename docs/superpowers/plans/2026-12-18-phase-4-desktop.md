@@ -744,9 +744,9 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
   - `help.slint`: `export global Help { pure public function title(key: string) -> string; pure public function body(key: string) -> string; }` (every text `@tr`). Each body answers "¿Qué es esto y cómo afecta mis números?" with a worked example with numbers (§11). The `EstimatedIsr` body says it is an estimate, not the tax owed (§4).
   - `HelpButton { in property <string> topic; }` opens a side panel; each screen places it next to the concept (Tasks 22–31 use these keys).
 
-- [ ] **Step 1: Write the failing tests:** `tests/ui/i18n.rs::every_help_topic_has_both_languages` (testing backend: for each `HelpTopic::ALL`, title and body non-empty in en and es, bodies differ between languages, each body contains a digit); `tests/i18n.rs::help_keys_are_unique` (plain).
-- [ ] **Step 2:** fail. **Step 3:** write the texts. **Step 4:** pass, plus `po_translates_every_tr_string`.
-- [ ] **Step 5:** Commit `feat(desktop): contextual help for every accounting concept`.
+- [x] **Step 1: Write the failing tests:** `tests/ui/i18n.rs::every_help_topic_has_both_languages` (testing backend: for each `HelpTopic::ALL`, title and body non-empty in en and es, bodies differ between languages, each body contains a digit); `tests/i18n.rs::help_keys_are_unique` (plain).
+- [x] **Step 2:** fail. **Step 3:** write the texts. **Step 4:** pass, plus `po_translates_every_tr_string`.
+- [x] **Step 5:** Commit `feat(desktop): contextual help for every accounting concept`.
 
 ---
 

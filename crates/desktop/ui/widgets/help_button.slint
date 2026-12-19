@@ -1,0 +1,89 @@
+import { Button, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Help } from "../help.slint";
+
+// A small "?" button next to an accounting concept. It opens (or closes) the help side panel
+// for `topic`, a `HelpTopic::key`; the shell draws the panel from `Help.open-topic`.
+export component HelpButton inherits Button {
+    in property <string> topic;
+
+    text: "?";
+    accessible-label: @tr("Help: {}", Help.title(root.topic));
+    accessible-expandable: true;
+    accessible-expanded: root.open;
+    clicked => {
+        Help.open-topic = root.open ? "" : root.topic;
+    }
+
+    property <bool> open: Help.open-topic == root.topic;
+    // When the panel closes (Esc, "Close help"), focus comes back to the button that opened it.
+    // Opening another topic does not move the focus here.
+    changed open => {
+        if !root.open && Help.open-topic == "" {
+            root.focus();
+        }
+    }
+}
+
+// The side panel that explains `Help.open-topic`. The shell shows it while a topic is open.
+export component HelpPanel inherits Rectangle {
+    width: 360px;
+    background: Theme.surface;
+    border-color: Theme.border;
+    border-width: 1px;
+
+    // The panel takes the keyboard focus when it opens, so Esc closes it.
+    init => {
+        keys.focus();
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                Help.open-topic = "";
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding: Theme.spacing-l;
+            spacing: Theme.spacing-m;
+            Text {
+                text: Help.title(Help.open-topic);
+                font-size: Theme.font-size-title;
+                font-weight: 700;
+                color: Theme.brand-secondary;
+                wrap: word-wrap;
+            }
+            Text {
+                text: @tr("What is this and how does it affect my numbers?");
+                font-weight: 600;
+                color: Theme.text-muted;
+                wrap: word-wrap;
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    Text {
+                        // Leaves room for the scroll bar so the text wraps inside the panel.
+                        width: root.width - 2 * Theme.spacing-l - 16px;
+                        text: Help.body(Help.open-topic);
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                Button {
+                    text: @tr("Close help");
+                    accessible-label: self.text;
+                    clicked => {
+                        Help.open-topic = "";
+                    }
+                }
+            }
+        }
+    }
+}
