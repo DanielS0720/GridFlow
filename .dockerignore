@@ -1,0 +1,3 @@
+# The only build context docker/ci.Dockerfile needs; this keeps target/ and the rest out of it.
+*
+!scripts/linux-deps.sh

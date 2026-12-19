@@ -1,0 +1,103 @@
+//! The GridFlow desktop app: the Slint UI and the Rust code around it.
+
+slint::include_modules!();
+
+/// The environment variable that forces the software renderer (`GRIDFLOW_RENDERER=software`).
+pub const RENDERER_ENV: &str = "GRIDFLOW_RENDERER";
+
+/// Which renderer draws the window (owner decision D1-A).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RendererChoice {
+    /// FemtoVG over OpenGL, and the software renderer when OpenGL is missing.
+    FemtoVgThenSoftware,
+    /// The software renderer only ("graphics compatibility mode").
+    Software,
+}
+
+/// The renderer to use: the software one when the user chose the compatibility mode in the
+/// preferences or `GRIDFLOW_RENDERER=software` is set, FemtoVG with a fallback otherwise.
+pub fn renderer_choice(software_pref: bool, env: Option<&str>) -> RendererChoice {
+    let env_software = env.is_some_and(|value| value.trim().eq_ignore_ascii_case("software"));
+    if software_pref || env_software {
+        RendererChoice::Software
+    } else {
+        RendererChoice::FemtoVgThenSoftware
+    }
+}
+
+/// Selects the winit backend with the chosen renderer. Must run before any window exists.
+///
+/// With [`RendererChoice::FemtoVgThenSoftware`], a failure to set up FemtoVG falls back to the
+/// software renderer. Slint itself already falls back when a window cannot get an OpenGL
+/// renderer on Windows; on Linux and macOS a missing OpenGL only shows when the window is
+/// mapped, so `main` restarts the app once with the software renderer in that case.
+pub fn select_backend(choice: RendererChoice) -> Result<(), slint::PlatformError> {
+    let select = |renderer: &str| {
+        slint::BackendSelector::new()
+            .backend_name("winit".to_owned())
+            .renderer_name(renderer.to_owned())
+            .select()
+    };
+    match choice {
+        RendererChoice::Software => select("software"),
+        RendererChoice::FemtoVgThenSoftware => select("femtovg").or_else(|_| select("software")),
+    }
+}
+
+/// Switches the UI language at runtime: `"es"` selects Spanish, anything else English (the
+/// language of the source texts).
+pub fn set_language(code: &str) {
+    let language = if code == "es" { "es" } else { "" };
+    // This only fails before the first component exists or when the language was not bundled;
+    // either way the UI keeps its current language, which is the right outcome.
+    let _ = slint::select_bundled_translation(language);
+}
+
+/// The About window, with the app version filled in.
+pub fn about_window() -> Result<AboutWindow, slint::PlatformError> {
+    let about = AboutWindow::new()?;
+    about.set_version(env!("CARGO_PKG_VERSION").into());
+    Ok(about)
+}
+
+/// Opens the main window and runs the event loop until it closes.
+pub fn run() -> Result<(), slint::PlatformError> {
+    use slint::ComponentHandle;
+
+    let app = AppWindow::new()?;
+    app.run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renderer_choice_rules() {
+        assert_eq!(
+            renderer_choice(false, None),
+            RendererChoice::FemtoVgThenSoftware
+        );
+        assert_eq!(renderer_choice(true, None), RendererChoice::Software);
+        assert_eq!(
+            renderer_choice(false, Some("software")),
+            RendererChoice::Software
+        );
+        assert_eq!(
+            renderer_choice(false, Some(" Software ")),
+            RendererChoice::Software
+        );
+        assert_eq!(
+            renderer_choice(true, Some("femtovg")),
+            RendererChoice::Software
+        );
+        assert_eq!(
+            renderer_choice(false, Some("femtovg")),
+            RendererChoice::FemtoVgThenSoftware
+        );
+        assert_eq!(
+            renderer_choice(false, Some("")),
+            RendererChoice::FemtoVgThenSoftware
+        );
+    }
+}

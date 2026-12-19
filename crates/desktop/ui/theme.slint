@@ -1,0 +1,33 @@
+import "../../../assets/fonts/Inter-Regular.ttf";
+import "../../../assets/fonts/Inter-Medium.ttf";
+import "../../../assets/fonts/Inter-SemiBold.ttf";
+import "../../../assets/fonts/Inter-Bold.ttf";
+
+// Fixed colours carry meaning and are the same as in the reports (Phase 3, §8.4). The brand
+// colours come from the business profile and only paint the header and accents.
+export global Theme {
+    out property <string> font-family: "Inter";
+
+    out property <color> profit: #2E7D32;
+    out property <color> cost-or-loss: #C62828;
+    out property <color> neutral: #546E7A;
+    out property <color> background: #FFFFFF;
+    out property <color> surface: #F5F7FA;
+    out property <color> border: #D0D7DE;
+    out property <color> text: #1F2937;
+    out property <color> text-muted: #6B7280;
+
+    in-out property <color> brand-primary: #1F2937;
+    in-out property <color> brand-secondary: #4B5563;
+    in-out property <color> brand-accent: #1565C0;
+
+    out property <length> spacing-xs: 4px;
+    out property <length> spacing-s: 8px;
+    out property <length> spacing-m: 12px;
+    out property <length> spacing-l: 16px;
+    out property <length> spacing-xl: 24px;
+
+    out property <length> font-size-small: 12px;
+    out property <length> font-size-body: 14px;
+    out property <length> font-size-title: 20px;
+}

@@ -1,0 +1,30 @@
+// Texts that Rust shows (errors and warnings) live here so that they are translated like the
+// rest of the UI. `code` is the API error code (or an app code); an unknown code shows
+// `fallback`, which is usually the API's English message.
+export global Messages {
+    pure public function error-text(code: string, fallback: string) -> string {
+        if code == "network" {
+            return @tr("Cannot reach the server. Check your internet connection.");
+        }
+        if code == "timeout" {
+            return @tr("The server took too long to answer. Try again.");
+        }
+        if code == "server_busy" {
+            return @tr("The server is busy. Try again in a moment.");
+        }
+        if code == "unauthenticated" {
+            return @tr("Your session has ended. Sign in again.");
+        }
+        if code == "forbidden" {
+            return @tr("Your role does not allow this action.");
+        }
+        if code == "file" {
+            return @tr("The file could not be read or written.");
+        }
+        return fallback;
+    }
+
+    pure public function warning-text(code: string, fallback: string) -> string {
+        return fallback;
+    }
+}

@@ -1,0 +1,27 @@
+[package]
+name = "gridflow-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "GridFlow desktop app (Slint)."
+build = "build.rs"
+
+# The workspace forbids unsafe code; the code Slint generates from the .slint files needs
+# `#[allow(unsafe_code)]` in two places, which `forbid` does not allow. `deny` keeps unsafe code
+# out of everything written by hand in this crate.
+[lints.rust]
+unsafe_code = "deny"
+
+[[bin]]
+name = "gridflow"
+path = "src/main.rs"
+
+[dependencies]
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+[dev-dependencies]
+i-slint-backend-testing = "=1.19.1"

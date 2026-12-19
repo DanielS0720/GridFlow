@@ -43,6 +43,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+      # The desktop app (Slint) links fontconfig.
+      - run: bash scripts/linux-deps.sh
       - run: bash scripts/ci.sh lint
       - run: bash scripts/sqlx-check.sh
 
@@ -72,6 +74,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+      # The desktop app (Slint) links fontconfig.
+      - run: bash scripts/linux-deps.sh
       # Throwaway test database: it needs no crash safety, and without fsync the tests run about
       # twice as fast. Service containers take no command args, so the settings are reloaded.
       - name: Make the throwaway PostgreSQL skip fsync
