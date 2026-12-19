@@ -1,5 +1,6 @@
 #![doc = "GridFlow accounting core."]
 
+mod amount_text;
 mod category;
 mod currency;
 mod depreciation;
@@ -17,6 +18,9 @@ mod settle;
 mod share;
 mod tax;
 
+pub use amount_text::{
+    AmountError, Sign, format_amount, format_percent_bp, parse_amount, parse_percent_bp,
+};
 pub use category::CategoryLevel;
 pub use currency::Currency;
 pub use depreciation::{

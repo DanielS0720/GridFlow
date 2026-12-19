@@ -593,9 +593,9 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
   - `pub fn format_amount(minor: i64, currency: Currency) -> String` (`-1,234.56`; JPY `1,235`; no currency sign).
   - `pub fn parse_percent_bp(text: &str) -> Result<u32, AmountError>` (`"16"` → 1600, `"16.5"` → 1650, at most 2 decimals, ≤ 100) and `pub fn format_percent_bp(bp: u32) -> String` (`1600` → `"16"`, `1650` → `"16.5"`).
 
-- [ ] **Step 1: Write the failing tests:** `parses_what_people_type` (MXN: `" 1234 "` → 123 400; `"$1,234.5"` → 123 450; `"0.05"` → 5; `"1,234,567.89"` → 123 456 789; JPY `"1,235"` → 1 235); `refuses_ambiguous_text` (`"1.234,56"`, `"1,23"`, `"12,34.5"`, `"1..2"`, `"abc"`, `"1 234"` → `InvalidFormat`; `""` → `Empty`; MXN `"1.234"` → `TooManyDecimals { max: 2 }`; JPY `"1.5"` → `TooManyDecimals { max: 0 }`); `sign_rules` (`"-5"` with `Positive` → `Negative`; `"0"` with `Positive` → `Zero`; `"-5"` with `Any` → −500); `huge_amounts_are_refused` (20 digits → `TooLarge`); `format_round_trips` (for a list of values, `parse_amount(format_amount(v))` = v); `percents`.
-- [ ] **Step 2:** `cargo test -p gridflow-core` → fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(core): parse and format typed amounts and percents`.
+- [x] **Step 1: Write the failing tests:** `parses_what_people_type` (MXN: `" 1234 "` → 123 400; `"$1,234.5"` → 123 450; `"0.05"` → 5; `"1,234,567.89"` → 123 456 789; JPY `"1,235"` → 1 235); `refuses_ambiguous_text` (`"1.234,56"`, `"1,23"`, `"12,34.5"`, `"1..2"`, `"abc"`, `"1 234"` → `InvalidFormat`; `""` → `Empty`; MXN `"1.234"` → `TooManyDecimals { max: 2 }`; JPY `"1.5"` → `TooManyDecimals { max: 0 }`); `sign_rules` (`"-5"` with `Positive` → `Negative`; `"0"` with `Positive` → `Zero`; `"-5"` with `Any` → −500); `huge_amounts_are_refused` (20 digits → `TooLarge`); `format_round_trips` (for a list of values, `parse_amount(format_amount(v))` = v); `percents`.
+- [x] **Step 2:** `cargo test -p gridflow-core` → fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(core): parse and format typed amounts and percents`.
 
 ---
 
