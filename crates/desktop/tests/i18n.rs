@@ -1,10 +1,17 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct Key {
     context: String,
     msgid: String,
+    plural: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Entry {
+    forms: Vec<String>,
+    fuzzy: bool,
 }
 
 fn crate_dir() -> PathBuf {
@@ -56,32 +63,61 @@ fn skip_space(chars: &[char], mut i: usize) -> usize {
     i
 }
 
+fn skip_comment(chars: &[char], i: usize) -> Option<usize> {
+    match chars.get(i..i + 2) {
+        Some(['/', '/']) => Some(
+            (i..chars.len())
+                .find(|&j| chars[j] == '\n')
+                .unwrap_or(chars.len()),
+        ),
+        Some(['/', '*']) => Some(
+            (i + 2..chars.len().saturating_sub(1))
+                .find(|&j| chars[j] == '*' && chars[j + 1] == '/')
+                .map_or(chars.len(), |j| j + 2),
+        ),
+        _ => None,
+    }
+}
+
 fn tr_keys(source: &str) -> Vec<Key> {
     let chars: Vec<char> = source.chars().collect();
     let mut keys = Vec::new();
     let mut i = 0;
-    while i + 4 <= chars.len() {
-        if chars[i..i + 4] != ['@', 't', 'r', '('] {
+    while i < chars.len() {
+        if let Some(next) = skip_comment(&chars, i) {
+            i = next;
+            continue;
+        }
+        if chars[i] == '"' {
+            i = read_literal(&chars, i).map_or(chars.len(), |(_, after)| after);
+            continue;
+        }
+        if chars.get(i..i + 4) != Some(&['@', 't', 'r', '(']) {
             i += 1;
             continue;
         }
         let start = skip_space(&chars, i + 4);
-        let (first, after) = read_literal(&chars, start).expect("@tr starts with a string");
-        let arrow = skip_space(&chars, after);
-        let key = if chars.get(arrow..arrow + 2) == Some(&['=', '>']) {
-            let second = skip_space(&chars, arrow + 2);
-            let (msgid, _) =
-                read_literal(&chars, second).expect("@tr context is followed by a string");
-            Key {
-                context: first,
-                msgid,
-            }
-        } else {
-            Key {
-                context: String::new(),
-                msgid: first,
-            }
+        let (first, mut after) = read_literal(&chars, start).expect("@tr starts with a string");
+        let mut key = Key {
+            msgid: first,
+            ..Key::default()
         };
+        let arrow = skip_space(&chars, after);
+        if chars.get(arrow..arrow + 2) == Some(&['=', '>']) {
+            let second = skip_space(&chars, arrow + 2);
+            let (msgid, end) =
+                read_literal(&chars, second).expect("@tr context is followed by a string");
+            key.context = std::mem::replace(&mut key.msgid, msgid);
+            after = end;
+        }
+        let bar = skip_space(&chars, after);
+        if chars.get(bar) == Some(&'|') {
+            let third = skip_space(&chars, bar + 1);
+            let (plural, end) =
+                read_literal(&chars, third).expect("@tr plural is followed by a string");
+            key.plural = plural;
+            after = end;
+        }
         keys.push(key);
         i = after;
     }
@@ -90,82 +126,113 @@ fn tr_keys(source: &str) -> Vec<Key> {
 
 fn po_unescape(quoted: &str) -> String {
     let chars: Vec<char> = quoted.trim().chars().collect();
-    read_literal(&chars, 0).expect("a quoted .po string").0
+    read_literal(&chars, 0)
+        .unwrap_or_else(|| panic!("a quoted .po string expected: {quoted}"))
+        .0
 }
 
-fn po_entries(source: &str) -> BTreeMap<Key, (String, bool)> {
+fn po_entries(source: &str) -> BTreeMap<Key, Entry> {
     let mut entries = BTreeMap::new();
-    let mut context = String::new();
-    let mut msgid = String::new();
-    let mut msgstr = String::new();
-    let mut fuzzy = false;
-    let mut field = "";
-    let mut flush =
-        |context: &mut String, msgid: &mut String, msgstr: &mut String, fuzzy: &mut bool| {
-            if !msgid.is_empty() {
-                entries.insert(
-                    Key {
-                        context: std::mem::take(context),
-                        msgid: std::mem::take(msgid),
-                    },
-                    (std::mem::take(msgstr), *fuzzy),
-                );
-            }
-            context.clear();
-            msgid.clear();
-            msgstr.clear();
-            *fuzzy = false;
-        };
+    let mut key = Key::default();
+    let mut entry = Entry::default();
+    let mut field = String::new();
+    let mut flush = |key: &mut Key, entry: &mut Entry| {
+        let key = std::mem::take(key);
+        let entry = std::mem::take(entry);
+        if !key.msgid.is_empty() {
+            entries.insert(key, entry);
+        }
+    };
     for line in source.lines().map(str::trim) {
         let starts_entry = line.is_empty()
             || line.starts_with('#')
             || line.starts_with("msgctxt ")
             || line.starts_with("msgid ");
-        if starts_entry && field == "msgstr" {
-            flush(&mut context, &mut msgid, &mut msgstr, &mut fuzzy);
-            field = "";
+        if starts_entry && field.starts_with("msgstr") {
+            flush(&mut key, &mut entry);
+            field.clear();
         }
-        if line.is_empty() {
-        } else if line.starts_with("#,") {
-            fuzzy |= line.contains("fuzzy");
-        } else if line.starts_with('#') {
-        } else if let Some(rest) = line.strip_prefix("msgctxt ") {
-            context = po_unescape(rest);
-            field = "msgctxt";
-        } else if let Some(rest) = line.strip_prefix("msgid ") {
-            msgid = po_unescape(rest);
-            field = "msgid";
-        } else if let Some(rest) = line.strip_prefix("msgstr ") {
-            msgstr = po_unescape(rest);
-            field = "msgstr";
-        } else if line.starts_with('"') {
+        if line.is_empty() || (line.starts_with('#') && !line.starts_with("#,")) {
+            continue;
+        }
+        if line.starts_with("#,") {
+            entry.fuzzy |= line.contains("fuzzy");
+            continue;
+        }
+        if line.starts_with('"') {
             let more = po_unescape(line);
-            match field {
-                "msgctxt" => context.push_str(&more),
-                "msgid" => msgid.push_str(&more),
-                "msgstr" => msgstr.push_str(&more),
+            match field.as_str() {
+                "msgctxt" => key.context.push_str(&more),
+                "msgid" => key.msgid.push_str(&more),
+                "msgid_plural" => key.plural.push_str(&more),
+                f if f.starts_with("msgstr") => entry
+                    .forms
+                    .last_mut()
+                    .expect("a msgstr form exists")
+                    .push_str(&more),
                 _ => panic!("a continuation line outside an entry: {line}"),
             }
-        } else {
-            panic!("an unexpected .po line: {line}");
+            continue;
         }
+        let (keyword, rest) = line
+            .split_once(' ')
+            .unwrap_or_else(|| panic!("an unsupported .po line: {line}"));
+        let value = po_unescape(rest);
+        match keyword {
+            "msgctxt" => key.context = value,
+            "msgid" => key.msgid = value,
+            "msgid_plural" => key.plural = value,
+            "msgstr" => entry.forms = vec![value],
+            indexed if indexed.starts_with("msgstr[") && indexed.ends_with(']') => {
+                let index: usize = indexed["msgstr[".len()..indexed.len() - 1]
+                    .parse()
+                    .unwrap_or_else(|_| panic!("a bad plural index: {line}"));
+                assert_eq!(
+                    index,
+                    entry.forms.len(),
+                    "plural forms out of order: {line}"
+                );
+                entry.forms.push(value);
+            }
+            _ => panic!("an unsupported .po keyword: {line}"),
+        }
+        field = keyword.to_owned();
     }
-    flush(&mut context, &mut msgid, &mut msgstr, &mut fuzzy);
+    flush(&mut key, &mut entry);
     entries
 }
 
 fn placeholders(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
     let mut found = Vec::new();
-    let mut rest = text;
-    while let Some(open) = rest.find('{') {
-        let Some(close) = rest[open..].find('}') else {
-            break;
-        };
-        found.push(rest[open..=open + close].to_owned());
-        rest = &rest[open + close + 1..];
+    let mut i = 0;
+    while i < chars.len() {
+        match chars.get(i..i + 2) {
+            Some(['{', '{']) | Some(['}', '}']) => {
+                i += 2;
+                continue;
+            }
+            _ => {}
+        }
+        if chars[i] == '{'
+            && let Some(close) = (i + 1..chars.len()).find(|&j| chars[j] == '}')
+        {
+            found.push(chars[i..=close].iter().collect());
+            i = close + 1;
+            continue;
+        }
+        i += 1;
     }
     found.sort();
     found
+}
+
+fn key(context: &str, msgid: &str, plural: &str) -> Key {
+    Key {
+        context: context.to_owned(),
+        msgid: msgid.to_owned(),
+        plural: plural.to_owned(),
+    }
 }
 
 #[test]
@@ -175,17 +242,32 @@ fn tr_keys_handle_context_placeholders_and_escaped_quotes() {
     assert_eq!(
         keys,
         vec![
-            Key {
-                context: String::new(),
-                msgid: "Say \"hi\" to {}".to_owned()
-            },
-            Key {
-                context: "Menu".to_owned(),
-                msgid: "Open {0} of {1}".to_owned()
-            },
+            key("", "Say \"hi\" to {}", ""),
+            key("Menu", "Open {0} of {1}", "")
         ]
     );
     assert_eq!(placeholders("Open {1} of {0}"), vec!["{0}", "{1}"]);
+}
+
+#[test]
+fn tr_keys_skip_comments_and_plain_strings() {
+    let source = "// @tr(\"line comment\")\n/* @tr(\"block\n comment\") */\nurl: \"https://example.com // @tr(\\\"no\\\")\";\ntext: @tr(\"Kept\"); // trailing\n";
+    assert_eq!(tr_keys(source), vec![key("", "Kept", "")]);
+}
+
+#[test]
+fn tr_keys_read_plurals_and_brace_escapes() {
+    let source =
+        r#"text: @tr("{n} row" | "{n} rows" % count); other: @tr("Use {{braces}} for {}", x);"#;
+    assert_eq!(
+        tr_keys(source),
+        vec![
+            key("", "{n} row", "{n} rows"),
+            key("", "Use {{braces}} for {}", "")
+        ]
+    );
+    assert_eq!(placeholders("Use {{braces}} for {}"), vec!["{}"]);
+    assert_eq!(placeholders("{{}}"), Vec::<String>::new());
 }
 
 #[test]
@@ -193,19 +275,37 @@ fn po_entries_read_multiline_and_fuzzy() {
     let po = "msgid \"\"\nmsgstr \"Content-Type: text/plain\\n\"\n\nmsgid \"\"\n\"Long \\\"one\\\"\"\nmsgstr \"Larga\"\n\n#, fuzzy\nmsgid \"Draft\"\nmsgstr \"Borrador\"\n";
     let entries = po_entries(po);
     assert_eq!(
-        entries.get(&Key {
-            context: String::new(),
-            msgid: "Long \"one\"".to_owned()
-        }),
-        Some(&("Larga".to_owned(), false))
+        entries.get(&key("", "Long \"one\"", "")),
+        Some(&Entry {
+            forms: vec!["Larga".to_owned()],
+            fuzzy: false
+        })
     );
     assert_eq!(
-        entries.get(&Key {
-            context: String::new(),
-            msgid: "Draft".to_owned()
-        }),
-        Some(&("Borrador".to_owned(), true))
+        entries.get(&key("", "Draft", "")),
+        Some(&Entry {
+            forms: vec!["Borrador".to_owned()],
+            fuzzy: true
+        })
     );
+}
+
+#[test]
+fn po_entries_read_plural_forms() {
+    let po = "msgctxt \"Table\"\nmsgid \"{n} row\"\nmsgid_plural \"{n} rows\"\nmsgstr[0] \"{n} fila\"\nmsgstr[1] \"\"\n\"{n} filas\"\n";
+    assert_eq!(
+        po_entries(po).get(&key("Table", "{n} row", "{n} rows")),
+        Some(&Entry {
+            forms: vec!["{n} fila".to_owned(), "{n} filas".to_owned()],
+            fuzzy: false
+        })
+    );
+}
+
+#[test]
+#[should_panic(expected = "an unsupported .po keyword")]
+fn po_entries_reject_unknown_keywords() {
+    po_entries("msgid \"A\"\nmsgfoo \"B\"\n");
 }
 
 #[test]
@@ -226,14 +326,26 @@ fn po_translates_every_tr_string() {
 
     let mut problems = Vec::new();
     for key in &keys {
-        match entries.get(key) {
-            None => problems.push(format!("missing: {key:?}")),
-            Some((msgstr, _)) if msgstr.is_empty() => problems.push(format!("empty: {key:?}")),
-            Some((_, true)) => problems.push(format!("fuzzy: {key:?}")),
-            Some((msgstr, false)) if placeholders(msgstr) != placeholders(&key.msgid) => {
-                problems.push(format!("placeholders differ: {key:?} -> {msgstr:?}"))
-            }
-            Some(_) => {}
+        let Some(entry) = entries.get(key) else {
+            problems.push(format!("missing: {key:?}"));
+            continue;
+        };
+        let expected_forms = if key.plural.is_empty() { 1 } else { 2 };
+        let expected = placeholders(if key.plural.is_empty() {
+            &key.msgid
+        } else {
+            &key.plural
+        });
+        if entry.fuzzy {
+            problems.push(format!("fuzzy: {key:?}"));
+        } else if entry.forms.len() != expected_forms || entry.forms.iter().any(String::is_empty) {
+            problems.push(format!("untranslated: {key:?}"));
+        } else if entry
+            .forms
+            .iter()
+            .any(|form| placeholders(form) != expected)
+        {
+            problems.push(format!("placeholders differ: {key:?} -> {:?}", entry.forms));
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));

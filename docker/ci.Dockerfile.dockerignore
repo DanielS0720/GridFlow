@@ -1,0 +1,4 @@
+# Build context of docker/ci.Dockerfile (the repo root): only the script it copies, so target/
+# and the rest stay out. BuildKit reads this file because it sits next to that Dockerfile.
+*
+!scripts/linux-deps.sh

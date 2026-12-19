@@ -18,12 +18,14 @@ fn main() -> ExitCode {
     match gridflow_desktop::run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(err)
-            if choice == RendererChoice::FemtoVgThenSoftware
+            if !err.rendered
+                && choice == RendererChoice::FemtoVgThenSoftware
                 && std::env::var_os(RELAUNCHED_ENV).is_none() =>
         {
             // On Linux and macOS, a missing OpenGL shows only when the window is mapped, inside
             // the event loop, and the backend cannot change renderer any more: start again with
-            // the software renderer.
+            // the software renderer. Only before the first frame: an error later in the session
+            // is not a renderer problem and must not restart the app.
             eprintln!(
                 "gridflow: the OpenGL renderer failed ({err}); restarting with the software renderer"
             );
@@ -45,8 +47,11 @@ fn relaunch_with_software_renderer() -> ExitCode {
             .status()
     });
     match status {
-        Ok(status) if status.success() => ExitCode::SUCCESS,
-        Ok(_) => ExitCode::FAILURE,
+        Ok(status) => match status.code() {
+            Some(0) => ExitCode::SUCCESS,
+            Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
+            None => ExitCode::FAILURE,
+        },
         Err(err) => {
             eprintln!("gridflow: could not restart: {err}");
             ExitCode::FAILURE

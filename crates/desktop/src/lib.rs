@@ -60,12 +60,53 @@ pub fn about_window() -> Result<AboutWindow, slint::PlatformError> {
     Ok(about)
 }
 
-/// Opens the main window and runs the event loop until it closes.
-pub fn run() -> Result<(), slint::PlatformError> {
-    use slint::ComponentHandle;
+/// Why [`run`] stopped with an error.
+#[derive(Debug)]
+pub struct RunError {
+    /// The error from Slint.
+    pub error: slint::PlatformError,
+    /// Whether the window had drawn at least one frame before the error. When it had not, the
+    /// renderer most likely could not start (for example no OpenGL on Linux or macOS).
+    pub rendered: bool,
+}
 
-    let app = AppWindow::new()?;
-    app.run()
+impl std::fmt::Display for RunError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.error.fmt(f)
+    }
+}
+
+impl std::error::Error for RunError {}
+
+/// Opens the main window and runs the event loop until it closes.
+pub fn run() -> Result<(), RunError> {
+    use slint::ComponentHandle;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let app = AppWindow::new().map_err(|error| RunError {
+        error,
+        rendered: false,
+    })?;
+    let rendered = Rc::new(Cell::new(false));
+    let seen = rendered.clone();
+    // The software renderer has no rendering notifier; it needs no OpenGL, so an error from it is
+    // never a renderer start-up failure and `rendered` stays meaningful only for FemtoVG.
+    let notifier = app.window().set_rendering_notifier(move |state, _| {
+        if matches!(
+            state,
+            slint::RenderingState::RenderingSetup | slint::RenderingState::AfterRendering
+        ) {
+            seen.set(true);
+        }
+    });
+    if notifier.is_err() {
+        rendered.set(true);
+    }
+    app.run().map_err(|error| RunError {
+        error,
+        rendered: rendered.get(),
+    })
 }
 
 #[cfg(test)]

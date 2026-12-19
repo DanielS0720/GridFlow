@@ -4,6 +4,7 @@ fn main() {
     // Strings are translated by their English text alone: no implicit per-component context, so
     // the same text is translated once in the `.po` file. A string that needs a different
     // translation in another place uses an explicit context, `@tr("context" => "text")`.
+    // So a word with two meanings (e.g. "Close" a window vs. "Close" a period) needs that context.
     //
     // Debug builds (and so the tests) keep the element type names and ids that the UI tests
     // search by; release builds leave them out.
