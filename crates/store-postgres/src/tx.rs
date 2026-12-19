@@ -38,7 +38,8 @@ impl StoreTx for PgTx {
         sqlx::query_as!(
             SettingsRow,
             "SELECT business_name, base_currency, closed_through, serial_threshold,
-                    fiscal_year_start_month, tax_regime, isr_rate_bp, isr_basis, report_language
+                    fiscal_year_start_month, tax_regime, isr_rate_bp, isr_basis, report_language,
+                    vat_rates_bp
              FROM settings WHERE id = 1 FOR SHARE"
         )
         .fetch_optional(&mut *self.tx)
@@ -52,7 +53,8 @@ impl StoreTx for PgTx {
         sqlx::query_as!(
             SettingsRow,
             "SELECT business_name, base_currency, closed_through, serial_threshold,
-                    fiscal_year_start_month, tax_regime, isr_rate_bp, isr_basis, report_language
+                    fiscal_year_start_month, tax_regime, isr_rate_bp, isr_basis, report_language,
+                    vat_rates_bp
              FROM settings WHERE id = 1 FOR UPDATE"
         )
         .fetch_optional(&mut *self.tx)

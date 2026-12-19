@@ -22,7 +22,8 @@ use gridflow_store::{
     MoneyAccount, MoneyAccountKind, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser,
     OpenItem, OpenItemKind, Operation, OperationDetail, OperationFilter, Product, ProductKind,
     ReportReader, Role, SerialItem, SerialStatus, Session, StockRow, Store, StoreError, StoreTx,
-    User, isr_columns, isr_from_columns, normalize_username, product_key,
+    User, isr_columns, isr_from_columns, normalize_username, product_key, vat_rates_column,
+    vat_rates_from_column,
 };
 use sqlx::error::ErrorKind;
 use sqlx::migrate::Migrator;
@@ -259,7 +260,8 @@ async fn fetch_settings<'e>(
                   closed_through AS "closed_through?", serial_threshold AS "serial_threshold?: i64",
                   fiscal_year_start_month AS "fiscal_year_start_month!: i64",
                   tax_regime AS "tax_regime!", isr_rate_bp AS "isr_rate_bp?: i64",
-                  isr_basis AS "isr_basis?", report_language AS "report_language!"
+                  isr_basis AS "isr_basis?", report_language AS "report_language!",
+                  vat_rates_bp AS "vat_rates_bp!"
            FROM settings WHERE id = 1"#
     )
     .fetch_optional(executor)
@@ -277,6 +279,8 @@ async fn fetch_settings<'e>(
     })?;
     let isr = isr_from_columns(&row.tax_regime, row.isr_rate_bp, row.isr_basis.as_deref())
         .map_err(|reason| corrupt("tax regime", &row.tax_regime, reason))?;
+    let vat_rates_bp = vat_rates_from_column(&row.vat_rates_bp)
+        .map_err(|reason| corrupt("VAT rates", &row.vat_rates_bp, reason))?;
     Ok(BusinessSettings {
         business_name: row.business_name,
         base_currency,
@@ -285,6 +289,7 @@ async fn fetch_settings<'e>(
         fiscal_year_start_month,
         isr,
         report_language: row.report_language,
+        vat_rates_bp,
     })
 }
 
@@ -606,11 +611,12 @@ impl Store for SqliteStore {
         let (tax_regime, isr_rate_bp, isr_basis) = isr_columns(&settings.isr);
         let isr_rate_bp = isr_rate_bp.map(i64::from);
         let fiscal_year_start_month = i64::from(settings.fiscal_year_start_month);
+        let vat_rates_bp = vat_rates_column(&settings.vat_rates_bp);
         sqlx::query!(
             "INSERT INTO settings (id, business_name, base_currency, closed_through, serial_threshold,
                                    fiscal_year_start_month, tax_regime, isr_rate_bp, isr_basis,
-                                   report_language)
-             VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                   report_language, vat_rates_bp)
+             VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             settings.business_name,
             settings.base_currency.code(),
             closed_through,
@@ -619,7 +625,8 @@ impl Store for SqliteStore {
             tax_regime,
             isr_rate_bp,
             isr_basis,
-            settings.report_language
+            settings.report_language,
+            vat_rates_bp
         )
         .execute(&mut *tx)
         .await
@@ -940,7 +947,13 @@ impl Store for SqliteStore {
         fiscal_year_start_month: Option<u32>,
         isr: Option<IsrConfig>,
         report_language: Option<String>,
+        vat_rates_bp: Option<Vec<u32>>,
     ) -> Result<BusinessSettings, StoreError> {
+        if vat_rates_bp.as_ref().is_some_and(Vec::is_empty) {
+            return Err(StoreError::Invalid(
+                "the VAT rate list needs at least one rate".to_owned(),
+            ));
+        }
         let mut tx = self.begin_write().await?;
         let current = fetch_settings(&mut *tx).await?;
         let updated = BusinessSettings {
@@ -950,14 +963,17 @@ impl Store for SqliteStore {
                 .unwrap_or(current.fiscal_year_start_month),
             isr: isr.unwrap_or(current.isr),
             report_language: report_language.unwrap_or(current.report_language),
+            vat_rates_bp: vat_rates_bp.unwrap_or(current.vat_rates_bp),
             ..current
         };
         let (tax_regime, isr_rate_bp, isr_basis) = isr_columns(&updated.isr);
         let isr_rate_bp = isr_rate_bp.map(i64::from);
         let fiscal_year_start_month = i64::from(updated.fiscal_year_start_month);
+        let vat_rates_bp = vat_rates_column(&updated.vat_rates_bp);
         sqlx::query!(
             "UPDATE settings SET business_name = ?, serial_threshold = ?, fiscal_year_start_month = ?,
-                                 tax_regime = ?, isr_rate_bp = ?, isr_basis = ?, report_language = ?
+                                 tax_regime = ?, isr_rate_bp = ?, isr_basis = ?, report_language = ?,
+                                 vat_rates_bp = ?
              WHERE id = 1",
             updated.business_name,
             updated.serial_threshold,
@@ -965,7 +981,8 @@ impl Store for SqliteStore {
             tax_regime,
             isr_rate_bp,
             isr_basis,
-            updated.report_language
+            updated.report_language,
+            vat_rates_bp
         )
         .execute(&mut *tx)
         .await

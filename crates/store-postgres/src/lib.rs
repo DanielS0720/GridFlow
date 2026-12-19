@@ -19,7 +19,8 @@ use gridflow_store::{
     MoneyAccount, MoneyAccountKind, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser,
     OpenItem, OpenItemKind, Operation, OperationDetail, OperationFilter, Product, ProductKind,
     ReportReader, Role, SerialItem, SerialStatus, Session, StockRow, Store, StoreError, StoreTx,
-    User, isr_columns, isr_from_columns, normalize_username, product_key,
+    User, isr_columns, isr_from_columns, normalize_username, product_key, vat_rates_column,
+    vat_rates_from_column,
 };
 use sqlx::error::ErrorKind;
 use sqlx::postgres::PgPoolOptions;
@@ -132,6 +133,7 @@ struct SettingsRow {
     isr_rate_bp: Option<i32>,
     isr_basis: Option<String>,
     report_language: String,
+    vat_rates_bp: String,
 }
 
 impl SettingsRow {
@@ -152,6 +154,8 @@ impl SettingsRow {
             self.isr_basis.as_deref(),
         )
         .map_err(|reason| corrupt("tax regime", &self.tax_regime, reason))?;
+        let vat_rates_bp = vat_rates_from_column(&self.vat_rates_bp)
+            .map_err(|reason| corrupt("VAT rates", &self.vat_rates_bp, reason))?;
         Ok(BusinessSettings {
             business_name: self.business_name,
             base_currency,
@@ -160,6 +164,7 @@ impl SettingsRow {
             fiscal_year_start_month,
             isr,
             report_language: self.report_language,
+            vat_rates_bp,
         })
     }
 }
@@ -437,8 +442,8 @@ impl Store for PgStore {
         sqlx::query!(
             "INSERT INTO settings (id, business_name, base_currency, closed_through, serial_threshold,
                                    fiscal_year_start_month, tax_regime, isr_rate_bp, isr_basis,
-                                   report_language)
-             VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                                   report_language, vat_rates_bp)
+             VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
             settings.business_name,
             settings.base_currency.code(),
             settings.closed_through,
@@ -447,7 +452,8 @@ impl Store for PgStore {
             tax_regime,
             isr_rate_bp.map(setting_int),
             isr_basis,
-            settings.report_language
+            settings.report_language,
+            vat_rates_column(&settings.vat_rates_bp)
         )
         .execute(&mut *tx)
         .await
@@ -500,7 +506,8 @@ impl Store for PgStore {
         sqlx::query_as!(
             SettingsRow,
             "SELECT business_name, base_currency, closed_through, serial_threshold,
-                    fiscal_year_start_month, tax_regime, isr_rate_bp, isr_basis, report_language
+                    fiscal_year_start_month, tax_regime, isr_rate_bp, isr_basis, report_language,
+                    vat_rates_bp
              FROM settings WHERE id = 1"
         )
         .fetch_optional(&self.pool)
@@ -812,14 +819,21 @@ impl Store for PgStore {
         fiscal_year_start_month: Option<u32>,
         isr: Option<IsrConfig>,
         report_language: Option<String>,
+        vat_rates_bp: Option<Vec<u32>>,
     ) -> Result<BusinessSettings, StoreError> {
+        if vat_rates_bp.as_ref().is_some_and(Vec::is_empty) {
+            return Err(StoreError::Invalid(
+                "the VAT rate list needs at least one rate".to_owned(),
+            ));
+        }
         let mut tx = self.begin_read_committed().await?;
         // The settings row first, as the lock order of `StoreTx` requires: a period close or a
         // posting in flight finishes before this change, and later ones see it.
         let current = sqlx::query_as!(
             SettingsRow,
             "SELECT business_name, base_currency, closed_through, serial_threshold,
-                    fiscal_year_start_month, tax_regime, isr_rate_bp, isr_basis, report_language
+                    fiscal_year_start_month, tax_regime, isr_rate_bp, isr_basis, report_language,
+                    vat_rates_bp
              FROM settings WHERE id = 1 FOR UPDATE"
         )
         .fetch_optional(&mut *tx)
@@ -834,13 +848,14 @@ impl Store for PgStore {
                 .unwrap_or(current.fiscal_year_start_month),
             isr: isr.unwrap_or(current.isr),
             report_language: report_language.unwrap_or(current.report_language),
+            vat_rates_bp: vat_rates_bp.unwrap_or(current.vat_rates_bp),
             ..current
         };
         let (tax_regime, isr_rate_bp, isr_basis) = isr_columns(&updated.isr);
         sqlx::query!(
             "UPDATE settings SET business_name = $1, serial_threshold = $2,
                                  fiscal_year_start_month = $3, tax_regime = $4, isr_rate_bp = $5,
-                                 isr_basis = $6, report_language = $7
+                                 isr_basis = $6, report_language = $7, vat_rates_bp = $8
              WHERE id = 1",
             updated.business_name,
             updated.serial_threshold,
@@ -848,7 +863,8 @@ impl Store for PgStore {
             tax_regime,
             isr_rate_bp.map(setting_int),
             isr_basis,
-            updated.report_language
+            updated.report_language,
+            vat_rates_column(&updated.vat_rates_bp)
         )
         .execute(&mut *tx)
         .await

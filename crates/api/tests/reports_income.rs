@@ -619,7 +619,7 @@ async fn invalid_stored_regime_is_noted_without_an_estimate() {
             basis: None,
         };
         app.store()
-            .update_settings(None, None, None, Some(broken), None)
+            .update_settings(None, None, None, Some(broken), None, None)
             .await
             .unwrap();
 

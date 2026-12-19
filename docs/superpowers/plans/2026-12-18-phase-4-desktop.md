@@ -416,9 +416,9 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
   - `BusinessSettings.vat_rates_bp: Vec<u32>`; `Store::update_settings` takes `vat_rates_bp: Option<Vec<u32>>`.
   - `SettingsDto.vat_rates_bp: Vec<u32>` (the first is the default for new lines); `UpdateSettingsRequest.vat_rates_bp: Option<Vec<u32>>`: 1 to 8 distinct values, each 0..=10 000, else `422` (`"vat_rates_bp must hold 1 to 8 distinct rates between 0 and 10000"`). "Exempt" is not a rate; the app always offers it.
 
-- [ ] **Step 1: Write the failing tests:** contract `settings_vat_rates_round_trip`, schema version 11; API `default_vat_rates_are_16_8_0`; `owner_sets_vat_rates` (`[800, 1600]` → GET returns `[800, 1600]`); `vat_rates_validation_422` (empty, 9 values, a duplicate, 10 001); `bookkeeper_cannot_change_vat_rates_403`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass; `bash scripts/sqlx-check.sh`.
-- [ ] **Step 5:** Commit `feat(api): vat rate presets in the settings`.
+- [x] **Step 1: Write the failing tests:** contract `settings_vat_rates_round_trip`, schema version 11; API `default_vat_rates_are_16_8_0`; `owner_sets_vat_rates` (`[800, 1600]` → GET returns `[800, 1600]`); `vat_rates_validation_422` (empty, 9 values, a duplicate, 10 001); `bookkeeper_cannot_change_vat_rates_403`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass; `bash scripts/sqlx-check.sh`.
+- [x] **Step 5:** Commit `feat(api): vat rate presets in the settings`.
 
 ---
 

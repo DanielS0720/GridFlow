@@ -451,3 +451,120 @@ async fn a_usd_business_takes_the_other_regimes() {
         assert_eq!(shown["tax_regime"]["rate_bp"], 3000, "{}", app.engine);
     }
 }
+
+#[tokio::test]
+async fn default_vat_rates_are_16_8_0() {
+    for app in engines().await {
+        let owner = app.owner_token().await;
+        let viewer = app.viewer_token().await;
+        for token in [&owner, &viewer] {
+            let shown = settings(&app, token).await;
+            assert_eq!(
+                shown["vat_rates_bp"],
+                json!([1600, 800, 0]),
+                "{}",
+                app.engine
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn owner_sets_vat_rates() {
+    for app in engines().await {
+        let owner = app.owner_token().await;
+        let shown = change(&app, &owner, json!({ "vat_rates_bp": [800, 1600] })).await;
+        assert_eq!(shown["vat_rates_bp"], json!([800, 1600]), "{}", app.engine);
+        let stored = settings(&app, &owner).await;
+        assert_eq!(stored["vat_rates_bp"], json!([800, 1600]), "{}", app.engine);
+        assert_eq!(stored["report_language"], "es", "{}", app.engine);
+        for rates in [
+            json!([0]),
+            json!([10000, 0]),
+            json!([1600, 1500, 1100, 1000, 800, 400, 100, 0]),
+        ] {
+            let shown = change(&app, &owner, json!({ "vat_rates_bp": rates })).await;
+            assert_eq!(shown["vat_rates_bp"], rates, "{}", app.engine);
+        }
+        let renamed = change(&app, &owner, json!({ "business_name": "Renamed" })).await;
+        assert_eq!(
+            renamed["vat_rates_bp"],
+            json!([1600, 1500, 1100, 1000, 800, 400, 100, 0]),
+            "{}",
+            app.engine
+        );
+    }
+}
+
+#[tokio::test]
+async fn vat_rates_validation_422() {
+    for app in engines().await {
+        let owner = app.owner_token().await;
+        for rates in [
+            json!([]),
+            json!([1600, 1500, 1100, 1000, 800, 400, 100, 50, 0]),
+            json!([1600, 800, 1600]),
+            json!([10001]),
+        ] {
+            let (status, body) =
+                patch(&app, "/settings", &owner, &json!({ "vat_rates_bp": rates })).await;
+            assert_eq!(status, 422, "{} {rates}: {body}", app.engine);
+            assert_eq!(body["code"], "validation_error", "{}", app.engine);
+            assert_eq!(
+                body["message"], "vat_rates_bp must hold 1 to 8 distinct rates between 0 and 10000",
+                "{}",
+                app.engine
+            );
+        }
+        for rates in [json!(1600), json!([-1]), json!([16.5]), json!(["1600"])] {
+            let response =
+                patch(&app, "/settings", &owner, &json!({ "vat_rates_bp": rates })).await;
+            assert_error(&app, response, 422, "validation_error");
+        }
+        assert_eq!(
+            settings(&app, &owner).await["vat_rates_bp"],
+            json!([1600, 800, 0]),
+            "{}",
+            app.engine
+        );
+    }
+}
+
+#[tokio::test]
+async fn bookkeeper_cannot_change_vat_rates_403() {
+    for app in engines().await {
+        let owner = app.owner_token().await;
+        let bookkeeper = app.bookkeeper_token().await;
+        let viewer = app.viewer_token().await;
+        for token in [&bookkeeper, &viewer] {
+            let response = patch(&app, "/settings", token, &json!({ "vat_rates_bp": [800] })).await;
+            assert_error(&app, response, 403, "forbidden");
+        }
+        assert_eq!(
+            settings(&app, &owner).await["vat_rates_bp"],
+            json!([1600, 800, 0]),
+            "{}",
+            app.engine
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_openapi_document_describes_vat_rates() {
+    let app = common::spawn_app().await;
+    let owner = app.owner_token().await;
+    let (status, spec) = get(&app, "/openapi.json", &owner).await;
+    assert_eq!(status, 200);
+    let shown = &spec["components"]["schemas"]["SettingsDto"]["properties"]["vat_rates_bp"];
+    assert_eq!(shown["type"], "array");
+    assert!(
+        spec["components"]["schemas"]["SettingsDto"]["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("vat_rates_bp"))
+    );
+    let request =
+        &spec["components"]["schemas"]["UpdateSettingsRequest"]["properties"]["vat_rates_bp"];
+    assert_eq!(request["minItems"], 1);
+    assert_eq!(request["maxItems"], 8);
+}

@@ -18,6 +18,12 @@ use crate::validate;
 /// The languages a report can be written in.
 const REPORT_LANGUAGES: [&str; 2] = ["es", "en"];
 
+/// The most VAT rate presets a business can keep.
+const MAX_VAT_RATES: usize = 8;
+
+/// The highest VAT rate, in basis points: 100 %.
+const MAX_VAT_RATE_BP: u32 = 10_000;
+
 /// The tax regime behind the estimated income tax (ISR). It is the same shape when read and when
 /// written, so the value of `GET /settings` can be sent back to `PATCH /settings`.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -82,6 +88,11 @@ pub struct SettingsDto {
     /// The language reports use unless a request asks for another: `es` (the default) or `en`.
     #[schema(example = "es")]
     pub report_language: String,
+    /// The VAT rates, in basis points (1600 = 16 %), a line can pick from, in the order they are
+    /// offered. The first is the default for new lines. "Exempt" is not a rate: the app always
+    /// offers it besides these. `[1600, 800, 0]` by default.
+    #[schema(example = json!([1600, 800, 0]))]
+    pub vat_rates_bp: Vec<u32>,
 }
 
 impl From<BusinessSettings> for SettingsDto {
@@ -94,6 +105,7 @@ impl From<BusinessSettings> for SettingsDto {
             fiscal_year_start_month: settings.fiscal_year_start_month,
             tax_regime: settings.isr.into(),
             report_language: settings.report_language,
+            vat_rates_bp: settings.vat_rates_bp,
         }
     }
 }
@@ -119,6 +131,11 @@ pub struct UpdateSettingsRequest {
     /// The new default language of reports: `es` or `en`.
     #[schema(example = "en")]
     pub report_language: Option<String>,
+    /// The new VAT rate presets, in basis points, in the order they are offered; the first is
+    /// the default for new lines. 1 to 8 distinct rates, each 0 to 10000. The list replaces the
+    /// current one.
+    #[schema(min_items = 1, max_items = 8, example = json!([1600, 800, 0]))]
+    pub vat_rates_bp: Option<Vec<u32>>,
 }
 
 /// The business settings.
@@ -142,7 +159,7 @@ pub async fn get_settings(
 }
 
 /// Changes the business name, the serial-number threshold, the fiscal year start month, the tax
-/// regime and/or the report language. Owners only.
+/// regime, the report language and/or the VAT rate presets. Owners only.
 #[utoipa::path(
     patch,
     path = "/settings",
@@ -189,6 +206,13 @@ pub async fn update_settings(
             "report_language must be es or en".into(),
         ));
     }
+    if let Some(rates) = &request.vat_rates_bp
+        && !valid_vat_rates(rates)
+    {
+        return Err(ApiError::Validation(
+            "vat_rates_bp must hold 1 to 8 distinct rates between 0 and 10000".into(),
+        ));
+    }
     let isr = match request.tax_regime {
         Some(tax_regime) => {
             let base_currency = state.store.settings().await?.base_currency;
@@ -204,7 +228,19 @@ pub async fn update_settings(
             request.fiscal_year_start_month,
             isr,
             request.report_language,
+            request.vat_rates_bp,
         )
         .await?;
     Ok(Json(settings.into()))
+}
+
+/// Whether `rates` holds 1 to [`MAX_VAT_RATES`] distinct rates, each at most
+/// [`MAX_VAT_RATE_BP`].
+fn valid_vat_rates(rates: &[u32]) -> bool {
+    (1..=MAX_VAT_RATES).contains(&rates.len())
+        && rates.iter().all(|rate| *rate <= MAX_VAT_RATE_BP)
+        && rates
+            .iter()
+            .enumerate()
+            .all(|(index, rate)| !rates[..index].contains(rate))
 }
