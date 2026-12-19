@@ -16,7 +16,7 @@ use crate::extract::{ApiJson, ApiPath};
 use crate::validate;
 
 /// A category as the API shows it.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct CategoryDto {
     pub id: Uuid,
     #[schema(example = "Ventas")]
@@ -41,19 +41,19 @@ impl From<Category> for CategoryDto {
 }
 
 /// Every category.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct CategoriesResponse {
     pub categories: Vec<CategoryDto>,
 }
 
 /// One category.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct CategoryResponse {
     pub category: CategoryDto,
 }
 
 /// What it takes to add a category.
-#[derive(Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateCategoryRequest {
     /// The name, 1 to 200 characters after trimming. Unique within its level.
@@ -66,12 +66,14 @@ pub struct CreateCategoryRequest {
 }
 
 /// What to change about a category. Fields left out stay as they are; the level cannot change.
-#[derive(Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateCategoryRequest {
     /// The new name, 1 to 200 characters after trimming.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// `false` deactivates the category, `true` reactivates it.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub active: Option<bool>,
 }
 

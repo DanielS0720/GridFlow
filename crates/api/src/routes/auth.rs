@@ -25,7 +25,7 @@ use crate::validate::MAX_USERNAME_CHARS;
 const MAX_USER_AGENT_CHARS: usize = 512;
 
 /// Login credentials.
-#[derive(Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct LoginRequest {
     /// The login name, compared without regard to case or surrounding spaces.
     #[schema(example = "daniel")]
@@ -35,7 +35,7 @@ pub struct LoginRequest {
 }
 
 /// A new session.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, Deserialize, ToSchema)]
 pub struct LoginResponse {
     /// The bearer token to send as `Authorization: Bearer <token>`. It is shown only here and
     /// cannot be recovered afterwards.
@@ -46,13 +46,13 @@ pub struct LoginResponse {
 }
 
 /// The user a token belongs to.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct MeResponse {
     pub user: UserDto,
 }
 
 /// One login session of the caller.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SessionDto {
     pub id: Uuid,
     pub created_at: DateTime<Utc>,
@@ -66,7 +66,7 @@ pub struct SessionDto {
 }
 
 /// The caller's active sessions.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SessionsResponse {
     pub sessions: Vec<SessionDto>,
 }

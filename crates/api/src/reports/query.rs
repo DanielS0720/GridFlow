@@ -7,8 +7,8 @@ use chrono::{Datelike, Months, NaiveDate};
 use gridflow_core::sankey::LayoutOptions;
 use gridflow_core::{DateRange, FiscalCalendar, PeriodSpec};
 use gridflow_store::BusinessSettings;
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use super::i18n::Lang;
@@ -22,7 +22,7 @@ const MAX_CUSTOM_MONTHS: u32 = 60;
 const YEARS: std::ops::RangeInclusive<i32> = 1..=9999;
 
 /// The kind of reporting period.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PeriodKind {
     Month,
@@ -32,7 +32,7 @@ pub enum PeriodKind {
 }
 
 /// Which comparatives a report carries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Compare {
     None,
@@ -68,34 +68,43 @@ pub enum ReportKind {
 /// takes `year` and `quarter` (fiscal quarters: with a fiscal year that starts in April,
 /// `quarter=1` is April to June); `year` takes `year` (the fiscal year that starts in that
 /// calendar year); `custom` takes `from` and `to` (both included, at most five years).
-#[derive(Debug, Default, Deserialize, IntoParams)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct ReportQuery {
     /// `month`, `quarter`, `year` or `custom`.
     #[param(value_type = Option<String>, example = "month")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub period: Option<PeriodKind>,
     /// The calendar year of a month, or the year a fiscal quarter or fiscal year starts in,
     /// 1 to 9999.
     #[param(example = 2027)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub year: Option<i32>,
     /// The month, 1 to 12, for `period=month`.
     #[param(example = 3)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub month: Option<u32>,
     /// The fiscal quarter, 1 to 4, for `period=quarter`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub quarter: Option<u32>,
     /// The first day of a `custom` period.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub from: Option<NaiveDate>,
     /// The last day of a `custom` period, included; at most five years after `from`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub to: Option<NaiveDate>,
     /// `none`, `previous`, `last_year` or `both` (the default).
     #[param(value_type = Option<String>, example = "both")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub compare: Option<Compare>,
     /// `es` or `en`. Defaults to the settings' `report_language`.
     #[param(value_type = Option<String>, example = "es")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub lang: Option<Lang>,
     /// Only for point-in-time reports: the date the balances are read at. Refused by the income
     /// statement and the other flow reports.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub as_of: Option<NaiveDate>,
 }
 
@@ -312,32 +321,37 @@ const DEFAULT_SCALE: u32 = 2;
 
 /// The size parameters of `GET /reports/income-statement/sankey.svg`, as sent. They come with
 /// the [`ReportQuery`] in one query string; see [`split`].
-#[derive(Debug, Default, Deserialize, IntoParams)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct SankeySvgQuery {
     /// The width of the picture in px, 400 to 4000. Default 1200.
     #[param(minimum = 400, maximum = 4000, default = 1200)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub width: Option<u32>,
     /// The height of the picture in px, 300 to 3000. Default 600.
     #[param(minimum = 300, maximum = 3000, default = 600)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
 }
 
 /// The size parameters of `GET /reports/income-statement/sankey.png`, as sent.
-#[derive(Debug, Default, Deserialize, IntoParams)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct SankeyPngQuery {
     /// The width of the drawing in px, 400 to 4000. Default 1200.
     #[param(minimum = 400, maximum = 4000, default = 1200)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub width: Option<u32>,
     /// The height of the drawing in px, 300 to 3000. Default 600.
     #[param(minimum = 300, maximum = 3000, default = 600)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
     /// How many pixels of the PNG make one px of the drawing, 1 to 3. Default 2. The PNG is
     /// `width × scale` by `height × scale` pixels and has at most 16 000 000 of them.
     #[param(minimum = 1, maximum = 3, default = 2)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<u32>,
 }
 

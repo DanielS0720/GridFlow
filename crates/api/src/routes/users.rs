@@ -17,13 +17,13 @@ use crate::extract::{ApiJson, ApiPath};
 use crate::validate;
 
 /// Every user of the business.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct UsersResponse {
     pub users: Vec<UserDto>,
 }
 
 /// What it takes to add a user.
-#[derive(Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CreateUserRequest {
     /// The login name: 3 to 32 characters of `a-z`, `0-9`, `.`, `_` and `-`, compared without
     /// regard to case or surrounding spaces.
@@ -47,29 +47,31 @@ pub struct CreateUserRequest {
 }
 
 /// The created user.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct CreateUserResponse {
     pub user: UserDto,
 }
 
 /// What to change about a user. Fields left out stay as they are.
-#[derive(Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct UpdateUserRequest {
     /// The new role: `owner`, `bookkeeper` or `viewer`.
     #[schema(value_type = Option<String>, example = "viewer")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<Role>,
     /// `false` deactivates the user, `true` reactivates them.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub active: Option<bool>,
 }
 
 /// The user after the change.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct UpdateUserResponse {
     pub user: UserDto,
 }
 
 /// The new password of a user.
-#[derive(Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetPasswordRequest {
     /// The new password, 10 to 128 characters.

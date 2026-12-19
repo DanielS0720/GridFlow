@@ -23,7 +23,7 @@ const SUPPORTED_CURRENCY: &str = "USD";
 const SOURCE: &str = "banxico_fix";
 
 /// What to suggest a rate for.
-#[derive(Debug, Deserialize, IntoParams)]
+#[derive(Debug, Clone, Serialize, Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct SuggestedRateQuery {
@@ -35,7 +35,7 @@ pub struct SuggestedRateQuery {
 }
 
 /// A suggested exchange rate.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SuggestedRateResponse {
     #[schema(example = "USD")]
     pub currency: String,

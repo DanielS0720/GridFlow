@@ -434,9 +434,9 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
   - Every response type (`HealthResponse`, `SetupResponse`, `LoginResponse`, `MeResponse`, `SessionsResponse`, `UserDto`, `UsersResponse`, …, `PostedOperationResponse`, `Warning`, `OperationDetailDto`, `OperationsResponse`, every report type of `routes/reports.rs`) also derives `Deserialize` (no `deny_unknown_fields` on responses). `&'static str` fields become `String`; the JSON does not change.
   - Name clashes stay as they are (`routes::money_accounts::MoneyAccountDto` vs `routes::reports::MoneyAccountDto`, `routes::operations::MoneyMovementDto` vs `routes::reports::MoneyMovementDto`); the client imports them by path.
 
-- [ ] **Step 1: Write the failing tests** (SQLite): `serialized_requests_are_accepted` (a `SaleRequest`, `PurchaseRequest`, `SettlementRequest` and `UpdateSettingsRequest` built as Rust values, serialised and posted → 201/200); `settings_patch_null_clears_and_absent_keeps` (`serial_threshold: Some(None)` → cleared; `None` → kept); `responses_deserialize_into_their_types` (GET health, me, settings, business profile, products, operations, open items, and the nine JSON reports, plus a posted sale: each body deserialises into its type and re-serialises to an equal `serde_json::Value`).
-- [ ] **Step 2:** fail (does not compile). **Step 3:** implement. **Step 4:** `cargo test --workspace` → pass; the OpenAPI document is byte-identical to `develop`'s (diff `GET /api/v1/openapi.json` before and after; note it in the PR).
-- [ ] **Step 5:** Commit `refactor(api): wire types serialize and deserialize both ways`.
+- [x] **Step 1: Write the failing tests** (SQLite): `serialized_requests_are_accepted` (a `SaleRequest`, `PurchaseRequest`, `SettlementRequest` and `UpdateSettingsRequest` built as Rust values, serialised and posted → 201/200); `settings_patch_null_clears_and_absent_keeps` (`serial_threshold: Some(None)` → cleared; `None` → kept); `responses_deserialize_into_their_types` (GET health, me, settings, business profile, products, operations, open items, and the nine JSON reports, plus a posted sale: each body deserialises into its type and re-serialises to an equal `serde_json::Value`).
+- [x] **Step 2:** fail (does not compile). **Step 3:** implement. **Step 4:** `cargo test --workspace` → pass; the OpenAPI document is byte-identical to `develop`'s (diff `GET /api/v1/openapi.json` before and after; note it in the PR).
+- [x] **Step 5:** Commit `refactor(api): wire types serialize and deserialize both ways`.
 
 ---
 

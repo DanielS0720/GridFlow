@@ -20,7 +20,7 @@ use gridflow_core::{
     Quantity, Section, TaxRegime, Trend, change_bp, margin_bp, trend,
 };
 use gridflow_store::{BusinessSettings, OpenItemKind, ReportReader};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -57,7 +57,7 @@ mod pdfs;
 use pdfs::PdfPage;
 
 /// The dates a report covers.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct PeriodDto {
     pub from: NaiveDate,
     /// Included.
@@ -69,7 +69,7 @@ pub struct PeriodDto {
 }
 
 /// One line of a statement section.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct LineDto {
     /// `category:<uuid>`, `uncategorized`, `shrinkage`, `depreciation`, `fx_gain`, `fx_loss` or
     /// `other_uncategorized`.
@@ -84,7 +84,7 @@ pub struct LineDto {
 }
 
 /// A group of lines and their total, lines by descending amount.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SectionDto {
     #[schema(example = "Costo de ventas")]
     pub label: String,
@@ -93,7 +93,7 @@ pub struct SectionDto {
 }
 
 /// The ISR estimate of the period: informative, never posted, never a figure to file.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct IsrEstimateDto {
     /// "ISR estimado" / "Estimated income tax".
     pub label: String,
@@ -115,7 +115,7 @@ pub struct IsrEstimateDto {
 /// The income statement (spec §7.4). Amounts are minor units of the base currency; costs are
 /// positive, profits signed; margins are basis points of revenue, `null` when revenue is not
 /// positive.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct StatementDto {
     pub revenue: SectionDto,
     /// Cost of sales by category plus shrinkage.
@@ -143,7 +143,7 @@ pub struct StatementDto {
 }
 
 /// The direction of a change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TrendDto {
     Up,
@@ -162,7 +162,7 @@ impl From<Trend> for TrendDto {
 }
 
 /// How a KPI compares with the same KPI of another period.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ChangeDto {
     /// The KPI in the other period.
     pub amount: i64,
@@ -174,7 +174,7 @@ pub struct ChangeDto {
 }
 
 /// A headline figure (spec §8.2): revenue, gross profit, operating profit or net profit.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct KpiDto {
     /// `revenue`, `gross_profit`, `operating_profit` or `net_profit`.
     #[schema(example = "gross_profit")]
@@ -191,14 +191,14 @@ pub struct KpiDto {
 }
 
 /// The statement of a comparison period.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ComparisonDto {
     pub period: PeriodDto,
     pub statement: StatementDto,
 }
 
 /// A Sankey node.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SankeyNodeDto {
     /// The node's stable key, such as `revenue` or `revenue_category:<uuid>`.
     #[schema(example = "gross_profit")]
@@ -214,7 +214,7 @@ pub struct SankeyNodeDto {
 }
 
 /// A flow between two nodes, by their index in `nodes`.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SankeyLinkDto {
     pub source: usize,
     pub target: usize,
@@ -222,7 +222,7 @@ pub struct SankeyLinkDto {
 }
 
 /// A category folded into an "Otros" node.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SankeyGroupMemberDto {
     /// The category node's stable key, such as `opex_category:<uuid>`.
     #[schema(example = "opex_category:none")]
@@ -234,7 +234,7 @@ pub struct SankeyGroupMemberDto {
 
 /// The categories behind an "Otros" node (`*_category:others`), for its hover text. The report
 /// tables still list every category.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SankeyGroupDto {
     /// The index of the "Otros" node in `nodes`.
     pub node: usize,
@@ -245,7 +245,7 @@ pub struct SankeyGroupDto {
 /// The income-statement Sankey. Empty when the period has no data, and when it cannot be drawn
 /// (the note `sankey_unavailable`). Small categories are folded into "Otros" nodes (owner
 /// decision D7-C); `groups` lists what each one holds.
-#[derive(Debug, Clone, Default, Serialize, ToSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 pub struct SankeyModelDto {
     pub nodes: Vec<SankeyNodeDto>,
     pub links: Vec<SankeyLinkDto>,
@@ -253,7 +253,7 @@ pub struct SankeyModelDto {
 }
 
 /// The income statement report.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct IncomeStatementReport {
     pub period: PeriodDto,
     /// The base currency every amount is in.
@@ -1441,7 +1441,7 @@ impl Prepared {
 }
 
 /// A line of the expense breakdown.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ExpenseLineDto {
     /// As on the income statement: `category:<uuid>`, `uncategorized`, `shrinkage`,
     /// `depreciation`, `fx_loss` or `other_uncategorized`.
@@ -1461,7 +1461,7 @@ pub struct ExpenseLineDto {
 }
 
 /// A level of the expense breakdown and its lines, by descending amount.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ExpenseLevelDto {
     /// `cost_of_sales`, `operating_expenses`, `other_expenses` or `income_tax`.
     #[schema(example = "operating_expenses")]
@@ -1479,7 +1479,7 @@ pub struct ExpenseLevelDto {
 
 /// The expense breakdown (spec §8.2): the expense sections of the income statement of the same
 /// period, by level and line, with each line's share of the total expenses.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ExpensesReport {
     pub period: PeriodDto,
     #[schema(example = "MXN")]
@@ -1633,7 +1633,7 @@ async fn expenses_report(
 }
 
 /// A row of the sales report: a revenue category or a product.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SalesRowDto {
     /// The category or product id; `null` for sales without one.
     pub id: Option<Uuid>,
@@ -1658,7 +1658,7 @@ pub struct SalesRowDto {
 }
 
 /// The totals of the sales report.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SalesTotalsDto {
     pub revenue: i64,
     pub cost: i64,
@@ -1672,7 +1672,7 @@ pub struct SalesTotalsDto {
 
 /// Sales by revenue category and by product (spec §8.2). Rows are by descending revenue, then
 /// by name.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SalesReport {
     pub period: PeriodDto,
     #[schema(example = "MXN")]
@@ -1839,7 +1839,7 @@ async fn sales_report(
 }
 
 /// The VAT of one calendar month of the period.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct VatMonthDto {
     /// The month, clipped to the report's period.
     pub period: PeriodDto,
@@ -1856,7 +1856,7 @@ pub struct VatMonthDto {
 
 /// VAT on a cash basis (spec §7.3): the VAT of sales counts when it is collected, the VAT of
 /// purchases and expenses when it is paid. Amounts are minor units of the base currency.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct VatReport {
     pub period: PeriodDto,
     #[schema(example = "MXN")]
@@ -2016,7 +2016,7 @@ macro_rules! point_in_time_errors {
 }
 
 /// One product in stock.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct InventoryRowDto {
     pub product_id: Uuid,
     #[schema(example = "Cable")]
@@ -2034,7 +2034,7 @@ pub struct InventoryRowDto {
 }
 
 /// The shrinkage of one product over the period.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ShrinkageRowDto {
     pub product_id: Option<Uuid>,
     pub name: String,
@@ -2047,7 +2047,7 @@ pub struct ShrinkageRowDto {
 /// An inventory adjustment line whose kind was never recorded (an adjustment from before kinds
 /// were recorded that mixed shrinkage and count lines). A cancelled line shows again with the
 /// opposite sign on its cancellation's date.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct UnclassifiedAdjustmentDto {
     pub date: NaiveDate,
     pub operation_id: Uuid,
@@ -2063,7 +2063,7 @@ pub struct UnclassifiedAdjustmentDto {
 
 /// The shrinkage of the period: what inventory adjustments of kind `shrinkage` took out, net of
 /// cancellations. `total` equals the shrinkage line of the income statement of the same period.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ShrinkageDto {
     /// "Mermas" / "Shrinkage".
     pub label: String,
@@ -2077,7 +2077,7 @@ pub struct ShrinkageDto {
 }
 
 /// The inventory at a date and the shrinkage of a period (spec §8.2).
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct InventoryReport {
     /// The date the stock is read at (end of the day).
     pub as_of: NaiveDate,
@@ -2225,7 +2225,7 @@ async fn inventory_report(
 }
 
 /// One open item with its ageing.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct OpenItemRowDto {
     pub open_item_id: Uuid,
     /// The sale, purchase, expense, asset purchase or opening that created it.
@@ -2250,7 +2250,7 @@ pub struct OpenItemRowDto {
 }
 
 /// The total of one ageing bucket.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct BucketDto {
     #[schema(example = "d31_60")]
     pub key: String,
@@ -2263,7 +2263,7 @@ pub struct BucketDto {
 }
 
 /// A contact's amount in one bucket.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct BucketAmountDto {
     #[schema(example = "d31_60")]
     pub key: String,
@@ -2271,7 +2271,7 @@ pub struct BucketAmountDto {
 }
 
 /// The ageing of one contact.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ContactAgeingDto {
     /// `null` for the items without a contact.
     pub contact_id: Option<Uuid>,
@@ -2284,7 +2284,7 @@ pub struct ContactAgeingDto {
 
 /// Receivables or payables at a date with their ageing (spec §8.2). Amounts are in minor units
 /// of the base currency unless a field says otherwise.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct OpenItemsReport {
     pub as_of: NaiveDate,
     #[schema(example = "MXN")]
@@ -2454,7 +2454,7 @@ pub async fn payables(
 }
 
 /// One money movement.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct MoneyMovementDto {
     /// The operation's date.
     pub date: NaiveDate,
@@ -2472,7 +2472,7 @@ pub struct MoneyMovementDto {
 
 /// One money account over the period. Amounts are in minor units of the account's currency
 /// except `closing_base`.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct MoneyAccountDto {
     pub id: Uuid,
     pub name: String,
@@ -2494,7 +2494,7 @@ pub struct MoneyAccountDto {
 }
 
 /// Money account balances and movements over a period (spec §8.2).
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct MoneyAccountsReport {
     pub period: PeriodDto,
     /// The date the balances are read at (end of the day): the period's end, or today when the
@@ -2623,7 +2623,7 @@ async fn money_report(
 }
 
 /// One fixed asset at the report's date. Amounts are in minor units of the base currency.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct FixedAssetRowDto {
     pub id: Uuid,
     pub name: String,
@@ -2646,7 +2646,7 @@ pub struct FixedAssetRowDto {
 }
 
 /// Fixed assets at a date (spec §8.2).
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct FixedAssetsReport {
     pub as_of: NaiveDate,
     /// The period of `depreciation_in_period`.

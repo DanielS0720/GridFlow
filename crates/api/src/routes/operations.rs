@@ -26,7 +26,7 @@ pub(crate) fn rate_text(rate: ExchangeRate) -> String {
 }
 
 /// The header of an operation.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct OperationDto {
     pub id: Uuid,
     /// What the operation is, such as `purchase` or `sale`.
@@ -81,7 +81,7 @@ impl From<Operation> for OperationDto {
 
 /// One line of an operation. Amounts are minor units of the operation's currency, except the
 /// `*_base` ones, which are in the base currency.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct OperationLineDto {
     pub line_no: i32,
     pub product_id: Option<Uuid>,
@@ -131,7 +131,7 @@ impl From<OperationLine> for OperationLineDto {
 }
 
 /// One payment or collection applied to an open item.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct SettlementDto {
     pub id: Uuid,
     pub open_item_id: Uuid,
@@ -160,7 +160,7 @@ impl From<SettlementRow> for SettlementDto {
 }
 
 /// Money entering (positive) or leaving (negative) a money account.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct MoneyMovementDto {
     pub id: Uuid,
     pub money_account_id: Uuid,
@@ -181,7 +181,7 @@ impl From<MoneyMovement> for MoneyMovementDto {
 }
 
 /// One line of a journal entry, in minor units of the base currency.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct JournalLineDto {
     /// A system account such as `inventory` or `accounts_payable`, or `money` for a money
     /// account.
@@ -195,7 +195,7 @@ pub struct JournalLineDto {
 }
 
 /// The balanced journal entry an operation posted.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct JournalEntryDto {
     pub id: Uuid,
     pub date: NaiveDate,
@@ -234,7 +234,7 @@ impl From<JournalEntry> for JournalEntryDto {
 }
 
 /// An operation with everything it wrote.
-#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct OperationDetailDto {
     #[serde(flatten)]
     pub header: OperationDto,
@@ -257,13 +257,13 @@ impl From<OperationDetail> for OperationDetailDto {
 }
 
 /// One operation.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct OperationResponse {
     pub operation: OperationDetailDto,
 }
 
 /// One page of operations, newest first.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct OperationsResponse {
     pub operations: Vec<OperationDto>,
     /// Pass it as `cursor` to read the next page, or `null` on the last page. The text is
@@ -298,26 +298,33 @@ fn decode_cursor(text: &str) -> Result<(NaiveDate, Uuid), ApiError> {
 }
 
 /// Narrows the list of operations. Every parameter left out matches everything.
-#[derive(Debug, Deserialize, IntoParams)]
+#[derive(Debug, Clone, Serialize, Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct OperationsQuery {
     /// Only operations of this kind, such as `purchase`.
     #[param(value_type = Option<String>, example = "purchase")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<OperationKind>,
     /// Only operations dated on or after this day.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub from: Option<NaiveDate>,
     /// Only operations dated on or before this day.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub to: Option<NaiveDate>,
     /// `active` or `cancelled`.
     #[param(value_type = Option<String>, example = "active")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<OperationStatus>,
     /// Only operations with this contact.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub contact_id: Option<Uuid>,
     /// How many operations to return, from 1 to 500. Defaults to 500.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
     /// The `next_cursor` of the previous page: the list continues after it. Keep the other
     /// parameters the same from page to page.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
 }
 

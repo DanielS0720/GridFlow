@@ -2,22 +2,22 @@
 
 use axum::Json;
 use axum::extract::State;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::AppState;
 use crate::error::{ApiError, ErrorBody};
 
 /// The server's liveness and compatibility information.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct HealthResponse {
     /// Always `ok` when the server answers.
     #[schema(example = "ok")]
-    pub status: &'static str,
+    pub status: String,
     /// Whether the first-run setup has been completed.
     pub initialized: bool,
     /// The server's version.
-    pub version: &'static str,
+    pub version: String,
     /// The highest applied database migration number, for app/server compatibility checks.
     #[schema(example = 1)]
     pub schema_version: i64,
@@ -37,9 +37,9 @@ pub async fn health(State(state): State<AppState>) -> Result<Json<HealthResponse
     let initialized = state.store.is_initialized().await?;
     let schema_version = state.store.schema_version().await?;
     Ok(Json(HealthResponse {
-        status: "ok",
+        status: "ok".into(),
         initialized,
-        version: env!("CARGO_PKG_VERSION"),
+        version: env!("CARGO_PKG_VERSION").into(),
         schema_version,
     }))
 }

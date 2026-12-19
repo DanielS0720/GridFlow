@@ -6,12 +6,12 @@ use axum::response::{IntoResponse, Response};
 use chrono::NaiveDate;
 use gridflow_core::{CoreError, Quantity};
 use gridflow_store::StoreError;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use utoipa::ToSchema;
 
 /// The JSON body of every error response.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ErrorBody {
     /// A stable machine-readable error code such as `not_found`.
     pub code: String,

@@ -12,7 +12,7 @@ use gridflow_store::{
     CostAdjustment, InventoryLayer, MoneyAccount, OperationLine, OperationStatus, Product,
     SerialItem, SerialStatus, Store,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -24,7 +24,7 @@ use crate::ops::stock::moves_stock;
 use crate::ops::{Posted, PostingContext, checked_sum, referenced};
 
 /// A discount (credit note) on a sale or a purchase, with no goods moving.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DiscountRequest {
     /// After the last closed period, not before the opening balance and not before the date of
@@ -35,15 +35,17 @@ pub struct DiscountRequest {
     /// The money account the refund is paid from (sale) or goes into (purchase), when the
     /// discount is worth more than the document still owes. Active and in the document's
     /// currency.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub refund_account_id: Option<Uuid>,
     /// Up to 500 characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub memo: Option<String>,
     /// 1 to 200 lines, each naming a different line of the document.
     pub lines: Vec<DiscountLine>,
 }
 
 /// How much is taken off one document line.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DiscountLine {
     /// The `line_no` of the sale's or purchase's line.

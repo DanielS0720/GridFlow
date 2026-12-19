@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::AppState;
@@ -15,7 +15,7 @@ use crate::ops::purchase::{PurchaseRequest, purchase};
 use crate::routes::operations::OperationDetailDto;
 
 /// A recorded operation and the warnings it raised.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct PostedOperationResponse {
     pub operation: OperationDetailDto,
     /// Empty when there is nothing to point out.

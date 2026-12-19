@@ -26,7 +26,7 @@ const MAX_VAT_RATE_BP: u32 = 10_000;
 
 /// The tax regime behind the estimated income tax (ISR). It is the same shape when read and when
 /// written, so the value of `GET /settings` can be sent back to `PATCH /settings`.
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TaxRegimeDto {
     /// `none` (not registered with the SAT: no estimate, the default), `resico_pf`,
@@ -66,12 +66,13 @@ impl From<TaxRegimeDto> for IsrConfig {
 }
 
 /// The business settings as the API shows them.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SettingsDto {
     #[schema(example = "Acme Supplies")]
     pub business_name: String,
     /// The ISO 4217 code of the currency the books are kept in. It cannot be changed.
     #[schema(value_type = String, example = "MXN")]
+    #[serde(deserialize_with = "crate::dto::currency")]
     pub base_currency: Currency,
     /// The last day of the last closed period. Operations dated on or before it are refused.
     /// `null` while no period has been closed.
@@ -111,30 +112,39 @@ impl From<BusinessSettings> for SettingsDto {
 }
 
 /// What to change about the settings. Fields left out stay as they are.
-#[derive(Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateSettingsRequest {
     /// The new business name, 1 to 200 characters after trimming.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub business_name: Option<String>,
     /// The new serial-number threshold, at least 1. `null` turns the suggestion off; leaving the
     /// field out keeps the current value.
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[schema(value_type = Option<i64>)]
     pub serial_threshold: Option<Option<i64>>,
     /// The month the fiscal year starts, 1 (January) to 12 (December).
     #[schema(example = 4)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub fiscal_year_start_month: Option<u32>,
     /// The new tax regime. It replaces the whole setting, so a rate or basis left out is not kept
     /// from the previous regime. Checked against the business's base currency: `resico_pf`
     /// needs MXN.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tax_regime: Option<TaxRegimeDto>,
     /// The new default language of reports: `es` or `en`.
     #[schema(example = "en")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub report_language: Option<String>,
     /// The new VAT rate presets, in basis points, in the order they are offered; the first is
     /// the default for new lines. 1 to 8 distinct rates, each 0 to 10000. The list replaces the
     /// current one.
     #[schema(min_items = 1, max_items = 8, example = json!([1600, 800, 0]))]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub vat_rates_bp: Option<Vec<u32>>,
 }
 

@@ -13,7 +13,7 @@ use gridflow_core::{
 use gridflow_store::{
     MoneyAccount, MoneyMovement, OpenItem, OpenItemKind, OperationKind, SettlementRow, Store,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -27,7 +27,7 @@ use crate::validate;
 pub const MAX_ALLOCATIONS: usize = 100;
 
 /// A collection of receivables or a payment of payables, from one money account.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SettlementRequest {
     /// After the last closed period, not before the opening balance and not before the date of
@@ -45,15 +45,17 @@ pub struct SettlementRequest {
     /// to 6 decimals. Required when the money account is in a foreign currency, refused when it
     /// is in the base currency.
     #[schema(example = "18.000000")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rate: Option<String>,
     /// Up to 500 characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub memo: Option<String>,
     /// 1 to 100 open items, each at most once.
     pub allocations: Vec<AllocationRequest>,
 }
 
 /// How much of one open item a collection or payment settles.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AllocationRequest {
     /// An open item of the right kind (receivable to collect, payable to pay) that is still

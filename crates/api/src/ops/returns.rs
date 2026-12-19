@@ -12,7 +12,7 @@ use gridflow_store::{
     Consumption, Direction, InventoryLayer, MoneyAccount, OpenItemKind, Operation, OperationKind,
     OperationLine, OperationStatus, Product, SerialMovement, SerialStatus, Store,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -24,7 +24,7 @@ use crate::ops::{Posted, PostingContext, checked_sum, referenced};
 use crate::validate;
 
 /// Goods a customer brings back from a sale.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CustomerReturnRequest {
     /// After the last closed period, not before the opening balance and not before the date of
@@ -34,15 +34,17 @@ pub struct CustomerReturnRequest {
     pub sale_id: Uuid,
     /// The money account the refund is paid from, when the return is worth more than the sale
     /// still owes. Active and in the sale's currency.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub refund_account_id: Option<Uuid>,
     /// Up to 500 characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub memo: Option<String>,
     /// 1 to 200 lines, each naming a different line of the sale.
     pub lines: Vec<ReturnLine>,
 }
 
 /// Goods the business sends back to a supplier from a purchase.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SupplierReturnRequest {
     /// After the last closed period, not before the opening balance and not before the date of
@@ -52,15 +54,17 @@ pub struct SupplierReturnRequest {
     pub purchase_id: Uuid,
     /// The money account the supplier's refund goes into, when the return is worth more than
     /// the purchase still owes. Active and in the purchase's currency.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub refund_account_id: Option<Uuid>,
     /// Up to 500 characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub memo: Option<String>,
     /// 1 to 200 lines, each naming a different line of the purchase.
     pub lines: Vec<ReturnLine>,
 }
 
 /// How much of one document line comes back.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReturnLine {
     /// The `line_no` of the sale's or purchase's line.
@@ -71,6 +75,7 @@ pub struct ReturnLine {
     pub quantity: Quantity,
     /// For a serial-tracked product, exactly `quantity` distinct serial numbers of units of that
     /// line. Refused for other products.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub serials: Option<Vec<String>>,
 }
 

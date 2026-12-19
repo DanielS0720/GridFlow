@@ -9,7 +9,7 @@ use std::sync::Arc;
 use chrono::NaiveDate;
 use gridflow_core::{AccountRef, EntryBuilder, Quantity, SystemAccount, TaxTreatment};
 use gridflow_store::{OperationDetail, OperationKind, OperationLine, Product, SerialStatus, Store};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -22,7 +22,7 @@ use crate::ops::{PostingContext, checked_sum, referenced};
 
 /// Why stock changes. The request-side mirror of [`gridflow_store::AdjustmentKind`], which the
 /// lines record; this one only adds the OpenAPI schema.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AdjustmentKind {
     /// Goods lost, damaged or spoiled: posted to Shrinkage. Only takes stock out.
@@ -33,7 +33,7 @@ pub enum AdjustmentKind {
 }
 
 /// Which way the stock moves.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AdjustmentDirection {
     /// Stock leaves: a shortage or shrinkage.
@@ -43,19 +43,20 @@ pub enum AdjustmentDirection {
 }
 
 /// An adjustment of the stock on hand.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AdjustmentRequest {
     /// After the last closed period and not before the opening balance.
     pub date: NaiveDate,
     /// Up to 500 characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub memo: Option<String>,
     /// 1 to 200 lines.
     pub lines: Vec<AdjustmentLine>,
 }
 
 /// One product's stock going out or coming in.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AdjustmentLine {
     /// An active product that is not a service.
@@ -70,10 +71,12 @@ pub struct AdjustmentLine {
     /// negative. Required when `direction` is `in`, refused when it is `out` (the cost of goods
     /// that leave is the cost of the layers or units they are taken from).
     #[schema(example = 4500)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub value_base: Option<i64>,
     /// For a serial-tracked product, exactly `quantity` distinct serial numbers (trimmed, 1 to
     /// 64 characters): of units in stock when going `out`, new ones when coming `in`. Refused for
     /// other products.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub serials: Option<Vec<String>>,
 }
 

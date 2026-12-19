@@ -16,7 +16,7 @@ use crate::extract::ApiJson;
 use crate::validate;
 
 /// The language of the starting categories.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Locale {
     /// Spanish names, for a business in Mexico. The default.
@@ -71,7 +71,7 @@ fn seed_categories(locale: Locale) -> Vec<NewCategory> {
 }
 
 /// What the first-run setup needs: the business and its owner.
-#[derive(Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SetupRequest {
     /// The business name, 1 to 200 characters after trimming.
     #[schema(example = "Acme Supplies")]
@@ -101,7 +101,7 @@ pub struct SetupRequest {
 }
 
 /// The created owner.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SetupResponse {
     pub user: UserDto,
 }

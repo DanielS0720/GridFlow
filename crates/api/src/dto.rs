@@ -1,6 +1,7 @@
 //! Request and response pieces shared by several routes.
 
 use chrono::{DateTime, Utc};
+use gridflow_core::Currency;
 use gridflow_store::{Role, User};
 use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::ToSchema;
@@ -17,8 +18,19 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
+/// Reads a currency from its ISO 4217 code. [`Currency`]'s own `Deserialize` only accepts
+/// `'static` input, so response types read their currencies through this. Use it with
+/// `#[serde(deserialize_with = "crate::dto::currency")]`.
+pub(crate) fn currency<'de, D>(deserializer: D) -> Result<Currency, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let code = String::deserialize(deserializer)?;
+    Currency::parse(&code).map_err(serde::de::Error::custom)
+}
+
 /// A user as the API shows it. It never carries a password hash.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct UserDto {
     pub id: Uuid,
     /// Lower-case login name.

@@ -16,7 +16,7 @@ use gridflow_store::{
     AssetStatus, FixedAsset, MoneyMovement, OpenItem, OpenItemKind, OperationDetail, OperationKind,
     OperationLine, Store,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -33,12 +33,13 @@ use crate::validate;
 const MAX_RATE_BP: u32 = 10_000;
 
 /// A fixed asset bought on credit or for cash.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AssetPurchaseRequest {
     /// After the last closed period and not before the opening balance.
     pub date: NaiveDate,
     /// The supplier: an active contact.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub contact_id: Option<Uuid>,
     /// The ISO 4217 code of the document currency of `subtotal`.
     #[schema(example = "MXN")]
@@ -46,8 +47,10 @@ pub struct AssetPurchaseRequest {
     /// The exchange rate to the base currency, a decimal string with up to 6 decimals. Required
     /// for a foreign currency, refused for the base currency.
     #[schema(example = "17.500000")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rate: Option<String>,
     /// Up to 500 characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub memo: Option<String>,
     pub payment: PaymentTerms,
     /// 1 to 200 characters after trimming.
@@ -67,13 +70,14 @@ pub struct AssetPurchaseRequest {
     /// Defaults to the category's LISR art. 34 rate: computer 3000, furniture 1000, machinery
     /// 1000, vehicle 2500, other 1000.
     #[schema(example = 3000)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub annual_rate_bp: Option<u32>,
     /// When the asset starts being used: on or after `date`. Depreciation starts the month after.
     pub in_service_date: NaiveDate,
 }
 
 /// What a fixed asset was sold for.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DisposalProceeds {
     /// The active money account the money goes into, in the base currency.
@@ -87,15 +91,17 @@ pub struct DisposalProceeds {
 }
 
 /// A fixed asset taken out of use: sold (with proceeds) or written off (without).
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DisposalRequest {
     /// After the last closed period, on or after the asset purchase, and after the last month
     /// already depreciated.
     pub date: NaiveDate,
     /// Up to 500 characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub memo: Option<String>,
     /// Left out for a write-off.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub proceeds: Option<DisposalProceeds>,
 }
 
