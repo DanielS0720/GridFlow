@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use gridflow_desktop::bridge::Bridge;
 use gridflow_desktop::controller::Controller;
@@ -7,43 +6,10 @@ use gridflow_desktop::paths::AppPaths;
 use gridflow_desktop::prefs::{Mode, Prefs};
 use gridflow_desktop::secrets::MemoryStore;
 use gridflow_desktop::{AppWindow, StartupScreen};
-use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
-use slint::ComponentHandle;
+use i_slint_backend_testing::AccessibleRole;
 use tempfile::TempDir;
 
-use super::common::{on_ui_thread, run_until};
-
-const WAIT: Duration = Duration::from_secs(20);
-
-fn find(app: &AppWindow, role: AccessibleRole, label: &str) -> ElementHandle {
-    ElementQuery::from_root(app)
-        .match_accessible_role(role)
-        .match_accessible_label(label)
-        .find_first()
-        .unwrap_or_else(|| panic!("no {role:?} labelled {label:?}"))
-}
-
-fn fill(app: &AppWindow, label: &str, text: &str) {
-    find(app, AccessibleRole::TextInput, label).set_accessible_value(text);
-}
-
-fn press(app: &AppWindow, label: &str) {
-    find(app, AccessibleRole::Button, label).invoke_accessible_default_action();
-}
-
-fn wait_for(app: &AppWindow, screen: StartupScreen) {
-    let weak = app.as_weak();
-    run_until(
-        move || weak.upgrade().is_some_and(|app| app.get_screen() == screen),
-        WAIT,
-    );
-}
-
-fn visible_text(app: &AppWindow, text: &str) -> bool {
-    ElementHandle::find_by_accessible_label(app, text)
-        .next()
-        .is_some()
-}
+use super::common::{fill, find, on_ui_thread, press, visible_text, wait_for};
 
 #[test]
 fn local_first_run_setup_login_logout() {

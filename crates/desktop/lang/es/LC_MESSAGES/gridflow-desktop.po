@@ -223,3 +223,96 @@ msgstr ""
 
 msgid "The server did not accept the data: {}"
 msgstr "El servidor no aceptó los datos: {}"
+
+msgid "Write the amount as a number, such as 1,234.56."
+msgstr "Escribe el monto como número, por ejemplo 1,234.56."
+
+msgid "This currency does not allow that many decimals."
+msgstr "Esta moneda no admite tantos decimales."
+
+msgid "The amount cannot be negative."
+msgstr "El monto no puede ser negativo."
+
+msgid "The amount must be greater than zero."
+msgstr "El monto debe ser mayor que cero."
+
+msgid "The amount is too large."
+msgstr "El monto es demasiado grande."
+
+msgid "Dashboard"
+msgstr "Tablero"
+
+msgid "Sales"
+msgstr "Ventas"
+
+msgid "Purchases"
+msgstr "Compras"
+
+msgid "Expenses"
+msgstr "Gastos"
+
+msgid "Collections and payments"
+msgstr "Cobros y pagos"
+
+msgid "Money accounts"
+msgstr "Cuentas de dinero"
+
+msgid "Products"
+msgstr "Productos"
+
+msgid "Contacts"
+msgstr "Contactos"
+
+msgid "Categories"
+msgstr "Categorías"
+
+msgid "Fixed assets"
+msgstr "Activos fijos"
+
+msgid "Inventory adjustments"
+msgstr "Ajustes de inventario"
+
+msgid "Opening balances"
+msgstr "Saldos iniciales"
+
+msgid "Operations"
+msgstr "Operaciones"
+
+msgid "Reports"
+msgstr "Reportes"
+
+msgid "Settings"
+msgstr "Configuración"
+
+msgid "Users"
+msgstr "Usuarios"
+
+msgid "Owner"
+msgstr "Dueño"
+
+msgid "Bookkeeper"
+msgstr "Capturista"
+
+msgid "Viewer"
+msgstr "Lector"
+
+msgid "Dismiss"
+msgstr "Entendido"
+
+msgid "YYYY-MM-DD"
+msgstr "AAAA-MM-DD"
+
+msgid "Calendar"
+msgstr "Calendario"
+
+msgid "Refresh"
+msgstr "Actualizar"
+
+msgid "My account"
+msgstr "Mi cuenta"
+
+msgid "About"
+msgstr "Acerca de"
+
+msgid "Close"
+msgstr "Cerrar"

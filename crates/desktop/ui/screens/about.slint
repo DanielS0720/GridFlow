@@ -1,6 +1,63 @@
 import { AboutSlint, VerticalBox } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 
+// The version, the licences, the Slint credit (`AboutSlint`, required by the Slint Royalty-free
+// licence) and where the app keeps its files (agent decision 12).
+export component AboutView inherits VerticalBox {
+    in property <string> version;
+    in property <string> data-folder;
+    in property <string> preferences-folder;
+
+    Text {
+        text: "GridFlow";
+        font-size: Theme.font-size-title;
+        font-weight: 700;
+        color: Theme.text;
+    }
+    HorizontalLayout {
+        spacing: Theme.spacing-s;
+        Text {
+            text: @tr("Version");
+            color: Theme.text-muted;
+        }
+        version := Text {
+            text: root.version;
+            color: Theme.text;
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.spacing-s;
+        Text {
+            text: @tr("Data folder");
+            color: Theme.text-muted;
+        }
+        Text {
+            text: root.data-folder;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.spacing-s;
+        Text {
+            text: @tr("Preferences folder");
+            color: Theme.text-muted;
+        }
+        Text {
+            text: root.preferences-folder;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+    }
+    Text {
+        text: @tr("GridFlow is licensed under MIT OR Apache-2.0. It is built with Slint, used under the Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0, and uses the Inter font under the SIL Open Font License 1.1.");
+        color: Theme.text-muted;
+        font-size: Theme.font-size-small;
+        wrap: word-wrap;
+    }
+    AboutSlint { }
+}
+
 export component AboutWindow inherits Window {
     in property <string> version;
     in property <string> data-folder;
@@ -10,54 +67,9 @@ export component AboutWindow inherits Window {
     default-font-family: Theme.font-family;
     preferred-width: 480px;
 
-    VerticalBox {
-        Text {
-            text: "GridFlow";
-            font-size: Theme.font-size-title;
-            font-weight: 700;
-            color: Theme.text;
-        }
-        HorizontalLayout {
-            spacing: Theme.spacing-s;
-            Text {
-                text: @tr("Version");
-                color: Theme.text-muted;
-            }
-            version := Text {
-                text: root.version;
-                color: Theme.text;
-            }
-        }
-        HorizontalLayout {
-            spacing: Theme.spacing-s;
-            Text {
-                text: @tr("Data folder");
-                color: Theme.text-muted;
-            }
-            Text {
-                text: root.data-folder;
-                color: Theme.text;
-                wrap: word-wrap;
-            }
-        }
-        HorizontalLayout {
-            spacing: Theme.spacing-s;
-            Text {
-                text: @tr("Preferences folder");
-                color: Theme.text-muted;
-            }
-            Text {
-                text: root.preferences-folder;
-                color: Theme.text;
-                wrap: word-wrap;
-            }
-        }
-        Text {
-            text: @tr("GridFlow is licensed under MIT OR Apache-2.0. It is built with Slint, used under the Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0, and uses the Inter font under the SIL Open Font License 1.1.");
-            color: Theme.text-muted;
-            font-size: Theme.font-size-small;
-            wrap: word-wrap;
-        }
-        AboutSlint { }
+    AboutView {
+        version: root.version;
+        data-folder: root.data-folder;
+        preferences-folder: root.preferences-folder;
     }
 }

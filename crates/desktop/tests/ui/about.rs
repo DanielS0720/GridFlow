@@ -10,7 +10,7 @@ fn about_shows_made_with_slint() {
             ElementHandle::find_by_element_type_name(&about, "AboutSlint").count(),
             1
         );
-        let version = ElementHandle::find_by_element_id(&about, "AboutWindow::version")
+        let version = ElementHandle::find_by_element_id(&about, "AboutView::version")
             .next()
             .expect("the version text exists");
         assert_eq!(

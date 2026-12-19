@@ -21,7 +21,9 @@ path = "src/main.rs"
 directories = "6.0"
 gridflow-api = { path = "../api" }
 gridflow-client = { path = "../client" }
+gridflow-core = { path = "../core" }
 gridflow-store = { path = "../store" }
+image = { workspace = true }
 keyring = "4.2"
 serde = { workspace = true }
 serde_json = { workspace = true }

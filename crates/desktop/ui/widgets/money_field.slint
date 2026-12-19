@@ -1,0 +1,45 @@
+import { LineEdit } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+
+// An amount as the user types it. Slint never reads the number: Rust parses the text with
+// `parse_amount` (`controller::parse_money`) and sets `error` to a `Messages.field-error` code.
+export component MoneyField inherits VerticalLayout {
+    in property <string> label;
+    // The ISO code shown beside the amount, such as MXN.
+    in property <string> currency;
+    // The decimals of the currency, for the hint (2 for MXN, 0 for JPY).
+    in property <int> minor-units: 2;
+    in property <bool> enabled: true;
+    // A `Messages.field-error` code; empty for none.
+    in property <string> error;
+    in-out property <string> text;
+
+    callback edited(string);
+
+    spacing: Theme.spacing-xs;
+
+    HorizontalLayout {
+        spacing: Theme.spacing-s;
+        LineEdit {
+            text <=> root.text;
+            enabled: root.enabled;
+            accessible-label: root.label;
+            placeholder-text: root.minor-units <= 0 ? "0" : root.minor-units == 1 ? "0.0" : root.minor-units == 3 ? "0.000" : "0.00";
+            edited(text) => {
+                root.edited(text);
+            }
+        }
+        Text {
+            text: root.currency;
+            color: Theme.text-muted;
+            vertical-alignment: center;
+        }
+    }
+    if root.error != "": Text {
+        text: Messages.field-error(root.error);
+        color: Theme.cost-or-loss;
+        font-size: Theme.font-size-small;
+        wrap: word-wrap;
+    }
+}

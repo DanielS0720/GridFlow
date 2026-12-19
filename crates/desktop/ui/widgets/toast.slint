@@ -1,0 +1,35 @@
+import { Button } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+
+// A message over the bottom of the window until the user dismisses it.
+export component Toast inherits Rectangle {
+    in property <string> text;
+    // An error (red text) or a plain notice.
+    in property <bool> error: true;
+
+    callback dismissed();
+
+    background: Theme.surface;
+    border-color: root.error ? Theme.cost-or-loss : Theme.border;
+    border-width: 1px;
+    border-radius: 6px;
+
+    HorizontalLayout {
+        padding: Theme.spacing-m;
+        spacing: Theme.spacing-m;
+        Text {
+            text: root.text;
+            color: root.error ? Theme.cost-or-loss : Theme.text;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Button {
+            text: @tr("Dismiss");
+            accessible-label: self.text;
+            clicked => {
+                root.dismissed();
+            }
+        }
+    }
+}

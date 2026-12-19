@@ -4,7 +4,12 @@ use std::sync::OnceLock;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use i_slint_backend_testing::{ElementHandle, ElementRoot};
+use gridflow_desktop::secrets::{MemoryStore, SecretError, SecretStore};
+use gridflow_desktop::{AppWindow, StartupScreen};
+use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery, ElementRoot};
+use slint::ComponentHandle;
+
+pub const WAIT: Duration = Duration::from_secs(20);
 
 type Job = Box<dyn FnOnce() + Send>;
 
@@ -105,4 +110,63 @@ pub fn text_of(app: &impl ElementRoot, label: &str) -> String {
         .or_else(|| element.accessible_label())
         .unwrap_or_default()
         .to_string()
+}
+
+pub fn find(app: &AppWindow, role: AccessibleRole, label: &str) -> ElementHandle {
+    ElementQuery::from_root(app)
+        .match_accessible_role(role)
+        .match_accessible_label(label)
+        .find_first()
+        .unwrap_or_else(|| panic!("no {role:?} labelled {label:?}"))
+}
+
+pub fn has(app: &AppWindow, role: AccessibleRole, label: &str) -> bool {
+    ElementQuery::from_root(app)
+        .match_accessible_role(role)
+        .match_accessible_label(label)
+        .find_first()
+        .is_some()
+}
+
+pub fn fill(app: &AppWindow, label: &str, text: &str) {
+    find(app, AccessibleRole::TextInput, label).set_accessible_value(text);
+}
+
+pub fn press(app: &AppWindow, label: &str) {
+    find(app, AccessibleRole::Button, label).invoke_accessible_default_action();
+}
+
+pub fn wait_for(app: &AppWindow, screen: StartupScreen) {
+    let weak = app.as_weak();
+    run_until(
+        move || weak.upgrade().is_some_and(|app| app.get_screen() == screen),
+        WAIT,
+    );
+}
+
+pub fn visible_text(app: &AppWindow, text: &str) -> bool {
+    ElementHandle::find_by_accessible_label(app, text)
+        .next()
+        .is_some()
+}
+
+#[derive(Default)]
+pub struct KeptStore(MemoryStore);
+
+impl SecretStore for KeptStore {
+    fn get(&self, key: &str) -> Result<Option<String>, SecretError> {
+        self.0.get(key)
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<(), SecretError> {
+        self.0.set(key, value)
+    }
+
+    fn delete(&self, key: &str) -> Result<(), SecretError> {
+        self.0.delete(key)
+    }
+
+    fn persistent(&self) -> bool {
+        true
+    }
 }

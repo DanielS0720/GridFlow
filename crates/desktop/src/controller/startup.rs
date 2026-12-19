@@ -276,6 +276,12 @@ fn off_worker<T>(call: impl FnOnce() -> T) -> T {
     }
 }
 
+/// Deletes the session token of `mode` from the secret store, without holding up a Tokio worker.
+/// A store that refuses is logged; the token expires on its own.
+pub fn forget_session(secrets: &dyn SecretStore, mode: &Mode) {
+    forget_token(secrets, &mode.secret_key());
+}
+
 fn forget_token(secrets: &dyn SecretStore, key: &str) {
     if let Err(error) = off_worker(|| secrets.delete(key)) {
         tracing::warn!(%error, "the stale session could not be deleted from the secret store");
@@ -283,7 +289,7 @@ fn forget_token(secrets: &dyn SecretStore, key: &str) {
 }
 
 /// The user, settings and business profile behind the client's token.
-async fn load_session(client: &ApiClient) -> Result<Session, ClientError> {
+pub async fn load_session(client: &ApiClient) -> Result<Session, ClientError> {
     let (me, settings, profile) =
         tokio::try_join!(client.me(), client.settings(), client.business_profile())?;
     Ok(Session {

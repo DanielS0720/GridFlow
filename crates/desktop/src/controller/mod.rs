@@ -3,12 +3,18 @@
 
 pub mod startup;
 
+use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use gridflow_api::auth::password::{MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS};
-use gridflow_client::{ApiClient, ClientError, Compatibility};
-use slint::ComponentHandle;
+use gridflow_api::routes::business_profile::BusinessProfileDto;
+use gridflow_client::{ApiClient, ClientError, Compatibility, LogoFile};
+use gridflow_core::{AmountError, Currency, Sign, parse_amount};
+use gridflow_store::Role;
+use slint::{
+    Color, ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
+};
 use tokio::task::JoinHandle;
 
 use crate::bridge::Bridge;
@@ -16,10 +22,246 @@ use crate::embedded::BanxicoConfig;
 use crate::paths::AppPaths;
 use crate::prefs::{Mode, Prefs};
 use crate::secrets::{BANXICO_TOKEN_KEY, SecretStore, open_secret_store};
-use crate::{AppWindow, Messages, SetupErrors, StartupScreen};
+use crate::{AppWindow, Messages, SetupErrors, StartupScreen, Theme};
 use startup::{
     APP_VERSION, Backend, FormErrors, LoginNotice, Session, SetupForm, StartupState, message_of,
 };
+
+/// A screen of the signed-in app, in menu order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Screen {
+    Dashboard,
+    Sales,
+    Purchases,
+    Expenses,
+    Settlements,
+    MoneyAccounts,
+    Products,
+    Contacts,
+    Categories,
+    FixedAssets,
+    Adjustments,
+    Opening,
+    Operations,
+    Reports,
+    Settings,
+    Users,
+}
+
+impl Screen {
+    /// Every screen, in menu order.
+    pub const ALL: [Screen; 16] = [
+        Screen::Dashboard,
+        Screen::Sales,
+        Screen::Purchases,
+        Screen::Expenses,
+        Screen::Settlements,
+        Screen::MoneyAccounts,
+        Screen::Products,
+        Screen::Contacts,
+        Screen::Categories,
+        Screen::FixedAssets,
+        Screen::Adjustments,
+        Screen::Opening,
+        Screen::Operations,
+        Screen::Reports,
+        Screen::Settings,
+        Screen::Users,
+    ];
+
+    /// The stable name the UI knows the screen by (`Messages.screen-title`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Screen::Dashboard => "dashboard",
+            Screen::Sales => "sales",
+            Screen::Purchases => "purchases",
+            Screen::Expenses => "expenses",
+            Screen::Settlements => "settlements",
+            Screen::MoneyAccounts => "money_accounts",
+            Screen::Products => "products",
+            Screen::Contacts => "contacts",
+            Screen::Categories => "categories",
+            Screen::FixedAssets => "fixed_assets",
+            Screen::Adjustments => "adjustments",
+            Screen::Opening => "opening",
+            Screen::Operations => "operations",
+            Screen::Reports => "reports",
+            Screen::Settings => "settings",
+            Screen::Users => "users",
+        }
+    }
+
+    /// The screen named `key`, if any.
+    pub fn from_key(key: &str) -> Option<Screen> {
+        Screen::ALL.into_iter().find(|screen| screen.key() == key)
+    }
+
+    /// A screen whose purpose is to record operations: a viewer has no use for it.
+    fn records(self) -> bool {
+        matches!(
+            self,
+            Screen::Sales
+                | Screen::Purchases
+                | Screen::Expenses
+                | Screen::Settlements
+                | Screen::Adjustments
+                | Screen::Opening
+        )
+    }
+
+    /// A screen of the business's administration: owners only.
+    fn administers(self) -> bool {
+        matches!(self, Screen::Settings | Screen::Users)
+    }
+}
+
+/// The screens `role` may open, in menu order (§6): a viewer gets the dashboard, the operations,
+/// the reports and the lists (read-only); a bookkeeper everything but settings and users; an owner
+/// everything. The API stays the authority: hiding a screen is a convenience, not the check.
+pub fn screens_for(role: Role) -> Vec<Screen> {
+    Screen::ALL
+        .into_iter()
+        .filter(|screen| {
+            if screen.administers() {
+                can_administer(role)
+            } else if screen.records() {
+                can_write(role)
+            } else {
+                true
+            }
+        })
+        .collect()
+}
+
+/// Whether `role` may record operations and edit the catalogs.
+pub fn can_write(role: Role) -> bool {
+    matches!(role, Role::Owner | Role::Bookkeeper)
+}
+
+/// Whether `role` may change the settings, the users and the closed periods.
+pub fn can_administer(role: Role) -> bool {
+    matches!(role, Role::Owner)
+}
+
+/// What the UI does with a failed call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UiError {
+    /// The session expired or was closed: back to the login screen.
+    SessionEnded,
+    /// A message to show: `code` for `Messages.error-text`, `fallback` for a code it does not know.
+    Message { code: String, fallback: String },
+}
+
+/// How the UI shows `error`.
+pub fn handle_error(error: &ClientError) -> UiError {
+    match error {
+        ClientError::Unauthenticated => UiError::SessionEnded,
+        other => UiError::Message {
+            code: other.code().to_owned(),
+            fallback: message_of(other),
+        },
+    }
+}
+
+/// [`handle_error`], and when the session ended, its token is deleted from the secret store
+/// (without holding up a Tokio worker). Run it in the background work, never on the UI thread:
+/// the store may block.
+pub fn resolve_error(error: &ClientError, secrets: &dyn SecretStore, mode: &Mode) -> UiError {
+    let ui = handle_error(error);
+    if ui == UiError::SessionEnded {
+        startup::forget_session(secrets, mode);
+    }
+    ui
+}
+
+/// Parses an amount the user typed (D6) into minor units of `currency`, or gives the
+/// `Messages.field-error` code to show under the field.
+pub fn parse_money(text: &str, currency: Currency, sign: Sign) -> Result<i64, &'static str> {
+    parse_amount(text, currency, sign).map_err(|error| match error {
+        AmountError::Empty => "required",
+        AmountError::InvalidFormat => "invalid_amount",
+        AmountError::TooManyDecimals { .. } => "too_many_decimals",
+        AmountError::Negative => "negative",
+        AmountError::Zero => "zero",
+        AmountError::TooLarge => "too_large",
+    })
+}
+
+/// A brand colour of the business profile (`#RRGGBB`, any case, surrounding spaces ignored);
+/// `None` for anything else, so the caller keeps its default.
+pub fn parse_brand_color(text: &str) -> Option<Color> {
+    let hex = text.trim().strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let value = u32::from_str_radix(hex, 16).ok()?;
+    let [_, red, green, blue] = value.to_be_bytes();
+    Some(Color::from_rgb_u8(red, green, blue))
+}
+
+/// The default brand colours (`theme.slint`), used when the profile has none that parse.
+const DEFAULT_PRIMARY: Color = Color::from_argb_u8(0xFF, 0x1F, 0x29, 0x37);
+const DEFAULT_SECONDARY: Color = Color::from_argb_u8(0xFF, 0x4B, 0x55, 0x63);
+const DEFAULT_ACCENT: Color = Color::from_argb_u8(0xFF, 0x15, 0x65, 0xC0);
+
+/// Dark text on a light background, white text on a dark one (perceived brightness, YIQ).
+fn text_on(background: Color) -> Color {
+    let brightness = u32::from(background.red()) * 299
+        + u32::from(background.green()) * 587
+        + u32::from(background.blue()) * 114;
+    if brightness > 150_000 {
+        Color::from_argb_u8(0xFF, 0x1F, 0x29, 0x37)
+    } else {
+        Color::from_argb_u8(0xFF, 0xFF, 0xFF, 0xFF)
+    }
+}
+
+/// The largest side of the logo kept in memory, in pixels; the header shows it at 40 px.
+const LOGO_PIXELS: u32 = 128;
+
+/// A logo decoded off the UI thread: pixels for PNG and JPEG, the file for SVG (Slint renders it).
+enum LogoData {
+    Pixels(SharedPixelBuffer<Rgba8Pixel>),
+    Svg(Vec<u8>),
+}
+
+/// Decodes the business logo, refusing images that would take too much memory.
+fn decode_logo(file: LogoFile) -> Option<LogoData> {
+    let media_type = file.media_type.split(';').next().unwrap_or_default().trim();
+    let format = match media_type {
+        "image/svg+xml" => return Some(LogoData::Svg(file.bytes)),
+        "image/png" => image::ImageFormat::Png,
+        "image/jpeg" => image::ImageFormat::Jpeg,
+        other => {
+            tracing::warn!(media_type = other, "the logo has an unknown type");
+            return None;
+        }
+    };
+    let mut reader = image::ImageReader::with_format(Cursor::new(file.bytes), format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    let decoded = match reader.decode() {
+        Ok(decoded) => decoded,
+        Err(error) => {
+            tracing::warn!(%error, "the logo could not be decoded");
+            return None;
+        }
+    };
+    let decoded = if decoded.width() > LOGO_PIXELS || decoded.height() > LOGO_PIXELS {
+        decoded.thumbnail(LOGO_PIXELS, LOGO_PIXELS)
+    } else {
+        decoded
+    };
+    let rgba = decoded.to_rgba8();
+    Some(LogoData::Pixels(SharedPixelBuffer::clone_from_slice(
+        rgba.as_raw(),
+        rgba.width(),
+        rgba.height(),
+    )))
+}
 
 /// What the startup flow keeps between screens.
 struct Inner {
@@ -37,6 +279,9 @@ struct Inner {
     connecting: Vec<JoinHandle<()>>,
     /// Set by [`Controller::shutdown`]: a connect that finishes afterwards stops its own server.
     closing: bool,
+    /// Counts sign-ins and sign-outs; a shell result (refresh, logo) whose number is no longer
+    /// current belongs to a session that has ended.
+    shell_generation: u64,
 }
 
 /// The startup flow on screen: mode picker, version check, first-run setup, login and logout.
@@ -67,6 +312,8 @@ impl Controller {
         messages.set_max_password_chars(i32::try_from(MAX_PASSWORD_CHARS).unwrap_or(i32::MAX));
         app.set_app_version(APP_VERSION.into());
         app.set_default_database(paths.default_database().display().to_string().into());
+        app.set_data_folder(paths.data_dir.display().to_string().into());
+        app.set_preferences_folder(paths.config_dir.display().to_string().into());
         app.set_setup_locale_index(i32::from(prefs.language.as_deref() == Some("en")));
         if let Some(username) = &prefs.last_username {
             app.set_login_username(username.as_str().into());
@@ -86,6 +333,7 @@ impl Controller {
                 generation: 0,
                 connecting: Vec::new(),
                 closing: false,
+                shell_generation: 0,
             })),
         };
         controller.wire(app);
@@ -113,6 +361,10 @@ impl Controller {
         app.on_submit_login(move || this.submit_login());
         let this = self.clone();
         app.on_logout(move || this.logout());
+        let this = self.clone();
+        app.on_refresh(move || this.refresh());
+        let this = self.clone();
+        app.on_switch_language(move |code| this.switch_language(&code));
         app.on_quit(|| {
             let _ = slint::quit_event_loop();
         });
@@ -248,6 +500,7 @@ impl Controller {
             inner.client = None;
             inner.mode = Some(mode.clone());
             inner.generation += 1;
+            inner.shell_generation += 1;
             (
                 inner.backend.take(),
                 inner.secrets.clone(),
@@ -368,14 +621,196 @@ impl Controller {
         app.set_screen(StartupScreen::Login);
     }
 
+    /// Shows the shell for `session`: after a sign-in, or again after a refresh (the current
+    /// screen is kept when the role still allows it).
     fn show_ready(&self, app: &AppWindow, session: Session) {
+        let role = session.user.role;
         app.set_business_name(session.profile.business_name.as_str().into());
         app.set_user_name(session.user.display_name.as_str().into());
+        app.set_user_role(role.as_str().into());
+        app.set_can_write(can_write(role));
+        app.set_can_administer(can_administer(role));
+        let screens = screens_for(role);
+        let current = Screen::from_key(&app.get_current_screen());
+        if !current.is_some_and(|screen| screens.contains(&screen)) {
+            app.set_current_screen(Screen::Dashboard.key().into());
+        }
+        let keys: Vec<SharedString> = screens.iter().map(|screen| screen.key().into()).collect();
+        app.set_screens(ModelRc::new(VecModel::from(keys)));
+        apply_brand(app, Some(&session.profile));
         app.set_login_password("".into());
         app.set_setup_password("".into());
         app.set_setup_password_again("".into());
-        self.lock().session = Some(session);
+        let has_logo = session.profile.has_logo;
+        let client = session.client.clone();
+        let generation = {
+            let mut inner = self.lock();
+            inner.shell_generation += 1;
+            inner.session = Some(session);
+            inner.shell_generation
+        };
+        if has_logo {
+            self.load_logo(generation, client);
+        } else {
+            app.set_has_logo(false);
+            app.set_business_logo(slint::Image::default());
+        }
         app.set_screen(StartupScreen::Ready);
+    }
+
+    /// Puts the shell back as it is before anyone signs in.
+    fn clear_shell(&self, app: &AppWindow) {
+        app.set_business_name("".into());
+        app.set_user_name("".into());
+        app.set_user_role("".into());
+        app.set_can_write(false);
+        app.set_can_administer(false);
+        app.set_screens(ModelRc::default());
+        app.set_current_screen(Screen::Dashboard.key().into());
+        app.set_has_logo(false);
+        app.set_business_logo(slint::Image::default());
+        app.set_my_account_open(false);
+        app.set_about_open(false);
+        app.set_toast_code("".into());
+        app.set_toast_detail("".into());
+        apply_brand(app, None);
+    }
+
+    /// The client of the signed-in session, if any. Its clones share the token.
+    pub fn client(&self) -> Option<ApiClient> {
+        self.lock()
+            .session
+            .as_ref()
+            .map(|session| session.client.clone())
+    }
+
+    /// The session client, the mode and the shell generation, while someone is signed in.
+    fn signed_in(&self) -> Option<(ApiClient, Mode, u64)> {
+        let inner = self.lock();
+        let client = inner.session.as_ref()?.client.clone();
+        Some((client, inner.mode.clone()?, inner.shell_generation))
+    }
+
+    fn is_current(&self, generation: u64) -> bool {
+        let inner = self.lock();
+        inner.session.is_some() && inner.shell_generation == generation
+    }
+
+    fn load_logo(&self, generation: u64, client: ApiClient) {
+        let Some(mode) = self.lock().mode.clone() else {
+            return;
+        };
+        let secrets = self.secrets();
+        let this = self.clone();
+        self.bridge.spawn_ui(
+            async move {
+                match client.logo().await {
+                    Ok(Some(file)) => Ok(tokio::task::spawn_blocking(move || decode_logo(file))
+                        .await
+                        .ok()
+                        .flatten()),
+                    Ok(None) => Ok(None),
+                    Err(error) => Err(resolve_error(&error, secrets.as_ref(), &mode)),
+                }
+            },
+            move |result| {
+                if !this.is_current(generation) {
+                    return;
+                }
+                match result {
+                    Ok(logo) => {
+                        let image = logo.and_then(|logo| match logo {
+                            LogoData::Pixels(pixels) => Some(slint::Image::from_rgba8(pixels)),
+                            LogoData::Svg(bytes) => slint::Image::load_from_svg_data(&bytes)
+                                .inspect_err(|error| {
+                                    tracing::warn!(%error, "the SVG logo could not be read");
+                                })
+                                .ok(),
+                        });
+                        this.with_window(|app| {
+                            app.set_has_logo(image.is_some());
+                            app.set_business_logo(image.unwrap_or_default());
+                        });
+                    }
+                    Err(UiError::SessionEnded) => this.end_session(),
+                    Err(UiError::Message { code, .. }) => {
+                        tracing::warn!(code, "the logo could not be loaded");
+                    }
+                }
+            },
+        );
+    }
+
+    /// Reloads the user, settings and business profile: picks up a new role, name or brand, and
+    /// finds out whether the session is still open.
+    fn refresh(&self) {
+        let Some((client, mode, generation)) = self.signed_in() else {
+            return;
+        };
+        let secrets = self.secrets();
+        self.with_window(|app| app.set_busy(true));
+        let this = self.clone();
+        self.bridge.spawn_ui(
+            async move {
+                startup::load_session(&client)
+                    .await
+                    .map_err(|error| resolve_error(&error, secrets.as_ref(), &mode))
+            },
+            move |result| {
+                this.with_window(|app| app.set_busy(false));
+                if !this.is_current(generation) {
+                    return;
+                }
+                match result {
+                    Ok(session) => this.with_window(|app| this.show_ready(app, session)),
+                    Err(error) => this.fail(error),
+                }
+            },
+        );
+    }
+
+    /// Shows a failed call: back to the login screen when the session ended, a message otherwise.
+    fn fail(&self, error: UiError) {
+        match error {
+            UiError::SessionEnded => self.end_session(),
+            UiError::Message { code, fallback } => self.with_window(|app| {
+                app.set_toast_detail(fallback.into());
+                app.set_toast_code(code.into());
+            }),
+        }
+    }
+
+    /// The session ended on the server: forget it here and ask for a new sign-in. The mode is
+    /// kept; the stored token was already deleted by [`resolve_error`].
+    fn end_session(&self) {
+        let session = {
+            let mut inner = self.lock();
+            inner.shell_generation += 1;
+            inner.session.take()
+        };
+        if let Some(session) = session {
+            session.client.set_token(None);
+        }
+        self.with_window(|app| {
+            app.set_busy(false);
+            self.clear_shell(app);
+            self.show_login(app, Some(LoginNotice::SessionEnded));
+        });
+    }
+
+    /// Shows the UI in `code` (`es` or `en`) at once and remembers the choice.
+    fn switch_language(&self, code: &str) {
+        let code = if code == "en" { "en" } else { "es" };
+        crate::set_language(code);
+        self.with_window(|app| app.set_language(code.into()));
+        let mut inner = self.lock();
+        if inner.prefs.language.as_deref() == Some(code) {
+            return;
+        }
+        inner.prefs.language = Some(code.to_owned());
+        if let Err(error) = inner.prefs.save(&self.paths) {
+            tracing::warn!(%error, "the language could not be saved");
+        }
     }
 
     /// The client, secret store and mode of the current connection.
@@ -473,10 +908,15 @@ impl Controller {
                         this.remember_username(&username);
                         this.show_ready(&app, session);
                     }
-                    Err(error) => {
-                        app.set_login_error_code(error.code().into());
-                        app.set_login_error_detail(message_of(&error).into());
-                    }
+                    Err(error) => match handle_error(&error) {
+                        UiError::SessionEnded => {
+                            this.show_login(&app, Some(LoginNotice::SessionEnded));
+                        }
+                        UiError::Message { code, fallback } => {
+                            app.set_login_error_code(code.into());
+                            app.set_login_error_detail(fallback.into());
+                        }
+                    },
                 }
             },
         );
@@ -485,6 +925,7 @@ impl Controller {
     fn logout(&self) {
         let (session, mode) = {
             let mut inner = self.lock();
+            inner.shell_generation += 1;
             (inner.session.take(), inner.mode.clone())
         };
         let (Some(session), Some(mode)) = (session, mode) else {
@@ -500,8 +941,7 @@ impl Controller {
                     return;
                 };
                 app.set_busy(false);
-                app.set_business_name("".into());
-                app.set_user_name("".into());
+                this.clear_shell(&app);
                 this.show_login(&app, None);
             },
         );
@@ -560,6 +1000,21 @@ async fn read_banxico_token(secrets: Arc<dyn SecretStore>) -> Option<BanxicoConf
             None
         }
     }
+}
+
+/// Paints the header and accents with the business's brand colours (§8.4); a colour that is
+/// missing or does not parse keeps the default. `None` puts the defaults back.
+fn apply_brand(app: &AppWindow, profile: Option<&BusinessProfileDto>) {
+    let pick = |text: Option<&String>, default: Color| {
+        text.and_then(|text| parse_brand_color(text))
+            .unwrap_or(default)
+    };
+    let primary = pick(profile.map(|p| &p.brand_primary), DEFAULT_PRIMARY);
+    let theme = app.global::<Theme>();
+    theme.set_brand_primary(primary);
+    theme.set_brand_on_primary(text_on(primary));
+    theme.set_brand_secondary(pick(profile.map(|p| &p.brand_secondary), DEFAULT_SECONDARY));
+    theme.set_brand_accent(pick(profile.map(|p| &p.brand_accent), DEFAULT_ACCENT));
 }
 
 fn setup_errors(errors: &FormErrors) -> SetupErrors {
