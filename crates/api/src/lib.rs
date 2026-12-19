@@ -20,6 +20,7 @@ pub mod error;
 pub mod extract;
 pub mod fx;
 pub mod logo;
+pub mod migrate;
 pub mod openapi;
 pub mod ops;
 pub mod reports;

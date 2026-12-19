@@ -52,6 +52,7 @@ use crate::reports::{
     regime_label,
 };
 
+pub mod bundle;
 mod pdfs;
 
 use pdfs::PdfPage;

@@ -1,7 +1,10 @@
-//! The command line of `gridflow-api`: which arguments it understands and `reset-owner`, which
-//! sets a new password for an owner who can no longer sign in.
+//! The command line of `gridflow-api`: which arguments it understands, `reset-owner`, which
+//! sets a new password for an owner who can no longer sign in, and `migrate-to-postgres`, which
+//! moves a business from a SQLite file to a PostgreSQL server.
 
+use std::fmt;
 use std::io::{self, BufRead, IsTerminal, Read};
+use std::path::{Path, PathBuf};
 
 use gridflow_store::{Role, Store, StoreError, normalize_username};
 use thiserror::Error;
@@ -9,12 +12,19 @@ use thiserror::Error;
 use crate::auth::password::{MAX_PASSWORD_CHARS, hash_password_blocking, validate_password};
 use crate::config::{database_url_from_env, open_existing_store, redact_url_password};
 use crate::error::ApiError;
+use crate::migrate::{self, MigrateProgress};
+
+/// Where `migrate-to-postgres` reads the PostgreSQL URL when `--postgres` is not given. An
+/// environment variable keeps the password out of the process list and the shell history.
+pub const TARGET_URL_VAR: &str = "GRIDFLOW_TARGET_DATABASE_URL";
 
 /// What `--help` prints, and what follows a usage error.
 pub const USAGE: &str = "\
 Usage:
   gridflow-api                          Run the API server
   gridflow-api reset-owner <USERNAME>   Set a new password for an owner who is locked out
+  gridflow-api migrate-to-postgres --sqlite <FILE> [--postgres <URL>]
+                                        Copy a SQLite business into a new PostgreSQL database
   gridflow-api --help                   Show this help
 
 The server is configured through environment variables (see the README). reset-owner only
@@ -28,17 +38,54 @@ input is not a terminal it reads the password from the first line of standard in
   printf '%s\\n' \"$NEW_PASSWORD\" | gridflow-api reset-owner daniel
 
 The password follows the same rules as the API (10 to 128 characters). The owner is made
-active again if they were inactive, and all of their sessions are closed.";
+active again if they were inactive, and all of their sessions are closed.
+
+migrate-to-postgres copies every business record of the SQLite file into a PostgreSQL database
+that is new or holds an empty GridFlow schema, in one transaction, and then checks that every
+row and every report reads back identical. The SQLite file is only read; a backup of it is
+written next to it first (<FILE>.backup-before-postgres-<time>.db). The file must be at this
+version's schema: open it once with this version of GridFlow first. Without --postgres the URL
+is read from GRIDFLOW_TARGET_DATABASE_URL, which keeps its password out of the process list:
+
+  GRIDFLOW_TARGET_DATABASE_URL=postgres://gridflow:secret@db.example/gridflow \\
+    gridflow-api migrate-to-postgres --sqlite gridflow.db
+
+Sessions are not copied: every user signs in again with the same password.";
 
 /// What the command line asks for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Command {
     /// No arguments: run the API server.
     Serve,
     /// Set a new password for the owner with this username.
     ResetOwner { username: String },
+    /// Copy the SQLite file `sqlite` into PostgreSQL: the database at `postgres`, or without it
+    /// the one at [`TARGET_URL_VAR`].
+    MigrateToPostgres {
+        sqlite: PathBuf,
+        postgres: Option<String>,
+    },
     /// Print [`USAGE`] and succeed.
     Help,
+}
+
+/// Hides the password of a `--postgres` URL.
+impl fmt::Debug for Command {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Command::Serve => f.write_str("Serve"),
+            Command::ResetOwner { username } => f
+                .debug_struct("ResetOwner")
+                .field("username", username)
+                .finish(),
+            Command::MigrateToPostgres { sqlite, postgres } => f
+                .debug_struct("MigrateToPostgres")
+                .field("sqlite", sqlite)
+                .field("postgres", &postgres.as_deref().map(redact_url_password))
+                .finish(),
+            Command::Help => f.write_str("Help"),
+        }
+    }
 }
 
 /// Why the arguments are not a command. The messages never repeat what was typed: it could be a
@@ -53,10 +100,27 @@ pub enum UsageError {
     UnknownOption,
     #[error("reset-owner takes exactly one username")]
     TooManyArguments,
+    #[error("migrate-to-postgres needs --sqlite <FILE>")]
+    MissingSqlite,
+    #[error("migrate-to-postgres needs --postgres <URL> or GRIDFLOW_TARGET_DATABASE_URL")]
+    MissingTarget,
+    #[error("unknown option: migrate-to-postgres takes only --sqlite <FILE> and --postgres <URL>")]
+    UnknownMigrateOption,
+    #[error("migrate-to-postgres takes each option once")]
+    RepeatedOption,
 }
 
-/// Reads the arguments that follow the program name.
+/// Reads the arguments that follow the program name. `migrate-to-postgres` without `--postgres`
+/// needs [`TARGET_URL_VAR`] to be set.
 pub fn parse_args<I>(args: I) -> Result<Command, UsageError>
+where
+    I: IntoIterator<Item = String>,
+{
+    parse_args_with(args, |name| std::env::var(name).ok())
+}
+
+/// [`parse_args`] with the environment read through `env`.
+fn parse_args_with<I>(args: I, env: impl Fn(&str) -> Option<String>) -> Result<Command, UsageError>
 where
     I: IntoIterator<Item = String>,
 {
@@ -81,8 +145,49 @@ where
             }
             Ok(Command::ResetOwner { username })
         }
+        "migrate-to-postgres" => parse_migrate(args, env),
         _ => Err(UsageError::UnknownCommand),
     }
+}
+
+/// The value that follows an option, unless it is missing or is itself an option (as in
+/// `--sqlite --postgres URL`, where `--postgres` is not a file name).
+fn option_value(value: Option<String>) -> Option<String> {
+    value.filter(|value| !value.starts_with("--"))
+}
+
+fn parse_migrate(
+    mut args: impl Iterator<Item = String>,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<Command, UsageError> {
+    let mut sqlite = None;
+    let mut postgres = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--help" | "-h" => return Ok(Command::Help),
+            "--sqlite" => {
+                let value = option_value(args.next()).ok_or(UsageError::MissingSqlite)?;
+                if sqlite.replace(PathBuf::from(value)).is_some() {
+                    return Err(UsageError::RepeatedOption);
+                }
+            }
+            "--postgres" => {
+                let value = option_value(args.next()).ok_or(UsageError::MissingTarget)?;
+                if postgres.replace(value).is_some() {
+                    return Err(UsageError::RepeatedOption);
+                }
+            }
+            _ => return Err(UsageError::UnknownMigrateOption),
+        }
+    }
+    let sqlite = sqlite
+        .filter(|path| !path.as_os_str().is_empty())
+        .ok_or(UsageError::MissingSqlite)?;
+    let postgres = postgres.filter(|url| !url.is_empty());
+    if postgres.is_none() && env(TARGET_URL_VAR).is_none_or(|url| url.is_empty()) {
+        return Err(UsageError::MissingTarget);
+    }
+    Ok(Command::MigrateToPostgres { sqlite, postgres })
 }
 
 const NEW_PASSWORD_PROMPT: &str = "New password: ";
@@ -230,6 +335,27 @@ pub async fn run_reset_owner(username: &str) -> Result<String, String> {
     reset_owner(&*store, username, read_new_password).await
 }
 
+/// `gridflow-api migrate-to-postgres`: copies the SQLite file into the PostgreSQL database at
+/// `postgres`, or at [`TARGET_URL_VAR`] without it. The progress goes to standard error; the
+/// returned summary is what to print. No message contains the URL's password.
+pub async fn run_migrate_to_postgres(
+    sqlite: &Path,
+    postgres: Option<&str>,
+) -> Result<String, String> {
+    let url = match postgres {
+        Some(url) => url.to_owned(),
+        None => std::env::var(TARGET_URL_VAR)
+            .ok()
+            .filter(|url| !url.is_empty())
+            .ok_or_else(|| UsageError::MissingTarget.to_string())?,
+    };
+    let progress = |step: MigrateProgress| eprintln!("{step}");
+    migrate::sqlite_to_postgres(sqlite, &url, &progress)
+        .await
+        .map(|summary| summary.to_string())
+        .map_err(|error| error.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
@@ -265,6 +391,143 @@ mod tests {
                 username: " Daniel ".to_owned()
             })
         );
+    }
+
+    fn migrate(values: &[&str], env: Option<&str>) -> Result<Command, UsageError> {
+        parse_args_with(values.iter().map(|value| (*value).to_owned()), |name| {
+            assert_eq!(name, TARGET_URL_VAR);
+            env.map(str::to_owned)
+        })
+    }
+
+    #[test]
+    fn parse_migrate_args() {
+        let expected = Command::MigrateToPostgres {
+            sqlite: PathBuf::from("gridflow.db"),
+            postgres: Some("postgres://u:p@h/d".to_owned()),
+        };
+        for values in [
+            &[
+                "migrate-to-postgres",
+                "--sqlite",
+                "gridflow.db",
+                "--postgres",
+                "postgres://u:p@h/d",
+            ][..],
+            &[
+                "migrate-to-postgres",
+                "--postgres",
+                "postgres://u:p@h/d",
+                "--sqlite",
+                "gridflow.db",
+            ],
+        ] {
+            assert_eq!(migrate(values, None), Ok(expected.clone()), "{values:?}");
+        }
+        assert_eq!(
+            migrate(
+                &["migrate-to-postgres", "--sqlite", "gridflow.db"],
+                Some("postgres://u:p@h/d")
+            ),
+            Ok(Command::MigrateToPostgres {
+                sqlite: PathBuf::from("gridflow.db"),
+                postgres: None,
+            })
+        );
+        let cases: [(&[&str], Option<&str>, UsageError); 11] = [
+            (
+                &[
+                    "migrate-to-postgres",
+                    "--sqlite",
+                    "--postgres",
+                    "postgres://h/d",
+                ],
+                None,
+                UsageError::MissingSqlite,
+            ),
+            (
+                &["migrate-to-postgres", "--postgres", "--sqlite", "a.db"],
+                Some("postgres://h/d"),
+                UsageError::MissingTarget,
+            ),
+            (
+                &["migrate-to-postgres"],
+                Some("postgres://h/d"),
+                UsageError::MissingSqlite,
+            ),
+            (
+                &["migrate-to-postgres", "--postgres", "postgres://h/d"],
+                None,
+                UsageError::MissingSqlite,
+            ),
+            (
+                &["migrate-to-postgres", "--sqlite"],
+                None,
+                UsageError::MissingSqlite,
+            ),
+            (
+                &["migrate-to-postgres", "--sqlite", "a.db"],
+                None,
+                UsageError::MissingTarget,
+            ),
+            (
+                &["migrate-to-postgres", "--sqlite", "a.db"],
+                Some(""),
+                UsageError::MissingTarget,
+            ),
+            (
+                &["migrate-to-postgres", "--sqlite", "a.db", "--postgres"],
+                None,
+                UsageError::MissingTarget,
+            ),
+            (
+                &["migrate-to-postgres", "--sqlite", "a.db", "--password", "x"],
+                Some("postgres://h/d"),
+                UsageError::UnknownMigrateOption,
+            ),
+            (
+                &["migrate-to-postgres", "a.db"],
+                Some("postgres://h/d"),
+                UsageError::UnknownMigrateOption,
+            ),
+            (
+                &[
+                    "migrate-to-postgres",
+                    "--sqlite",
+                    "a.db",
+                    "--sqlite",
+                    "b.db",
+                ],
+                Some("postgres://h/d"),
+                UsageError::RepeatedOption,
+            ),
+        ];
+        for (values, env, expected) in cases {
+            assert_eq!(migrate(values, env), Err(expected), "{values:?}");
+        }
+        assert_eq!(
+            migrate(&["migrate-to-postgres", "--help"], None),
+            Ok(Command::Help)
+        );
+    }
+
+    #[test]
+    fn a_migrate_command_never_shows_the_password() {
+        let command = Command::MigrateToPostgres {
+            sqlite: PathBuf::from("gridflow.db"),
+            postgres: Some("postgres://gridflow:secret@db/gridflow".to_owned()),
+        };
+        let shown = format!("{command:?}");
+        assert!(!shown.contains("secret"), "{shown}");
+        assert!(shown.contains("gridflow.db"), "{shown}");
+        for error in [
+            UsageError::MissingSqlite,
+            UsageError::MissingTarget,
+            UsageError::UnknownMigrateOption,
+            UsageError::RepeatedOption,
+        ] {
+            assert!(!error.to_string().contains("secret"));
+        }
     }
 
     #[test]

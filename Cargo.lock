@@ -1148,6 +1148,7 @@ dependencies = [
  "futures",
  "gridflow-core",
  "gridflow-store",
+ "gridflow-store-sqlite",
  "sqlx",
  "tokio",
  "tracing",

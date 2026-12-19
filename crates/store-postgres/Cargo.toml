@@ -21,6 +21,7 @@ uuid = { workspace = true }
 [dev-dependencies]
 futures = { workspace = true }
 gridflow-store = { path = "../store", features = ["contract"] }
+gridflow-store-sqlite = { path = "../store-sqlite" }
 tokio = { workspace = true, features = ["macros", "rt"] }
 tracing-subscriber = { workspace = true }
 url = "2"

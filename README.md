@@ -78,6 +78,26 @@ curl -fH "Authorization: Bearer $TOKEN" -o gridflow-backup.db http://127.0.0.1:8
 
 **PostgreSQL.** A server that keeps its data in PostgreSQL answers `409 backup_not_supported`: back it up with PostgreSQL's own tools, for example `pg_dump -Fc -d "$GRIDFLOW_DATABASE_URL" -f gridflow.dump`, and restore it into an empty database with `pg_restore -d <url> gridflow.dump`.
 
+## Moving from local to a server
+
+A business that started in a SQLite file (the desktop app, or the API with the default `GRIDFLOW_DATABASE_URL`) can move to a PostgreSQL server with one command, run on the machine that holds the file:
+
+```sh
+GRIDFLOW_TARGET_DATABASE_URL=postgres://gridflow:secret@db.example/gridflow \
+  gridflow-api migrate-to-postgres --sqlite gridflow.db
+```
+
+(`cargo run -p gridflow-api -- migrate-to-postgres ...` from a checkout.) `--postgres <URL>` names the target too, but the environment variable keeps its password out of the process list and the shell history. What it does:
+
+- The SQLite file is only read, never changed, so it stays the one to use if anything goes wrong. Stop the server or close the app first, so nothing is recorded in the file after the copy. It must be at this version's schema: if the command says it is outdated, open it once with this version of GridFlow (the app or `gridflow-api`), which upgrades it after a backup, and run the command again.
+- The target must be a new, empty database or an empty GridFlow one; a database with any data is refused before anything is written to it. The command creates the GridFlow schema there.
+- A backup of the SQLite file is written next to it first: `gridflow.db.backup-before-postgres-<YYYYMMDDTHHMMSSZ>.db`.
+- Every record is copied in one PostgreSQL transaction, with no value converted in a way that could change it (amounts stay exact integers). A value that cannot be stored exactly stops the copy and nothing is committed.
+- The copy is then read back and compared row by row, and the nine JSON reports of every fiscal year with entries are compared between the two databases. The summary lists the rows copied per table.
+- Sessions are not copied: every user signs in again, with the same password.
+
+Then point the server's `GRIDFLOW_DATABASE_URL` at the PostgreSQL database. Passwords in URLs are never printed.
+
 ## Forgot the owner password
 
 If no owner can sign in any more, run this on the machine that holds the database, with the same `GRIDFLOW_DATABASE_URL` as the server (the default `sqlite://gridflow.db` is relative to the current directory):
@@ -108,7 +128,7 @@ Without a token the endpoint answers `409 fx_source_disabled`; if Banxico cannot
 docker compose -f docker-compose.ci.yml run --rm ci
 ```
 
-This runs the Linux checks of GitHub Actions against a throwaway PostgreSQL 17 container, and needs only Docker: format check, clippy and the full test suite (`scripts/ci.sh`, which runs `all` here; on GitHub the `lint` job runs `scripts/ci.sh lint` and the `test-linux` job `scripts/ci.sh test`), plus the freshness check of the committed `.sqlx/` query data (`scripts/sqlx-check.sh`, part of the `lint` job). It does not cover the Windows and macOS legs (`test-desktop-os`). Use it when GitHub Actions is unavailable. When you are done, `docker compose -f docker-compose.ci.yml down` stops the database; add `-v` to also drop the cached volumes (build output, dependencies, sqlx-cli and the Rust toolchain, which is installed again on the next run, so that is also how you pick up a newer stable Rust).
+This runs the Linux checks of GitHub Actions against a throwaway PostgreSQL 17 container, and needs only Docker: format check, clippy and the full test suite (`scripts/ci.sh`, which runs `all` here; on GitHub the `lint` job runs `scripts/ci.sh lint` and the `test-linux` job `scripts/ci.sh test`), plus the freshness check of the committed `.sqlx/` query data (`scripts/sqlx-check.sh`, part of the `lint` job). It does not cover the Windows and macOS legs (`test-desktop-os`). Use it when GitHub Actions is unavailable. Outside this container, the PostgreSQL tests (`GRIDFLOW_TEST_PG_URL`) need a user that may create databases and roles (`CREATEDB` and `CREATEROLE`; a superuser such as the Docker `gridflow` user has both): `migrate.rs` signs in to its target as a throwaway role. When you are done, `docker compose -f docker-compose.ci.yml down` stops the database; add `-v` to also drop the cached volumes (build output, dependencies, sqlx-cli and the Rust toolchain, which is installed again on the next run, so that is also how you pick up a newer stable Rust).
 
 Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
 
