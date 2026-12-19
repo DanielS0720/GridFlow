@@ -1,6 +1,7 @@
 //! The controllers: the Rust side of the screens. They take what the user typed from the window,
 //! run the work on the [`Bridge`] and put the result back on screen.
 
+pub mod catalogs;
 pub mod startup;
 
 use std::io::Cursor;
@@ -339,6 +340,8 @@ struct Inner {
     /// Counts sign-ins and sign-outs; a shell result (refresh, logo) whose number is no longer
     /// current belongs to a session that has ended.
     shell_generation: u64,
+    /// What the catalog screens loaded.
+    catalogs: catalogs::CatalogData,
 }
 
 /// The startup flow on screen: mode picker, version check, first-run setup, login and logout.
@@ -391,6 +394,7 @@ impl Controller {
                 connecting: Vec::new(),
                 closing: false,
                 shell_generation: 0,
+                catalogs: catalogs::CatalogData::default(),
             })),
         };
         controller.wire(app);
@@ -422,6 +426,9 @@ impl Controller {
         app.on_refresh(move || this.refresh());
         let this = self.clone();
         app.on_switch_language(move |code| this.switch_language(&code));
+        let this = self.clone();
+        app.on_navigate(move |key| this.navigate(&key));
+        self.wire_catalogs(app);
         app.on_quit(|| {
             let _ = slint::quit_event_loop();
         });
@@ -713,6 +720,7 @@ impl Controller {
             app.set_business_logo(slint::Image::default());
         }
         app.set_screen(StartupScreen::Ready);
+        self.open_catalog(&app.get_current_screen());
     }
 
     /// Puts the shell back as it is before anyone signs in.
@@ -731,6 +739,7 @@ impl Controller {
         app.global::<crate::Help>().set_open_topic("".into());
         app.set_toast_code("".into());
         app.set_toast_detail("".into());
+        self.reset_catalogs(app);
         apply_brand(app, None);
     }
 
@@ -861,7 +870,10 @@ impl Controller {
     fn switch_language(&self, code: &str) {
         let code = if code == "en" { "en" } else { "es" };
         crate::set_language(code);
-        self.with_window(|app| app.set_language(code.into()));
+        self.with_window(|app| {
+            app.set_language(code.into());
+            self.render_catalog(app);
+        });
         let mut inner = self.lock();
         if inner.prefs.language.as_deref() == Some(code) {
             return;

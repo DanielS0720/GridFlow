@@ -473,3 +473,198 @@ msgstr "Roles"
 
 msgid "Each user has a role that decides what they can do. Owner: everything, including users, settings and period close. Bookkeeper: records operations, without settings or closes. Viewer: only looks at reports and records; it is meant for your accountant. Only an owner changes passwords. A role does not change your numbers, only who can touch them.\n\nExample: in a business with 3 people, you are the Owner, the employee who enters the sales is a Bookkeeper and your accountant is a Viewer, who sees the reports but cannot record or cancel anything."
 msgstr "Cada usuario tiene un rol que decide qué puede hacer. Dueño: todo, incluidos los usuarios, la configuración y el cierre de periodos. Capturista: registra operaciones, sin configuración ni cierres. Lector: solo consulta reportes y registros; está pensado para tu contador. Solo un dueño cambia contraseñas. El rol no cambia tus números, solo quién puede tocarlos.\n\nEjemplo: en un negocio con 3 personas, tú eres Dueño, el empleado que captura las ventas es Capturista y tu contador es Lector: ve los reportes, pero no puede registrar ni cancelar nada."
+
+msgid "Another product already has that SKU."
+msgstr "Otro producto ya tiene ese SKU."
+
+msgid "That name is already taken."
+msgstr "Ese nombre ya está en uso."
+
+msgid "Remove line breaks and tabs."
+msgstr "Quita los saltos de línea y tabuladores."
+
+msgid "Write a currency code such as MXN or USD."
+msgstr "Escribe un código de moneda, como MXN o USD."
+
+msgid "A service has no units, so it cannot be tracked by serial number."
+msgstr "Un servicio no tiene unidades, así que no se puede controlar por número de serie."
+
+msgid "Resale"
+msgstr "Mercancía de reventa"
+
+msgid "Raw material"
+msgstr "Materia prima"
+
+msgid "Finished good"
+msgstr "Producto terminado"
+
+msgid "Service"
+msgstr "Servicio"
+
+msgid "Revenue"
+msgstr "Ingresos"
+
+msgid "Cost of sales"
+msgstr "Costo de ventas"
+
+msgid "Operating expenses"
+msgstr "Gastos de operación"
+
+msgid "Other income"
+msgstr "Otros ingresos"
+
+msgid "Other expenses"
+msgstr "Otros gastos"
+
+msgid "Income tax"
+msgstr "Impuestos (ISR)"
+
+msgid "Customer"
+msgstr "Cliente"
+
+msgid "Supplier"
+msgstr "Proveedor"
+
+msgid "Customer and supplier"
+msgstr "Cliente y proveedor"
+
+msgid "Cash"
+msgstr "Efectivo"
+
+msgid "Bank"
+msgstr "Banco"
+
+msgid "Card"
+msgstr "Tarjeta"
+
+msgid "Other"
+msgstr "Otro"
+
+msgid "In stock"
+msgstr "En inventario"
+
+msgid "Sold"
+msgstr "Vendida"
+
+msgid "Returned"
+msgstr "Devuelta"
+
+msgid "Written off"
+msgstr "Dada de baja"
+
+msgid "Cancelled"
+msgstr "Cancelada"
+
+msgid "Yes"
+msgstr "Sí"
+
+msgid "No"
+msgstr "No"
+
+msgid "No category"
+msgstr "Sin categoría"
+
+msgid "Products whose unit cost is above the serial number threshold should be tracked by serial number. GridFlow suggests it when you record the purchase."
+msgstr "Conviene controlar por número de serie los productos cuyo costo unitario rebasa el umbral de número de serie. GridFlow te lo sugiere al registrar la compra."
+
+msgid "Edit"
+msgstr "Editar"
+
+msgid "New product"
+msgstr "Nuevo producto"
+
+msgid "New category"
+msgstr "Nueva categoría"
+
+msgid "New contact"
+msgstr "Nuevo contacto"
+
+msgid "New money account"
+msgstr "Nueva cuenta de dinero"
+
+msgid "Name"
+msgstr "Nombre"
+
+msgid "SKU"
+msgstr "SKU"
+
+msgid "Unit of measure"
+msgstr "Unidad de medida"
+
+msgid "Kind"
+msgstr "Tipo"
+
+msgid "Revenue category"
+msgstr "Categoría de ingresos"
+
+msgid "Track each unit by serial number"
+msgstr "Controlar cada unidad por número de serie"
+
+msgid "Income statement level"
+msgstr "Nivel del estado de resultados"
+
+msgid "Tax ID (RFC)"
+msgstr "RFC"
+
+msgid "Currency"
+msgstr "Moneda"
+
+msgid "Active"
+msgstr "Activo"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Save"
+msgstr "Guardar"
+
+msgid "On hand"
+msgstr "Existencia"
+
+msgid "Serial numbers"
+msgstr "Números de serie"
+
+msgid "Balance"
+msgstr "Saldo"
+
+msgid "Balance in base currency"
+msgstr "Saldo en moneda principal"
+
+msgid "Show inactive"
+msgstr "Mostrar inactivos"
+
+msgid "Nothing here yet."
+msgstr "Todavía no hay nada aquí."
+
+msgid "Inactive"
+msgstr "Inactivos"
+
+msgid "There are no inactive items."
+msgstr "No hay elementos inactivos."
+
+msgid "Edit inactive"
+msgstr "Editar inactivo"
+
+msgid "Serial numbers: {}"
+msgstr "Números de serie: {}"
+
+msgid "This product has no units by serial number."
+msgstr "Este producto no tiene unidades por número de serie."
+
+msgid "Serial number"
+msgstr "Número de serie"
+
+msgid "Cost"
+msgstr "Costo"
+
+msgid "Status"
+msgstr "Estado"
+
+msgid "Close serial numbers"
+msgstr "Cerrar números de serie"
+
+msgid "This item no longer exists. Refresh the list."
+msgstr "Este elemento ya no existe. Actualiza la lista."
+
+msgid "{} (inactive)"
+msgstr "{} (inactiva)"

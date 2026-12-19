@@ -61,6 +61,15 @@ export global Messages {
         if code == "username_taken" {
             return @tr("That user name is already taken.");
         }
+        if code == "sku_taken" {
+            return @tr("Another product already has that SKU.");
+        }
+        if code == "name_taken" {
+            return @tr("That name is already taken.");
+        }
+        if code == "not_found" {
+            return @tr("This item no longer exists. Refresh the list.");
+        }
         // A code this version does not know: the server's English message, framed so the user
         // sees in their language where it comes from.
         if fallback == "" {
@@ -97,6 +106,33 @@ export global Messages {
         }
         if code == "too_large" {
             return @tr("The amount is too large.");
+        }
+        if code == "sku_taken" {
+            return @tr("Another product already has that SKU.");
+        }
+        if code == "name_taken" {
+            return @tr("That name is already taken.");
+        }
+        if code == "name_too_long" {
+            return @tr("Use at most {} characters.", 200);
+        }
+        if code == "sku_too_long" {
+            return @tr("Use at most {} characters.", 64);
+        }
+        if code == "unit_too_long" {
+            return @tr("Use at most {} characters.", 16);
+        }
+        if code == "tax_id_too_long" {
+            return @tr("Use at most {} characters.", 20);
+        }
+        if code == "invalid_characters" {
+            return @tr("Remove line breaks and tabs.");
+        }
+        if code == "invalid_currency" {
+            return @tr("Write a currency code such as MXN or USD.");
+        }
+        if code == "service_no_serial" {
+            return @tr("A service has no units, so it cannot be tracked by serial number.");
         }
         return @tr("This value is not valid.");
     }
@@ -182,7 +218,97 @@ export global Messages {
         return role;
     }
 
+    // A kind, level or status shown in a list, by its API key (`resale`, `revenue`, `in_stock`, …),
+    // and the words Rust puts in list cells.
+    pure public function label-text(key: string) -> string {
+        if key == "resale" {
+            return @tr("Resale");
+        }
+        if key == "raw_material" {
+            return @tr("Raw material");
+        }
+        if key == "finished_good" {
+            return @tr("Finished good");
+        }
+        if key == "service" {
+            return @tr("Service");
+        }
+        if key == "revenue" {
+            return @tr("Revenue");
+        }
+        if key == "cost_of_sales" {
+            return @tr("Cost of sales");
+        }
+        if key == "operating_expenses" {
+            return @tr("Operating expenses");
+        }
+        if key == "other_income" {
+            return @tr("Other income");
+        }
+        if key == "other_expenses" {
+            return @tr("Other expenses");
+        }
+        if key == "income_tax" {
+            return @tr("Income tax");
+        }
+        if key == "customer" {
+            return @tr("Customer");
+        }
+        if key == "supplier" {
+            return @tr("Supplier");
+        }
+        if key == "both" {
+            return @tr("Customer and supplier");
+        }
+        if key == "cash" {
+            return @tr("Cash");
+        }
+        if key == "bank" {
+            return @tr("Bank");
+        }
+        if key == "card" {
+            return @tr("Card");
+        }
+        if key == "other" {
+            return @tr("Other");
+        }
+        if key == "in_stock" {
+            return @tr("In stock");
+        }
+        if key == "sold" {
+            return @tr("Sold");
+        }
+        if key == "returned" {
+            return @tr("Returned");
+        }
+        if key == "written_off" {
+            return @tr("Written off");
+        }
+        if key == "cancelled" {
+            return @tr("Cancelled");
+        }
+        if key == "yes" {
+            return @tr("Yes");
+        }
+        if key == "no" {
+            return @tr("No");
+        }
+        if key == "no_category" {
+            return @tr("No category");
+        }
+        return key;
+    }
+
+    // A name in a list of choices, for an item that is no longer active.
+    pure public function inactive-name(name: string) -> string {
+        return @tr("{} (inactive)", name);
+    }
+
+    // A warning of a posted operation, by its code; an unknown code shows `fallback`.
     pure public function warning-text(code: string, fallback: string) -> string {
+        if code == "serial_suggested" {
+            return @tr("Products whose unit cost is above the serial number threshold should be tracked by serial number. GridFlow suggests it when you record the purchase.");
+        }
         return fallback;
     }
 }
