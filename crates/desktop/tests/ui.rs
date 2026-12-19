@@ -5,6 +5,7 @@ mod ui {
     mod about;
     mod assets;
     mod i18n;
+    mod operations;
     mod sale;
     mod settlements;
     mod shell;

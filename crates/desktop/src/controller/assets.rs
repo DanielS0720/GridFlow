@@ -35,10 +35,10 @@ use uuid::Uuid;
 use super::catalogs::copy;
 use super::documents::{
     CheckedHeader, HeaderText, MAX_LINES, PaymentForm, PostError, PostedDocument, RECENT_LIMIT,
-    RateGuard, TaxChoice, check_header, check_serials, clean_serials, date_field,
+    RateGuard, TaxChoice, amount_text, check_header, check_serials, clean_serials, date_field,
     description_field, id_at, index_of, is_serial_code, left_behind, line_count, line_key,
-    memo_field, model, operation_rows, parse_quantity, refusal, serial_line, split_serials,
-    suggest_rate, today, warning_notes,
+    memo_field, model, operation_rows, parse_quantity, payment_of, refusal, serial_line,
+    split_serials, suggest_rate, tax_choice, today, warning_notes,
 };
 use super::settlements::{account_field, rate_field};
 use super::startup::FormErrors;
@@ -388,6 +388,56 @@ pub struct AssetForm {
 }
 
 impl AssetForm {
+    /// The asset purchase `detail` recorded (`None` for any other operation, or for another
+    /// asset than `asset`, the one it bought), as a form dated `date`: the purchase header
+    /// ([`payment_of`] with `due_date`, the due date of its payable), and the asset's name,
+    /// category, cost, VAT, annual rate and in-service date, which moves to `date` when it was
+    /// earlier (the API refuses an asset in service before its purchase).
+    pub fn from_operation(
+        detail: &OperationDetailDto,
+        asset: &FixedAssetDto,
+        due_date: Option<NaiveDate>,
+        accounts: &[MoneyAccountDto],
+        date: &str,
+    ) -> Option<AssetForm> {
+        if detail.header.kind != OperationKind::AssetPurchase {
+            return None;
+        }
+        let line = detail
+            .lines
+            .iter()
+            .find(|line| line.fixed_asset_id == Some(asset.id))?;
+        let currency = Currency::parse(&detail.header.currency).ok()?;
+        let mut form = AssetForm {
+            date: date.to_owned(),
+            contact_id: detail.header.contact_id,
+            currency: currency.code().to_owned(),
+            rate: detail.header.rate.clone().unwrap_or_default(),
+            memo: detail.header.memo.clone(),
+            payment: payment_of(detail, due_date, accounts),
+            name: asset.name.clone(),
+            category: asset.category,
+            subtotal: amount_text(line.subtotal, currency),
+            tax: tax_choice(line.treatment),
+            annual_rate: format_percent_bp(asset.annual_rate_bp),
+            in_service_date: asset.in_service_date.to_string(),
+        };
+        form.set_date(date);
+        Some(form)
+    }
+
+    /// Dates the purchase `date`; the in-service date follows when it was earlier.
+    pub fn set_date(&mut self, date: &str) {
+        self.date = date.to_owned();
+        if let (Ok(date), Ok(in_service)) = (
+            NaiveDate::parse_from_str(date, "%Y-%m-%d"),
+            NaiveDate::parse_from_str(&self.in_service_date, "%Y-%m-%d"),
+        ) && in_service < date
+        {
+            self.in_service_date = date.to_string();
+        }
+    }
+
     /// The request, or the fields to fix, with the API's rules: the purchase header of a
     /// document (date, currency and rate, cash or credit), a name, a positive cost, a rate from
     /// 0.01 % to 100 % and an in-service date not before the date.
@@ -1149,6 +1199,8 @@ pub(super) struct AssetData {
     /// Which exchange rate suggestion may still fill the purchase's rate.
     rate: RateGuard,
     generation: u64,
+    /// A corrected asset purchase (§7.7) to put on the form once the lists are loaded.
+    pending: Option<AssetForm>,
 }
 
 /// What the opening wizard loaded.
@@ -1777,12 +1829,80 @@ impl Controller {
                             data.contacts = contacts.contacts;
                             data.accounts = accounts.money_accounts;
                         }
-                        this.with_window(|app| this.render_fixed_assets(app));
+                        this.with_window(|app| {
+                            this.render_fixed_assets(app);
+                            let pending = this.lock().fixed_assets.pending.take();
+                            if let Some(form) = pending {
+                                this.put_asset(app, &form);
+                            }
+                        });
                     }
                     Err(error) => this.fail(error),
                 }
             },
         );
+    }
+
+    /// Opens the fixed assets screen with `form`, a corrected asset purchase (§7.7), on the
+    /// purchase form: it is put there once the lists are loaded, replacing what was being typed.
+    pub(super) fn open_corrected_asset(&self, app: &AppWindow, form: AssetForm) {
+        app.set_current_screen(Screen::FixedAssets.key().into());
+        self.lock().fixed_assets.pending = Some(form);
+        self.navigate(Screen::FixedAssets.key());
+    }
+
+    /// Puts the asset purchase `form` on the purchase form, its drop-downs by id (one no longer
+    /// offered shows the first entry); a later rate suggestion never replaces its rate.
+    fn put_asset(&self, app: &AppWindow, form: &AssetForm) {
+        let assets = app.global::<FixedAssets>();
+        let (contact_index, account_index, tax_index) = {
+            let mut inner = self.lock();
+            let data = &mut inner.fixed_assets;
+            if !data.shown {
+                return;
+            }
+            data.rate.typed();
+            let account = match &form.payment {
+                PaymentForm::Cash {
+                    money_account_id, ..
+                } => *money_account_id,
+                PaymentForm::Credit { .. } => None,
+            };
+            (
+                index_of(&data.contact_ids, form.contact_id, 1),
+                index_of(&data.account_ids, account, 0),
+                position(&data.taxes, &form.tax),
+            )
+        };
+        assets.set_mode_index(0);
+        assets.set_has_result(false);
+        assets.set_date(form.date.as_str().into());
+        assets.set_currency(form.currency.as_str().into());
+        assets.set_rate(form.rate.as_str().into());
+        assets.set_memo(form.memo.as_str().into());
+        assets.set_contact_index(contact_index);
+        match &form.payment {
+            PaymentForm::Cash { amount, .. } => {
+                assets.set_payment_index(0);
+                assets.set_account_index(account_index);
+                assets.set_amount(amount.as_str().into());
+                assets.set_due_date("".into());
+            }
+            PaymentForm::Credit { due_date } => {
+                assets.set_payment_index(1);
+                assets.set_account_index(0);
+                assets.set_amount("".into());
+                assets.set_due_date(due_date.as_str().into());
+            }
+        }
+        assets.set_name(form.name.as_str().into());
+        assets.set_category_index(position(AssetCategory::ALL, &form.category));
+        assets.set_subtotal(form.subtotal.as_str().into());
+        assets.set_tax_index(tax_index);
+        assets.set_annual_rate(form.annual_rate.as_str().into());
+        assets.set_in_service_date(form.in_service_date.as_str().into());
+        assets.set_errors(AssetErrors::default());
+        self.refresh_asset(app);
     }
 
     pub(super) fn leave_fixed_assets(&self) {

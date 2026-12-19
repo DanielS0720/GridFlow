@@ -519,7 +519,88 @@ pub(super) fn check_serials(
     }
 }
 
+/// The VAT choice of a recorded line.
+pub(super) fn tax_choice(treatment: TaxTreatment) -> TaxChoice {
+    match treatment {
+        TaxTreatment::Rate { basis_points } => TaxChoice::Rate(basis_points),
+        TaxTreatment::Exempt => TaxChoice::Exempt,
+    }
+}
+
+/// `minor` units of `currency` as the user types them, without the sign.
+pub(super) fn amount_text(minor: i64, currency: Currency) -> String {
+    format_amount(minor.saturating_abs(), currency)
+}
+
+/// How the recorded document `detail` was settled, as typed: paid now from the account its
+/// money moved through (the amount only when that account is not in the document currency, as
+/// the form asks), or on credit until `due_date`, the due date of its open item.
+pub(super) fn payment_of(
+    detail: &OperationDetailDto,
+    due_date: Option<NaiveDate>,
+    accounts: &[MoneyAccountDto],
+) -> PaymentForm {
+    match detail.movements.first() {
+        Some(movement) => {
+            let account = accounts
+                .iter()
+                .find(|account| account.id == movement.money_account_id)
+                .map(|account| account.currency);
+            let amount = match account {
+                Some(currency) if currency.code() != detail.header.currency => {
+                    amount_text(movement.amount, currency)
+                }
+                _ => String::new(),
+            };
+            PaymentForm::Cash {
+                money_account_id: Some(movement.money_account_id),
+                amount,
+            }
+        }
+        None => PaymentForm::Credit {
+            due_date: due_date.map(|due| due.to_string()).unwrap_or_default(),
+        },
+    }
+}
+
 impl DocumentForm {
+    /// The sale or purchase `detail` recorded (`None` for any other operation), as a form dated
+    /// `date`, ready to record again (§7.7 "Corregir"): its contact, currency and rate, memo,
+    /// payment ([`payment_of`]) and lines. The serial numbers of a line are not part of the
+    /// recorded detail, so a serial-tracked line asks for them again.
+    pub fn from_operation(
+        detail: &OperationDetailDto,
+        due_date: Option<NaiveDate>,
+        accounts: &[MoneyAccountDto],
+        date: &str,
+    ) -> Option<DocumentForm> {
+        let kind = DocumentKind::of_operation(detail.header.kind)?;
+        let currency = Currency::parse(&detail.header.currency).ok()?;
+        Some(DocumentForm {
+            kind,
+            date: date.to_owned(),
+            contact_id: detail.header.contact_id,
+            currency: currency.code().to_owned(),
+            rate: detail.header.rate.clone().unwrap_or_default(),
+            memo: detail.header.memo.clone(),
+            payment: payment_of(detail, due_date, accounts),
+            lines: detail
+                .lines
+                .iter()
+                .map(|line| LineForm {
+                    product_id: line.product_id,
+                    quantity: line.quantity.map(|q| q.to_string()).unwrap_or_default(),
+                    unit_price: line
+                        .unit_price
+                        .map(|price| amount_text(price, currency))
+                        .unwrap_or_default(),
+                    tax: tax_choice(line.treatment),
+                    serials: Vec::new(),
+                })
+                .collect(),
+        })
+    }
+
     fn header(&self) -> HeaderText<'_> {
         HeaderText {
             date: &self.date,
@@ -744,6 +825,38 @@ pub fn expense_categories(categories: &[CategoryDto]) -> Vec<&CategoryDto> {
 }
 
 impl ExpenseForm {
+    /// The expense `detail` recorded (`None` for any other operation), as a form dated `date`,
+    /// like [`DocumentForm::from_operation`].
+    pub fn from_operation(
+        detail: &OperationDetailDto,
+        due_date: Option<NaiveDate>,
+        accounts: &[MoneyAccountDto],
+        date: &str,
+    ) -> Option<ExpenseForm> {
+        if detail.header.kind != OperationKind::Expense {
+            return None;
+        }
+        let currency = Currency::parse(&detail.header.currency).ok()?;
+        Some(ExpenseForm {
+            date: date.to_owned(),
+            contact_id: detail.header.contact_id,
+            currency: currency.code().to_owned(),
+            rate: detail.header.rate.clone().unwrap_or_default(),
+            memo: detail.header.memo.clone(),
+            payment: payment_of(detail, due_date, accounts),
+            lines: detail
+                .lines
+                .iter()
+                .map(|line| ExpenseLineForm {
+                    category_id: line.category_id,
+                    description: line.description.clone(),
+                    subtotal: amount_text(line.subtotal, currency),
+                    tax: tax_choice(line.treatment),
+                })
+                .collect(),
+        })
+    }
+
     fn header(&self) -> HeaderText<'_> {
         HeaderText {
             date: &self.date,
@@ -1562,6 +1675,8 @@ pub struct OperationRow {
     pub id: Uuid,
     /// `YYYY-MM-DD`.
     pub date: String,
+    /// `Messages.kind-text` key: the operation's kind, such as `sale`.
+    pub kind_key: &'static str,
     /// The contact's name; empty when there is none.
     pub contact: String,
     pub currency: String,
@@ -1577,6 +1692,7 @@ pub fn operation_rows(operations: &[OperationDto], contacts: &[ContactDto]) -> V
         .map(|operation| OperationRow {
             id: operation.id,
             date: operation.date.to_string(),
+            kind_key: operation.kind.key(),
             contact: contact_name(contacts, operation.contact_id),
             currency: operation.currency.clone(),
             memo: operation.memo.clone(),
@@ -1638,6 +1754,8 @@ pub(super) struct DocumentData {
     /// Drops a suggested rate asked for before the last change of the currency, the date or the
     /// rate, so it never overwrites what the user typed.
     rate: RateGuard,
+    /// A corrected document (§7.7) to put on the form once the screen's catalogs are loaded.
+    pending: Option<Draft>,
 }
 
 /// What the form's drop-downs point at, by id, so it survives a reload or a language change.
@@ -1728,8 +1846,9 @@ pub(super) fn today() -> String {
     chrono::Local::now().date_naive().to_string()
 }
 
-/// A sale, purchase or expense read from the form.
-enum Draft {
+/// A sale, purchase or expense read from the form, or to put on it.
+#[derive(Debug, Clone)]
+pub(super) enum Draft {
     Document(DocumentForm),
     Expense(ExpenseForm),
 }
@@ -1861,12 +1980,147 @@ impl Controller {
                             );
                             documents.set_row_selected(false);
                             this.render_documents(app);
+                            let pending = this.lock().documents.pending.take();
+                            if let Some(draft) = pending {
+                                this.put_document(app, &draft);
+                            }
                         });
                     }
                     Err(error) => this.fail(error),
                 }
             },
         );
+    }
+
+    /// Opens the screen of `draft`, a corrected document (§7.7), with it on the form: it is put
+    /// there once the screen's catalogs are loaded, replacing what was being typed.
+    pub(super) fn open_corrected_document(&self, app: &AppWindow, draft: Draft) {
+        let kind = match &draft {
+            Draft::Document(form) => form.kind,
+            Draft::Expense(_) => DocumentKind::Expense,
+        };
+        let screen = match kind {
+            DocumentKind::Sale => Screen::Sales,
+            DocumentKind::Purchase => Screen::Purchases,
+            DocumentKind::Expense => Screen::Expenses,
+        };
+        app.set_current_screen(screen.key().into());
+        self.navigate(screen.key());
+        self.lock().documents.pending = Some(draft);
+    }
+
+    /// Puts `draft` on the form of the screen on view, if it is the screen of its kind: the
+    /// drop-downs point at its contact, account, products, categories and VAT by id (one that is
+    /// no longer offered shows the drop-down's first entry), and a later rate suggestion never
+    /// replaces its rate.
+    fn put_document(&self, app: &AppWindow, draft: &Draft) {
+        let documents = app.global::<Documents>();
+        let (date, contact_id, currency, rate, memo, payment) = match draft {
+            Draft::Document(form) => (
+                &form.date,
+                form.contact_id,
+                &form.currency,
+                &form.rate,
+                &form.memo,
+                &form.payment,
+            ),
+            Draft::Expense(form) => (
+                &form.date,
+                form.contact_id,
+                &form.currency,
+                &form.rate,
+                &form.memo,
+                &form.payment,
+            ),
+        };
+        let (contact_index, account_index, lines) = {
+            let mut inner = self.lock();
+            let data = &mut inner.documents;
+            let fits = match draft {
+                Draft::Document(form) => data.shown == Some(form.kind),
+                Draft::Expense(_) => data.shown == Some(DocumentKind::Expense),
+            };
+            if !fits {
+                return;
+            }
+            data.rate.typed();
+            data.credit = None;
+            let tax_index = |tax: TaxChoice| {
+                data.taxes
+                    .iter()
+                    .position(|item| *item == tax)
+                    .and_then(|index| i32::try_from(index).ok())
+                    .unwrap_or(0)
+            };
+            let lines: Vec<DocumentLine> = match draft {
+                Draft::Document(form) => form
+                    .lines
+                    .iter()
+                    .map(|line| DocumentLine {
+                        product_index: index_of(&data.product_ids, line.product_id, 1),
+                        quantity: line.quantity.as_str().into(),
+                        unit_price: line.unit_price.as_str().into(),
+                        tax_index: tax_index(line.tax),
+                        serials: line.serials.join(", ").into(),
+                        serial_tracked: line
+                            .product_id
+                            .filter(|id| data.product_ids.contains(id))
+                            .and_then(|id| data.products.iter().find(|product| product.id == id))
+                            .is_some_and(|product| product.serial_tracked),
+                        ..DocumentLine::default()
+                    })
+                    .collect(),
+                Draft::Expense(form) => form
+                    .lines
+                    .iter()
+                    .map(|line| DocumentLine {
+                        category_index: index_of(&data.category_ids, line.category_id, 1),
+                        description: line.description.as_str().into(),
+                        unit_price: line.subtotal.as_str().into(),
+                        tax_index: tax_index(line.tax),
+                        ..DocumentLine::default()
+                    })
+                    .collect(),
+            };
+            let account = match payment {
+                PaymentForm::Cash {
+                    money_account_id, ..
+                } => *money_account_id,
+                PaymentForm::Credit { .. } => None,
+            };
+            (
+                index_of(&data.contact_ids, contact_id, 1),
+                index_of(&data.account_ids, account, 0),
+                lines,
+            )
+        };
+        close_credit(app);
+        documents.set_date(date.as_str().into());
+        documents.set_currency(currency.as_str().into());
+        documents.set_rate(rate.as_str().into());
+        documents.set_memo(memo.as_str().into());
+        documents.set_contact_index(contact_index);
+        match payment {
+            PaymentForm::Cash { amount, .. } => {
+                documents.set_payment_index(0);
+                documents.set_account_index(account_index);
+                documents.set_amount(amount.as_str().into());
+                documents.set_due_date("".into());
+            }
+            PaymentForm::Credit { due_date } => {
+                documents.set_payment_index(1);
+                documents.set_account_index(0);
+                documents.set_amount("".into());
+                documents.set_due_date(due_date.as_str().into());
+            }
+        }
+        documents.set_lines(model(if lines.is_empty() {
+            vec![blank_line()]
+        } else {
+            lines
+        }));
+        documents.set_errors(DocumentErrors::default());
+        self.refresh_preview(app);
     }
 
     /// Another screen opened: loads and rate suggestions still running are dropped.

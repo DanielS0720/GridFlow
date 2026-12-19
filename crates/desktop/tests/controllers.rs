@@ -3,6 +3,7 @@ mod controllers {
     mod catalogs;
     mod documents;
     mod embedded;
+    mod operations;
     mod settlements;
     mod shell;
     mod startup;

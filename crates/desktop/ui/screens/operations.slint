@@ -1,0 +1,617 @@
+import { Button, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+import { DataTable } from "../widgets/data_table.slint";
+import { DateField } from "../widgets/date_field.slint";
+import { HelpButton } from "../widgets/help_button.slint";
+
+// A line of the operation shown, already formatted in its currency.
+export struct OperationLineRow {
+    description: string,
+    quantity: string,
+    unit-price: string,
+    subtotal: string,
+    tax: string,
+    total: string,
+}
+
+// Money of the operation shown: a money account and what entered or left it, or what a
+// settlement applied to an open item and the base value paid.
+export struct MoneyRow {
+    label: string,
+    amount: string,
+}
+
+// A line of the journal entry of the operation shown, in the base currency; a blank side is zero.
+export struct EntryRow {
+    account: string,
+    debit: string,
+    credit: string,
+}
+
+// The errors of the screen: `Messages.field-error` codes, empty for none. `form` and
+// `form-detail` are a `Messages.error-text` code and its fallback; `form-help` the help topic
+// that explains it.
+export struct OperationErrors {
+    from: string,
+    to: string,
+    date: string,
+    form: string,
+    form-detail: string,
+    form-help: string,
+}
+
+// What the operations screen shows, set from Rust (`controller::operations`). The drop-downs and
+// the rows are built and translated by Rust.
+export global Operations {
+    // The filters: "Any …" first, then the kinds, statuses and contacts in Rust's order.
+    in-out property <[string]> kind-names;
+    in-out property <int> kind-index;
+    in-out property <string> from;
+    in-out property <string> to;
+    in-out property <[string]> status-names;
+    in-out property <int> status-index;
+    in-out property <[string]> contact-names;
+    in-out property <int> contact-index;
+    in-out property <[[StandardListViewItem]]> rows;
+    // Any change drops the highlighted row.
+    in-out property <int> selection-epoch;
+    // There is another page after the rows shown.
+    in-out property <bool> has-more;
+
+    // The operation shown.
+    in-out property <bool> has-detail;
+    // `Messages.kind-text` and `Messages.label-text` keys.
+    in-out property <string> kind;
+    in-out property <string> status;
+    in-out property <string> date;
+    in-out property <string> contact;
+    in-out property <string> currency;
+    in-out property <string> rate;
+    in-out property <string> memo;
+    // It is the cancellation of another operation.
+    in-out property <bool> reverses;
+    in-out property <[OperationLineRow]> lines;
+    in-out property <[MoneyRow]> settlements;
+    in-out property <[MoneyRow]> movements;
+    in-out property <string> entry-date;
+    in-out property <[EntryRow]> entry;
+    in-out property <string> entry-debits;
+    in-out property <string> entry-credits;
+    // Why it cannot be cancelled (`Messages.error-text` code); empty when it can.
+    in-out property <string> blocked;
+    // "Correct" can open its form filled in.
+    in-out property <bool> can-correct;
+    // Its date is in a closed period: the cancellation is recorded on `cancel-date`.
+    in-out property <bool> period-closed;
+    in-out property <string> closed-through;
+    in-out property <string> cancel-date;
+    // The confirmation shown: `cancel`, `correct`, or empty.
+    in-out property <string> confirming;
+    // The date the last cancellation was recorded on; empty for none.
+    in-out property <string> result;
+    in-out property <OperationErrors> errors;
+
+    // A filter changed: `kind`, `from`, `to`, `status` or `contact`.
+    callback filter-edited(string);
+    callback load-more();
+    // Row `row` of the list was highlighted (-1: none).
+    callback select-row(int);
+    // Asks to confirm `cancel` or `correct`.
+    callback ask(string);
+    // The confirmation was dismissed.
+    callback keep();
+    // The confirmation was accepted.
+    callback confirm();
+}
+
+component FieldError inherits Text {
+    in property <string> code;
+    text: Messages.field-error(root.code);
+    color: Theme.cost-or-loss;
+    font-size: Theme.font-size-small;
+    wrap: word-wrap;
+}
+
+component Filter inherits VerticalLayout {
+    in property <string> label;
+    in property <string> field;
+    in property <[string]> model;
+    in-out property <int> current-index;
+
+    spacing: Theme.spacing-xs;
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+    }
+    ComboBox {
+        model: root.model;
+        current-index <=> root.current-index;
+        accessible-label: root.label;
+        selected => {
+            Operations.filter-edited(root.field);
+        }
+    }
+}
+
+component Section inherits Text {
+    font-weight: 700;
+    color: Theme.brand-secondary;
+}
+
+component Cell inherits Text {
+    in property <bool> number;
+    horizontal-alignment: root.number ? right : left;
+    vertical-alignment: center;
+    wrap: word-wrap;
+}
+
+component Fact inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: Theme.spacing-s;
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+        width: 120px;
+    }
+    Text {
+        text: root.value;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+    }
+}
+
+// The screen: the filters, the list with "Load more", and the operation shown with its entry and
+// its actions (always in view below it).
+export component OperationScreen inherits VerticalLayout {
+    in property <bool> busy;
+    in property <bool> can-write;
+
+    spacing: Theme.spacing-m;
+
+    HorizontalLayout {
+        spacing: Theme.spacing-m;
+        Filter {
+            label: @tr("Kind");
+            field: "kind";
+            model: Operations.kind-names;
+            current-index <=> Operations.kind-index;
+        }
+        DateField {
+            label: @tr("From");
+            text <=> Operations.from;
+            error: Operations.errors.from;
+            edited => {
+                Operations.filter-edited("from");
+            }
+        }
+        DateField {
+            label: @tr("To");
+            text <=> Operations.to;
+            error: Operations.errors.to;
+            edited => {
+                Operations.filter-edited("to");
+            }
+        }
+        Filter {
+            label: @tr("Status");
+            field: "status";
+            model: Operations.status-names;
+            current-index <=> Operations.status-index;
+        }
+        Filter {
+            label: @tr("Contact");
+            field: "contact";
+            model: Operations.contact-names;
+            current-index <=> Operations.contact-index;
+        }
+    }
+
+    HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: Theme.spacing-l;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: Theme.spacing-s;
+            DataTable {
+                vertical-stretch: 1;
+                min-height: 120px;
+                label: @tr("Operations");
+                empty-text: @tr("No operation matches these filters.");
+                columns: [
+                    { title: @tr("Date") },
+                    { title: @tr("Kind") },
+                    { title: @tr("Contact") },
+                    { title: @tr("Currency") },
+                    { title: @tr("Memo") },
+                    { title: @tr("Status") },
+                ];
+                rows: Operations.rows;
+                reset: Operations.selection-epoch;
+                current-row-changed(row) => {
+                    Operations.select-row(row);
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: Theme.spacing-s;
+                Text {
+                    text: @tr("{} shown", Operations.rows.length);
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+                if Operations.has-more: Button {
+                    text: @tr("Load more");
+                    accessible-label: self.text;
+                    clicked => {
+                        Operations.load-more();
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: Theme.spacing-s;
+
+            if !Operations.has-detail: Text {
+                text: @tr("Choose an operation in the list to see what it recorded.");
+                color: Theme.text-muted;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+                vertical-alignment: top;
+            }
+
+            if Operations.has-detail: ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding-right: Theme.spacing-l;
+                    spacing: Theme.spacing-s;
+                    alignment: start;
+
+                    Text {
+                        text: Messages.kind-text(Operations.kind);
+                        font-size: Theme.font-size-title;
+                        font-weight: 700;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                    Fact {
+                        label: @tr("Date");
+                        value: Operations.date;
+                    }
+                    Fact {
+                        label: @tr("Status");
+                        value: Messages.label-text(Operations.status);
+                    }
+                    if Operations.contact != "": Fact {
+                        label: @tr("Contact");
+                        value: Operations.contact;
+                    }
+                    Fact {
+                        label: @tr("Currency");
+                        value: Operations.rate == "" ? Operations.currency : @tr("{} at {}", Operations.currency, Operations.rate);
+                    }
+                    if Operations.memo != "": Fact {
+                        label: @tr("Memo");
+                        value: Operations.memo;
+                    }
+                    if Operations.reverses: Text {
+                        text: @tr("This is the cancellation of another operation: its entry reverses that operation's entry line by line.");
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                    }
+
+                    if Operations.lines.length > 0: Section {
+                        text: @tr("Lines");
+                    }
+                    if Operations.lines.length > 0: HorizontalLayout {
+                        spacing: Theme.spacing-s;
+                        Cell {
+                            horizontal-stretch: 3;
+                            text: @tr("Description");
+                            color: Theme.text-muted;
+                        }
+                        Cell {
+                            horizontal-stretch: 1;
+                            number: true;
+                            text: @tr("Quantity");
+                            color: Theme.text-muted;
+                        }
+                        Cell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: @tr("Unit price");
+                            color: Theme.text-muted;
+                        }
+                        Cell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: @tr("Subtotal");
+                            color: Theme.text-muted;
+                        }
+                        Cell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: @tr("VAT");
+                            color: Theme.text-muted;
+                        }
+                        Cell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: @tr("Total");
+                            color: Theme.text-muted;
+                        }
+                    }
+                    for line in Operations.lines: HorizontalLayout {
+                        spacing: Theme.spacing-s;
+                        Cell {
+                            horizontal-stretch: 3;
+                            text: line.description;
+                        }
+                        Cell {
+                            horizontal-stretch: 1;
+                            number: true;
+                            text: line.quantity;
+                        }
+                        Cell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: line.unit-price;
+                        }
+                        Cell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: line.subtotal;
+                        }
+                        Cell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: line.tax;
+                        }
+                        Cell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: line.total;
+                        }
+                    }
+
+                    if Operations.settlements.length > 0: Section {
+                        text: @tr("Applied to documents");
+                    }
+                    for settlement in Operations.settlements: HorizontalLayout {
+                        spacing: Theme.spacing-s;
+                        Cell {
+                            horizontal-stretch: 1;
+                            text: @tr("Applied: {}", settlement.label);
+                        }
+                        Cell {
+                            horizontal-stretch: 1;
+                            number: true;
+                            text: @tr("Value paid: {}", settlement.amount);
+                        }
+                    }
+
+                    if Operations.movements.length > 0: Section {
+                        text: @tr("Money accounts");
+                    }
+                    for movement in Operations.movements: HorizontalLayout {
+                        spacing: Theme.spacing-s;
+                        Cell {
+                            horizontal-stretch: 1;
+                            text: movement.label;
+                        }
+                        Cell {
+                            horizontal-stretch: 1;
+                            number: true;
+                            text: movement.amount;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.spacing-s;
+                        Section {
+                            text: @tr("Journal entries generated");
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: @tr("Dated {}, read-only", Operations.entry-date);
+                            color: Theme.text-muted;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.spacing-s;
+                        Cell {
+                            horizontal-stretch: 3;
+                            text: @tr("Account");
+                            color: Theme.text-muted;
+                        }
+                        Cell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: @tr("Debit");
+                            color: Theme.text-muted;
+                        }
+                        Cell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: @tr("Credit");
+                            color: Theme.text-muted;
+                        }
+                    }
+                    for line in Operations.entry: HorizontalLayout {
+                        spacing: Theme.spacing-s;
+                        Cell {
+                            horizontal-stretch: 3;
+                            text: line.account;
+                        }
+                        Cell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: line.debit;
+                        }
+                        Cell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: line.credit;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.spacing-s;
+                        Cell {
+                            horizontal-stretch: 3;
+                            text: @tr("Totals");
+                            font-weight: 700;
+                        }
+                        Cell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: Operations.entry-debits;
+                            font-weight: 700;
+                        }
+                        Cell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: Operations.entry-credits;
+                            font-weight: 700;
+                        }
+                    }
+                }
+            }
+
+            // What a cancellation does and the actions stay in view below the operation, however
+            // long it is.
+            if Operations.has-detail: VerticalLayout {
+                padding-right: Theme.spacing-l;
+                spacing: Theme.spacing-s;
+
+                if Operations.blocked != "": Text {
+                    text: Messages.error-text(Operations.blocked, "");
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                }
+                if Operations.blocked == "" && root.can-write && !Operations.period-closed: Text {
+                    text: @tr("A cancellation is recorded on the operation's own date, {}.", Operations.date);
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                }
+                if Operations.blocked == "" && root.can-write && Operations.period-closed: HorizontalLayout {
+                    spacing: Theme.spacing-s;
+                    Text {
+                        text: @tr("This operation is in a closed period (closed through {}). Its cancellation is recorded in the open period, on the date below.", Operations.closed-through);
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    HelpButton {
+                        topic: "period_close";
+                    }
+                }
+                if Operations.blocked == "" && root.can-write && Operations.period-closed: DateField {
+                    label: @tr("Cancellation date");
+                    text <=> Operations.cancel-date;
+                    error: Operations.errors.date;
+                }
+                if Operations.blocked == "" && root.can-write && !Operations.can-correct: Text {
+                    text: @tr("This kind of operation has no form to correct it here: cancel it, then record it again on its screen.");
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                }
+                if !root.can-write: Text {
+                    text: @tr("Your role can look at operations but not cancel or correct them.");
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                }
+
+                if Operations.result != "": Text {
+                    text: @tr("Cancelled. The reversal was recorded on {}.", Operations.result);
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                if Operations.errors.form != "": HorizontalLayout {
+                    spacing: Theme.spacing-s;
+                    Text {
+                        text: Messages.error-text(Operations.errors.form, Operations.errors.form-detail);
+                        color: Theme.cost-or-loss;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    if Operations.errors.form-help != "": HelpButton {
+                        topic: Operations.errors.form-help;
+                    }
+                }
+                if !Operations.period-closed && Operations.errors.date != "": FieldError {
+                    code: Operations.errors.date;
+                }
+
+                if Operations.confirming != "": Rectangle {
+                    background: Theme.surface;
+                    border-color: Theme.border;
+                    border-width: 1px;
+                    border-radius: 6px;
+                    VerticalLayout {
+                        padding: Theme.spacing-m;
+                        spacing: Theme.spacing-s;
+                        Text {
+                            text: Operations.confirming == "correct" ? @tr("GridFlow first cancels this operation: it records the opposite movement, linked to it, and nothing is deleted. Then it opens the form of this kind filled in with the same data, dated as the cancellation, so you can fix it and record it. If you leave that form without recording it, the operation stays cancelled.") : @tr("GridFlow records the opposite movement, linked to this operation, so it no longer counts. Nothing is deleted, and the operation stays in the list as cancelled.");
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: Theme.spacing-s;
+                            Button {
+                                text: @tr("Keep it");
+                                accessible-label: self.text;
+                                enabled: !root.busy;
+                                clicked => {
+                                    Operations.keep();
+                                }
+                            }
+                            Button {
+                                text: Operations.confirming == "correct" ? @tr("Cancel and open the form") : @tr("Yes, cancel it");
+                                accessible-label: self.text;
+                                primary: true;
+                                enabled: !root.busy;
+                                clicked => {
+                                    Operations.confirm();
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if root.can-write && Operations.confirming == "": HorizontalLayout {
+                    alignment: end;
+                    spacing: Theme.spacing-s;
+                    HelpButton {
+                        topic: "cancel_and_correct";
+                    }
+                    Button {
+                        text: @tr("Cancel operation");
+                        accessible-label: self.text;
+                        enabled: !root.busy && Operations.blocked == "";
+                        clicked => {
+                            Operations.ask("cancel");
+                        }
+                    }
+                    Button {
+                        text: @tr("Correct");
+                        accessible-label: self.text;
+                        primary: true;
+                        enabled: !root.busy && Operations.blocked == "" && Operations.can-correct;
+                        clicked => {
+                            Operations.ask("correct");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -939,12 +939,16 @@ impl Controller {
         if screen != Some(Screen::Opening) {
             self.leave_opening();
         }
+        if screen != Some(Screen::Operations) {
+            self.leave_operations();
+        }
         self.open_catalog(key);
         self.open_documents(key);
         self.open_settlements(key);
         self.open_adjustments(key);
         self.open_fixed_assets(key);
         self.open_opening(key);
+        self.open_operations(key);
     }
 
     /// Loads the catalog of the screen `key`, if it shows one; while it loads, the previous
