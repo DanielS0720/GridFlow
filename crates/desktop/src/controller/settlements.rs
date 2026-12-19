@@ -1,0 +1,1517 @@
+//! Collections, payments, transfers between money accounts and the owner's contributions and
+//! withdrawals: the forms, the checks made before anything is sent (only the rules the API itself
+//! applies), the open receivables and payables a collection or payment settles, and the screen.
+
+use std::collections::{HashMap, HashSet};
+
+use chrono::NaiveDate;
+use gridflow_api::ops::Warning;
+use gridflow_api::ops::money::{OwnerMovementRequest, TransferRequest};
+use gridflow_api::ops::settlement::{AllocationRequest, MAX_ALLOCATIONS, SettlementRequest};
+use gridflow_api::routes::contacts::ContactDto;
+use gridflow_api::routes::money_accounts::MoneyAccountDto;
+use gridflow_api::routes::open_items::OpenItemsQuery;
+use gridflow_api::routes::operations::{OperationDto, OperationsQuery};
+use gridflow_client::{ApiClient, ClientError};
+use gridflow_core::{Currency, ExchangeRate, Sign, format_amount};
+use gridflow_store::{OpenItemKind, OperationKind, OperationStatus};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, StandardListViewItem};
+use uuid::Uuid;
+
+use super::catalogs::copy;
+use super::documents::{
+    PAGE_LIMIT, PostError, PostedDocument, RECENT_LIMIT, RateGuard, contact_name, date_field,
+    id_at, index_of, left_behind, memo_field, model, operation_rows, refusal, suggest_rate, today,
+    warning_notes,
+};
+use super::startup::FormErrors;
+use super::{Controller, Screen, UiError, parse_money, resolve_error};
+use crate::{AppWindow, Messages, OpenItemLine, PostedWarning, SettlementErrors, Settlements};
+
+/// What the screen records.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Movement {
+    #[default]
+    Collection,
+    Payment,
+    Transfer,
+    OwnerContribution,
+    OwnerWithdrawal,
+}
+
+impl Movement {
+    /// Every movement, in the order of the screen's drop-down.
+    pub const ALL: [Movement; 5] = [
+        Movement::Collection,
+        Movement::Payment,
+        Movement::Transfer,
+        Movement::OwnerContribution,
+        Movement::OwnerWithdrawal,
+    ];
+
+    /// Its `Settlements.mode` and `Messages.label-text` key.
+    pub fn key(self) -> &'static str {
+        self.operation_kind().key()
+    }
+
+    /// The operations it records.
+    pub fn operation_kind(self) -> OperationKind {
+        match self {
+            Movement::Collection => OperationKind::Collection,
+            Movement::Payment => OperationKind::Payment,
+            Movement::Transfer => OperationKind::Transfer,
+            Movement::OwnerContribution => OperationKind::OwnerContribution,
+            Movement::OwnerWithdrawal => OperationKind::OwnerWithdrawal,
+        }
+    }
+
+    /// The open items it settles: receivables for a collection, payables for a payment.
+    pub fn item_kind(self) -> Option<OpenItemKind> {
+        match self {
+            Movement::Collection => Some(OpenItemKind::Receivable),
+            Movement::Payment => Some(OpenItemKind::Payable),
+            _ => None,
+        }
+    }
+
+    fn at(index: i32) -> Movement {
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| Movement::ALL.get(index).copied())
+            .unwrap_or_default()
+    }
+
+    fn index(self) -> i32 {
+        Movement::ALL
+            .iter()
+            .position(|movement| *movement == self)
+            .and_then(|index| i32::try_from(index).ok())
+            .unwrap_or(0)
+    }
+}
+
+/// An open receivable or payable, ready for the screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenItemRow {
+    pub id: Uuid,
+    /// The date of the sale, purchase, expense or opening that left it owing; `None` when that
+    /// operation was not found among the active ones.
+    pub document_date: Option<NaiveDate>,
+    /// The contact's name; empty when there is none.
+    pub contact: String,
+    pub currency: Currency,
+    /// What is still owed, in minor units of `currency`.
+    pub outstanding: i64,
+    pub due_date: Option<NaiveDate>,
+}
+
+/// How much of one open item a collection or payment settles, as typed in the item's currency;
+/// blank leaves the item out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AllocationForm {
+    pub open_item_id: Uuid,
+    pub amount: String,
+}
+
+/// A collection (receivables) or a payment (payables) as typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettlementForm {
+    pub kind: OpenItemKind,
+    /// `YYYY-MM-DD`.
+    pub date: String,
+    pub money_account_id: Option<Uuid>,
+    /// The money that moves, in the account's currency. Required when the account is in the base
+    /// currency and the items are not; when the account is in the items' currency it must equal
+    /// the sum of the allocations, and blank means that sum.
+    pub account_amount: String,
+    /// Only read when the account is in a foreign currency.
+    pub rate: String,
+    pub memo: String,
+    pub allocations: Vec<AllocationForm>,
+}
+
+/// A rate typed in `text`, or its error under `field`.
+fn rate_field(errors: &mut FormErrors, field: &str, text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() {
+        errors.add(field, "required");
+        None
+    } else if ExchangeRate::parse(text).is_err() {
+        errors.add(field, "invalid_rate");
+        None
+    } else {
+        Some(text.to_owned())
+    }
+}
+
+/// The money account `id` names under `field`: required, and one of `accounts`.
+fn account_field<'a>(
+    errors: &mut FormErrors,
+    field: &str,
+    id: Option<Uuid>,
+    accounts: &'a [MoneyAccountDto],
+) -> Option<&'a MoneyAccountDto> {
+    let Some(id) = id else {
+        errors.add(field, "required");
+        return None;
+    };
+    let account = accounts.iter().find(|account| account.id == id);
+    if account.is_none() {
+        errors.add(field, "unknown_account");
+    }
+    account
+}
+
+/// An amount typed in `text`, in `currency`, greater than zero, or its error under `field`.
+fn amount_field(
+    errors: &mut FormErrors,
+    field: &str,
+    text: &str,
+    currency: Currency,
+) -> Option<i64> {
+    parse_money(text, currency, Sign::Positive)
+        .map_err(|code| errors.add(field, code))
+        .ok()
+}
+
+fn allocation_key(index: usize) -> String {
+    format!("allocations[{index}].amount")
+}
+
+impl SettlementForm {
+    /// "Pay in full": every allocation gets what is still owed on its item.
+    pub fn pay_in_full(&mut self, rows: &[OpenItemRow]) {
+        for allocation in &mut self.allocations {
+            if let Some(row) = rows.iter().find(|row| row.id == allocation.open_item_id) {
+                allocation.amount = format_amount(row.outstanding, row.currency);
+            }
+        }
+    }
+
+    /// The allocations typed, read in their items' currencies (`rows`), with their errors keyed
+    /// `allocations[i].amount` (or `allocations` for the whole), and the items' currency when
+    /// they share one.
+    fn allocations(
+        &self,
+        errors: &mut FormErrors,
+        rows: &[OpenItemRow],
+    ) -> (Vec<AllocationRequest>, Option<Currency>) {
+        let mut allocations = Vec::new();
+        let mut currencies = HashSet::new();
+        let mut typed = 0;
+        for (index, allocation) in self.allocations.iter().enumerate() {
+            if allocation.amount.trim().is_empty() {
+                continue;
+            }
+            typed += 1;
+            let Some(row) = rows.iter().find(|row| row.id == allocation.open_item_id) else {
+                errors.add(allocation_key(index), "unknown_item");
+                continue;
+            };
+            currencies.insert(row.currency);
+            match parse_money(&allocation.amount, row.currency, Sign::Positive) {
+                Ok(amount) if amount > row.outstanding => {
+                    errors.add(allocation_key(index), "exceeds_outstanding");
+                }
+                Ok(amount) => allocations.push(AllocationRequest {
+                    open_item_id: row.id,
+                    amount,
+                }),
+                Err(code) => errors.add(allocation_key(index), code),
+            }
+        }
+        if typed == 0 {
+            errors.add("allocations", "no_allocations");
+        } else if typed > MAX_ALLOCATIONS {
+            errors.add("allocations", "too_many_allocations");
+        }
+        if currencies.len() > 1 {
+            errors.add("allocations", "mixed_currencies");
+        }
+        let currency = (currencies.len() == 1)
+            .then(|| currencies.into_iter().next())
+            .flatten();
+        (allocations, currency)
+    }
+
+    /// The request, or the fields to fix. Each allocation is read in its item's currency
+    /// (`rows`); the account amount in the account's (`accounts`). The amount and rate rules are
+    /// the API's: an account in the items' currency moves exactly the allocated sum (and takes a
+    /// rate when that currency is not the base currency `base`); an account in the base currency
+    /// paying foreign items needs the base amount paid and takes no rate (the API values the
+    /// difference as an exchange gain or loss and warns about a rate far from the last one); any
+    /// other account is refused.
+    pub fn to_request(
+        &self,
+        base: Currency,
+        accounts: &[MoneyAccountDto],
+        rows: &[OpenItemRow],
+    ) -> Result<SettlementRequest, FormErrors> {
+        let mut errors = FormErrors::default();
+        let date = date_field(&mut errors, "date", &self.date, true);
+        let account = account_field(
+            &mut errors,
+            "money_account_id",
+            self.money_account_id,
+            accounts,
+        );
+        let memo = memo_field(&mut errors, &self.memo);
+        let (allocations, document) = self.allocations(&mut errors, rows);
+        let mut amount = None;
+        let mut rate = None;
+        if let (Some(account), Some(document)) = (account, document) {
+            if account.currency == document {
+                let sum = allocations
+                    .iter()
+                    .try_fold(0_i64, |sum, allocation| sum.checked_add(allocation.amount));
+                amount = match sum {
+                    None => {
+                        errors.add("allocations", "too_large");
+                        None
+                    }
+                    Some(sum) if self.account_amount.trim().is_empty() => Some(sum),
+                    Some(sum) => amount_field(
+                        &mut errors,
+                        "account_amount",
+                        &self.account_amount,
+                        account.currency,
+                    )
+                    .filter(|typed| {
+                        let equal = *typed == sum;
+                        if !equal {
+                            errors.add("account_amount", "amount_mismatch");
+                        }
+                        equal
+                    }),
+                };
+                if document != base {
+                    rate = rate_field(&mut errors, "rate", &self.rate);
+                }
+            } else if account.currency == base {
+                amount = amount_field(&mut errors, "account_amount", &self.account_amount, base);
+            } else {
+                errors.add("money_account_id", "account_currency");
+            }
+        }
+        match (date, account, amount) {
+            (Some(date), Some(account), Some(amount)) if errors.is_empty() => {
+                Ok(SettlementRequest {
+                    date,
+                    money_account_id: account.id,
+                    amount,
+                    rate,
+                    memo,
+                    allocations,
+                })
+            }
+            _ => Err(errors),
+        }
+    }
+}
+
+/// Money moved from one money account to another, as typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferForm {
+    pub date: String,
+    pub from_account_id: Option<Uuid>,
+    pub to_account_id: Option<Uuid>,
+    /// In the sending account's currency.
+    pub amount_sent: String,
+    /// In the receiving account's currency; only read when the two currencies differ.
+    pub amount_received: String,
+    /// The sending currency's rate to the base currency; only read when neither account is in
+    /// the base currency (the API refuses it otherwise).
+    pub rate: String,
+    pub memo: String,
+}
+
+impl TransferForm {
+    /// The request, or the fields to fix, with the API's rules: two different accounts, the
+    /// amount received only between currencies, the rate only when neither account is in the
+    /// base currency `base`.
+    pub fn to_request(
+        &self,
+        base: Currency,
+        accounts: &[MoneyAccountDto],
+    ) -> Result<TransferRequest, FormErrors> {
+        let mut errors = FormErrors::default();
+        let date = date_field(&mut errors, "date", &self.date, true);
+        let from = account_field(
+            &mut errors,
+            "from_account_id",
+            self.from_account_id,
+            accounts,
+        );
+        let to = account_field(&mut errors, "to_account_id", self.to_account_id, accounts);
+        if let (Some(from), Some(to)) = (from, to)
+            && from.id == to.id
+        {
+            errors.add("to_account_id", "same_account");
+        }
+        let memo = memo_field(&mut errors, &self.memo);
+        let sent = from.and_then(|from| {
+            amount_field(&mut errors, "amount_sent", &self.amount_sent, from.currency)
+        });
+        let mut received = None;
+        let mut rate = None;
+        if let (Some(from), Some(to)) = (from, to) {
+            if from.currency != to.currency {
+                received = amount_field(
+                    &mut errors,
+                    "amount_received",
+                    &self.amount_received,
+                    to.currency,
+                );
+            }
+            if from.currency != base && to.currency != base {
+                rate = rate_field(&mut errors, "rate", &self.rate);
+            }
+        }
+        match (date, from, to, sent) {
+            (Some(date), Some(from), Some(to), Some(amount_sent)) if errors.is_empty() => {
+                Ok(TransferRequest {
+                    date,
+                    from_account_id: from.id,
+                    to_account_id: to.id,
+                    amount_sent,
+                    amount_received: received,
+                    rate,
+                    memo,
+                })
+            }
+            _ => Err(errors),
+        }
+    }
+}
+
+/// Which way the owner's money goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnerDirection {
+    /// Into the business.
+    Contribution,
+    /// Out of the business.
+    Withdrawal,
+}
+
+/// An owner contribution or withdrawal, as typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnerMovementForm {
+    pub direction: OwnerDirection,
+    pub date: String,
+    pub money_account_id: Option<Uuid>,
+    /// In the account's currency.
+    pub amount: String,
+    /// Only read when the account is not in the base currency.
+    pub rate: String,
+    pub memo: String,
+}
+
+impl OwnerMovementForm {
+    /// The request, or the fields to fix: the amount in the account's currency, and the rate
+    /// only for an account in a currency other than `base`.
+    pub fn to_request(
+        &self,
+        base: Currency,
+        accounts: &[MoneyAccountDto],
+    ) -> Result<OwnerMovementRequest, FormErrors> {
+        let mut errors = FormErrors::default();
+        let date = date_field(&mut errors, "date", &self.date, true);
+        let account = account_field(
+            &mut errors,
+            "money_account_id",
+            self.money_account_id,
+            accounts,
+        );
+        let memo = memo_field(&mut errors, &self.memo);
+        let amount = account.and_then(|account| {
+            amount_field(&mut errors, "amount", &self.amount, account.currency)
+        });
+        let rate = account
+            .filter(|account| account.currency != base)
+            .and_then(|_| rate_field(&mut errors, "rate", &self.rate));
+        match (date, account, amount) {
+            (Some(date), Some(account), Some(amount)) if errors.is_empty() => {
+                Ok(OwnerMovementRequest {
+                    date,
+                    money_account_id: account.id,
+                    amount,
+                    rate,
+                    memo,
+                })
+            }
+            _ => Err(errors),
+        }
+    }
+}
+
+/// Checks and records the collection or payment `form`; `rows` are the open items it may settle.
+/// A `422` about a date before the document it settles lands on the date (matched on the API's
+/// message, as for returns: the API has no code of its own for it).
+pub async fn post_settlement(
+    client: &ApiClient,
+    form: &SettlementForm,
+    base: Currency,
+    accounts: &[MoneyAccountDto],
+    rows: &[OpenItemRow],
+) -> Result<PostedDocument, PostError> {
+    let request = form
+        .to_request(base, accounts, rows)
+        .map_err(PostError::Invalid)?;
+    let response = match form.kind {
+        OpenItemKind::Receivable => client.collection(&request).await,
+        OpenItemKind::Payable => client.payment(&request).await,
+    };
+    response
+        .map(PostedDocument::from)
+        .map_err(|error| refusal(error, |_, _| None))
+}
+
+/// Checks and records the transfer `form`.
+pub async fn post_transfer(
+    client: &ApiClient,
+    form: &TransferForm,
+    base: Currency,
+    accounts: &[MoneyAccountDto],
+) -> Result<PostedDocument, PostError> {
+    let request = form
+        .to_request(base, accounts)
+        .map_err(PostError::Invalid)?;
+    client
+        .transfer(&request)
+        .await
+        .map(PostedDocument::from)
+        .map_err(|error| refusal(error, |_, _| None))
+}
+
+/// Checks and records the owner contribution or withdrawal `form`.
+pub async fn post_owner_movement(
+    client: &ApiClient,
+    form: &OwnerMovementForm,
+    base: Currency,
+    accounts: &[MoneyAccountDto],
+) -> Result<PostedDocument, PostError> {
+    let request = form
+        .to_request(base, accounts)
+        .map_err(PostError::Invalid)?;
+    let response = match form.direction {
+        OwnerDirection::Contribution => client.owner_contribution(&request).await,
+        OwnerDirection::Withdrawal => client.owner_withdrawal(&request).await,
+    };
+    response
+        .map(PostedDocument::from)
+        .map_err(|error| refusal(error, |_, _| None))
+}
+
+/// The most pages of operations read to find the dates of the open items' documents: a document
+/// older than the latest `DATE_PAGES × PAGE_LIMIT` active operations shows no date (its due date
+/// still shows), so one old open document never makes every load read the whole book.
+pub const DATE_PAGES: usize = 2;
+
+/// The dates of the operations `ids`, read from the list of active operations `page_size` at a
+/// time, newest first, until every one is found or `max_pages` were read. The list is not
+/// filtered by kind: payables come from purchases, expenses, fixed assets and the opening, and
+/// the API filters by one kind only.
+async fn operation_dates(
+    client: &ApiClient,
+    ids: &HashSet<Uuid>,
+    page_size: u32,
+    max_pages: usize,
+) -> Result<HashMap<Uuid, NaiveDate>, ClientError> {
+    let mut dates = HashMap::with_capacity(ids.len());
+    let mut cursor = None;
+    let mut pages = 0;
+    while dates.len() < ids.len() && pages < max_pages {
+        pages += 1;
+        let query = OperationsQuery {
+            kind: None,
+            from: None,
+            to: None,
+            status: Some(OperationStatus::Active),
+            contact_id: None,
+            limit: Some(page_size),
+            cursor,
+        };
+        let page = client.operations(&query).await?;
+        dates.extend(
+            page.operations
+                .iter()
+                .filter(|operation| ids.contains(&operation.id))
+                .map(|operation| (operation.id, operation.date)),
+        );
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    Ok(dates)
+}
+
+/// The open receivables or payables (`kind`), by due date as the API lists them, with the date of
+/// their document and the name of their contact.
+pub async fn open_item_rows(
+    client: &ApiClient,
+    kind: OpenItemKind,
+) -> Result<Vec<OpenItemRow>, ClientError> {
+    let contacts = client.contacts().await?.contacts;
+    rows_with(client, kind, &contacts, PAGE_LIMIT).await
+}
+
+/// [`open_item_rows`] with the contacts already loaded, reading the document dates `page_size`
+/// operations at a time, at most [`DATE_PAGES`] pages.
+async fn rows_with(
+    client: &ApiClient,
+    kind: OpenItemKind,
+    contacts: &[ContactDto],
+    page_size: u32,
+) -> Result<Vec<OpenItemRow>, ClientError> {
+    let query = OpenItemsQuery { kind, open: true };
+    let items = client.open_items(&query).await?.open_items;
+    let documents: HashSet<Uuid> = items.iter().map(|item| item.operation_id).collect();
+    let dates = operation_dates(client, &documents, page_size, DATE_PAGES).await?;
+    Ok(items
+        .iter()
+        .filter_map(|item| {
+            let currency = Currency::parse(&item.currency).ok()?;
+            Some(OpenItemRow {
+                id: item.id,
+                document_date: dates.get(&item.operation_id).copied(),
+                contact: contact_name(contacts, item.contact_id),
+                currency,
+                outstanding: item.outstanding,
+                due_date: item.due_date,
+            })
+        })
+        .collect())
+}
+
+/// The latest operations of `movement`, newest first.
+async fn recent_movements(
+    client: &ApiClient,
+    movement: Movement,
+) -> Result<Vec<OperationDto>, ClientError> {
+    let query = OperationsQuery {
+        kind: Some(movement.operation_kind()),
+        from: None,
+        to: None,
+        status: None,
+        contact_id: None,
+        limit: Some(RECENT_LIMIT),
+        cursor: None,
+    };
+    Ok(client.operations(&query).await?.operations)
+}
+
+/// What the screen loaded.
+#[derive(Debug, Default)]
+pub(super) struct SettlementData {
+    /// The screen was opened since the last sign-in; the lists are empty until its first load.
+    shown: bool,
+    movement: Movement,
+    accounts: Vec<MoneyAccountDto>,
+    contacts: Vec<ContactDto>,
+    rows: Vec<OpenItemRow>,
+    recent: Vec<OperationDto>,
+    /// The ids behind the account drop-downs, in order.
+    account_ids: Vec<Uuid>,
+    /// The ids of the items on screen, in order (the rows they were drawn from).
+    item_ids: Vec<Uuid>,
+    /// Counts loads; a load whose number is no longer current is dropped.
+    generation: u64,
+    rate: RateGuard,
+}
+
+/// A form read from the screen.
+enum Draft {
+    Settlement(SettlementForm, Vec<OpenItemRow>),
+    Transfer(TransferForm),
+    Owner(OwnerMovementForm),
+}
+
+/// What the screen asks for besides the date and the memo, from the chosen accounts.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Asked {
+    amount: Option<&'static str>,
+    received: Option<&'static str>,
+    rate: Option<&'static str>,
+}
+
+fn settlement_errors(errors: &FormErrors) -> SettlementErrors {
+    let get = |fields: &[&str]| {
+        fields
+            .iter()
+            .find_map(|field| errors.get(field))
+            .unwrap_or_default()
+            .into()
+    };
+    SettlementErrors {
+        date: get(&["date"]),
+        money_account: get(&["money_account_id", "from_account_id"]),
+        to_account: get(&["to_account_id"]),
+        amount: get(&["account_amount", "amount_sent", "amount"]),
+        received: get(&["amount_received"]),
+        rate: get(&["rate"]),
+        memo: get(&["memo"]),
+        allocations: get(&["allocations"]),
+        form: get(&["form"]),
+        form_detail: get(&["form_detail"]),
+    }
+}
+
+impl Controller {
+    pub(super) fn wire_settlements(&self, app: &AppWindow) {
+        let settlements = app.global::<Settlements>();
+        let this = self.clone();
+        settlements.on_edited(move |field| this.settlement_edited(&field));
+        let this = self.clone();
+        settlements
+            .on_edit_item(move |row, text| this.edit_settlement_item(row, Some(text.as_str())));
+        let this = self.clone();
+        settlements.on_fill_item(move |row| this.edit_settlement_item(row, None));
+        let this = self.clone();
+        settlements.on_fill_all(move || this.fill_all_items());
+        let this = self.clone();
+        settlements.on_post(move || this.post_settlement());
+        let this = self.clone();
+        settlements.on_clear(move || {
+            this.with_window(|app| {
+                this.new_settlement(app);
+                this.render_settlements(app);
+            });
+        });
+    }
+
+    /// The shell opened the screen `key`: the settlements screen loads its accounts, its open
+    /// items and its latest operations. Coming back keeps what was being typed.
+    pub(super) fn open_settlements(&self, key: &str) {
+        if Screen::from_key(key) != Some(Screen::Settlements) {
+            return;
+        }
+        let first = {
+            let mut inner = self.lock();
+            let data = &mut inner.settlements;
+            !std::mem::replace(&mut data.shown, true)
+        };
+        if first {
+            self.with_window(|app| {
+                self.new_settlement(app);
+                self.render_settlements(app);
+            });
+        }
+        self.load_settlements();
+    }
+
+    /// Loads what the movement on screen needs; a load that ends after another one started, the
+    /// screen was left or the movement changed is dropped.
+    fn load_settlements(&self) {
+        let Some((client, mode, shell)) = self.signed_in() else {
+            return;
+        };
+        let (generation, movement) = {
+            let mut inner = self.lock();
+            let data = &mut inner.settlements;
+            data.generation += 1;
+            (data.generation, data.movement)
+        };
+        let secrets = self.secrets();
+        let used_token = client.token();
+        let this = self.clone();
+        self.bridge.spawn_ui(
+            async move {
+                let loaded = async {
+                    let (accounts, contacts, recent) = tokio::try_join!(
+                        client.money_accounts(),
+                        client.contacts(),
+                        recent_movements(&client, movement),
+                    )?;
+                    let rows = match movement.item_kind() {
+                        Some(kind) => {
+                            rows_with(&client, kind, &contacts.contacts, PAGE_LIMIT).await?
+                        }
+                        None => Vec::new(),
+                    };
+                    Ok((accounts, contacts, rows, recent))
+                };
+                loaded.await.map_err(|error: ClientError| {
+                    resolve_error(&error, used_token.as_deref(), secrets.as_ref(), &mode)
+                })
+            },
+            move |result| {
+                if !this.is_current(shell) || this.lock().settlements.generation != generation {
+                    return;
+                }
+                match result {
+                    Ok((accounts, contacts, rows, recent)) => {
+                        {
+                            let mut inner = this.lock();
+                            let data = &mut inner.settlements;
+                            data.accounts = accounts.money_accounts;
+                            data.contacts = contacts.contacts;
+                            data.rows = rows;
+                            data.recent = recent;
+                        }
+                        this.with_window(|app| {
+                            this.render_settlements(app);
+                            this.ask_for_settlement_rate(app);
+                        });
+                    }
+                    Err(error) => this.fail(error),
+                }
+            },
+        );
+    }
+
+    /// Another screen opened: loads and rate suggestions still running are dropped.
+    pub(super) fn leave_settlements(&self) {
+        let mut inner = self.lock();
+        inner.settlements.generation += 1;
+        inner.settlements.rate.invalidate();
+    }
+
+    /// Empties the screen: after a sign-out.
+    pub(super) fn reset_settlements(&self, app: &AppWindow) {
+        {
+            let mut inner = self.lock();
+            let data = &mut inner.settlements;
+            let generation = data.generation + 1;
+            let mut rate = std::mem::take(&mut data.rate);
+            rate.invalidate();
+            *data = SettlementData {
+                generation,
+                rate,
+                ..SettlementData::default()
+            };
+        }
+        let settlements = app.global::<Settlements>();
+        settlements.set_mode_names(ModelRc::default());
+        settlements.set_mode_index(0);
+        settlements.set_mode(Movement::default().key().into());
+        settlements.set_account_names(ModelRc::default());
+        settlements.set_items(ModelRc::default());
+        settlements.set_recent_rows(ModelRc::default());
+        settlements.set_errors(SettlementErrors::default());
+    }
+
+    /// Puts a new, empty form for the movement on screen: today, nothing applied.
+    fn new_settlement(&self, app: &AppWindow) {
+        let base = self.base_currency().map(|base| base.code()).unwrap_or("");
+        self.lock().settlements.rate.invalidate();
+        let settlements = app.global::<Settlements>();
+        settlements.set_base_currency(base.into());
+        settlements.set_date(today().into());
+        settlements.set_memo("".into());
+        settlements.set_amount("".into());
+        settlements.set_received("".into());
+        settlements.set_rate("".into());
+        let items = settlements.get_items();
+        for row in 0..items.row_count() {
+            if let Some(mut item) = items.row_data(row) {
+                item.amount = "".into();
+                item.amount_error = "".into();
+                items.set_row_data(row, item);
+            }
+        }
+        settlements.set_errors(SettlementErrors::default());
+    }
+
+    /// Puts the loaded accounts, items and operations on screen, translated into the current
+    /// language, keeping the chosen accounts and the typed amounts by id.
+    pub(super) fn render_settlements(&self, app: &AppWindow) {
+        let messages = app.global::<Messages>();
+        let label = |key: &str| messages.invoke_label_text(key.into());
+        let settlements = app.global::<Settlements>();
+        let typed: Vec<OpenItemLine> = settlements.get_items().iter().collect();
+        let mut inner = self.lock();
+        let data = &mut inner.settlements;
+        if !data.shown {
+            return;
+        }
+        let from = id_at(&data.account_ids, settlements.get_account_index(), 0);
+        let to = id_at(&data.account_ids, settlements.get_to_account_index(), 0);
+        let typed: HashMap<Uuid, (SharedString, SharedString)> = data
+            .item_ids
+            .iter()
+            .zip(&typed)
+            .map(|(id, item)| (*id, (item.amount.clone(), item.amount_error.clone())))
+            .collect();
+        let accounts: Vec<&MoneyAccountDto> = data.accounts.iter().filter(|a| a.active).collect();
+        data.account_ids = accounts.iter().map(|account| account.id).collect();
+        let account_names: Vec<SharedString> = accounts
+            .iter()
+            .map(|account| format!("{} ({})", account.name, account.currency.code()).into())
+            .collect();
+        data.item_ids = data.rows.iter().map(|row| row.id).collect();
+        let items: Vec<OpenItemLine> = data
+            .rows
+            .iter()
+            .map(|row| OpenItemLine {
+                document_date: row
+                    .document_date
+                    .map(|date| date.to_string())
+                    .unwrap_or_else(|| "—".to_owned())
+                    .into(),
+                due_date: row
+                    .due_date
+                    .map(|date| date.to_string())
+                    .unwrap_or_default()
+                    .into(),
+                contact: row.contact.as_str().into(),
+                currency: row.currency.code().into(),
+                outstanding: format_amount(row.outstanding, row.currency).into(),
+                amount: typed
+                    .get(&row.id)
+                    .map(|(amount, _)| amount.clone())
+                    .unwrap_or_default(),
+                amount_error: typed
+                    .get(&row.id)
+                    .map(|(_, error)| error.clone())
+                    .unwrap_or_default(),
+            })
+            .collect();
+        let recent: Vec<ModelRc<StandardListViewItem>> =
+            operation_rows(&data.recent, &data.contacts)
+                .into_iter()
+                .map(|row| {
+                    model(vec![
+                        StandardListViewItem::from(SharedString::from(row.date)),
+                        StandardListViewItem::from(SharedString::from(row.contact)),
+                        StandardListViewItem::from(SharedString::from(row.currency)),
+                        StandardListViewItem::from(SharedString::from(row.memo)),
+                        StandardListViewItem::from(label(row.status_key)),
+                    ])
+                })
+                .collect();
+        let from_index = index_of(&data.account_ids, from, 0);
+        let to_index = index_of(&data.account_ids, to, 0);
+        let movement = data.movement;
+        drop(inner);
+
+        settlements.set_mode_names(model(
+            Movement::ALL
+                .iter()
+                .map(|movement| label(movement.key()))
+                .collect(),
+        ));
+        settlements.set_mode_index(movement.index());
+        settlements.set_mode(movement.key().into());
+        settlements.set_account_names(model(account_names));
+        settlements.set_account_index(from_index);
+        settlements.set_to_account_index(to_index);
+        settlements.set_items(model(items));
+        settlements.set_recent_rows(model(recent));
+        self.refresh_settlement(app);
+    }
+
+    /// The account chosen in the drop-down at `index`, if any.
+    fn settlement_account(&self, index: i32) -> Option<MoneyAccountDto> {
+        let inner = self.lock();
+        let data = &inner.settlements;
+        id_at(&data.account_ids, index, 0)
+            .and_then(|id| data.accounts.iter().find(|account| account.id == id))
+            .and_then(copy)
+    }
+
+    /// The currency of the items that have an amount typed, or of every item when none has one,
+    /// when they share one.
+    fn items_currency(&self, app: &AppWindow) -> Option<Currency> {
+        let typed: Vec<OpenItemLine> = app.global::<Settlements>().get_items().iter().collect();
+        let inner = self.lock();
+        let rows = &inner.settlements.rows;
+        let mut chosen: HashSet<Currency> = rows
+            .iter()
+            .zip(&typed)
+            .filter(|(_, item)| !item.amount.trim().is_empty())
+            .map(|(row, _)| row.currency)
+            .collect();
+        if chosen.is_empty() {
+            chosen = rows.iter().map(|row| row.currency).collect();
+        }
+        (chosen.len() == 1)
+            .then(|| chosen.into_iter().next())
+            .flatten()
+    }
+
+    /// What the form asks for, from the movement, the chosen accounts and the base currency.
+    fn asked(&self, app: &AppWindow) -> Asked {
+        let settlements = app.global::<Settlements>();
+        let movement = self.lock().settlements.movement;
+        let Some(base) = self.base_currency() else {
+            return Asked::default();
+        };
+        let from = self
+            .settlement_account(settlements.get_account_index())
+            .map(|account| account.currency);
+        match movement {
+            Movement::Collection | Movement::Payment => {
+                let documents = self.items_currency(app);
+                // Only what the API takes for this account and these items: a rate for a
+                // foreign account in the items' currency, the base amount for a base-currency
+                // account paying foreign items.
+                match (from, documents) {
+                    (Some(account), Some(documents)) if account != documents && account == base => {
+                        Asked {
+                            amount: Some(account.code()),
+                            ..Asked::default()
+                        }
+                    }
+                    (Some(account), Some(documents)) if account == documents && account != base => {
+                        Asked {
+                            rate: Some(account.code()),
+                            ..Asked::default()
+                        }
+                    }
+                    _ => Asked::default(),
+                }
+            }
+            Movement::Transfer => {
+                let to = self
+                    .settlement_account(settlements.get_to_account_index())
+                    .map(|account| account.currency);
+                let received = match (from, to) {
+                    (Some(from), Some(to)) if from != to => Some(to.code()),
+                    _ => None,
+                };
+                let rate = match (from, to) {
+                    (Some(from), Some(to)) if from != base && to != base => Some(from.code()),
+                    _ => None,
+                };
+                Asked {
+                    amount: Some(from.map(|from| from.code()).unwrap_or("")),
+                    received,
+                    rate,
+                }
+            }
+            Movement::OwnerContribution | Movement::OwnerWithdrawal => Asked {
+                amount: Some(from.map(|from| from.code()).unwrap_or("")),
+                received: None,
+                rate: from.filter(|from| *from != base).map(|from| from.code()),
+            },
+        }
+    }
+
+    /// Shows the fields the form asks for and the sum applied.
+    fn refresh_settlement(&self, app: &AppWindow) {
+        let settlements = app.global::<Settlements>();
+        let asked = self.asked(app);
+        settlements.set_show_amount(asked.amount.is_some());
+        settlements.set_amount_currency(asked.amount.unwrap_or("").into());
+        settlements.set_show_received(asked.received.is_some());
+        settlements.set_received_currency(asked.received.unwrap_or("").into());
+        settlements.set_show_rate(asked.rate.is_some());
+        settlements.set_rate_currency(asked.rate.unwrap_or("").into());
+        let allocated = self.read_settlement(app).and_then(|draft| match draft {
+            Draft::Settlement(form, rows) => {
+                let mut errors = FormErrors::default();
+                let (allocations, currency) = form.allocations(&mut errors, &rows);
+                let sum = allocations
+                    .iter()
+                    .try_fold(0_i64, |sum, allocation| sum.checked_add(allocation.amount));
+                match (errors.is_empty(), currency, sum) {
+                    (true, Some(currency), Some(sum)) => Some(format!(
+                        "{} {}",
+                        format_amount(sum, currency),
+                        currency.code()
+                    )),
+                    _ => None,
+                }
+            }
+            _ => None,
+        });
+        settlements.set_allocated_text(allocated.unwrap_or_else(|| "—".to_owned()).into());
+    }
+
+    /// The amounts changed: the fields asked for follow the items' currency, and a rate field
+    /// that just appeared asks for a suggestion.
+    fn refresh_and_ask(&self, app: &AppWindow) {
+        let had_rate = app.global::<Settlements>().get_show_rate();
+        self.refresh_settlement(app);
+        if !had_rate && app.global::<Settlements>().get_show_rate() {
+            self.ask_for_settlement_rate(app);
+        }
+    }
+
+    /// A field changed: another movement starts a new form and loads what it needs; the fields
+    /// asked for follow the accounts; a new date or account asks for a suggested rate.
+    fn settlement_edited(&self, field: &str) {
+        let Some(app) = self.window.upgrade() else {
+            return;
+        };
+        let settlements = app.global::<Settlements>();
+        match field {
+            "mode" => {
+                let movement = Movement::at(settlements.get_mode_index());
+                let changed = {
+                    let mut inner = self.lock();
+                    let data = &mut inner.settlements;
+                    let changed = data.movement != movement;
+                    if changed {
+                        data.movement = movement;
+                        data.rows.clear();
+                        data.recent.clear();
+                    }
+                    changed
+                };
+                if changed {
+                    settlements.set_mode(movement.key().into());
+                    settlements.set_items(ModelRc::default());
+                    self.new_settlement(&app);
+                    self.render_settlements(&app);
+                    self.load_settlements();
+                }
+            }
+            "rate" => self.lock().settlements.rate.typed(),
+            "date" | "account" | "to_account" => {
+                self.refresh_settlement(&app);
+                self.ask_for_settlement_rate(&app);
+            }
+            _ => {}
+        }
+        self.refresh_settlement(&app);
+    }
+
+    /// Asks for the suggested rate (§7.2) of the currency the form asks a rate for, on its date,
+    /// unless the user typed one. A suggestion that comes back after the date, the accounts or
+    /// the rate changed again is dropped ([`RateGuard`]).
+    fn ask_for_settlement_rate(&self, app: &AppWindow) {
+        let settlements = app.global::<Settlements>();
+        let (request, movement) = {
+            let mut inner = self.lock();
+            let data = &mut inner.settlements;
+            (data.rate.ask(), data.movement)
+        };
+        if request.clear_suggestion {
+            settlements.set_rate("".into());
+        }
+        if !settlements.get_show_rate() || !settlements.get_rate().trim().is_empty() {
+            return;
+        }
+        let Ok(currency) = Currency::parse(settlements.get_rate_currency().as_str()) else {
+            return;
+        };
+        let Ok(date) = NaiveDate::parse_from_str(settlements.get_date().trim(), "%Y-%m-%d") else {
+            return;
+        };
+        let Some((client, _, shell)) = self.signed_in() else {
+            return;
+        };
+        let this = self.clone();
+        self.bridge.spawn_ui(
+            async move { suggest_rate(&client, currency.code(), date).await },
+            move |rate| {
+                let Some(rate) = rate else {
+                    return;
+                };
+                if !this.is_current(shell) {
+                    return;
+                }
+                this.with_window(|app| {
+                    let settlements = app.global::<Settlements>();
+                    let field = settlements.get_rate();
+                    let accepted = {
+                        let mut inner = this.lock();
+                        let data = &mut inner.settlements;
+                        data.shown
+                            && data.movement == movement
+                            && data.rate.accept(request.ticket, &field)
+                    };
+                    if accepted {
+                        settlements.set_rate(rate.into());
+                    }
+                });
+            },
+        );
+    }
+
+    /// The user typed `text` as the amount applied to item `row`, or asked for its whole
+    /// outstanding amount (`None`).
+    fn edit_settlement_item(&self, row: i32, text: Option<&str>) {
+        let Some(app) = self.window.upgrade() else {
+            return;
+        };
+        let items = app.global::<Settlements>().get_items();
+        let Some((index, mut item)) = usize::try_from(row)
+            .ok()
+            .and_then(|index| Some((index, items.row_data(index)?)))
+        else {
+            return;
+        };
+        let amount = match text {
+            Some(text) => text.to_owned(),
+            None => {
+                let inner = self.lock();
+                let data = &inner.settlements;
+                let Some(row) = data
+                    .item_ids
+                    .get(index)
+                    .and_then(|id| data.rows.iter().find(|row| row.id == *id))
+                else {
+                    return;
+                };
+                format_amount(row.outstanding, row.currency)
+            }
+        };
+        item.amount = amount.into();
+        item.amount_error = "".into();
+        items.set_row_data(index, item);
+        self.refresh_and_ask(&app);
+    }
+
+    /// "Everything in full": every item gets its whole outstanding amount.
+    fn fill_all_items(&self) {
+        let Some(app) = self.window.upgrade() else {
+            return;
+        };
+        let Some(Draft::Settlement(mut form, rows)) = self.read_settlement(&app) else {
+            return;
+        };
+        let currency_of = |id: Uuid| rows.iter().find(|row| row.id == id).map(|row| row.currency);
+        // One payment settles items of one currency: the currency of the first item with an
+        // amount, or of the first item.
+        let currency = form
+            .allocations
+            .iter()
+            .find(|allocation| !allocation.amount.trim().is_empty())
+            .or(form.allocations.first())
+            .and_then(|allocation| currency_of(allocation.open_item_id));
+        form.pay_in_full(&rows);
+        let items = app.global::<Settlements>().get_items();
+        for (index, allocation) in form.allocations.iter().enumerate() {
+            if currency_of(allocation.open_item_id) != currency {
+                continue;
+            }
+            if let Some(mut item) = items.row_data(index) {
+                item.amount = allocation.amount.as_str().into();
+                item.amount_error = "".into();
+                items.set_row_data(index, item);
+            }
+        }
+        self.refresh_and_ask(&app);
+    }
+
+    /// The form on screen, with only the fields it asks for.
+    fn read_settlement(&self, app: &AppWindow) -> Option<Draft> {
+        let settlements = app.global::<Settlements>();
+        let typed: Vec<OpenItemLine> = settlements.get_items().iter().collect();
+        let inner = self.lock();
+        let data = &inner.settlements;
+        if !data.shown {
+            return None;
+        }
+        let shown = |show: bool, text: SharedString| -> String {
+            if show { text.into() } else { String::new() }
+        };
+        let account = id_at(&data.account_ids, settlements.get_account_index(), 0);
+        let date: String = settlements.get_date().into();
+        let memo: String = settlements.get_memo().into();
+        let rate = shown(settlements.get_show_rate(), settlements.get_rate());
+        let amount = shown(settlements.get_show_amount(), settlements.get_amount());
+        let draft = match data.movement {
+            Movement::Collection | Movement::Payment => {
+                let kind = data.movement.item_kind()?;
+                let allocations = data
+                    .item_ids
+                    .iter()
+                    .zip(&typed)
+                    .map(|(id, item)| AllocationForm {
+                        open_item_id: *id,
+                        amount: item.amount.as_str().into(),
+                    })
+                    .collect();
+                Draft::Settlement(
+                    SettlementForm {
+                        kind,
+                        date,
+                        money_account_id: account,
+                        account_amount: amount,
+                        rate,
+                        memo,
+                        allocations,
+                    },
+                    data.rows.clone(),
+                )
+            }
+            Movement::Transfer => Draft::Transfer(TransferForm {
+                date,
+                from_account_id: account,
+                to_account_id: id_at(&data.account_ids, settlements.get_to_account_index(), 0),
+                amount_sent: amount,
+                amount_received: shown(settlements.get_show_received(), settlements.get_received()),
+                rate,
+                memo,
+            }),
+            Movement::OwnerContribution | Movement::OwnerWithdrawal => {
+                Draft::Owner(OwnerMovementForm {
+                    direction: if data.movement == Movement::OwnerContribution {
+                        OwnerDirection::Contribution
+                    } else {
+                        OwnerDirection::Withdrawal
+                    },
+                    date,
+                    money_account_id: account,
+                    amount,
+                    rate,
+                    memo,
+                })
+            }
+        };
+        Some(draft)
+    }
+
+    /// Shows `errors` on the fields and on each item.
+    fn show_settlement_errors(&self, app: &AppWindow, errors: &FormErrors) {
+        let settlements = app.global::<Settlements>();
+        settlements.set_errors(settlement_errors(errors));
+        let items = settlements.get_items();
+        for row in 0..items.row_count() {
+            if let Some(mut item) = items.row_data(row) {
+                item.amount_error = errors
+                    .get(&format!("allocations[{row}].amount"))
+                    .unwrap_or_default()
+                    .into();
+                items.set_row_data(row, item);
+            }
+        }
+    }
+
+    /// Shows the warnings of a posted movement: a rate far from the last one, an account left
+    /// below zero (also by an owner withdrawal).
+    fn show_settlement_warnings(&self, app: &AppWindow, warnings: &[Warning]) {
+        let notes = warning_notes(warnings, &[], &self.lock().settlements.accounts);
+        app.set_warnings(model(
+            notes
+                .into_iter()
+                .map(|note| PostedWarning {
+                    code: note.code.into(),
+                    detail: note.detail.into(),
+                    topic: note.help_topic.into(),
+                })
+                .collect(),
+        ));
+    }
+
+    /// Records the form on screen, like [`Controller::post_document`]: `busy` guards a second
+    /// click, the warnings are shown, a new form starts and the lists reload; a refusal that comes
+    /// back after the user left the screen is a toast.
+    fn post_settlement(&self) {
+        let Some(app) = self.window.upgrade() else {
+            return;
+        };
+        if app.get_busy() || !app.get_can_write() {
+            return;
+        }
+        let Some((client, mode, shell)) = self.signed_in() else {
+            return;
+        };
+        let Some(base) = self.base_currency() else {
+            return;
+        };
+        let Some(draft) = self.read_settlement(&app) else {
+            return;
+        };
+        let (movement, accounts) = {
+            let inner = self.lock();
+            let data = &inner.settlements;
+            (
+                data.movement,
+                data.accounts.iter().filter_map(copy).collect::<Vec<_>>(),
+            )
+        };
+        self.show_settlement_errors(&app, &FormErrors::default());
+        app.set_busy(true);
+        let secrets = self.secrets();
+        let used_token = client.token();
+        let this = self.clone();
+        self.bridge.spawn_ui(
+            async move {
+                let posted = match &draft {
+                    Draft::Settlement(form, rows) => {
+                        post_settlement(&client, form, base, &accounts, rows).await
+                    }
+                    Draft::Transfer(form) => post_transfer(&client, form, base, &accounts).await,
+                    Draft::Owner(form) => post_owner_movement(&client, form, base, &accounts).await,
+                };
+                match posted {
+                    Ok(posted) => Ok(posted),
+                    Err(PostError::Invalid(errors)) => Err(Err(errors)),
+                    Err(PostError::Failed(error)) => Err(Ok(resolve_error(
+                        &error,
+                        used_token.as_deref(),
+                        secrets.as_ref(),
+                        &mode,
+                    ))),
+                }
+            },
+            move |result: Result<PostedDocument, Result<UiError, FormErrors>>| {
+                if !this.is_current(shell) {
+                    return;
+                }
+                let Some(app) = this.window.upgrade() else {
+                    return;
+                };
+                app.set_busy(false);
+                let still_shown = {
+                    let inner = this.lock();
+                    inner.settlements.shown && inner.settlements.movement == movement
+                };
+                let on_screen = still_shown
+                    && Screen::from_key(&app.get_current_screen()) == Some(Screen::Settlements);
+                match result {
+                    Ok(posted) => {
+                        this.show_settlement_warnings(&app, &posted.warnings);
+                        if still_shown {
+                            // The settled rows are gone until the reload lands, so they cannot
+                            // be posted twice.
+                            this.lock().settlements.rows.clear();
+                            this.new_settlement(&app);
+                            this.render_settlements(&app);
+                            if on_screen {
+                                this.load_settlements();
+                            }
+                        }
+                    }
+                    Err(Err(errors)) => {
+                        if still_shown {
+                            this.show_settlement_errors(&app, &errors);
+                        }
+                        if on_screen {
+                            // A refusal may come from items settled or cancelled meanwhile: the
+                            // reload keeps the typed amounts and their errors by id.
+                            this.load_settlements();
+                        } else {
+                            this.fail(left_behind(&errors));
+                        }
+                    }
+                    Err(Ok(error)) => this.fail(error),
+                }
+            },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::controller::catalogs::{
+        MoneyAccountForm, ProductForm, create_money_account, create_product,
+    };
+    use crate::controller::documents::{
+        DocumentForm, DocumentKind, LineForm, PaymentForm, TaxChoice, post_document,
+    };
+    use crate::controller::startup::{Backend, SetupForm, connect, setup};
+    use crate::prefs::Mode;
+    use crate::secrets::MemoryStore;
+    use gridflow_store::MoneyAccountKind;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn document_dates_stop_after_the_page_cap() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mode = Mode::Local {
+            database: dir.path().join("books.db"),
+        };
+        let (backend, client, _) = connect(&mode, &MemoryStore::new(), None).await;
+        let form = SetupForm {
+            business_name: "Ferretería López".into(),
+            base_currency: "MXN".into(),
+            locale: "es".into(),
+            username: "daniel".into(),
+            display_name: "Daniel Suárez".into(),
+            password: "correct horse battery".into(),
+            password_again: "correct horse battery".into(),
+        };
+        let client = setup(&client, &form).await.unwrap().client;
+        let mxn = Currency::parse("MXN").unwrap();
+        let drill = create_product(
+            &client,
+            &ProductForm {
+                name: "Taladro".into(),
+                unit: "pza".into(),
+                ..ProductForm::default()
+            },
+        )
+        .await
+        .unwrap();
+        let till = create_money_account(
+            &client,
+            &MoneyAccountForm {
+                name: "Caja".into(),
+                kind: MoneyAccountKind::Cash,
+                currency: "MXN".into(),
+                active: true,
+            },
+        )
+        .await
+        .unwrap();
+        let purchase = DocumentForm {
+            kind: DocumentKind::Purchase,
+            date: "2026-03-01".into(),
+            contact_id: None,
+            currency: "MXN".into(),
+            rate: String::new(),
+            memo: String::new(),
+            payment: PaymentForm::Credit {
+                due_date: String::new(),
+            },
+            lines: vec![LineForm {
+                product_id: Some(drill),
+                quantity: "1".into(),
+                unit_price: "100.00".into(),
+                tax: TaxChoice::Rate(1600),
+                serials: Vec::new(),
+            }],
+        };
+        let products = client.products().await.unwrap().products;
+        let bought = post_document(&client, &purchase, mxn, &products, &[])
+            .await
+            .unwrap();
+        let accounts = client.money_accounts().await.unwrap().money_accounts;
+        for day in ["2026-03-02", "2026-03-03"] {
+            let contribution = OwnerMovementForm {
+                direction: OwnerDirection::Contribution,
+                date: day.into(),
+                money_account_id: Some(till),
+                amount: "10.00".into(),
+                rate: String::new(),
+                memo: String::new(),
+            };
+            post_owner_movement(&client, &contribution, mxn, &accounts)
+                .await
+                .unwrap();
+        }
+
+        let rows = rows_with(&client, OpenItemKind::Payable, &[], 1)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].document_date, None);
+        assert_eq!(rows[0].outstanding, 11_600);
+
+        let ids = HashSet::from([bought.operation_id]);
+        let found = operation_dates(&client, &ids, 1, DATE_PAGES + 1)
+            .await
+            .unwrap();
+        assert_eq!(
+            found.get(&bought.operation_id),
+            NaiveDate::from_ymd_opt(2026, 3, 1).as_ref()
+        );
+        let rows = rows_with(&client, OpenItemKind::Payable, &[], PAGE_LIMIT)
+            .await
+            .unwrap();
+        assert_eq!(rows[0].document_date, NaiveDate::from_ymd_opt(2026, 3, 1));
+
+        if let Some(Backend::Local(api)) = backend {
+            api.stop().await.unwrap();
+        }
+    }
+
+    #[test]
+    fn movements_map_to_drop_down_indices_and_keys() {
+        for (index, movement) in Movement::ALL.iter().enumerate() {
+            assert_eq!(Movement::at(i32::try_from(index).unwrap()), *movement);
+            assert_eq!(movement.index(), i32::try_from(index).unwrap());
+        }
+        assert_eq!(Movement::at(-1), Movement::Collection);
+        assert_eq!(Movement::at(9), Movement::Collection);
+        assert_eq!(Movement::OwnerWithdrawal.key(), "owner_withdrawal");
+        assert_eq!(Movement::Payment.item_kind(), Some(OpenItemKind::Payable));
+        assert_eq!(Movement::Transfer.item_kind(), None);
+    }
+}

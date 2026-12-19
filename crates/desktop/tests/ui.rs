@@ -5,6 +5,7 @@ mod ui {
     mod about;
     mod i18n;
     mod sale;
+    mod settlements;
     mod shell;
     mod startup;
 }

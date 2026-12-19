@@ -971,3 +971,162 @@ msgstr "Este formulario no puede registrar ese tipo de documento."
 
 msgid "The quantities already returned from this document are too large to add up."
 msgstr "Las cantidades ya devueltas de este documento son demasiado grandes para sumarlas."
+
+msgid "Write how much goes to at least one document."
+msgstr "Escribe cuánto se aplica al menos a un documento."
+
+msgid "Apply the money to at most {} documents at once."
+msgstr "Aplica el dinero a lo más a {} documentos a la vez."
+
+msgid "That is more than what is still owed on this document."
+msgstr "Es más de lo que aún se debe de este documento."
+
+msgid "Apply the money to documents in one currency only."
+msgstr "Aplica el dinero solo a documentos de una misma moneda."
+
+msgid "The amount must equal the total applied to the documents."
+msgstr "El monto debe ser igual al total aplicado a los documentos."
+
+msgid "Choose two different accounts."
+msgstr "Elige dos cuentas distintas."
+
+msgid "Collection from a customer"
+msgstr "Cobro a un cliente"
+
+msgid "Payment to a supplier"
+msgstr "Pago a un proveedor"
+
+msgid "Transfer between accounts"
+msgstr "Transferencia entre cuentas"
+
+msgid "Owner contribution"
+msgstr "Aportación del dueño"
+
+msgid "Owner withdrawal"
+msgstr "Retiro del dueño"
+
+msgid "What to record"
+msgstr "Qué registrar"
+
+msgid "From account"
+msgstr "Cuenta de origen"
+
+msgid "Into account"
+msgstr "Cuenta que recibe"
+
+msgid "To account"
+msgstr "Cuenta de destino"
+
+msgid "Amount"
+msgstr "Monto"
+
+msgid "Amount collected, in {}"
+msgstr "Monto cobrado, en {}"
+
+msgid "Amount sent, in {}"
+msgstr "Monto enviado, en {}"
+
+msgid "Amount, in {}"
+msgstr "Monto, en {}"
+
+msgid "Amount received, in {}"
+msgstr "Monto recibido, en {}"
+
+msgid "Exchange rate of {} to {}"
+msgstr "Tipo de cambio de {} a {}"
+
+msgid "Write the money that left or entered the account. The difference from the value the documents were recorded at is an exchange gain or loss."
+msgstr "Escribe el dinero que salió o entró de la cuenta. La diferencia con el valor al que se registraron los documentos es una utilidad o pérdida cambiaria."
+
+msgid "A withdrawal takes money out of the business; it is not an expense and does not lower the profit."
+msgstr "Un retiro saca dinero del negocio; no es un gasto y no reduce la utilidad."
+
+msgid "Invoices to collect"
+msgstr "Facturas por cobrar"
+
+msgid "Documents to pay"
+msgstr "Documentos por pagar"
+
+msgid "VAT counts when it is collected or paid"
+msgstr "El IVA cuenta cuando se cobra o se paga"
+
+msgid "Everything in full"
+msgstr "Todo completo"
+
+msgid "Write how much goes to each document, in its currency; leave a line blank to keep it out."
+msgstr "Escribe cuánto se aplica a cada documento, en su moneda; deja una línea en blanco para dejarla fuera."
+
+msgid "{} · {}"
+msgstr "{} · {}"
+
+msgid "No due date"
+msgstr "Sin vencimiento"
+
+msgid "Due {}"
+msgstr "Vence el {}"
+
+msgid "Owed: {} {}"
+msgstr "Se debe: {} {}"
+
+msgid "Amount applied"
+msgstr "Monto aplicado"
+
+msgid "Amount applied, document {}"
+msgstr "Monto aplicado, documento {}"
+
+msgid "In full"
+msgstr "Completo"
+
+msgid "In full, document {}"
+msgstr "Completo, documento {}"
+
+msgid "Nobody owes the business anything."
+msgstr "Nadie le debe nada al negocio."
+
+msgid "The business owes nothing."
+msgstr "El negocio no debe nada."
+
+msgid "Applied"
+msgstr "Aplicado"
+
+msgid "Post collection"
+msgstr "Registrar cobro"
+
+msgid "Post payment"
+msgstr "Registrar pago"
+
+msgid "Post transfer"
+msgstr "Registrar transferencia"
+
+msgid "Post withdrawal"
+msgstr "Registrar retiro"
+
+msgid "Post contribution"
+msgstr "Registrar aportación"
+
+msgid "Latest collections"
+msgstr "Últimos cobros"
+
+msgid "Latest payments"
+msgstr "Últimos pagos"
+
+msgid "Latest transfers"
+msgstr "Últimas transferencias"
+
+msgid "Latest withdrawals"
+msgstr "Últimos retiros"
+
+msgid "Latest contributions"
+msgstr "Últimas aportaciones"
+
+msgid "Nothing recorded yet."
+msgstr "Aún no hay nada registrado."
+
+msgid "Contact"
+msgstr "Contacto"
+
+msgid "This document is no longer open. Refresh the list."
+msgstr "Este documento ya no está pendiente. Actualiza la lista."
+
+msgid "This money account is no longer available. Choose another one."
+msgstr "Esta cuenta de dinero ya no está disponible. Elige otra."
