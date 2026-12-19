@@ -221,12 +221,35 @@ pub struct SankeyLinkDto {
     pub value: i64,
 }
 
+/// A category folded into an "Otros" node.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct SankeyGroupMemberDto {
+    /// The category node's stable key, such as `opex_category:<uuid>`.
+    #[schema(example = "opex_category:none")]
+    pub id: String,
+    pub label: String,
+    /// Always positive.
+    pub value: i64,
+}
+
+/// The categories behind an "Otros" node (`*_category:others`), for its hover text. The report
+/// tables still list every category.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct SankeyGroupDto {
+    /// The index of the "Otros" node in `nodes`.
+    pub node: usize,
+    /// In descending value; they add up to the node's value.
+    pub members: Vec<SankeyGroupMemberDto>,
+}
+
 /// The income-statement Sankey. Empty when the period has no data, and when it cannot be drawn
-/// (the note `sankey_unavailable`).
+/// (the note `sankey_unavailable`). Small categories are folded into "Otros" nodes (owner
+/// decision D7-C); `groups` lists what each one holds.
 #[derive(Debug, Clone, Default, Serialize, ToSchema)]
 pub struct SankeyModelDto {
     pub nodes: Vec<SankeyNodeDto>,
     pub links: Vec<SankeyLinkDto>,
+    pub groups: Vec<SankeyGroupDto>,
 }
 
 /// The income statement report.
@@ -314,7 +337,7 @@ impl Context<'_> {
                 .iter()
                 .map(|node| SankeyNodeDto {
                     id: node.id.key(),
-                    label: node_label(node.id, self.names, self.lang),
+                    label: node_label(model, node.id, self.names, self.lang),
                     kind: kind_key(node.kind).to_owned(),
                     column: node.column,
                     value: node.value,
@@ -327,6 +350,22 @@ impl Context<'_> {
                     source: link.source,
                     target: link.target,
                     value: link.value,
+                })
+                .collect(),
+            groups: model
+                .groups
+                .iter()
+                .map(|group| SankeyGroupDto {
+                    node: group.node,
+                    members: group
+                        .members
+                        .iter()
+                        .map(|(id, value)| SankeyGroupMemberDto {
+                            id: id.key(),
+                            label: node_label(model, *id, self.names, self.lang),
+                            value: *value,
+                        })
+                        .collect(),
                 })
                 .collect(),
         }
@@ -592,7 +631,7 @@ async fn sankey_document(
         Ok(model) => model,
         Err(why) => return sankey_unavailable_svg(why, &style, &options),
     };
-    let names = |id: &SankeyNodeId| node_label(*id, &prepared.names, lang);
+    let names = |id: &SankeyNodeId| node_label(&model, *id, &prepared.names, lang);
     draw_sankey(&model, &names, &style, &options)
 }
 

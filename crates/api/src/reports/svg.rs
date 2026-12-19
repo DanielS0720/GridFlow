@@ -389,7 +389,7 @@ mod tests {
     }
 
     fn render(model: &SankeyModel, categories: &CategoryNames, lang: Lang) -> String {
-        let names = |id: &SankeyNodeId| node_label(*id, categories, lang);
+        let names = |id: &SankeyNodeId| node_label(model, *id, categories, lang);
         sankey_svg(model, &names, &style(lang), &LayoutOptions::default()).unwrap()
     }
 
@@ -531,7 +531,7 @@ mod tests {
         let g = geometry(&model);
         let last = model.nodes.iter().map(|n| n.column).max().unwrap();
         for (node, (index, b)) in model.nodes.iter().zip(g.nodes.iter().enumerate()) {
-            let name = node_label(node.id, &reference_names(), Lang::Es);
+            let name = node_label(&model, node.id, &reference_names(), Lang::Es);
             let name = name.replace('&', "&amp;");
             let label = texts_of(&svg, &name);
             assert_eq!(label.len(), 1, "{index} {name}");
@@ -694,7 +694,7 @@ mod tests {
     fn view_box_follows_the_options() {
         let model = reference_model();
         let categories = reference_names();
-        let names = |id: &SankeyNodeId| node_label(*id, &categories, Lang::En);
+        let names = |id: &SankeyNodeId| node_label(&model, *id, &categories, Lang::En);
         let options = LayoutOptions {
             width: 80_050,
             height: 40_000,
@@ -707,8 +707,8 @@ mod tests {
     #[test]
     fn bad_options_are_unprocessable() {
         let categories = CategoryNames::new();
-        let names = |id: &SankeyNodeId| node_label(*id, &categories, Lang::Es);
         for model in [reference_model(), SankeyModel::default()] {
+            let names = |id: &SankeyNodeId| node_label(&model, *id, &categories, Lang::Es);
             for options in [
                 LayoutOptions {
                     width: 0,

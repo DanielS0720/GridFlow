@@ -69,6 +69,7 @@ pub(super) fn model(nodes: &[(u8, i64)], links: &[(usize, usize, i64)]) -> Sanke
                 value,
             })
             .collect(),
+        groups: Vec::new(),
     };
     model.validate().unwrap();
     model
