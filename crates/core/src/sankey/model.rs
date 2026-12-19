@@ -133,6 +133,23 @@ impl SankeyNodeId {
         Some(parsed)
     }
 
+    /// Whether the node is a breakdown line of a section (a category, an "Otros", Mermas or
+    /// Depreciación) rather than a total or a result. A crowded Sankey gives up the labels of
+    /// breakdown lines before those of totals.
+    pub fn is_breakdown(&self) -> bool {
+        matches!(
+            self,
+            SankeyNodeId::RevenueCategory(_)
+                | SankeyNodeId::OtherRevenueCategories
+                | SankeyNodeId::CostCategory(_)
+                | SankeyNodeId::OtherCostCategories
+                | SankeyNodeId::Shrinkage
+                | SankeyNodeId::OpexCategory(_)
+                | SankeyNodeId::OtherOpexCategories
+                | SankeyNodeId::Depreciation
+        )
+    }
+
     /// What the node means, which fixes its colour.
     pub fn kind(&self) -> SankeyNodeKind {
         match self {

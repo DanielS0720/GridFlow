@@ -161,6 +161,26 @@ mod tests {
     }
 
     #[test]
+    fn hover_follows_the_nodes_inside_the_margin() {
+        let options = LayoutOptions::default();
+        assert!(options.margin > 0);
+        let g = layout(&reference_model(), &options).unwrap();
+        let first = &g.nodes[0];
+        assert_eq!(first.x, options.margin);
+        assert_eq!(g.hit(first.x, first.y), Some(HitTarget::Node(0)));
+        assert_eq!(g.hit(first.x - 1, first.y), None);
+        assert_eq!(g.hit(options.margin / 2, first.y + first.h / 2), None);
+        for node in &g.nodes {
+            assert_eq!(g.hit(node.x, node.y), Some(HitTarget::Node(node.node)));
+            let inside = (node.x + node.w - 1, node.y + node.h - 1);
+            assert_eq!(g.hit(inside.0, inside.1), Some(HitTarget::Node(node.node)));
+        }
+        let right = g.nodes.iter().map(|n| n.x + n.w).max().unwrap();
+        assert_eq!(right, options.width - options.margin);
+        assert_eq!(g.hit(right + options.margin / 2, 30_000), None);
+    }
+
+    #[test]
     fn every_node_and_link_of_the_reference_picture_can_be_hit() {
         let g = layout(&reference_model(), &LayoutOptions::default()).unwrap();
         for node in &g.nodes {

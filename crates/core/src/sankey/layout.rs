@@ -1,6 +1,8 @@
 use std::cmp::Reverse;
 
 use super::SankeyModel;
+#[cfg(doc)]
+use super::SankeyNodeId;
 use crate::CoreError;
 
 /// The canvas, node and label sizes of a Sankey, in centi-pixels (1/100 px).
@@ -341,19 +343,62 @@ fn place_links(
         .collect()
 }
 
-/// Whether the block of a label centred at `centre` lies more than half its height outside the
-/// node, or outside the canvas: such a label is hidden.
-fn misplaced(centre: i128, node: &NodeBox, options: &LayoutOptions) -> bool {
-    let half = i128::from(options.label_height);
-    let (top, bottom) = (
-        2 * i128::from(node.y),
-        2 * (i128::from(node.y) + i128::from(node.h)),
-    );
+/// How far `centre` is from the vertical span `[y, y + h]` of `node` (0 inside it).
+fn distance(centre: i128, node: &NodeBox) -> i128 {
+    let (top, bottom) = (i128::from(node.y), i128::from(node.y) + i128::from(node.h));
+    if centre < top {
+        top - centre
+    } else if centre > bottom {
+        centre - bottom
+    } else {
+        0
+    }
+}
+
+/// Whether a label centred at `centre` cannot stay where it is: its block leaves the canvas, it
+/// is more than half its height outside its node's span, or, outside that span, it is not
+/// strictly closer to its own node than to every other node of the column (it would seem to
+/// name another node).
+fn misplaced(
+    centre: i128,
+    node: usize,
+    boxes: &[NodeBox],
+    neighbours: &[usize],
+    options: &LayoutOptions,
+) -> bool {
+    let height = i128::from(options.label_height);
     let canvas = 2 * i128::from(options.height);
-    2 * centre < top - half
-        || 2 * centre > bottom + half
-        || 2 * centre < half
-        || 2 * centre > canvas - half
+    if 2 * centre < height || 2 * centre > canvas - height {
+        return true;
+    }
+    let own = distance(centre, &boxes[node]);
+    if 2 * own > height {
+        return true;
+    }
+    own > 0
+        && neighbours
+            .iter()
+            .filter(|&&other| other != node)
+            .any(|&other| distance(centre, &boxes[other]) <= own)
+}
+
+/// The labels of a gap that collide with another one: those in a run of labels exactly
+/// `label_height` apart that holds a misplaced label. A misplaced label touching no other one
+/// (pushed by the canvas edge alone) is its own run.
+fn colliding(centres: &[i128], offenders: &[usize], step: i128) -> Vec<usize> {
+    let mut chosen = vec![false; centres.len()];
+    for &offender in offenders {
+        let mut first = offender;
+        while first > 0 && centres[first] - centres[first - 1] <= step {
+            first -= 1;
+        }
+        let mut last = offender;
+        while last + 1 < centres.len() && centres[last + 1] - centres[last] <= step {
+            last += 1;
+        }
+        chosen[first..=last].iter_mut().for_each(|c| *c = true);
+    }
+    (0..centres.len()).filter(|&i| chosen[i]).collect()
 }
 
 /// Places the labels of one gap, given as `(node, wanted centre)` sorted by wanted centre: each
@@ -380,12 +425,12 @@ fn spread(wanted: &[(usize, i128)], options: &LayoutOptions) -> Vec<i128> {
 fn place_labels(
     model: &SankeyModel,
     boxes: &[NodeBox],
-    columns: usize,
+    columns: &[Vec<usize>],
     options: &LayoutOptions,
 ) -> Result<Vec<LabelBox>, CoreError> {
-    let last = columns.saturating_sub(1);
+    let last = columns.len().saturating_sub(1);
     let mut labels = Vec::with_capacity(boxes.len());
-    let mut gaps: Vec<Vec<(usize, i128)>> = vec![Vec::new(); columns.max(1)];
+    let mut gaps: Vec<Vec<(usize, i128)>> = vec![Vec::new(); columns.len().max(1)];
     for (node, b) in boxes.iter().enumerate() {
         let column = usize::from(model.nodes[node].column);
         let (x, anchor, gap) = if column == last && last > 0 {
@@ -414,12 +459,17 @@ fn place_labels(
     }
     for gap in &mut gaps {
         gap.sort_unstable_by_key(|&(node, centre)| (centre, node));
-        // A label that would end up too far from its node is hidden and frees its room. The
-        // label given up first is the one of the smallest node among those that had to move.
+        // While a label cannot stay near its own node, one label of its collision run is hidden
+        // and frees its room: breakdown lines before totals, then the smallest value, then the
+        // later node.
         loop {
             let centres = spread(gap, options);
             let offenders: Vec<usize> = (0..gap.len())
-                .filter(|&i| misplaced(centres[i], &boxes[gap[i].0], options))
+                .filter(|&i| {
+                    let node = gap[i].0;
+                    let column = &columns[usize::from(model.nodes[node].column)];
+                    misplaced(centres[i], node, boxes, column, options)
+                })
                 .collect();
             if offenders.is_empty() {
                 for (&(node, _), &centre) in gap.iter().zip(&centres) {
@@ -427,11 +477,14 @@ fn place_labels(
                 }
                 break;
             }
-            let moved: Vec<usize> = (0..gap.len()).filter(|&i| centres[i] != gap[i].1).collect();
-            let candidates = if moved.is_empty() { &offenders } else { &moved };
-            let dropped = *candidates
-                .iter()
-                .min_by_key(|&&i| (boxes[gap[i].0].h, Reverse(gap[i].0)))
+            let step = i128::from(options.label_height);
+            let dropped = colliding(&centres, &offenders, step)
+                .into_iter()
+                .min_by_key(|&i| {
+                    let node = gap[i].0;
+                    let id = model.nodes[node].id;
+                    (!id.is_breakdown(), model.nodes[node].value, Reverse(node))
+                })
                 .ok_or(CoreError::InvalidAmount)?;
             labels[gap[dropped].0].visible = false;
             gap.remove(dropped);
@@ -465,11 +518,15 @@ fn place_labels(
 ///   share the gap between the two columns and are placed together: sorted by node centre
 ///   (`y + h / 2`, ties by node), each pushed down to at least `label_height` below the one
 ///   above and to the top of the canvas, then pulled up from the bottom so that every block
-///   lies inside `[0, height]`. While some label of the gap then ends more than `label_height /
-///   2` outside its node's `[y, y + h]`, or outside the canvas, the label of the smallest node
-///   among those that had to move (ties: the later node) is hidden (`visible: false`, left at
-///   its node's centre) and the gap is placed again without it. Visible labels of one gap are
-///   therefore never closer than `label_height`.
+///   lies inside `[0, height]`. A label is misplaced when its block leaves the canvas, when it
+///   ends more than `label_height / 2` outside its node's `[y, y + h]`, or when, outside that
+///   span, it is not strictly closer to its own node than to every other node of the column.
+///   While some label of the gap is misplaced, one label of its collision run (the labels
+///   exactly `label_height` apart around it; the label alone when it touches none) is hidden
+///   (`visible: false`, left at its node's centre) and the gap is placed again without it. The
+///   label given up is a breakdown line ([`SankeyNodeId::is_breakdown`]) before a total, then
+///   the smallest value, then the later node. Visible labels of one gap are therefore never
+///   closer than `label_height`.
 ///
 /// An empty model gives an empty geometry. The model is checked with [`SankeyModel::validate`];
 /// unusable options are [`CoreError::InvalidAmount`]: a width, height, node width or label
@@ -508,7 +565,7 @@ pub fn layout(model: &SankeyModel, options: &LayoutOptions) -> Result<SankeyGeom
     let scale = scale_of(model, &columns, options)?;
     geometry.nodes = place_nodes(model, &columns, scale, options)?;
     geometry.links = place_links(model, &geometry.nodes, scale)?;
-    geometry.labels = place_labels(model, &geometry.nodes, columns.len(), options)?;
+    geometry.labels = place_labels(model, &geometry.nodes, &columns, options)?;
     Ok(geometry)
 }
 
@@ -525,7 +582,7 @@ mod tests {
     use crate::sankey::fixtures::{
         crowded_model, model, reference_model, reference_statement, small_options,
     };
-    use crate::sankey::from_statement;
+    use crate::sankey::{SankeyNodeId, from_statement};
 
     /// The default options without the margin, so that the Phase 3 numbers still hold.
     fn no_margin() -> LayoutOptions {
@@ -1052,6 +1109,15 @@ mod tests {
                     let node = &g.nodes[label.node];
                     assert!(label.y >= node.y - half, "{label:?} {node:?}");
                     assert!(label.y <= node.y + node.h + half, "{label:?} {node:?}");
+                    let own = distance(i128::from(label.y), node);
+                    if own > 0 {
+                        for other in g.nodes.iter().filter(|n| {
+                            n.node != label.node
+                                && m.nodes[n.node].column == m.nodes[label.node].column
+                        }) {
+                            assert!(distance(i128::from(label.y), other) > own, "{label:?}");
+                        }
+                    }
                 }
             }
         }
@@ -1070,18 +1136,18 @@ mod tests {
         };
         let m = model(
             &[
-                (0, 1_500),
+                (0, 3_000),
                 (0, 10),
-                (0, 1_500),
-                (0, 6_890),
+                (0, 3_000),
+                (0, 3_890),
                 (1, 9_900),
                 (2, 9_900),
             ],
             &[
-                (0, 4, 1_500),
+                (0, 4, 3_000),
                 (1, 4, 10),
-                (2, 4, 1_500),
-                (3, 4, 6_890),
+                (2, 4, 3_000),
+                (3, 4, 3_890),
                 (4, 5, 9_900),
             ],
         );
@@ -1090,8 +1156,9 @@ mod tests {
         assert_eq!(visible, vec![true, false, true, true, true, true]);
         let tiny = &g.nodes[1];
         assert_eq!(g.labels[1].y, tiny.y + tiny.h / 2);
-        let ys: Vec<i64> = [0, 2, 3].iter().map(|&i| g.labels[i].y).collect();
-        assert_eq!(ys, vec![1_400, 4_200, 7_000]);
+        for i in [0, 2, 3] {
+            assert_eq!(g.labels[i].y, g.nodes[i].y + g.nodes[i].h / 2);
+        }
 
         let roomy = LayoutOptions {
             height: 100_000,
@@ -1099,6 +1166,60 @@ mod tests {
         };
         let g = layout(&m, &roomy).unwrap();
         assert!(g.labels.iter().all(|l| l.visible), "{:?}", g.labels);
+    }
+
+    #[test]
+    fn a_label_never_sits_nearer_another_node_than_its_own() {
+        let options = LayoutOptions {
+            width: 10_000,
+            height: 100_000,
+            node_width: 100,
+            node_gap: 1_000,
+            margin: 0,
+            label_height: 2_000,
+            label_gap: 600,
+        };
+        let m = model(
+            &[
+                (0, 40_000),
+                (0, 10),
+                (0, 10),
+                (0, 59_980),
+                (1, 100_000),
+                (2, 100_000),
+            ],
+            &[
+                (0, 4, 40_000),
+                (1, 4, 10),
+                (2, 4, 10),
+                (3, 4, 59_980),
+                (4, 5, 100_000),
+            ],
+        );
+        let g = layout(&m, &options).unwrap();
+        let (second, big) = (&g.nodes[2], &g.nodes[3]);
+        let pushed = i128::from(g.nodes[1].y + g.nodes[1].h / 2 + options.label_height);
+        assert!(2 * distance(pushed, second) <= i128::from(options.label_height));
+        assert!(distance(pushed, big) < distance(pushed, second));
+        let visible: Vec<bool> = g.labels.iter().map(|l| l.visible).collect();
+        assert_eq!(visible, vec![true, true, false, true, true, true]);
+        assert_eq!(g.labels[1].y, g.nodes[1].y + g.nodes[1].h / 2);
+    }
+
+    #[test]
+    fn totals_keep_their_labels_before_categories() {
+        let m = crowded_model();
+        let g = layout(&m, &LayoutOptions::default()).unwrap();
+        for id in [SankeyNodeId::IncomeTax, SankeyNodeId::NetProfit] {
+            let node = m.nodes.iter().position(|n| n.id == id).unwrap();
+            assert!(g.labels[node].visible, "{id:?}");
+        }
+        for (label, node) in g.labels.iter().zip(&m.nodes) {
+            if !node.id.is_breakdown() {
+                assert!(label.visible, "{:?}", node.id);
+            }
+        }
+        assert!(g.labels.iter().any(|l| !l.visible));
     }
 
     #[test]
