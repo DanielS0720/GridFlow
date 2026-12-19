@@ -111,6 +111,14 @@ fn wait_until(app: &AppWindow, test: impl Fn(&AppWindow) -> bool + 'static) {
 }
 
 fn sign_in(books: &Books) -> (AppWindow, Controller) {
+    sign_in_with(books, Arc::new(MemoryStore::new()), None)
+}
+
+fn sign_in_with(
+    books: &Books,
+    secrets: Arc<MemoryStore>,
+    banxico_url: Option<String>,
+) -> (AppWindow, Controller) {
     let app = AppWindow::new().unwrap();
     app.show().unwrap();
     let prefs = Prefs {
@@ -119,12 +127,13 @@ fn sign_in(books: &Books) -> (AppWindow, Controller) {
         }),
         ..Prefs::default()
     };
-    let controller = Controller::install(
+    let controller = Controller::install_with_banxico_url(
         &app,
         books.bridge.clone(),
         books.paths.clone(),
         prefs,
-        Some(Arc::new(MemoryStore::new())),
+        Some(secrets),
+        banxico_url,
     );
     wait_for(&app, StartupScreen::Login);
     fill(&app, "User name", "daniel");
@@ -402,5 +411,152 @@ fn expense_and_supplier_return_from_the_screens() {
         assert_eq!(expenses.operations.len(), 1);
 
         controller.shutdown();
+    });
+}
+
+fn in_view(app: &AppWindow, label: &str) -> (f32, f32, f32, f32) {
+    let found = rect(&find(app, AccessibleRole::Button, label));
+    let size = app.window().size().to_logical(app.window().scale_factor());
+    assert!(
+        found.0 >= 0.0 && found.1 >= 0.0 && found.2 <= size.width && found.3 <= size.height,
+        "{label} at {found:?} is outside the {size:?} window"
+    );
+    found
+}
+
+#[test]
+fn primary_actions_stay_in_view_at_the_minimum_window() {
+    on_ui_thread(|| {
+        let books = books();
+        let (app, controller) = sign_in(&books);
+        app.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        open_sales(&app);
+        let documents = app.global::<Documents>();
+        for _ in 0..12 {
+            documents.invoke_add_line();
+        }
+        let warnings: Vec<PostedWarning> = ["Generador", "Taladro", "Sierra"]
+            .into_iter()
+            .map(|name| PostedWarning {
+                code: "serial_suggested".into(),
+                detail: name.into(),
+                topic: "serial_threshold".into(),
+            })
+            .collect();
+        app.set_warnings(ModelRc::new(VecModel::from(warnings)));
+        app.set_toast_code("period_closed".into());
+        let post = in_view(&app, "Post sale");
+        in_view(&app, "Clear");
+        let stack = rect(&find(&app, AccessibleRole::Button, "Dismiss warnings"));
+        assert!(post.3 <= stack.1, "{post:?} {stack:?}");
+        app.set_warnings(ModelRc::default());
+        app.set_toast_code("".into());
+
+        press(&app, "Expenses");
+        wait_until(&app, |app| {
+            app.global::<Documents>().get_category_names().row_count() > 1
+        });
+        for _ in 0..12 {
+            documents.invoke_add_line();
+        }
+        in_view(&app, "Post expense");
+
+        press(&app, "Purchases");
+        wait_until(&app, |app| {
+            app.global::<Documents>().get_recent_rows().row_count() == 1
+        });
+        documents.invoke_select_recent(0);
+        press(&app, "Return to the supplier");
+        wait_until(&app, |app| app.global::<Credits>().get_mode() == "return");
+        in_view(&app, "Post return");
+        in_view(&app, "Back to the form");
+
+        controller.shutdown();
+    });
+}
+
+#[test]
+fn typed_rate_survives_a_late_suggestion() {
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let served = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    on_ui_thread({
+        let gate = gate.clone();
+        let served = served.clone();
+        move || {
+            let books = books();
+            let (stub_gate, stub_served) = (gate.clone(), served.clone());
+            let url = books.bridge.block_on(async move {
+                let router = axum::Router::new().route(
+                    "/v1/series/SF43718/datos/{from}/{to}",
+                    axum::routing::get(
+                        move |axum::extract::Path((_, to)): axum::extract::Path<(
+                            String,
+                            String,
+                        )>| {
+                            let gate = stub_gate.clone();
+                            let served = stub_served.clone();
+                            async move {
+                                gate.acquire().await.unwrap().forget();
+                                served.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                let day = chrono::NaiveDate::parse_from_str(&to, "%Y-%m-%d")
+                                    .unwrap()
+                                    .format("%d/%m/%Y")
+                                    .to_string();
+                                axum::Json(serde_json::json!({
+                                    "bmx": { "series": [{
+                                        "idSerie": "SF43718",
+                                        "titulo": "FIX",
+                                        "datos": [{ "fecha": day, "dato": "17.1234" }]
+                                    }] }
+                                }))
+                            }
+                        },
+                    ),
+                );
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let address = listener.local_addr().unwrap();
+                tokio::spawn(async move {
+                    axum::serve(listener, router).await.unwrap();
+                });
+                format!("http://{address}/v1")
+            });
+            let secrets = Arc::new(MemoryStore::new());
+            gridflow_desktop::secrets::SecretStore::set(
+                secrets.as_ref(),
+                gridflow_desktop::secrets::BANXICO_TOKEN_KEY,
+                "stub-token",
+            )
+            .unwrap();
+            let (app, controller) = sign_in_with(&books, secrets, Some(url));
+            press(&app, "Purchases");
+            wait_until(&app, |app| {
+                app.global::<Documents>().get_product_names().row_count() == 2
+            });
+            let documents = app.global::<Documents>();
+
+            fill(&app, "Currency", "USD");
+            assert!(documents.get_foreign());
+            fill(&app, "Exchange rate to MXN", "18.00");
+            gate.add_permits(1);
+            let answered = served.clone();
+            run_until(
+                move || answered.load(std::sync::atomic::Ordering::SeqCst) == 1,
+                WAIT,
+            );
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(500);
+            run_until(move || std::time::Instant::now() >= until, WAIT);
+            assert_eq!(documents.get_rate(), "18.00");
+
+            fill(&app, "Exchange rate to MXN", "");
+            fill(&app, "Currency", "EUR");
+            fill(&app, "Currency", "USD");
+            gate.add_permits(2);
+            wait_until(&app, |app| {
+                app.global::<Documents>().get_rate() == "17.123400"
+            });
+
+            controller.shutdown();
+        }
     });
 }

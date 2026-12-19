@@ -965,3 +965,9 @@ msgstr "Aún no hay gastos registrados."
 
 msgid "Discount"
 msgstr "Descuento"
+
+msgid "This form cannot record that kind of document."
+msgstr "Este formulario no puede registrar ese tipo de documento."
+
+msgid "The quantities already returned from this document are too large to add up."
+msgstr "Las cantidades ya devueltas de este documento son demasiado grandes para sumarlas."

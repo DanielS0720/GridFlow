@@ -343,8 +343,11 @@ struct Inner {
     shell_generation: u64,
     /// What the catalog screens loaded.
     catalogs: catalogs::CatalogData,
-    /// What the sale and purchase screens loaded.
+    /// What the sale, purchase and expense screens loaded.
     documents: documents::DocumentData,
+    /// Where the embedded API asks Banxico for suggested rates; `None` is Banxico's own URL.
+    /// Only tests point it elsewhere ([`Controller::install_with_banxico_url`]).
+    banxico_url: Option<String>,
 }
 
 /// The startup flow on screen: mode picker, version check, first-run setup, login and logout.
@@ -369,6 +372,19 @@ impl Controller {
         paths: AppPaths,
         prefs: Prefs,
         secrets: Option<Arc<dyn SecretStore>>,
+    ) -> Controller {
+        Controller::install_with_banxico_url(app, bridge, paths, prefs, secrets, None)
+    }
+
+    /// [`Controller::install`], with the embedded API asking for suggested rates at
+    /// `banxico_url` instead of Banxico's own URL (a local stub in tests).
+    pub fn install_with_banxico_url(
+        app: &AppWindow,
+        bridge: Arc<Bridge>,
+        paths: AppPaths,
+        prefs: Prefs,
+        secrets: Option<Arc<dyn SecretStore>>,
+        banxico_url: Option<String>,
     ) -> Controller {
         let messages = app.global::<Messages>();
         messages.set_min_password_chars(i32::try_from(MIN_PASSWORD_CHARS).unwrap_or(i32::MAX));
@@ -399,6 +415,7 @@ impl Controller {
                 shell_generation: 0,
                 catalogs: catalogs::CatalogData::default(),
                 documents: documents::DocumentData::default(),
+                banxico_url,
             })),
         };
         controller.wire(app);
@@ -560,7 +577,7 @@ impl Controller {
     /// [`Controller::shutdown`] finds it even when the event loop has already stopped. A connect
     /// that was superseded by another one, or that ends after the shutdown, stops its own server.
     fn connect(&self, mode: Mode) {
-        let (old, secrets, generation) = {
+        let (old, secrets, generation, banxico_url) = {
             let mut inner = self.lock();
             if inner.closing {
                 return;
@@ -574,6 +591,7 @@ impl Controller {
                 inner.backend.take(),
                 inner.secrets.clone(),
                 inner.generation,
+                inner.banxico_url.clone(),
             )
         };
         let secrets = secrets.unwrap_or_else(|| Arc::new(crate::secrets::MemoryStore::new()));
@@ -588,7 +606,7 @@ impl Controller {
             async move {
                 stop_backend(old).await;
                 let banxico = match &work_mode {
-                    Mode::Local { .. } => read_banxico_token(secrets.clone()).await,
+                    Mode::Local { .. } => read_banxico_token(secrets.clone(), banxico_url).await,
                     Mode::Remote { .. } => None,
                 };
                 let (backend, client, state) =
@@ -1065,12 +1083,18 @@ async fn stop_backend(backend: Option<Backend>) {
 
 /// The Banxico token from the secret store, read on a blocking thread (the store may wait on
 /// D-Bus or the Keychain).
-async fn read_banxico_token(secrets: Arc<dyn SecretStore>) -> Option<BanxicoConfig> {
+async fn read_banxico_token(
+    secrets: Arc<dyn SecretStore>,
+    url: Option<String>,
+) -> Option<BanxicoConfig> {
     let token = tokio::task::spawn_blocking(move || secrets.get(BANXICO_TOKEN_KEY)).await;
     match token {
         Ok(Ok(token)) => token
             .filter(|token| !token.trim().is_empty())
-            .map(BanxicoConfig::new),
+            .map(|token| match url {
+                Some(url) => BanxicoConfig { token, url },
+                None => BanxicoConfig::new(token),
+            }),
         Ok(Err(error)) => {
             tracing::warn!(%error, "the Banxico token could not be read");
             None

@@ -91,6 +91,12 @@ export global Messages {
         if code == "already_cancelled" {
             return @tr("That document was cancelled.");
         }
+        if code == "unsupported_document" {
+            return @tr("This form cannot record that kind of document.");
+        }
+        if code == "quantity_overflow" {
+            return @tr("The quantities already returned from this document are too large to add up.");
+        }
         if code == "not_posted" {
             return @tr("The document you left was not recorded: it had errors. Open its screen again to fix them.");
         }

@@ -1151,7 +1151,7 @@ fn checked_request<T>(
 /// returns and discounts are only against sales and purchases).
 fn wrong_kind() -> PostError {
     let mut errors = FormErrors::default();
-    errors.add("form", "not_posted");
+    errors.add("form", "unsupported_document");
     PostError::Invalid(errors)
 }
 
@@ -1330,6 +1330,16 @@ fn not_a_document() -> ClientError {
     }
 }
 
+/// The quantities already returned from a line cannot be added up: the document cannot be
+/// prefilled, rather than prefilled with a wrong quantity.
+fn quantity_overflow() -> ClientError {
+    ClientError::Api {
+        status: 422,
+        code: "quantity_overflow".to_owned(),
+        message: "the quantities already returned are too large to add up".to_owned(),
+    }
+}
+
 /// What the active returns of `source` (a sale or a purchase) already took back, by source line
 /// number. The API does not give it with the document, so its returns are listed (they are
 /// never dated before it and name it as `related_id`) and their lines added up.
@@ -1370,7 +1380,7 @@ pub async fn returned_quantities(
         for line in client.operation(id).await?.operation.lines {
             if let (Some(line_no), Some(quantity)) = (line.source_line_no, line.quantity) {
                 let sum = taken.entry(line_no).or_insert(Quantity::ZERO);
-                *sum = sum.checked_add(quantity).unwrap_or(*sum);
+                *sum = sum.checked_add(quantity).map_err(|_| quantity_overflow())?;
             }
         }
     }
@@ -2494,12 +2504,13 @@ impl Controller {
         let Some((client, ui_mode, shell)) = self.signed_in() else {
             return;
         };
-        let (kind, selected, products) = {
+        let (kind, selected, generation, products) = {
             let inner = self.lock();
             let data = &inner.documents;
             (
                 data.shown,
                 data.selected,
+                data.generation,
                 data.products.iter().filter_map(copy).collect::<Vec<_>>(),
             )
         };
@@ -2540,8 +2551,16 @@ impl Controller {
                 app.set_busy(false);
                 match result {
                     Ok(credit) => {
-                        let on_screen = this.lock().documents.shown == Some(kind)
-                            && Self::kind_on_screen(&app) == Some(kind);
+                        // Dropped when the screen was left, reloaded or another row was
+                        // highlighted while it loaded: it is no longer what the user asked for.
+                        let current = {
+                            let inner = this.lock();
+                            let data = &inner.documents;
+                            data.shown == Some(kind)
+                                && data.generation == generation
+                                && data.selected == Some(operation_id)
+                        };
+                        let on_screen = current && Self::kind_on_screen(&app) == Some(kind);
                         if on_screen && credit.source_kind() == kind {
                             this.lock().documents.credit = Some(credit);
                             this.render_credit(&app);

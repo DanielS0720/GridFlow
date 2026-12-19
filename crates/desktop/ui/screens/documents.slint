@@ -212,10 +212,10 @@ component HeaderChoice inherits VerticalLayout {
     }
 }
 
-// The form of a return or a discount (`Credits.mode`) against a sale or a purchase.
+// The form of a return or a discount (`Credits.mode`) against a sale or a purchase; its actions
+// are in the screen's footer.
 component CreditForm inherits VerticalLayout {
     in property <bool> sale;
-    in property <bool> busy;
 
     property <bool> returning: Credits.mode == "return";
 
@@ -351,42 +351,6 @@ component CreditForm inherits VerticalLayout {
     if Credits.errors.lines != "": FieldError {
         code: Credits.errors.lines;
     }
-
-    if Credits.errors.form != "": HorizontalLayout {
-        spacing: Theme.spacing-s;
-        Text {
-            text: Messages.error-text(Credits.errors.form, Credits.errors.form-detail);
-            color: Theme.cost-or-loss;
-            wrap: word-wrap;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-        }
-        if Credits.errors.form-help != "": HelpButton {
-            topic: Credits.errors.form-help;
-        }
-    }
-
-    HorizontalLayout {
-        alignment: end;
-        spacing: Theme.spacing-s;
-        Button {
-            text: @tr("Back to the form");
-            accessible-label: self.text;
-            enabled: !root.busy;
-            clicked => {
-                Credits.close();
-            }
-        }
-        Button {
-            text: root.returning ? @tr("Post return") : @tr("Post discount");
-            accessible-label: self.text;
-            primary: true;
-            enabled: !root.busy;
-            clicked => {
-                Credits.post();
-            }
-        }
-    }
 }
 
 // A sale, purchase or expense screen (`kind` is `sales`, `purchases` or `expenses`): the form
@@ -398,6 +362,7 @@ export component DocumentScreen inherits VerticalLayout {
 
     property <bool> sale: root.kind == "sales";
     property <bool> expense: root.kind == "expenses";
+    property <bool> returning: Credits.mode == "return";
 
     spacing: Theme.spacing-m;
 
@@ -408,7 +373,6 @@ export component DocumentScreen inherits VerticalLayout {
             alignment: start;
             if Credits.mode != "": CreditForm {
                 sale: root.sale;
-                busy: root.busy;
             }
             if Credits.mode == "": VerticalLayout {
                 spacing: Theme.spacing-s;
@@ -678,71 +642,118 @@ export component DocumentScreen inherits VerticalLayout {
                         }
                     }
                 }
+            }
+        }
+    }
 
-                HorizontalLayout {
-                    spacing: Theme.spacing-l;
-                    alignment: end;
-                    Text {
-                        text: @tr("Subtotal");
-                        color: Theme.text-muted;
-                    }
-                    Text {
-                        text: Documents.subtotal-text;
-                    }
-                    Text {
-                        text: @tr("VAT");
-                        color: Theme.text-muted;
-                    }
-                    Text {
-                        text: Documents.tax-text;
-                    }
-                    Text {
-                        text: @tr("Total");
-                        color: Theme.text-muted;
-                    }
-                    Text {
-                        text: Documents.total-text;
-                        font-weight: 700;
-                    }
-                    Text {
-                        text: Documents.currency;
-                        color: Theme.text-muted;
-                    }
+    // The totals and the actions stay in view below the form, however long it is.
+    if Credits.mode == "": VerticalLayout {
+        padding-right: Theme.spacing-l;
+        spacing: Theme.spacing-s;
+        HorizontalLayout {
+            spacing: Theme.spacing-l;
+            alignment: end;
+            Text {
+                text: @tr("Subtotal");
+                color: Theme.text-muted;
+            }
+            Text {
+                text: Documents.subtotal-text;
+            }
+            Text {
+                text: @tr("VAT");
+                color: Theme.text-muted;
+            }
+            Text {
+                text: Documents.tax-text;
+            }
+            Text {
+                text: @tr("Total");
+                color: Theme.text-muted;
+            }
+            Text {
+                text: Documents.total-text;
+                font-weight: 700;
+            }
+            Text {
+                text: Documents.currency;
+                color: Theme.text-muted;
+            }
+        }
+
+        if Documents.errors.form != "": Text {
+            text: Messages.error-text(Documents.errors.form, Documents.errors.form-detail);
+            color: Theme.cost-or-loss;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            spacing: Theme.spacing-s;
+            Button {
+                text: @tr("Clear");
+                accessible-label: self.text;
+                enabled: !root.busy;
+                clicked => {
+                    Documents.clear();
                 }
-
-                if Documents.errors.form != "": Text {
-                    text: Messages.error-text(Documents.errors.form, Documents.errors.form-detail);
-                    color: Theme.cost-or-loss;
-                    wrap: word-wrap;
+            }
+            Button {
+                text: root.sale ? @tr("Post sale") : root.expense ? @tr("Post expense") : @tr("Post purchase");
+                accessible-label: self.text;
+                primary: true;
+                enabled: !root.busy;
+                clicked => {
+                    Documents.post();
                 }
+            }
+        }
+    }
+    if Credits.mode != "": VerticalLayout {
+        padding-right: Theme.spacing-l;
+        spacing: Theme.spacing-s;
+        if Credits.errors.form != "": HorizontalLayout {
+            spacing: Theme.spacing-s;
+            Text {
+                text: Messages.error-text(Credits.errors.form, Credits.errors.form-detail);
+                color: Theme.cost-or-loss;
+                wrap: word-wrap;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            if Credits.errors.form-help != "": HelpButton {
+                topic: Credits.errors.form-help;
+            }
+        }
 
-                HorizontalLayout {
-                    alignment: end;
-                    spacing: Theme.spacing-s;
-                    Button {
-                        text: @tr("Clear");
-                        accessible-label: self.text;
-                        enabled: !root.busy;
-                        clicked => {
-                            Documents.clear();
-                        }
-                    }
-                    Button {
-                        text: root.sale ? @tr("Post sale") : root.expense ? @tr("Post expense") : @tr("Post purchase");
-                        accessible-label: self.text;
-                        primary: true;
-                        enabled: !root.busy;
-                        clicked => {
-                            Documents.post();
-                        }
-                    }
+        HorizontalLayout {
+            alignment: end;
+            spacing: Theme.spacing-s;
+            Button {
+                text: @tr("Back to the form");
+                accessible-label: self.text;
+                enabled: !root.busy;
+                clicked => {
+                    Credits.close();
+                }
+            }
+            Button {
+                text: root.returning ? @tr("Post return") : @tr("Post discount");
+                accessible-label: self.text;
+                primary: true;
+                enabled: !root.busy;
+                clicked => {
+                    Credits.post();
                 }
             }
         }
     }
 
+    // The list gives up room first on a small window, so the actions above stay in view.
     DataTable {
-        height: 180px;
+        min-height: 96px;
+        preferred-height: 180px;
+        vertical-stretch: 0;
         label: root.sale ? @tr("Latest sales") : root.expense ? @tr("Latest expenses") : @tr("Latest purchases");
         empty-text: root.sale ? @tr("No sales recorded yet.") : root.expense ? @tr("No expenses recorded yet.") : @tr("No purchases recorded yet.");
         columns: [
