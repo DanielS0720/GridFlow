@@ -2,7 +2,7 @@
 //! the same separators (`1,234.56`), so only words such as month names differ.
 
 use chrono::{Datelike, NaiveDate};
-use gridflow_core::{Currency, DateRange};
+use gridflow_core::{Currency, DateRange, format_amount};
 
 use super::i18n::Lang;
 
@@ -48,32 +48,16 @@ fn symbol(currency: Currency) -> String {
     }
 }
 
-/// Digits with a comma every three from the right: `1234567` → `1,234,567`.
-fn grouped(digits: &str) -> String {
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
-}
-
 /// An amount in minor units of `currency`, with the sign first: `$1,234.56`, `-$1,234.56`. The
-/// separators are the same in both languages.
+/// separators are the same in both languages, and come from [`format_amount`] so a report and
+/// the app write an amount the same way.
 pub fn money(amount: i64, currency: Currency, _lang: Lang) -> String {
-    let magnitude = i128::from(amount).unsigned_abs();
-    let scale = 10u128.pow(currency.minor_units());
-    let major = grouped(&(magnitude / scale).to_string());
-    let sign = if amount < 0 { "-" } else { "" };
+    let text = format_amount(amount, currency);
     let symbol = symbol(currency);
-    if currency.minor_units() == 0 {
-        return format!("{sign}{symbol}{major}");
+    match text.strip_prefix('-') {
+        Some(magnitude) => format!("-{symbol}{magnitude}"),
+        None => format!("{symbol}{text}"),
     }
-    let width = usize::try_from(currency.minor_units()).unwrap_or(2);
-    let minor = magnitude % scale;
-    format!("{sign}{symbol}{major}.{minor:0width$}")
 }
 
 /// Basis points as a percentage with one decimal, rounded half away from zero: `2500` →
