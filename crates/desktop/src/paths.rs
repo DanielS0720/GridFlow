@@ -60,8 +60,8 @@ pub struct AppPaths {
 }
 
 impl AppPaths {
-    /// The folders of this PC: `GRIDFLOW_DATA_DIR` (for both) when it is set and not empty,
-    /// the standard folders of the system otherwise.
+    /// The folders of this PC: `GRIDFLOW_DATA_DIR` (for both, made absolute) when it is set and
+    /// not empty, the standard folders of the system otherwise.
     ///
     /// The standard folders are the per-computer ones (`AppData\Local` on Windows), not the
     /// roaming ones: the database, its lock and the preferences (a database path, the graphics
@@ -73,7 +73,10 @@ impl AppPaths {
     fn resolve(override_dir: Option<OsString>) -> Result<AppPaths, PathsError> {
         if let Some(dir) = override_dir.filter(|dir| !dir.is_empty()) {
             let dir = Path::new(&dir);
-            let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+            let dir = std::path::absolute(dir).map_err(|source| PathsError::Io {
+                path: dir.to_path_buf(),
+                source,
+            })?;
             return Ok(AppPaths::at(&dir));
         }
         let project = ProjectDirs::from("", "", "GridFlow").ok_or(PathsError::NoHome)?;
@@ -106,8 +109,9 @@ impl AppPaths {
         self.data_dir.join(LOCK_FILE)
     }
 
-    /// Creates both folders when they are missing and checks that each one can be written.
-    /// A folder this user may not write in gives [`PathsError::NotWritable`].
+    /// Creates both folders when they are missing (private to the user on Unix) and checks that
+    /// each one can be written. A folder this user may not write in gives
+    /// [`PathsError::NotWritable`].
     pub fn ensure(&self) -> Result<(), PathsError> {
         ensure_writable_dir(&self.config_dir)?;
         if self.data_dir != self.config_dir {
@@ -140,8 +144,25 @@ impl AppPaths {
     }
 }
 
+/// Creates a folder and its missing parents. On Unix the new folders are private to the user
+/// (mode 0o700): they hold the books of a business. A folder that exists keeps its mode. On
+/// Windows a new folder inherits the permissions of its parent, which for the per-user
+/// `AppData` folders means the user alone.
+pub(crate) fn create_private_dirs(dir: &Path) -> Result<(), PathsError> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(dir)
+        .map_err(|source| path_error(dir, source))
+}
+
 fn ensure_writable_dir(dir: &Path) -> Result<(), PathsError> {
-    fs::create_dir_all(dir).map_err(|source| path_error(dir, source))?;
+    create_private_dirs(dir)?;
     let probe = dir.join(format!(".gridflow-write-check-{}", std::process::id()));
     OpenOptions::new()
         .create(true)
@@ -320,6 +341,13 @@ mod tests {
         let dir = tmp.path().join("locked");
         fs::create_dir(&dir).unwrap();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+        struct RestoreMode<'a>(&'a Path);
+        impl Drop for RestoreMode<'_> {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(self.0, fs::Permissions::from_mode(0o700));
+            }
+        }
+        let _restore = RestoreMode(&dir);
         if fs::write(dir.join("probe"), b"x").is_ok() {
             println!(
                 "skipped read_only_dir_is_reported: this user can write into a 0o500 directory (running as root)"
@@ -330,6 +358,45 @@ mod tests {
         assert!(matches!(err, PathsError::NotWritable(ref path) if path == &dir));
         let nested = AppPaths::at(&dir.join("child")).ensure().unwrap_err();
         assert!(matches!(nested, PathsError::NotWritable(ref path) if path == &dir.join("child")));
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn created_folders_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths {
+            config_dir: tmp.path().join("a/b/config"),
+            data_dir: tmp.path().join("c/data"),
+        };
+        paths.ensure().unwrap();
+        for dir in [
+            &paths.config_dir,
+            &paths.config_dir.parent().unwrap().to_path_buf(),
+            &paths.data_dir,
+        ] {
+            let mode = fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{dir:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn existing_folders_keep_their_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        AppPaths::at(tmp.path()).ensure().unwrap();
+        let mode = fs::metadata(tmp.path()).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_override_that_cannot_be_made_absolute_is_an_error() {
+        let result = AppPaths::resolve(Some(OsString::from("bad\0name")));
+        assert!(matches!(result, Err(PathsError::Io { .. })), "{result:?}");
     }
 }

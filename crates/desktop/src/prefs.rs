@@ -5,9 +5,9 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::paths::{AppPaths, PathsError, path_error};
+use crate::paths::{AppPaths, PathsError, create_private_dirs, path_error};
 
 /// The version written into new preferences files.
 pub const PREFS_VERSION: u32 = 1;
@@ -99,7 +99,10 @@ fn strip_verbatim_prefix(path: &str) -> String {
 pub struct Prefs {
     /// The version of the file format.
     pub version: u32,
-    /// The chosen mode; `None` until the user picks one.
+    /// The chosen mode; `None` until the user picks one. A mode this version cannot read (a
+    /// kind added by a newer GridFlow, or a damaged entry) also reads as `None`: the user picks
+    /// again and the other preferences are kept.
+    #[serde(deserialize_with = "lenient_mode")]
     pub mode: Option<Mode>,
     /// `"es"` or `"en"`; `None` until the user picks one (see [`initial_language`]).
     pub language: Option<String>,
@@ -107,6 +110,11 @@ pub struct Prefs {
     pub software_renderer: bool,
     /// The user name typed at the last sign-in, to pre-fill the login form. Not a secret.
     pub last_username: Option<String>,
+}
+
+fn lenient_mode<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Mode>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
 impl Default for Prefs {
@@ -136,22 +144,33 @@ impl Prefs {
     }
 
     /// Writes `prefs.json` atomically: the text goes to `prefs.json.tmp`, is flushed to disk, and
-    /// then replaces the old file, so a crash never leaves half a file. Creates the preferences
+    /// then replaces the old file, so a crash never leaves half a file. When a step fails the
+    /// temporary file is removed and the old `prefs.json` stays as it was. Creates the preferences
     /// folder when it is missing.
     pub fn save(&self, paths: &AppPaths) -> Result<(), PathsError> {
         let file = paths.prefs_file();
-        let tmp = sibling(&file, TMP_SUFFIX);
-        fs::create_dir_all(&paths.config_dir)
-            .map_err(|source| path_error(&paths.config_dir, source))?;
+        create_private_dirs(&paths.config_dir)?;
         let mut json = serde_json::to_vec_pretty(self)
             .map_err(|source| path_error(&file, io::Error::from(source)))?;
         json.push(b'\n');
-        write_synced(&tmp, &json).map_err(|source| path_error(&tmp, source))?;
-        fs::rename(&tmp, &file).map_err(|source| {
-            let _ = fs::remove_file(&tmp);
-            path_error(&file, source)
-        })
+        replace_atomically(&file, &json, write_synced)
     }
+}
+
+fn replace_atomically(
+    file: &Path,
+    bytes: &[u8],
+    write: impl FnOnce(&Path, &[u8]) -> io::Result<()>,
+) -> Result<(), PathsError> {
+    let tmp = sibling(file, TMP_SUFFIX);
+    write(&tmp, bytes).map_err(|source| {
+        let _ = fs::remove_file(&tmp);
+        path_error(&tmp, source)
+    })?;
+    fs::rename(&tmp, file).map_err(|source| {
+        let _ = fs::remove_file(&tmp);
+        path_error(file, source)
+    })
 }
 
 fn sibling(file: &Path, suffix: &str) -> PathBuf {
@@ -299,6 +318,88 @@ mod tests {
         fs::create_dir(paths.prefs_file()).unwrap();
         assert_eq!(Prefs::load(&paths), Prefs::default());
         assert!(paths.config_dir.join("prefs.json.bad").exists());
+    }
+
+    #[test]
+    fn a_mode_this_version_does_not_know_keeps_the_other_prefs() {
+        let (_tmp, paths) = fresh();
+        for mode in [
+            r#"{"type": "quantum", "host": "x"}"#,
+            r#"{"type": "local"}"#,
+            r#"{"url": "https://a.example.com"}"#,
+            "5",
+            "null",
+        ] {
+            fs::write(
+                paths.prefs_file(),
+                format!(r#"{{"version": 3, "language": "en", "software_renderer": true, "mode": {mode}}}"#),
+            )
+            .unwrap();
+            let loaded = Prefs::load(&paths);
+            assert_eq!(loaded.mode, None, "{mode}");
+            assert_eq!(loaded.language.as_deref(), Some("en"), "{mode}");
+            assert!(loaded.software_renderer, "{mode}");
+            assert_eq!(loaded.version, 3, "{mode}");
+            assert!(!paths.config_dir.join("prefs.json.bad").exists(), "{mode}");
+        }
+    }
+
+    #[test]
+    fn a_known_mode_still_loads() {
+        let (_tmp, paths) = fresh();
+        fs::write(
+            paths.prefs_file(),
+            r#"{"mode": {"type": "remote", "url": "https://a.example.com", "later": 1}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            Prefs::load(&paths).mode,
+            Some(Mode::Remote {
+                url: "https://a.example.com".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn a_failed_write_leaves_no_temporary_and_keeps_the_old_file() {
+        let (_tmp, paths) = fresh();
+        sample().save(&paths).unwrap();
+        let before = fs::read_to_string(paths.prefs_file()).unwrap();
+        let tmp_file = paths.config_dir.join("prefs.json.tmp");
+        let result = replace_atomically(&paths.prefs_file(), b"new", |tmp, _| {
+            fs::write(tmp, b"half")?;
+            Err(io::Error::other("disk full"))
+        });
+        assert!(matches!(result, Err(PathsError::Io { .. })));
+        assert!(!tmp_file.exists());
+        assert_eq!(fs::read_to_string(paths.prefs_file()).unwrap(), before);
+    }
+
+    #[test]
+    fn a_failed_rename_leaves_no_temporary() {
+        let (_tmp, paths) = fresh();
+        let blocker = paths.prefs_file();
+        fs::create_dir(&blocker).unwrap();
+        fs::write(blocker.join("inside"), b"x").unwrap();
+        assert!(sample().save(&paths).is_err());
+        assert!(!paths.config_dir.join("prefs.json.tmp").exists());
+        assert!(blocker.join("inside").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_config_folder_made_by_save_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::at(&tmp.path().join("fresh/config"));
+        sample().save(&paths).unwrap();
+        let mode = fs::metadata(&paths.config_dir)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o700);
     }
 
     #[test]
