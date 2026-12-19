@@ -85,6 +85,21 @@ export global Messages {
         if code == "not_found" {
             return @tr("This item no longer exists. Refresh the list.");
         }
+        if code == "layer_consumed" {
+            return @tr("Part of the stock this purchase brought in was already sold or used, so it cannot go back to the supplier. Record an inventory adjustment instead.");
+        }
+        if code == "already_cancelled" {
+            return @tr("That document was cancelled.");
+        }
+        if code == "unsupported_document" {
+            return @tr("This form cannot record that kind of document.");
+        }
+        if code == "quantity_overflow" {
+            return @tr("The quantities already returned from this document are too large to add up.");
+        }
+        if code == "not_posted" {
+            return @tr("The document you left was not recorded: it had errors. Open its screen again to fix them.");
+        }
         // A code this version does not know: the server's English message, framed so the user
         // sees in their language where it comes from.
         if fallback == "" {
@@ -193,6 +208,18 @@ export global Messages {
         }
         if code == "period_closed" {
             return @tr("This date is in a closed period.");
+        }
+        if code == "account_currency" {
+            return @tr("Choose an account in the document currency or in the base currency.");
+        }
+        if code == "before_source_date" {
+            return @tr("The date cannot be before the date of the original document.");
+        }
+        if code == "exceeds_returnable" {
+            return @tr("That is more than can still come back from this line.");
+        }
+        if code == "nothing_entered" {
+            return @tr("Fill in at least one line.");
         }
         return @tr("This value is not valid.");
     }
@@ -374,6 +401,12 @@ export global Messages {
         if key == "no_category" {
             return @tr("No category");
         }
+        if key == "choose_category" {
+            return @tr("Choose a category");
+        }
+        if key == "no_refund_account" {
+            return @tr("No refund account");
+        }
         return key;
     }
 
@@ -384,6 +417,9 @@ export global Messages {
 
     // A warning of a posted operation, by its code; an unknown code shows `fallback`.
     pure public function warning-text(code: string, fallback: string) -> string {
+        if code == "serial_suggested" && fallback != "" {
+            return @tr("{} costs more per unit than the serial number threshold. Consider tracking it by serial number.", fallback);
+        }
         if code == "serial_suggested" {
             return @tr("Products whose unit cost is above the serial number threshold should be tracked by serial number. GridFlow suggests it when you record the purchase.");
         }

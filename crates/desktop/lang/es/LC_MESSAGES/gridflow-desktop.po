@@ -759,9 +759,6 @@ msgstr "Pago"
 msgid "Money account"
 msgstr "Cuenta de dinero"
 
-msgid "Amount paid, if the account is in {}"
-msgstr "Monto pagado, si la cuenta está en {}"
-
 msgid "Due date"
 msgstr "Vencimiento"
 
@@ -839,3 +836,138 @@ msgstr "Aún no hay compras registradas."
 
 msgid "Dismiss warnings"
 msgstr "Cerrar avisos"
+
+msgid "Part of the stock this purchase brought in was already sold or used, so it cannot go back to the supplier. Record an inventory adjustment instead."
+msgstr "Parte de la mercancía que entró con esta compra ya se vendió o se usó, así que no puede regresar al proveedor. Registra un ajuste de inventario en su lugar."
+
+msgid "That document was cancelled."
+msgstr "Ese documento está cancelado."
+
+msgid "The document you left was not recorded: it had errors. Open its screen again to fix them."
+msgstr "El documento que dejaste no se registró porque tenía errores. Vuelve a abrir su pantalla para corregirlos."
+
+msgid "Choose an account in the document currency or in the base currency."
+msgstr "Elige una cuenta en la moneda del documento o en la moneda base."
+
+msgid "The date cannot be before the date of the original document."
+msgstr "La fecha no puede ser anterior a la del documento original."
+
+msgid "That is more than can still come back from this line."
+msgstr "Es más de lo que todavía puede regresar de esta línea."
+
+msgid "Fill in at least one line."
+msgstr "Llena al menos una línea."
+
+msgid "Choose a category"
+msgstr "Elige una categoría"
+
+msgid "No refund account"
+msgstr "Sin cuenta de reembolso"
+
+msgid "{} costs more per unit than the serial number threshold. Consider tracking it by serial number."
+msgstr "{} cuesta por pieza más que el umbral de número de serie. Considera controlarlo por número de serie."
+
+msgid "Customer return"
+msgstr "Devolución de cliente"
+
+msgid "Return to the supplier"
+msgstr "Devolución al proveedor"
+
+msgid "Discount on a sale"
+msgstr "Descuento sobre una venta"
+
+msgid "Discount on a purchase"
+msgstr "Descuento sobre una compra"
+
+msgid "Document of {}, in {}"
+msgstr "Documento del {}, en {}"
+
+msgid "Document of {} with {}, in {}"
+msgstr "Documento del {} con {}, en {}"
+
+msgid "Return date"
+msgstr "Fecha de la devolución"
+
+msgid "Discount date"
+msgstr "Fecha del descuento"
+
+msgid "Refund account, if it is worth more than what is still owed"
+msgstr "Cuenta de reembolso, si vale más de lo que aún se debe"
+
+msgid "Refund account"
+msgstr "Cuenta de reembolso"
+
+msgid "Write how many units come back; leave a line blank to keep it out."
+msgstr "Escribe cuántas piezas regresan; deja una línea en blanco para no incluirla."
+
+msgid "Write the discount before VAT of each line; leave a line blank to keep it out."
+msgstr "Escribe el descuento sin IVA de cada línea; deja una línea en blanco para no incluirla."
+
+msgid "The goods come back to stock at the cost they left with."
+msgstr "La mercancía regresa al inventario al costo con que salió."
+
+msgid "{} of {} can come back"
+msgstr "Pueden regresar {} de {}"
+
+msgid "Line subtotal: {}"
+msgstr "Subtotal de la línea: {}"
+
+msgid "Discount before VAT"
+msgstr "Descuento sin IVA"
+
+msgid "Quantity returned, line {}"
+msgstr "Cantidad devuelta, línea {}"
+
+msgid "Discount, line {}"
+msgstr "Descuento, línea {}"
+
+msgid "Nothing on this document can come back any more."
+msgstr "Ya no queda nada de este documento que pueda regresar."
+
+msgid "Back to the form"
+msgstr "Volver al formulario"
+
+msgid "Post return"
+msgstr "Registrar devolución"
+
+msgid "Post discount"
+msgstr "Registrar descuento"
+
+msgid "Amount paid, in {}"
+msgstr "Monto pagado, en {}"
+
+msgid "Paying ISR? Record it on a category of the Income tax level. It is the tax actually paid, which is not the estimate the reports can show."
+msgstr "¿Pagas ISR? Regístralo en una categoría del nivel Impuestos. Es el impuesto que realmente pagaste, que no es la estimación que pueden mostrar los reportes."
+
+msgid "Category, line {}"
+msgstr "Categoría, línea {}"
+
+msgid "Description"
+msgstr "Descripción"
+
+msgid "Description, line {}"
+msgstr "Descripción, línea {}"
+
+msgid "Amount before VAT"
+msgstr "Monto sin IVA"
+
+msgid "Amount, line {}"
+msgstr "Monto, línea {}"
+
+msgid "Post expense"
+msgstr "Registrar gasto"
+
+msgid "Latest expenses"
+msgstr "Últimos gastos"
+
+msgid "No expenses recorded yet."
+msgstr "Aún no hay gastos registrados."
+
+msgid "Discount"
+msgstr "Descuento"
+
+msgid "This form cannot record that kind of document."
+msgstr "Este formulario no puede registrar ese tipo de documento."
+
+msgid "The quantities already returned from this document are too large to add up."
+msgstr "Las cantidades ya devueltas de este documento son demasiado grandes para sumarlas."

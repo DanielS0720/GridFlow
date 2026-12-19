@@ -1,18 +1,23 @@
-//! Sales and purchases: the document form, its live totals (computed with the same rule as the
-//! API, so the preview always equals what gets recorded), the checks made before anything is
-//! sent, the API's answer shown on the right field or line, the warnings of a posted document and
-//! the list of the latest documents of the screen.
+//! Sales, purchases and expenses, and the returns and discounts against a sale or a purchase: the
+//! forms, their live totals (computed with the same rule as the API, so the preview always equals
+//! what gets recorded), the checks made before anything is sent, the API's answer shown on the
+//! right field or line, the warnings of a posted operation and the list of the latest documents
+//! of the screen.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDate;
+use gridflow_api::ops::discount::{DiscountLine, DiscountRequest};
+use gridflow_api::ops::expense::{ExpenseLine, ExpenseRequest};
 use gridflow_api::ops::purchase::{PurchaseLine, PurchaseRequest};
+use gridflow_api::ops::returns::{CustomerReturnRequest, ReturnLine, SupplierReturnRequest};
 use gridflow_api::ops::sale::{SaleLine, SaleRequest};
 use gridflow_api::ops::{PaymentTerms, Warning};
+use gridflow_api::routes::categories::CategoryDto;
 use gridflow_api::routes::contacts::ContactDto;
 use gridflow_api::routes::exchange_rates::SuggestedRateQuery;
 use gridflow_api::routes::money_accounts::MoneyAccountDto;
-use gridflow_api::routes::operations::{OperationDto, OperationsQuery};
+use gridflow_api::routes::operations::{OperationDetailDto, OperationDto, OperationsQuery};
 use gridflow_api::routes::products::ProductDto;
 use gridflow_api::routes::purchases::PostedOperationResponse;
 use gridflow_client::{ApiClient, ClientError};
@@ -20,7 +25,7 @@ use gridflow_core::{
     Currency, ExchangeRate, Money, Quantity, Sign, TaxLine, TaxTreatment, format_amount,
     format_percent_bp,
 };
-use gridflow_store::{ContactKind, OperationKind, ProductKind};
+use gridflow_store::{ContactKind, OperationKind, OperationStatus, ProductKind};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, StandardListViewItem, VecModel};
 use uuid::Uuid;
 
@@ -28,26 +33,36 @@ use super::catalogs::copy;
 use super::startup::FormErrors;
 use super::{Controller, Screen, UiError, parse_money, resolve_error};
 use crate::help::HelpTopic;
-use crate::{AppWindow, DocumentErrors, DocumentLine, Documents, Messages, PostedWarning};
+use crate::{
+    AppWindow, CreditErrors, CreditLine, Credits, DocumentErrors, DocumentLine, Documents,
+    Messages, PostedWarning,
+};
 
 /// The most lines a document takes (the API's limit).
 const MAX_LINES: usize = 200;
 /// The longest memo the API takes.
 const MAX_MEMO_CHARS: usize = 500;
+/// The longest line description the API takes.
+const MAX_DESCRIPTION_CHARS: usize = 200;
 /// The longest serial number the API takes.
 const MAX_SERIAL_CHARS: usize = 64;
 /// Thousandths in one unit of a quantity.
 const UNIT_MILLI: i64 = 1_000;
 /// How many of the latest documents the screen lists.
 pub const RECENT_LIMIT: u32 = 20;
+/// The most operations the API lists at once.
+const PAGE_LIMIT: u32 = 500;
 /// The `Messages.label-text` keys of the ways to pay, in the order of the payment drop-down.
 const PAYMENT_KEYS: [&str; 2] = ["paid_now", "on_credit"];
+/// How the API's `422` about a return or discount dated before its document starts.
+const BEFORE_SOURCE: &str = "date must not be before the date of the ";
 
 /// What a document records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DocumentKind {
     Sale,
     Purchase,
+    Expense,
 }
 
 impl DocumentKind {
@@ -56,6 +71,7 @@ impl DocumentKind {
         match screen {
             Screen::Sales => Some(DocumentKind::Sale),
             Screen::Purchases => Some(DocumentKind::Purchase),
+            Screen::Expenses => Some(DocumentKind::Expense),
             _ => None,
         }
     }
@@ -65,20 +81,45 @@ impl DocumentKind {
         match self {
             DocumentKind::Sale => OperationKind::Sale,
             DocumentKind::Purchase => OperationKind::Purchase,
+            DocumentKind::Expense => OperationKind::Expense,
         }
     }
 
-    /// Whether a line can take `product`: an active one; a purchase never takes a service.
+    /// The sale or purchase an operation of `kind` is, if it is one.
+    fn of_operation(kind: OperationKind) -> Option<DocumentKind> {
+        match kind {
+            OperationKind::Sale => Some(DocumentKind::Sale),
+            OperationKind::Purchase => Some(DocumentKind::Purchase),
+            _ => None,
+        }
+    }
+
+    /// The returns against this document, for a sale or a purchase.
+    fn return_kind(self) -> Option<OperationKind> {
+        match self {
+            DocumentKind::Sale => Some(OperationKind::CustomerReturn),
+            DocumentKind::Purchase => Some(OperationKind::SupplierReturn),
+            DocumentKind::Expense => None,
+        }
+    }
+
+    /// Whether a line can take `product`: an active one on a sale or a purchase; a purchase
+    /// never takes a service, and an expense takes no product.
     fn takes(self, product: &ProductDto) -> bool {
-        product.active && (self == DocumentKind::Sale || product.kind != ProductKind::Service)
+        product.active
+            && match self {
+                DocumentKind::Sale => true,
+                DocumentKind::Purchase => product.kind != ProductKind::Service,
+                DocumentKind::Expense => false,
+            }
     }
 
     /// Whether the document can name `contact`: an active customer for a sale, an active
-    /// supplier for a purchase.
+    /// supplier for a purchase or an expense.
     fn deals_with(self, contact: &ContactDto) -> bool {
         let kind = match self {
             DocumentKind::Sale => ContactKind::Customer,
-            DocumentKind::Purchase => ContactKind::Supplier,
+            DocumentKind::Purchase | DocumentKind::Expense => ContactKind::Supplier,
         };
         contact.active && (contact.kind == kind || contact.kind == ContactKind::Both)
     }
@@ -118,8 +159,9 @@ impl TaxChoice {
 pub enum PaymentForm {
     /// Left owing; a blank due date means none.
     Credit { due_date: String },
-    /// Paid now from a money account. A blank amount means the document total; it is only
-    /// needed when the account is in the base currency and the document is not.
+    /// Paid now from a money account. The amount is in the account's currency and only read
+    /// when that is not the document currency (an account in the base currency paying a
+    /// foreign document), where it is required.
     Cash {
         money_account_id: Option<Uuid>,
         amount: String,
@@ -175,6 +217,37 @@ pub struct DocumentTotals {
     pub total: i64,
 }
 
+impl DocumentTotals {
+    /// These sums with a line of `subtotal` and `tax` added, split with
+    /// [`TaxLine::from_subtotal`] exactly as the API does; `None` when it overflows.
+    fn plus(self, subtotal: i64, currency: Currency, tax: TaxTreatment) -> Option<DocumentTotals> {
+        let split = TaxLine::from_subtotal(Money::new(subtotal, currency), tax).ok()?;
+        Some(DocumentTotals {
+            subtotal: self.subtotal.checked_add(split.subtotal.minor)?,
+            tax: self.tax.checked_add(split.tax.minor)?,
+            total: self.total.checked_add(split.total.minor)?,
+        })
+    }
+}
+
+/// The header fields shared by a sale, a purchase and an expense, as typed.
+struct HeaderText<'a> {
+    date: &'a str,
+    currency: &'a str,
+    rate: &'a str,
+    memo: &'a str,
+    payment: &'a PaymentForm,
+}
+
+/// A header that passed the checks.
+struct CheckedHeader {
+    date: NaiveDate,
+    currency: Currency,
+    rate: Option<String>,
+    memo: Option<String>,
+    payment: PaymentTerms,
+}
+
 /// A line that passed the checks.
 struct CheckedLine {
     product_id: Uuid,
@@ -186,12 +259,7 @@ struct CheckedLine {
 
 /// A document that passed the checks.
 struct Checked {
-    date: NaiveDate,
-    contact_id: Option<Uuid>,
-    currency: String,
-    rate: Option<String>,
-    memo: Option<String>,
-    payment: PaymentTerms,
+    header: CheckedHeader,
     lines: Vec<CheckedLine>,
 }
 
@@ -220,6 +288,154 @@ fn date_field(
             None
         }
     }
+}
+
+/// The currency typed in `text`, or its error under `currency`.
+fn currency_field(errors: &mut FormErrors, text: &str) -> Option<Currency> {
+    let code = text.trim().to_uppercase();
+    if code.is_empty() {
+        errors.add("currency", "required");
+        return None;
+    }
+    match Currency::parse(&code) {
+        Ok(currency) => Some(currency),
+        Err(_) => {
+            errors.add("currency", "invalid_currency");
+            None
+        }
+    }
+}
+
+/// The memo, trimmed; `None` when blank.
+fn memo_field(errors: &mut FormErrors, text: &str) -> Option<String> {
+    let memo = text.trim();
+    if memo.chars().count() > MAX_MEMO_CHARS {
+        errors.add("memo", "memo_too_long");
+    } else if memo.chars().any(char::is_control) {
+        errors.add("memo", "invalid_characters");
+    }
+    (!memo.is_empty()).then(|| memo.to_owned())
+}
+
+/// A line's description, trimmed and required, under `key`.
+fn description_field(errors: &mut FormErrors, key: String, text: &str) -> Option<String> {
+    let description = text.trim();
+    if description.is_empty() {
+        errors.add(key, "required");
+        None
+    } else if description.chars().count() > MAX_DESCRIPTION_CHARS {
+        errors.add(key, "name_too_long");
+        None
+    } else if description.chars().any(char::is_control) {
+        errors.add(key, "invalid_characters");
+        None
+    } else {
+        Some(description.to_owned())
+    }
+}
+
+fn line_count(errors: &mut FormErrors, count: usize) {
+    if count == 0 {
+        errors.add("lines", "no_lines");
+    } else if count > MAX_LINES {
+        errors.add("lines", "too_many_lines");
+    }
+}
+
+/// How the document is settled. A cash amount is read in the money account's currency, and is
+/// required when that is not the document currency; an account in neither the document
+/// currency nor the base currency `base` is refused.
+fn payment_terms(
+    errors: &mut FormErrors,
+    payment: &PaymentForm,
+    date: Option<NaiveDate>,
+    currency: Option<Currency>,
+    base: Currency,
+    accounts: &[MoneyAccountDto],
+) -> Option<PaymentTerms> {
+    match payment {
+        PaymentForm::Credit { due_date } => {
+            let due = date_field(errors, "payment.due_date", due_date, false);
+            if let (Some(due), Some(date)) = (due, date)
+                && due < date
+            {
+                errors.add("payment.due_date", "due_before_date");
+            }
+            Some(PaymentTerms::Credit { due_date: due })
+        }
+        PaymentForm::Cash {
+            money_account_id,
+            amount,
+        } => {
+            if money_account_id.is_none() {
+                errors.add("payment.money_account_id", "required");
+            }
+            let account = money_account_id
+                .and_then(|id| accounts.iter().find(|account| account.id == id))
+                .map(|account| account.currency);
+            let mut read = |currency: Currency| {
+                parse_money(amount, currency, Sign::Positive)
+                    .map_err(|code| errors.add("payment.amount", code))
+                    .ok()
+            };
+            let amount = match (account, currency) {
+                (Some(account), Some(document)) if account != document => {
+                    if account == base {
+                        read(account)
+                    } else {
+                        errors.add("payment.money_account_id", "account_currency");
+                        None
+                    }
+                }
+                (Some(_), _) => None,
+                // An account the app does not know: the API decides.
+                (None, _) if amount.trim().is_empty() => None,
+                (None, Some(document)) if document == base => read(document),
+                (None, _) => read(base),
+            };
+            Some(PaymentTerms::Cash {
+                money_account_id: (*money_account_id)?,
+                amount,
+            })
+        }
+    }
+}
+
+/// Checks the header; gives the currency apart, as the lines need it even when another header
+/// field is wrong.
+fn check_header(
+    errors: &mut FormErrors,
+    header: &HeaderText<'_>,
+    base: Currency,
+    accounts: &[MoneyAccountDto],
+) -> (Option<Currency>, Option<CheckedHeader>) {
+    let date = date_field(errors, "date", header.date, true);
+    let currency = currency_field(errors, header.currency);
+    let rate = match currency {
+        Some(currency) if currency != base => {
+            let text = header.rate.trim();
+            if text.is_empty() {
+                errors.add("rate", "required");
+            } else if ExchangeRate::parse(text).is_err() {
+                errors.add("rate", "invalid_rate");
+            }
+            Some(text.to_owned())
+        }
+        _ => None,
+    };
+    let memo = memo_field(errors, header.memo);
+    let payment = payment_terms(errors, header.payment, date, currency, base, accounts);
+    let checked = match (date, currency, payment) {
+        (Some(date), Some(currency), Some(payment)) => Some(CheckedHeader {
+            date,
+            currency,
+            rate,
+            memo,
+            payment,
+        }),
+        _ => None,
+    };
+    (currency, checked)
 }
 
 /// A quantity typed as plain digits with up to 3 decimals, greater than zero.
@@ -257,20 +473,56 @@ pub fn split_serials(text: &str) -> Vec<String> {
     )
 }
 
-impl DocumentForm {
-    /// The document currency, or its error under `currency`.
-    fn currency_of(&self, errors: &mut FormErrors) -> Option<Currency> {
-        let code = self.currency.trim().to_uppercase();
-        if code.is_empty() {
-            errors.add("currency", "required");
-            return None;
+/// The serial number rules of line `index` of `product_id`: a product not tracked by serial
+/// number takes none; a tracked one takes whole quantities and exactly one serial number per
+/// unit, never repeated for the same product (`seen`).
+fn check_serials(
+    errors: &mut FormErrors,
+    index: usize,
+    product_id: Uuid,
+    serial_tracked: bool,
+    quantity: &str,
+    serials: &[String],
+    seen: &mut HashSet<(Uuid, String)>,
+) {
+    let serials = clean_serials(serials);
+    if serials
+        .iter()
+        .any(|serial| serial.chars().count() > MAX_SERIAL_CHARS)
+    {
+        errors.add(line_key(index, "serials"), "serial_too_long");
+    }
+    if !serial_tracked {
+        if !serials.is_empty() {
+            errors.add(line_key(index, "serials"), "no_serials");
         }
-        match Currency::parse(&code) {
-            Ok(currency) => Some(currency),
-            Err(_) => {
-                errors.add("currency", "invalid_currency");
-                None
-            }
+        return;
+    }
+    let Ok(quantity) = parse_quantity(quantity) else {
+        return;
+    };
+    if !quantity.is_whole() {
+        errors.add(line_key(index, "quantity"), "whole_quantity");
+        return;
+    }
+    if i64::try_from(serials.len()).ok() != Some(quantity.milli() / UNIT_MILLI) {
+        errors.add(line_key(index, "serials"), "serial_count");
+    }
+    for serial in serials {
+        if !seen.insert((product_id, serial)) {
+            errors.add(line_key(index, "serials"), "serial_repeated");
+        }
+    }
+}
+
+impl DocumentForm {
+    fn header(&self) -> HeaderText<'_> {
+        HeaderText {
+            date: &self.date,
+            currency: &self.currency,
+            rate: &self.rate,
+            memo: &self.memo,
+            payment: &self.payment,
         }
     }
 
@@ -304,21 +556,13 @@ impl DocumentForm {
         }
     }
 
-    fn line_count(&self, errors: &mut FormErrors) {
-        if self.lines.is_empty() {
-            errors.add("lines", "no_lines");
-        } else if self.lines.len() > MAX_LINES {
-            errors.add("lines", "too_many_lines");
-        }
-    }
-
     /// The live preview: subtotal, tax and total, each line split with
     /// [`TaxLine::from_subtotal`] exactly as the API does, then added up. Only the currency, the
     /// quantities and the prices are read.
     pub fn totals(&self) -> Result<DocumentTotals, FormErrors> {
         let mut errors = FormErrors::default();
-        let currency = self.currency_of(&mut errors);
-        self.line_count(&mut errors);
+        let currency = currency_field(&mut errors, &self.currency);
+        line_count(&mut errors, self.lines.len());
         let mut totals = DocumentTotals::default();
         for (index, line) in self.lines.iter().enumerate() {
             let Some((_, _, subtotal)) = self.line_amounts(&mut errors, index, currency) else {
@@ -327,16 +571,7 @@ impl DocumentForm {
             let Some(currency) = currency else {
                 continue;
             };
-            let sum = TaxLine::from_subtotal(Money::new(subtotal, currency), line.tax.treatment())
-                .ok()
-                .and_then(|split| {
-                    Some(DocumentTotals {
-                        subtotal: totals.subtotal.checked_add(split.subtotal.minor)?,
-                        tax: totals.tax.checked_add(split.tax.minor)?,
-                        total: totals.total.checked_add(split.total.minor)?,
-                    })
-                });
-            match sum {
+            match totals.plus(subtotal, currency, line.tax.treatment()) {
                 Some(sum) => totals = sum,
                 None => errors.add(line_key(index, "unit_price"), "too_large"),
             }
@@ -348,77 +583,12 @@ impl DocumentForm {
         }
     }
 
-    fn payment_terms(
-        &self,
-        errors: &mut FormErrors,
-        date: Option<NaiveDate>,
-        currency: Option<Currency>,
-        base: Currency,
-    ) -> Option<PaymentTerms> {
-        match &self.payment {
-            PaymentForm::Credit { due_date } => {
-                let due = date_field(errors, "payment.due_date", due_date, false);
-                if let (Some(due), Some(date)) = (due, date)
-                    && due < date
-                {
-                    errors.add("payment.due_date", "due_before_date");
-                }
-                Some(PaymentTerms::Credit { due_date: due })
-            }
-            PaymentForm::Cash {
-                money_account_id,
-                amount,
-            } => {
-                if money_account_id.is_none() {
-                    errors.add("payment.money_account_id", "required");
-                }
-                // The amount is in the account's currency, which is the document's or the base
-                // one; it is only needed for the base one when the document is foreign.
-                let amount = if amount.trim().is_empty() {
-                    None
-                } else {
-                    let currency = match currency {
-                        Some(currency) if currency != base => base,
-                        Some(currency) => currency,
-                        None => base,
-                    };
-                    parse_money(amount, currency, Sign::Positive)
-                        .map_err(|code| errors.add("payment.amount", code))
-                        .ok()
-                };
-                Some(PaymentTerms::Cash {
-                    money_account_id: (*money_account_id)?,
-                    amount,
-                })
-            }
-        }
-    }
-
-    /// Every check that needs no stored data, in the base currency `base`.
-    fn check(&self, base: Currency) -> Result<Checked, FormErrors> {
+    /// Every check that needs no stored data, in the base currency `base`; `accounts` give the
+    /// currency of a cash payment's money account.
+    fn check(&self, base: Currency, accounts: &[MoneyAccountDto]) -> Result<Checked, FormErrors> {
         let mut errors = FormErrors::default();
-        let date = date_field(&mut errors, "date", &self.date, true);
-        let currency = self.currency_of(&mut errors);
-        let rate = match currency {
-            Some(currency) if currency != base => {
-                let text = self.rate.trim();
-                if text.is_empty() {
-                    errors.add("rate", "required");
-                } else if ExchangeRate::parse(text).is_err() {
-                    errors.add("rate", "invalid_rate");
-                }
-                Some(text.to_owned())
-            }
-            _ => None,
-        };
-        let memo = self.memo.trim();
-        if memo.chars().count() > MAX_MEMO_CHARS {
-            errors.add("memo", "memo_too_long");
-        } else if memo.chars().any(char::is_control) {
-            errors.add("memo", "invalid_characters");
-        }
-        let payment = self.payment_terms(&mut errors, date, currency, base);
-        self.line_count(&mut errors);
+        let (currency, header) = check_header(&mut errors, &self.header(), base, accounts);
+        line_count(&mut errors, self.lines.len());
         let mut lines = Vec::with_capacity(self.lines.len());
         for (index, line) in self.lines.iter().enumerate() {
             if line.product_id.is_none() {
@@ -437,36 +607,29 @@ impl DocumentForm {
                 });
             }
         }
-        let (Some(date), Some(currency), Some(payment)) = (date, currency, payment) else {
-            return Err(errors);
-        };
-        if !errors.is_empty() {
-            return Err(errors);
+        match header {
+            Some(header) if errors.is_empty() => Ok(Checked { header, lines }),
+            _ => Err(errors),
         }
-        Ok(Checked {
-            date,
-            contact_id: self.contact_id,
-            currency: currency.code().to_owned(),
-            rate,
-            memo: (!memo.is_empty()).then(|| memo.to_owned()),
-            payment,
-            lines,
-        })
     }
 
     /// The sale request, or the fields to fix. Amounts are read in the document currency; the
-    /// rate is required for a foreign currency and left out for the base currency `base`.
-    pub fn to_sale(&self, base: Currency) -> Result<SaleRequest, FormErrors> {
-        let checked = self.check(base)?;
+    /// rate is required for a foreign currency and left out for the base currency `base`; a cash
+    /// amount is read in the currency of its account, found in `accounts`.
+    pub fn to_sale(
+        &self,
+        base: Currency,
+        accounts: &[MoneyAccountDto],
+    ) -> Result<SaleRequest, FormErrors> {
+        let Checked { header, lines } = self.check(base, accounts)?;
         Ok(SaleRequest {
-            date: checked.date,
-            contact_id: checked.contact_id,
-            currency: checked.currency,
-            rate: checked.rate,
-            memo: checked.memo,
-            payment: checked.payment,
-            lines: checked
-                .lines
+            date: header.date,
+            contact_id: self.contact_id,
+            currency: header.currency.code().to_owned(),
+            rate: header.rate,
+            memo: header.memo,
+            payment: header.payment,
+            lines: lines
                 .into_iter()
                 .map(|line| SaleLine {
                     product_id: line.product_id,
@@ -480,17 +643,20 @@ impl DocumentForm {
     }
 
     /// The purchase request, or the fields to fix, read like [`DocumentForm::to_sale`].
-    pub fn to_purchase(&self, base: Currency) -> Result<PurchaseRequest, FormErrors> {
-        let checked = self.check(base)?;
+    pub fn to_purchase(
+        &self,
+        base: Currency,
+        accounts: &[MoneyAccountDto],
+    ) -> Result<PurchaseRequest, FormErrors> {
+        let Checked { header, lines } = self.check(base, accounts)?;
         Ok(PurchaseRequest {
-            date: checked.date,
-            contact_id: checked.contact_id,
-            currency: checked.currency,
-            rate: checked.rate,
-            memo: checked.memo,
-            payment: checked.payment,
-            lines: checked
-                .lines
+            date: header.date,
+            contact_id: self.contact_id,
+            currency: header.currency.code().to_owned(),
+            rate: header.rate,
+            memo: header.memo,
+            payment: header.payment,
+            lines: lines
                 .into_iter()
                 .map(|line| PurchaseLine {
                     product_id: line.product_id,
@@ -503,9 +669,7 @@ impl DocumentForm {
         })
     }
 
-    /// The serial number rules of each line against its product: a product that is not tracked
-    /// by serial number takes none; a tracked one takes whole quantities and exactly one serial
-    /// number per unit, never repeated for the same product.
+    /// The serial number rules of each line against its product (see [`check_serials`]).
     pub fn check_products(&self, products: &[ProductDto]) -> FormErrors {
         let mut errors = FormErrors::default();
         let mut seen = HashSet::new();
@@ -516,40 +680,424 @@ impl DocumentForm {
             else {
                 continue;
             };
-            let serials = clean_serials(&line.serials);
-            if serials
-                .iter()
-                .any(|serial| serial.chars().count() > MAX_SERIAL_CHARS)
-            {
-                errors.add(line_key(index, "serials"), "serial_too_long");
-            }
-            if !product.serial_tracked {
-                if !serials.is_empty() {
-                    errors.add(line_key(index, "serials"), "no_serials");
-                }
-                continue;
-            }
-            let Ok(quantity) = parse_quantity(&line.quantity) else {
-                continue;
-            };
-            if !quantity.is_whole() {
-                errors.add(line_key(index, "quantity"), "whole_quantity");
-                continue;
-            }
-            if i64::try_from(serials.len()).ok() != Some(quantity.milli() / UNIT_MILLI) {
-                errors.add(line_key(index, "serials"), "serial_count");
-            }
-            for serial in serials {
-                if !seen.insert((product.id, serial)) {
-                    errors.add(line_key(index, "serials"), "serial_repeated");
-                }
-            }
+            check_serials(
+                &mut errors,
+                index,
+                product.id,
+                product.serial_tracked,
+                &line.quantity,
+                &line.serials,
+                &mut seen,
+            );
         }
         errors
     }
 }
 
-/// A document the API recorded.
+/// An expense line as typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpenseLineForm {
+    /// A category of an expense level; ISR paid goes to one of the `income_tax` level.
+    pub category_id: Option<Uuid>,
+    pub description: String,
+    /// The amount before tax, in the document currency.
+    pub subtotal: String,
+    pub tax: TaxChoice,
+}
+
+impl ExpenseLineForm {
+    /// An empty line with `tax`.
+    pub fn blank(tax: TaxChoice) -> ExpenseLineForm {
+        ExpenseLineForm {
+            category_id: None,
+            description: String::new(),
+            subtotal: String::new(),
+            tax,
+        }
+    }
+}
+
+/// An expense as typed: the header of a purchase, and lines of a category and an amount.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpenseForm {
+    /// `YYYY-MM-DD`.
+    pub date: String,
+    pub contact_id: Option<Uuid>,
+    pub currency: String,
+    pub rate: String,
+    pub memo: String,
+    pub payment: PaymentForm,
+    pub lines: Vec<ExpenseLineForm>,
+}
+
+/// The categories an expense line can take: the active ones of an expense level (cost of sales,
+/// operating expenses, other expenses and income tax), in the catalog's order.
+pub fn expense_categories(categories: &[CategoryDto]) -> Vec<&CategoryDto> {
+    categories
+        .iter()
+        .filter(|category| category.active && category.level.is_expense())
+        .collect()
+}
+
+impl ExpenseForm {
+    fn header(&self) -> HeaderText<'_> {
+        HeaderText {
+            date: &self.date,
+            currency: &self.currency,
+            rate: &self.rate,
+            memo: &self.memo,
+            payment: &self.payment,
+        }
+    }
+
+    fn line_subtotal(
+        &self,
+        errors: &mut FormErrors,
+        index: usize,
+        currency: Option<Currency>,
+    ) -> Option<i64> {
+        parse_money(&self.lines[index].subtotal, currency?, Sign::Positive)
+            .map_err(|code| errors.add(line_key(index, "subtotal"), code))
+            .ok()
+    }
+
+    /// The live preview, added up like [`DocumentForm::totals`].
+    pub fn totals(&self) -> Result<DocumentTotals, FormErrors> {
+        let mut errors = FormErrors::default();
+        let currency = currency_field(&mut errors, &self.currency);
+        line_count(&mut errors, self.lines.len());
+        let mut totals = DocumentTotals::default();
+        for (index, line) in self.lines.iter().enumerate() {
+            let (Some(subtotal), Some(currency)) =
+                (self.line_subtotal(&mut errors, index, currency), currency)
+            else {
+                continue;
+            };
+            match totals.plus(subtotal, currency, line.tax.treatment()) {
+                Some(sum) => totals = sum,
+                None => errors.add(line_key(index, "subtotal"), "too_large"),
+            }
+        }
+        if errors.is_empty() {
+            Ok(totals)
+        } else {
+            Err(errors)
+        }
+    }
+
+    /// The expense request, or the fields to fix, read like [`DocumentForm::to_sale`]; each line
+    /// needs a category and a description.
+    pub fn to_request(
+        &self,
+        base: Currency,
+        accounts: &[MoneyAccountDto],
+    ) -> Result<ExpenseRequest, FormErrors> {
+        let mut errors = FormErrors::default();
+        let (currency, header) = check_header(&mut errors, &self.header(), base, accounts);
+        line_count(&mut errors, self.lines.len());
+        let mut lines = Vec::with_capacity(self.lines.len());
+        for (index, line) in self.lines.iter().enumerate() {
+            if line.category_id.is_none() {
+                errors.add(line_key(index, "category_id"), "required");
+            }
+            let description = description_field(
+                &mut errors,
+                line_key(index, "description"),
+                &line.description,
+            );
+            let subtotal = self.line_subtotal(&mut errors, index, currency);
+            if let (Some(category_id), Some(description), Some(subtotal)) =
+                (line.category_id, description, subtotal)
+            {
+                lines.push(ExpenseLine {
+                    category_id,
+                    description,
+                    subtotal,
+                    tax: line.tax.treatment(),
+                });
+            }
+        }
+        match header {
+            Some(header) if errors.is_empty() => Ok(ExpenseRequest {
+                date: header.date,
+                contact_id: self.contact_id,
+                currency: header.currency.code().to_owned(),
+                rate: header.rate,
+                memo: header.memo,
+                payment: header.payment,
+                lines,
+            }),
+            _ => Err(errors),
+        }
+    }
+}
+
+/// A line of a return, prefilled from a product line of the sale or purchase.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReturnLineForm {
+    /// The `line_no` of the source line.
+    pub source_line_no: i32,
+    pub product_id: Uuid,
+    /// The source line's description: the product's name when it was recorded.
+    pub description: String,
+    pub serial_tracked: bool,
+    /// What the source line holds.
+    pub sold: Quantity,
+    /// What the source line holds minus what active returns already took back.
+    pub returnable: Quantity,
+    /// As typed; prefilled with `returnable`, blank leaves the line out.
+    pub quantity: String,
+    pub serials: Vec<String>,
+}
+
+/// A customer return (against a sale) or a return to a supplier (against a purchase).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReturnForm {
+    /// The sale or purchase the goods come back from.
+    pub source_kind: DocumentKind,
+    pub source_operation_id: Uuid,
+    pub source_date: NaiveDate,
+    pub source_contact_id: Option<Uuid>,
+    /// The source's currency, which the return is in.
+    pub currency: String,
+    /// `YYYY-MM-DD`.
+    pub date: String,
+    /// Where a refund is paid from or into, when the return is worth more than is still owed.
+    pub refund_account_id: Option<Uuid>,
+    pub memo: String,
+    /// Only the source's lines that can still come back.
+    pub lines: Vec<ReturnLineForm>,
+}
+
+/// A line of a discount, prefilled from a line of the sale or purchase.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscountLineForm {
+    pub source_line_no: i32,
+    pub description: String,
+    /// The source line's subtotal, in minor units of its currency.
+    pub source_subtotal: i64,
+    /// The discount before tax, as typed; blank leaves the line out.
+    pub subtotal: String,
+}
+
+/// A discount (credit note) on a sale or a purchase.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscountForm {
+    pub source_kind: DocumentKind,
+    pub source_operation_id: Uuid,
+    pub source_date: NaiveDate,
+    pub source_contact_id: Option<Uuid>,
+    pub currency: String,
+    /// `YYYY-MM-DD`.
+    pub date: String,
+    pub refund_account_id: Option<Uuid>,
+    pub memo: String,
+    pub lines: Vec<DiscountLineForm>,
+}
+
+/// The header of a return or a discount, or its errors.
+fn credit_header(
+    errors: &mut FormErrors,
+    date: &str,
+    memo: &str,
+) -> (Option<NaiveDate>, Option<String>) {
+    let date = date_field(errors, "date", date, true);
+    let memo = memo_field(errors, memo);
+    (date, memo)
+}
+
+impl ReturnForm {
+    /// The return of `detail` (a sale or a purchase; `None` for anything else) dated `date`:
+    /// only its product lines with something left to return, after the quantities `returned`
+    /// by its active returns, keyed by source line number. Each quantity starts at what can
+    /// still come back.
+    pub fn prefill(
+        detail: &OperationDetailDto,
+        returned: &HashMap<i32, Quantity>,
+        products: &[ProductDto],
+        date: &str,
+    ) -> Option<ReturnForm> {
+        let source_kind = DocumentKind::of_operation(detail.header.kind)?;
+        let lines = detail
+            .lines
+            .iter()
+            .filter_map(|line| {
+                let (product_id, sold) = (line.product_id?, line.quantity?);
+                let taken = returned
+                    .get(&line.line_no)
+                    .copied()
+                    .unwrap_or(Quantity::ZERO);
+                let returnable = sold
+                    .checked_sub(taken)
+                    .ok()
+                    .filter(|left| left.is_positive())?;
+                Some(ReturnLineForm {
+                    source_line_no: line.line_no,
+                    product_id,
+                    description: line.description.clone(),
+                    serial_tracked: products
+                        .iter()
+                        .any(|product| product.id == product_id && product.serial_tracked),
+                    sold,
+                    returnable,
+                    quantity: returnable.to_string(),
+                    serials: Vec::new(),
+                })
+            })
+            .collect();
+        Some(ReturnForm {
+            source_kind,
+            source_operation_id: detail.header.id,
+            source_date: detail.header.date,
+            source_contact_id: detail.header.contact_id,
+            currency: detail.header.currency.clone(),
+            date: date.to_owned(),
+            refund_account_id: None,
+            memo: String::new(),
+            lines,
+        })
+    }
+
+    /// The date, the memo and the lines with a quantity, or the fields to fix: a quantity is at
+    /// most what can still come back, and the serial number rules hold.
+    fn check(&self) -> Result<(NaiveDate, Option<String>, Vec<ReturnLine>), FormErrors> {
+        let mut errors = FormErrors::default();
+        let (date, memo) = credit_header(&mut errors, &self.date, &self.memo);
+        let mut seen = HashSet::new();
+        let mut lines = Vec::new();
+        for (index, line) in self.lines.iter().enumerate() {
+            if line.quantity.trim().is_empty() {
+                continue;
+            }
+            let quantity = match parse_quantity(&line.quantity) {
+                Ok(quantity) if quantity > line.returnable => {
+                    errors.add(line_key(index, "quantity"), "exceeds_returnable");
+                    None
+                }
+                Ok(quantity) => Some(quantity),
+                Err(code) => {
+                    errors.add(line_key(index, "quantity"), code);
+                    None
+                }
+            };
+            check_serials(
+                &mut errors,
+                index,
+                line.product_id,
+                line.serial_tracked,
+                &line.quantity,
+                &line.serials,
+                &mut seen,
+            );
+            if let Some(quantity) = quantity {
+                let serials = clean_serials(&line.serials);
+                lines.push(ReturnLine {
+                    source_line_no: line.source_line_no,
+                    quantity,
+                    serials: (!serials.is_empty()).then_some(serials),
+                });
+            }
+        }
+        if lines.is_empty() && !errors.0.keys().any(|key| key.starts_with("lines[")) {
+            errors.add("lines", "nothing_entered");
+        }
+        match date {
+            Some(date) if errors.is_empty() => Ok((date, memo, lines)),
+            _ => Err(errors),
+        }
+    }
+
+    /// The customer return of a sale, or the fields to fix.
+    pub fn to_customer_return(&self) -> Result<CustomerReturnRequest, FormErrors> {
+        let (date, memo, lines) = self.check()?;
+        Ok(CustomerReturnRequest {
+            date,
+            sale_id: self.source_operation_id,
+            refund_account_id: self.refund_account_id,
+            memo,
+            lines,
+        })
+    }
+
+    /// The return to the supplier of a purchase, or the fields to fix.
+    pub fn to_supplier_return(&self) -> Result<SupplierReturnRequest, FormErrors> {
+        let (date, memo, lines) = self.check()?;
+        Ok(SupplierReturnRequest {
+            date,
+            purchase_id: self.source_operation_id,
+            refund_account_id: self.refund_account_id,
+            memo,
+            lines,
+        })
+    }
+}
+
+impl DiscountForm {
+    /// The discount on `detail` (a sale or a purchase; `None` for anything else) dated `date`,
+    /// with every line of it and no amount yet.
+    pub fn prefill(detail: &OperationDetailDto, date: &str) -> Option<DiscountForm> {
+        let source_kind = DocumentKind::of_operation(detail.header.kind)?;
+        Some(DiscountForm {
+            source_kind,
+            source_operation_id: detail.header.id,
+            source_date: detail.header.date,
+            source_contact_id: detail.header.contact_id,
+            currency: detail.header.currency.clone(),
+            date: date.to_owned(),
+            refund_account_id: None,
+            memo: String::new(),
+            lines: detail
+                .lines
+                .iter()
+                .map(|line| DiscountLineForm {
+                    source_line_no: line.line_no,
+                    description: line.description.clone(),
+                    source_subtotal: line.subtotal,
+                    subtotal: String::new(),
+                })
+                .collect(),
+        })
+    }
+
+    /// The discount request, or the fields to fix; amounts are read in the source's currency.
+    pub fn to_request(&self) -> Result<DiscountRequest, FormErrors> {
+        let mut errors = FormErrors::default();
+        let (date, memo) = credit_header(&mut errors, &self.date, &self.memo);
+        let currency = Currency::parse(&self.currency).ok();
+        let mut lines = Vec::new();
+        for (index, line) in self.lines.iter().enumerate() {
+            if line.subtotal.trim().is_empty() {
+                continue;
+            }
+            let Some(currency) = currency else {
+                errors.add(line_key(index, "subtotal"), "invalid_currency");
+                continue;
+            };
+            match parse_money(&line.subtotal, currency, Sign::Positive) {
+                Ok(subtotal) => lines.push(DiscountLine {
+                    source_line_no: line.source_line_no,
+                    subtotal,
+                }),
+                Err(code) => errors.add(line_key(index, "subtotal"), code),
+            }
+        }
+        if lines.is_empty() && !errors.0.keys().any(|key| key.starts_with("lines[")) {
+            errors.add("lines", "nothing_entered");
+        }
+        match date {
+            Some(date) if errors.is_empty() => Ok(DiscountRequest {
+                date,
+                operation_id: self.source_operation_id,
+                refund_account_id: self.refund_account_id,
+                memo,
+                lines,
+            }),
+            _ => Err(errors),
+        }
+    }
+}
+
+/// An operation the API recorded.
 #[derive(Debug)]
 pub struct PostedDocument {
     pub operation_id: Uuid,
@@ -578,7 +1126,8 @@ impl From<PostedOperationResponse> for PostedDocument {
 pub enum PostError {
     /// Fields or lines to fix, keyed like [`FormErrors`]. A form the app finds wrong sends no
     /// request; a refusal of the API (`409`, `422`) comes back here too, under `form` with its
-    /// message under `form_detail`, and on the line or field it names when it names one.
+    /// message under `form_detail` and, when a help text explains it, its topic under
+    /// `form_help`; and on the line or field it names when it names one.
     Invalid(FormErrors),
     /// Any other failure; show it through [`super::handle_error`].
     Failed(ClientError),
@@ -598,33 +1147,42 @@ fn checked_request<T>(
     }
 }
 
-/// Checks and records `form`; `base` is the base currency and `products` the catalog, for the
-/// serial number rules and to find the line an API error names.
-pub async fn post_document(
-    client: &ApiClient,
-    form: &DocumentForm,
-    base: Currency,
-    products: &[ProductDto],
-) -> Result<PostedDocument, PostError> {
-    let errors = form.check_products(products);
-    let response = match form.kind {
-        DocumentKind::Sale => {
-            let request = checked_request(form.to_sale(base), errors)?;
-            client.sale(&request).await
-        }
-        DocumentKind::Purchase => {
-            let request = checked_request(form.to_purchase(base), errors)?;
-            client.purchase(&request).await
-        }
-    };
-    response
-        .map(PostedDocument::from)
-        .map_err(|error| api_error(error, form, products))
+/// A form of a kind its function does not record (an expense goes through [`post_expense`];
+/// returns and discounts are only against sales and purchases).
+fn wrong_kind() -> PostError {
+    let mut errors = FormErrors::default();
+    errors.add("form", "unsupported_document");
+    PostError::Invalid(errors)
 }
 
-/// An API refusal shown on the form: on the line whose product ran out of stock or whose serial
-/// number was refused, on the date of a closed period, and always as the form's message.
-fn api_error(error: ClientError, form: &DocumentForm, products: &[ProductDto]) -> PostError {
+/// The help topic that explains an API error `code`, if one does.
+pub fn error_help(code: &str) -> Option<HelpTopic> {
+    match code {
+        "layer_consumed" => Some(HelpTopic::InventoryAdjustment),
+        _ => None,
+    }
+}
+
+/// The line whose serial numbers (`lines`, in order) an API serial error message names.
+fn serial_line(mut lines: impl Iterator<Item = Vec<String>>, message: &str) -> Option<usize> {
+    lines.position(|serials| {
+        serials
+            .iter()
+            .any(|serial| message.contains(&format!("serial {serial} ")))
+    })
+}
+
+fn is_serial_code(code: &str) -> bool {
+    matches!(
+        code,
+        "serial_taken" | "serial_unavailable" | "serial_unavailable_at_date"
+    )
+}
+
+/// An API refusal shown on the form: on the line `line_of(code, message)` finds (its quantity
+/// for a stock error, its serial numbers otherwise), on the date of a closed period or of a
+/// return or discount dated before its document, and always as the form's message.
+fn refusal(error: ClientError, line_of: impl Fn(&str, &str) -> Option<usize>) -> PostError {
     let ClientError::Api {
         status: 409 | 422,
         code,
@@ -634,37 +1192,222 @@ fn api_error(error: ClientError, form: &DocumentForm, products: &[ProductDto]) -
         return PostError::Failed(error);
     };
     let mut errors = FormErrors::default();
-    let line = match code.as_str() {
-        "insufficient_stock" | "insufficient_stock_at_date" => form.lines.iter().position(|line| {
-            let name = line
-                .product_id
-                .and_then(|id| products.iter().find(|product| product.id == id))
-                .map(|product| product.name.as_str());
-            name.is_some_and(|name| {
-                message.starts_with(&format!("insufficient stock for {name}: "))
-                    || message.starts_with(&format!("insufficient stock for {name} on "))
-            })
-        }),
-        "serial_taken" | "serial_unavailable" | "serial_unavailable_at_date" => {
-            form.lines.iter().position(|line| {
-                clean_serials(&line.serials)
-                    .iter()
-                    .any(|serial| message.contains(&format!("serial {serial} ")))
-            })
-        }
-        _ => None,
-    };
-    match (code.as_str(), line) {
+    match (code.as_str(), line_of(code, message)) {
         ("insufficient_stock" | "insufficient_stock_at_date", Some(index)) => {
             errors.add(line_key(index, "quantity"), code);
         }
         (_, Some(index)) => errors.add(line_key(index, "serials"), code),
         ("period_closed", None) => errors.add("date", code),
+        ("validation_error", None) if message.starts_with(BEFORE_SOURCE) => {
+            errors.add("date", "before_source_date");
+        }
         _ => {}
     }
     errors.add("form", code);
     errors.add("form_detail", message);
+    if let Some(topic) = error_help(code) {
+        errors.add("form_help", topic.key());
+    }
     PostError::Invalid(errors)
+}
+
+/// Checks and records `form`; `base` is the base currency, `products` the catalog (for the
+/// serial number rules and to find the line an API error names) and `accounts` the money
+/// accounts (for the currency of a cash payment).
+pub async fn post_document(
+    client: &ApiClient,
+    form: &DocumentForm,
+    base: Currency,
+    products: &[ProductDto],
+    accounts: &[MoneyAccountDto],
+) -> Result<PostedDocument, PostError> {
+    let errors = form.check_products(products);
+    let response = match form.kind {
+        DocumentKind::Sale => {
+            let request = checked_request(form.to_sale(base, accounts), errors)?;
+            client.sale(&request).await
+        }
+        DocumentKind::Purchase => {
+            let request = checked_request(form.to_purchase(base, accounts), errors)?;
+            client.purchase(&request).await
+        }
+        DocumentKind::Expense => return Err(wrong_kind()),
+    };
+    response.map(PostedDocument::from).map_err(|error| {
+        refusal(error, |code, message| match code {
+            "insufficient_stock" | "insufficient_stock_at_date" => {
+                form.lines.iter().position(|line| {
+                    let name = line
+                        .product_id
+                        .and_then(|id| products.iter().find(|product| product.id == id))
+                        .map(|product| product.name.as_str());
+                    name.is_some_and(|name| {
+                        message.starts_with(&format!("insufficient stock for {name}: "))
+                            || message.starts_with(&format!("insufficient stock for {name} on "))
+                    })
+                })
+            }
+            code if is_serial_code(code) => serial_line(
+                form.lines.iter().map(|line| clean_serials(&line.serials)),
+                message,
+            ),
+            _ => None,
+        })
+    })
+}
+
+/// Checks and records the expense `form`, read like [`post_document`].
+pub async fn post_expense(
+    client: &ApiClient,
+    form: &ExpenseForm,
+    base: Currency,
+    accounts: &[MoneyAccountDto],
+) -> Result<PostedDocument, PostError> {
+    let request = form
+        .to_request(base, accounts)
+        .map_err(PostError::Invalid)?;
+    client
+        .expense(&request)
+        .await
+        .map(PostedDocument::from)
+        .map_err(|error| refusal(error, |_, _| None))
+}
+
+/// Checks and records the return `form`: a customer return against a sale, a return to the
+/// supplier against a purchase. `409 layer_consumed` (the purchase's stock was already used)
+/// comes back with the inventory adjustment help.
+pub async fn post_return(
+    client: &ApiClient,
+    form: &ReturnForm,
+) -> Result<PostedDocument, PostError> {
+    let response = match form.source_kind {
+        DocumentKind::Sale => {
+            let request = form.to_customer_return().map_err(PostError::Invalid)?;
+            client.customer_return(&request).await
+        }
+        DocumentKind::Purchase => {
+            let request = form.to_supplier_return().map_err(PostError::Invalid)?;
+            client.supplier_return(&request).await
+        }
+        DocumentKind::Expense => return Err(wrong_kind()),
+    };
+    response.map(PostedDocument::from).map_err(|error| {
+        refusal(error, |code, message| {
+            is_serial_code(code)
+                .then(|| {
+                    serial_line(
+                        form.lines.iter().map(|line| clean_serials(&line.serials)),
+                        message,
+                    )
+                })
+                .flatten()
+        })
+    })
+}
+
+/// Checks and records the discount `form` on a sale or a purchase.
+pub async fn post_discount(
+    client: &ApiClient,
+    form: &DiscountForm,
+) -> Result<PostedDocument, PostError> {
+    let request = form.to_request().map_err(PostError::Invalid)?;
+    let response = match form.source_kind {
+        DocumentKind::Sale => client.sale_discount(&request).await,
+        DocumentKind::Purchase => client.purchase_discount(&request).await,
+        DocumentKind::Expense => return Err(wrong_kind()),
+    };
+    response
+        .map(PostedDocument::from)
+        .map_err(|error| refusal(error, |_, _| None))
+}
+
+/// The refusal of a return or discount against an operation that is not a sale or a purchase.
+fn not_a_document() -> ClientError {
+    ClientError::Api {
+        status: 422,
+        code: "validation_error".to_owned(),
+        message: "the operation is not a sale or a purchase".to_owned(),
+    }
+}
+
+/// The quantities already returned from a line cannot be added up: the document cannot be
+/// prefilled, rather than prefilled with a wrong quantity.
+fn quantity_overflow() -> ClientError {
+    ClientError::Api {
+        status: 422,
+        code: "quantity_overflow".to_owned(),
+        message: "the quantities already returned are too large to add up".to_owned(),
+    }
+}
+
+/// What the active returns of `source` (a sale or a purchase) already took back, by source line
+/// number. The API does not give it with the document, so its returns are listed (they are
+/// never dated before it and name it as `related_id`) and their lines added up.
+pub async fn returned_quantities(
+    client: &ApiClient,
+    source: &OperationDto,
+) -> Result<HashMap<i32, Quantity>, ClientError> {
+    let mut taken = HashMap::new();
+    let Some(kind) = DocumentKind::of_operation(source.kind).and_then(DocumentKind::return_kind)
+    else {
+        return Ok(taken);
+    };
+    let mut returns = Vec::new();
+    let mut cursor = None;
+    loop {
+        let query = OperationsQuery {
+            kind: Some(kind),
+            from: Some(source.date),
+            to: None,
+            status: Some(OperationStatus::Active),
+            contact_id: source.contact_id,
+            limit: Some(PAGE_LIMIT),
+            cursor,
+        };
+        let page = client.operations(&query).await?;
+        returns.extend(
+            page.operations
+                .iter()
+                .filter(|operation| operation.related_id == Some(source.id))
+                .map(|operation| operation.id),
+        );
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    for id in returns {
+        for line in client.operation(id).await?.operation.lines {
+            if let (Some(line_no), Some(quantity)) = (line.source_line_no, line.quantity) {
+                let sum = taken.entry(line_no).or_insert(Quantity::ZERO);
+                *sum = sum.checked_add(quantity).map_err(|_| quantity_overflow())?;
+            }
+        }
+    }
+    Ok(taken)
+}
+
+/// The return of the sale or purchase `operation_id`, dated `date` and prefilled with what can
+/// still come back (see [`ReturnForm::prefill`]); `products` tell which are serial-tracked.
+pub async fn prefill_return(
+    client: &ApiClient,
+    operation_id: Uuid,
+    products: &[ProductDto],
+    date: &str,
+) -> Result<ReturnForm, ClientError> {
+    let detail = client.operation(operation_id).await?.operation;
+    let returned = returned_quantities(client, &detail.header).await?;
+    ReturnForm::prefill(&detail, &returned, products, date).ok_or_else(not_a_document)
+}
+
+/// The discount on the sale or purchase `operation_id`, dated `date`, with every line of it.
+pub async fn prefill_discount(
+    client: &ApiClient,
+    operation_id: Uuid,
+    date: &str,
+) -> Result<DiscountForm, ClientError> {
+    let detail = client.operation(operation_id).await?.operation;
+    DiscountForm::prefill(&detail, date).ok_or_else(not_a_document)
 }
 
 /// The suggested exchange rate of `currency` to the base currency on `date` (§7.2), or `None`
@@ -683,6 +1426,59 @@ pub async fn suggest_rate(client: &ApiClient, currency: &str, date: NaiveDate) -
             }
             None
         }
+    }
+}
+
+/// Keeps a suggested exchange rate from overwriting what the user typed. Every change of the
+/// currency, the date or the rate makes the suggestions asked for before it stale.
+#[derive(Debug, Default)]
+pub struct RateGuard {
+    epoch: u64,
+    /// The rate field holds a suggestion the user has not changed.
+    suggested: bool,
+}
+
+/// Which suggestion an answer is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RateTicket(u64);
+
+/// A suggestion asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RateRequest {
+    pub ticket: RateTicket,
+    /// The rate field holds an untouched suggestion for the old currency or date: empty it.
+    pub clear_suggestion: bool,
+}
+
+impl RateGuard {
+    /// The currency or the date changed: a new suggestion is asked for.
+    pub fn ask(&mut self) -> RateRequest {
+        self.epoch += 1;
+        RateRequest {
+            ticket: RateTicket(self.epoch),
+            clear_suggestion: std::mem::take(&mut self.suggested),
+        }
+    }
+
+    /// The user typed a rate: no suggestion asked for so far replaces it.
+    pub fn typed(&mut self) {
+        self.invalidate();
+    }
+
+    /// A new document, another screen or a sign-out: every suggestion asked for is stale.
+    pub fn invalidate(&mut self) {
+        self.epoch += 1;
+        self.suggested = false;
+    }
+
+    /// Whether the suggestion for `ticket` may fill the rate field, which holds `field`: only
+    /// the latest one, and only into an empty field. When it may, the field holds a suggestion.
+    pub fn accept(&mut self, ticket: RateTicket, field: &str) -> bool {
+        if ticket.0 != self.epoch || !field.trim().is_empty() {
+            return false;
+        }
+        self.suggested = true;
+        true
     }
 }
 
@@ -770,11 +1566,7 @@ pub fn operation_rows(operations: &[OperationDto], contacts: &[ContactDto]) -> V
         .map(|operation| OperationRow {
             id: operation.id,
             date: operation.date.to_string(),
-            contact: operation
-                .contact_id
-                .and_then(|id| contacts.iter().find(|contact| contact.id == id))
-                .map(|contact| contact.name.clone())
-                .unwrap_or_default(),
+            contact: contact_name(contacts, operation.contact_id),
             currency: operation.currency.clone(),
             memo: operation.memo.clone(),
             status_key: operation.status.key(),
@@ -782,7 +1574,29 @@ pub fn operation_rows(operations: &[OperationDto], contacts: &[ContactDto]) -> V
         .collect()
 }
 
-/// What the sale and purchase screens loaded, and how their drop-downs map to ids.
+fn contact_name(contacts: &[ContactDto], id: Option<Uuid>) -> String {
+    id.and_then(|id| contacts.iter().find(|contact| contact.id == id))
+        .map(|contact| contact.name.clone())
+        .unwrap_or_default()
+}
+
+/// A return or a discount being typed against a sale or a purchase.
+#[derive(Debug, Clone)]
+enum Credit {
+    Return(ReturnForm),
+    Discount(DiscountForm),
+}
+
+impl Credit {
+    fn source_kind(&self) -> DocumentKind {
+        match self {
+            Credit::Return(form) => form.source_kind,
+            Credit::Discount(form) => form.source_kind,
+        }
+    }
+}
+
+/// What the sale, purchase and expense screens loaded, and how their drop-downs map to ids.
 #[derive(Debug, Default)]
 pub(super) struct DocumentData {
     /// The document on screen; the lists below are empty until its first load ends.
@@ -790,21 +1604,29 @@ pub(super) struct DocumentData {
     products: Vec<ProductDto>,
     contacts: Vec<ContactDto>,
     accounts: Vec<MoneyAccountDto>,
+    categories: Vec<CategoryDto>,
     recent: Vec<OperationDto>,
-    /// The ids behind the product and contact drop-downs after their first entry ("Choose a
-    /// product", "No contact"), and behind the money account drop-down, in order.
+    /// The ids behind the product, category and contact drop-downs after their first entry
+    /// ("Choose a product", "Choose a category", "No contact"), and behind the money account
+    /// drop-down, in order.
     product_ids: Vec<Uuid>,
+    category_ids: Vec<Uuid>,
     contact_ids: Vec<Uuid>,
     account_ids: Vec<Uuid>,
     /// The VAT choices of a line's drop-down, in order.
     taxes: Vec<TaxChoice>,
+    /// The ids of the latest documents, in list order, and the highlighted one.
+    recent_ids: Vec<Uuid>,
+    selected: Option<Uuid>,
+    /// The return or discount on screen, as last read from or put on the form.
+    credit: Option<Credit>,
+    /// The ids behind the refund drop-down after its first entry ("No refund account").
+    refund_ids: Vec<Uuid>,
     /// Counts loads; a load whose number is no longer current is dropped.
     generation: u64,
-    /// Counts changes of the currency, the date and the rate; a suggested rate asked for before
-    /// the last one is dropped, so it never overwrites what the user typed.
-    rate_epoch: u64,
-    /// The rate field holds a suggestion the user has not changed.
-    rate_suggested: bool,
+    /// Drops a suggested rate asked for before the last change of the currency, the date or the
+    /// rate, so it never overwrites what the user typed.
+    rate: RateGuard,
 }
 
 /// What the form's drop-downs point at, by id, so it survives a reload or a language change.
@@ -812,6 +1634,7 @@ struct Chosen {
     contact: Option<Uuid>,
     account: Option<Uuid>,
     products: Vec<Option<Uuid>>,
+    categories: Vec<Option<Uuid>>,
     taxes: Vec<Option<TaxChoice>>,
 }
 
@@ -862,9 +1685,42 @@ fn document_errors(errors: &FormErrors) -> DocumentErrors {
     }
 }
 
+fn credit_errors(errors: &FormErrors) -> CreditErrors {
+    let get = |field: &str| errors.get(field).unwrap_or_default().into();
+    CreditErrors {
+        date: get("date"),
+        refund_account: get("refund_account_id"),
+        memo: get("memo"),
+        lines: get("lines"),
+        form: get("form"),
+        form_detail: get("form_detail"),
+        form_help: get("form_help"),
+    }
+}
+
+/// The toast for a refusal that came back after its form left the screen.
+fn left_behind(errors: &FormErrors) -> UiError {
+    match errors.get("form") {
+        Some(code) => UiError::Message {
+            code: code.to_owned(),
+            fallback: errors.get("form_detail").unwrap_or_default().to_owned(),
+        },
+        None => UiError::Message {
+            code: "not_posted".to_owned(),
+            fallback: String::new(),
+        },
+    }
+}
+
 /// Today on this computer, `YYYY-MM-DD`.
 fn today() -> String {
     chrono::Local::now().date_naive().to_string()
+}
+
+/// A sale, purchase or expense read from the form.
+enum Draft {
+    Document(DocumentForm),
+    Expense(ExpenseForm),
 }
 
 impl Controller {
@@ -891,6 +1747,20 @@ impl Controller {
                 this.render_documents(app);
             });
         });
+        let this = self.clone();
+        documents.on_select_recent(move |row| this.select_recent(row));
+        let this = self.clone();
+        documents.on_start_credit(move |mode| this.start_credit(&mode));
+        let credits = app.global::<Credits>();
+        let this = self.clone();
+        credits.on_edit_line(move |row, field, text| this.edit_credit_line(row, &field, &text));
+        let this = self.clone();
+        credits.on_post(move || this.post_credit());
+        let this = self.clone();
+        credits.on_close(move || {
+            this.lock().documents.credit = None;
+            this.with_window(close_credit);
+        });
     }
 
     /// The base currency of the session, if someone is signed in.
@@ -901,9 +1771,14 @@ impl Controller {
             .map(|session| session.settings.base_currency)
     }
 
-    /// The shell opened the screen `key`: a sale or purchase screen loads its catalogs and its
-    /// latest documents. Opening the other one starts a new document; coming back to the same one
-    /// keeps the document being typed.
+    /// The document kind of the screen on view, if it records one.
+    fn kind_on_screen(app: &AppWindow) -> Option<DocumentKind> {
+        Screen::from_key(&app.get_current_screen()).and_then(DocumentKind::of)
+    }
+
+    /// The shell opened the screen `key`: a sale, purchase or expense screen loads its catalogs
+    /// and its latest documents. Opening another one starts a new document; coming back to the
+    /// same one keeps the document (and any return or discount) being typed.
     pub(super) fn open_documents(&self, key: &str) {
         let Some(kind) = Screen::from_key(key).and_then(DocumentKind::of) else {
             return;
@@ -917,10 +1792,12 @@ impl Controller {
             data.generation += 1;
             let switching = data.shown != Some(kind);
             if switching {
+                let mut rate = std::mem::take(&mut data.rate);
+                rate.invalidate();
                 *data = DocumentData {
                     shown: Some(kind),
                     generation: data.generation,
-                    rate_epoch: data.rate_epoch,
+                    rate,
                     ..DocumentData::default()
                 };
             }
@@ -928,6 +1805,7 @@ impl Controller {
         };
         if switching {
             self.with_window(|app| {
+                close_credit(app);
                 self.new_document(app);
                 self.render_documents(app);
             });
@@ -941,6 +1819,7 @@ impl Controller {
                     client.products(),
                     client.contacts(),
                     client.money_accounts(),
+                    client.categories(),
                     recent_documents(&client, kind),
                 );
                 loaded.map_err(|error| {
@@ -952,16 +1831,26 @@ impl Controller {
                     return;
                 }
                 match result {
-                    Ok((products, contacts, accounts, recent)) => {
+                    Ok((products, contacts, accounts, categories, recent)) => {
                         {
                             let mut inner = this.lock();
                             let data = &mut inner.documents;
                             data.products = products.products;
                             data.contacts = contacts.contacts;
                             data.accounts = accounts.money_accounts;
+                            data.categories = categories.categories;
+                            data.recent_ids = recent.iter().map(|operation| operation.id).collect();
                             data.recent = recent;
+                            data.selected = None;
                         }
-                        this.with_window(|app| this.render_documents(app));
+                        this.with_window(|app| {
+                            let documents = app.global::<Documents>();
+                            documents.set_selection_epoch(
+                                documents.get_selection_epoch().wrapping_add(1),
+                            );
+                            documents.set_row_selected(false);
+                            this.render_documents(app);
+                        });
                     }
                     Err(error) => this.fail(error),
                 }
@@ -973,41 +1862,42 @@ impl Controller {
     pub(super) fn leave_documents(&self) {
         let mut inner = self.lock();
         inner.documents.generation += 1;
-        inner.documents.rate_epoch += 1;
+        inner.documents.rate.invalidate();
     }
 
-    /// Empties the sale and purchase screens: after a sign-out.
+    /// Empties the sale, purchase and expense screens: after a sign-out.
     pub(super) fn reset_documents(&self, app: &AppWindow) {
         {
             let mut inner = self.lock();
-            let data = &inner.documents;
-            let (generation, rate_epoch) = (data.generation + 1, data.rate_epoch + 1);
+            let data = &mut inner.documents;
+            let generation = data.generation + 1;
+            let mut rate = std::mem::take(&mut data.rate);
+            rate.invalidate();
             inner.documents = DocumentData {
                 generation,
-                rate_epoch,
+                rate,
                 ..DocumentData::default()
             };
         }
         let documents = app.global::<Documents>();
         documents.set_product_names(ModelRc::default());
+        documents.set_category_names(ModelRc::default());
         documents.set_contact_names(ModelRc::default());
         documents.set_account_names(ModelRc::default());
         documents.set_tax_names(ModelRc::default());
         documents.set_payment_names(ModelRc::default());
         documents.set_recent_rows(ModelRc::default());
+        documents.set_row_selected(false);
         documents.set_lines(ModelRc::default());
         documents.set_errors(DocumentErrors::default());
+        close_credit(app);
         app.set_warnings(ModelRc::default());
     }
 
     /// Puts a new, empty document on the form: today, in the base currency, paid now, one line.
     fn new_document(&self, app: &AppWindow) {
         let base = self.base_currency().map(|base| base.code()).unwrap_or("");
-        {
-            let mut inner = self.lock();
-            inner.documents.rate_epoch += 1;
-            inner.documents.rate_suggested = false;
-        }
+        self.lock().documents.rate.invalidate();
         let documents = app.global::<Documents>();
         documents.set_date(today().into());
         documents.set_currency(base.into());
@@ -1020,6 +1910,7 @@ impl Controller {
         documents.set_cash(true);
         documents.set_account_index(0);
         documents.set_amount("".into());
+        documents.set_amount_currency("".into());
         documents.set_due_date("".into());
         documents.set_lines(model(vec![blank_line()]));
         documents.set_errors(DocumentErrors::default());
@@ -1038,6 +1929,10 @@ impl Controller {
                 .iter()
                 .map(|line| id_at(&data.product_ids, line.product_index, 1))
                 .collect(),
+            categories: lines
+                .iter()
+                .map(|line| id_at(&data.category_ids, line.category_index, 1))
+                .collect(),
             taxes: lines
                 .iter()
                 .map(|line| tax_at(&data.taxes, line.tax_index))
@@ -1046,7 +1941,8 @@ impl Controller {
     }
 
     /// Puts the loaded catalogs and documents on screen, translated into the current language,
-    /// keeping what the form's drop-downs point at by id, then updates the preview.
+    /// keeping what the form's drop-downs point at by id, then updates the preview and the
+    /// return or discount being typed.
     pub(super) fn render_documents(&self, app: &AppWindow) {
         let messages = app.global::<Messages>();
         let label = |key: &str| messages.invoke_label_text(key.into());
@@ -1073,6 +1969,16 @@ impl Controller {
             .filter(|product| product.serial_tracked)
             .map(|product| product.id)
             .collect();
+        let categories = expense_categories(&data.categories);
+        data.category_ids = categories.iter().map(|category| category.id).collect();
+        let mut category_names = vec![label("choose_category")];
+        category_names.extend(categories.iter().map(|category| {
+            SharedString::from(format!(
+                "{} ({})",
+                category.name,
+                label(category.level.key())
+            ))
+        }));
         let contacts: Vec<&ContactDto> = data
             .contacts
             .iter()
@@ -1115,6 +2021,11 @@ impl Controller {
             .iter()
             .map(|id| index_of(&data.product_ids, *id, 1))
             .collect();
+        let category_indices: Vec<i32> = chosen
+            .categories
+            .iter()
+            .map(|id| index_of(&data.category_ids, *id, 1))
+            .collect();
         let tax_indices: Vec<i32> = chosen
             .taxes
             .iter()
@@ -1128,6 +2039,7 @@ impl Controller {
         drop(inner);
 
         documents.set_product_names(model(product_names));
+        documents.set_category_names(model(category_names));
         documents.set_contact_names(model(contact_names));
         documents.set_account_names(model(account_names));
         documents.set_tax_names(model(tax_names));
@@ -1136,37 +2048,28 @@ impl Controller {
         documents.set_contact_index(contact_index);
         documents.set_account_index(account_index);
         let lines = documents.get_lines();
-        for (row, (product_index, tax_index)) in
-            product_indices.into_iter().zip(tax_indices).enumerate()
-        {
+        for row in 0..lines.row_count() {
             if let Some(mut line) = lines.row_data(row) {
-                line.product_index = product_index;
-                line.tax_index = tax_index;
-                line.serial_tracked = id_at(&product_ids, product_index, 1)
+                line.product_index = product_indices.get(row).copied().unwrap_or(0);
+                line.category_index = category_indices.get(row).copied().unwrap_or(0);
+                line.tax_index = tax_indices.get(row).copied().unwrap_or(0);
+                line.serial_tracked = id_at(&product_ids, line.product_index, 1)
                     .is_some_and(|id| serial_tracked.contains(&id));
                 lines.set_row_data(row, line);
             }
         }
         self.refresh_preview(app);
+        self.read_credit(app);
+        self.render_credit(app);
     }
 
-    /// The form on screen, if a document screen is shown.
+    /// The sale or purchase form on screen, if one is shown.
     fn read_document(&self, app: &AppWindow) -> Option<DocumentForm> {
         let documents = app.global::<Documents>();
         let rows: Vec<DocumentLine> = documents.get_lines().iter().collect();
         let inner = self.lock();
         let data = &inner.documents;
-        let kind = data.shown?;
-        let payment = if documents.get_cash() {
-            PaymentForm::Cash {
-                money_account_id: id_at(&data.account_ids, documents.get_account_index(), 0),
-                amount: documents.get_amount().into(),
-            }
-        } else {
-            PaymentForm::Credit {
-                due_date: documents.get_due_date().into(),
-            }
-        };
+        let kind = data.shown.filter(|kind| *kind != DocumentKind::Expense)?;
         let fallback = data.taxes.first().copied().unwrap_or(TaxChoice::Exempt);
         let lines = rows
             .iter()
@@ -1189,13 +2092,42 @@ impl Controller {
             currency: documents.get_currency().into(),
             rate: documents.get_rate().into(),
             memo: documents.get_memo().into(),
-            payment,
+            payment: read_payment(&documents, data),
             lines,
         })
     }
 
-    /// Shows the live totals, or a dash while the lines cannot be added up yet, and whether the
-    /// currency is a foreign one (which shows the rate).
+    /// The expense form on screen, if the expense screen is shown.
+    fn read_expense(&self, app: &AppWindow) -> Option<ExpenseForm> {
+        let documents = app.global::<Documents>();
+        let rows: Vec<DocumentLine> = documents.get_lines().iter().collect();
+        let inner = self.lock();
+        let data = &inner.documents;
+        data.shown.filter(|kind| *kind == DocumentKind::Expense)?;
+        let fallback = data.taxes.first().copied().unwrap_or(TaxChoice::Exempt);
+        let lines = rows
+            .iter()
+            .map(|row| ExpenseLineForm {
+                category_id: id_at(&data.category_ids, row.category_index, 1),
+                description: row.description.as_str().into(),
+                subtotal: row.unit_price.as_str().into(),
+                tax: tax_at(&data.taxes, row.tax_index).unwrap_or(fallback),
+            })
+            .collect();
+        Some(ExpenseForm {
+            date: documents.get_date().into(),
+            contact_id: id_at(&data.contact_ids, documents.get_contact_index(), 1),
+            currency: documents.get_currency().into(),
+            rate: documents.get_rate().into(),
+            memo: documents.get_memo().into(),
+            payment: read_payment(&documents, data),
+            lines,
+        })
+    }
+
+    /// Shows the live totals, or a dash while the lines cannot be added up yet; whether the
+    /// currency is a foreign one (which shows the rate); and the currency the amount paid is
+    /// typed in, when the chosen money account is not in the document currency.
     fn refresh_preview(&self, app: &AppWindow) {
         let documents = app.global::<Documents>();
         let base = self.base_currency();
@@ -1203,11 +2135,23 @@ impl Controller {
             Currency::parse(documents.get_currency().trim().to_uppercase().as_str()).ok();
         documents.set_foreign(currency.is_some() && currency != base);
         documents.set_cash(documents.get_payment_index() != 1);
-        let totals = self
-            .read_document(app)
-            .and_then(|form| form.totals().ok())
-            .zip(currency);
-        let (subtotal, tax, total) = match totals {
+        let account_currency = {
+            let inner = self.lock();
+            let data = &inner.documents;
+            id_at(&data.account_ids, documents.get_account_index(), 0)
+                .and_then(|id| data.accounts.iter().find(|account| account.id == id))
+                .map(|account| account.currency)
+        };
+        let amount_currency = match (account_currency, currency) {
+            (Some(account), Some(document)) if account != document => account.code(),
+            _ => "",
+        };
+        documents.set_amount_currency(amount_currency.into());
+        let totals = match self.read_expense(app) {
+            Some(form) => form.totals().ok(),
+            None => self.read_document(app).and_then(|form| form.totals().ok()),
+        };
+        let (subtotal, tax, total) = match totals.zip(currency) {
             Some((totals, currency)) => (
                 format_amount(totals.subtotal, currency),
                 format_amount(totals.tax, currency),
@@ -1227,11 +2171,7 @@ impl Controller {
             return;
         };
         match field {
-            "rate" => {
-                let mut inner = self.lock();
-                inner.documents.rate_epoch += 1;
-                inner.documents.rate_suggested = false;
-            }
+            "rate" => self.lock().documents.rate.typed(),
             "currency" | "date" => self.ask_for_rate(&app),
             _ => {}
         }
@@ -1240,17 +2180,15 @@ impl Controller {
 
     /// Asks for the suggested rate of the document's currency and date when it is a foreign
     /// currency and the user has not typed a rate. A suggestion that comes back after the
-    /// currency, the date or the rate changed again is dropped.
+    /// currency, the date or the rate changed again is dropped ([`RateGuard`]).
     fn ask_for_rate(&self, app: &AppWindow) {
         let documents = app.global::<Documents>();
-        let (epoch, kind, had_suggestion) = {
+        let (request, kind) = {
             let mut inner = self.lock();
             let data = &mut inner.documents;
-            data.rate_epoch += 1;
-            let had = std::mem::take(&mut data.rate_suggested);
-            (data.rate_epoch, data.shown, had)
+            (data.rate.ask(), data.shown)
         };
-        if had_suggestion {
+        if request.clear_suggestion {
             documents.set_rate("".into());
         }
         let (Some(base), Some(kind)) = (self.base_currency(), kind) else {
@@ -1280,17 +2218,16 @@ impl Controller {
                 if !this.is_current(shell) {
                     return;
                 }
-                {
-                    let inner = this.lock();
-                    if inner.documents.rate_epoch != epoch || inner.documents.shown != Some(kind) {
-                        return;
-                    }
-                }
                 this.with_window(|app| {
                     let documents = app.global::<Documents>();
-                    if documents.get_rate().trim().is_empty() {
+                    let field = documents.get_rate();
+                    let accepted = {
+                        let mut inner = this.lock();
+                        let data = &mut inner.documents;
+                        data.shown == Some(kind) && data.rate.accept(request.ticket, &field)
+                    };
+                    if accepted {
                         documents.set_rate(rate.into());
-                        this.lock().documents.rate_suggested = true;
                     }
                 });
             },
@@ -1328,7 +2265,8 @@ impl Controller {
         self.refresh_preview(&app);
     }
 
-    /// The user typed `text` in `field` (`quantity`, `unit_price` or `serials`) of line `row`.
+    /// The user typed `text` in `field` (`quantity`, `unit_price`, `description` or `serials`)
+    /// of line `row`.
     fn edit_document_line(&self, row: i32, field: &str, text: &str) {
         let Some(app) = self.window.upgrade() else {
             return;
@@ -1349,6 +2287,10 @@ impl Controller {
                 line.unit_price = text.into();
                 line.unit_price_error = "".into();
             }
+            "description" => {
+                line.description = text.into();
+                line.description_error = "".into();
+            }
             "serials" => {
                 line.serials = text.into();
                 line.serials_error = "".into();
@@ -1359,7 +2301,8 @@ impl Controller {
         self.refresh_preview(&app);
     }
 
-    /// The user picked entry `index` of the `product` or `tax` drop-down of line `row`.
+    /// The user picked entry `index` of the `product`, `category` or `tax` drop-down of line
+    /// `row`.
     fn choose_document_line(&self, row: i32, field: &str, index: i32) {
         let Some(app) = self.window.upgrade() else {
             return;
@@ -1388,6 +2331,10 @@ impl Controller {
                     line.serials_error = "".into();
                 }
             }
+            "category" => {
+                line.category_index = index;
+                line.category_error = "".into();
+            }
             "tax" => line.tax_index = index,
             _ => return,
         }
@@ -1404,18 +2351,43 @@ impl Controller {
             let Some(mut line) = lines.row_data(row) else {
                 continue;
             };
-            let get = |field: &str| errors.get(&line_key(row, field)).unwrap_or_default().into();
-            line.product_error = get("product_id");
-            line.quantity_error = get("quantity");
-            line.unit_price_error = get("unit_price");
-            line.serials_error = get("serials");
+            let get = |field: &str| errors.get(&line_key(row, field));
+            line.product_error = get("product_id").unwrap_or_default().into();
+            line.category_error = get("category_id").unwrap_or_default().into();
+            line.description_error = get("description").unwrap_or_default().into();
+            line.quantity_error = get("quantity").unwrap_or_default().into();
+            line.unit_price_error = get("unit_price")
+                .or_else(|| get("subtotal"))
+                .unwrap_or_default()
+                .into();
+            line.serials_error = get("serials").unwrap_or_default().into();
             lines.set_row_data(row, line);
         }
     }
 
+    /// Shows the warnings of a posted operation.
+    fn show_warnings(&self, app: &AppWindow, warnings: &[Warning]) {
+        let notes = {
+            let inner = self.lock();
+            let data = &inner.documents;
+            warning_notes(warnings, &data.products, &data.accounts)
+        };
+        app.set_warnings(model(
+            notes
+                .into_iter()
+                .map(|note| PostedWarning {
+                    code: note.code.into(),
+                    detail: note.detail.into(),
+                    topic: note.help_topic.into(),
+                })
+                .collect(),
+        ));
+    }
+
     /// Records the document on the form. `busy` is set before anything is sent and checked
     /// first, so a second click while the first post runs sends nothing. Once recorded, its
-    /// warnings are shown, a new document starts and the list is reloaded.
+    /// warnings are shown, a new document starts and the list is reloaded. A refusal that comes
+    /// back after the user left the screen is shown as a toast.
     fn post_document(&self) {
         let Some(app) = self.window.upgrade() else {
             return;
@@ -1429,25 +2401,39 @@ impl Controller {
         let Some(base) = self.base_currency() else {
             return;
         };
-        let Some(form) = self.read_document(&app) else {
-            return;
+        let draft = match self.read_expense(&app) {
+            Some(form) => Draft::Expense(form),
+            None => match self.read_document(&app) {
+                Some(form) => Draft::Document(form),
+                None => return,
+            },
         };
-        let products: Vec<ProductDto> = self
-            .lock()
-            .documents
-            .products
-            .iter()
-            .filter_map(copy)
-            .collect();
+        let kind = match &draft {
+            Draft::Document(form) => form.kind,
+            Draft::Expense(_) => DocumentKind::Expense,
+        };
+        let (products, accounts) = {
+            let inner = self.lock();
+            let data = &inner.documents;
+            (
+                data.products.iter().filter_map(copy).collect::<Vec<_>>(),
+                data.accounts.iter().filter_map(copy).collect::<Vec<_>>(),
+            )
+        };
         self.show_document_errors(&app, &FormErrors::default());
         app.set_busy(true);
-        let kind = form.kind;
         let secrets = self.secrets();
         let used_token = client.token();
         let this = self.clone();
         self.bridge.spawn_ui(
             async move {
-                match post_document(&client, &form, base, &products).await {
+                let posted = match &draft {
+                    Draft::Document(form) => {
+                        post_document(&client, form, base, &products, &accounts).await
+                    }
+                    Draft::Expense(form) => post_expense(&client, form, base, &accounts).await,
+                };
+                match posted {
                     Ok(posted) => Ok(posted),
                     Err(PostError::Invalid(errors)) => Err(Err(errors)),
                     Err(PostError::Failed(error)) => Err(Ok(resolve_error(
@@ -1467,37 +2453,394 @@ impl Controller {
                 };
                 app.set_busy(false);
                 let still_shown = this.lock().documents.shown == Some(kind);
+                let on_screen = still_shown && Self::kind_on_screen(&app) == Some(kind);
                 match result {
                     Ok(posted) => {
-                        let notes = {
-                            let inner = this.lock();
-                            let data = &inner.documents;
-                            warning_notes(&posted.warnings, &data.products, &data.accounts)
-                        };
-                        app.set_warnings(model(
-                            notes
-                                .into_iter()
-                                .map(|note| PostedWarning {
-                                    code: note.code.into(),
-                                    detail: note.detail.into(),
-                                    topic: note.help_topic.into(),
-                                })
-                                .collect(),
-                        ));
+                        this.show_warnings(&app, &posted.warnings);
                         if still_shown {
                             this.new_document(&app);
                             this.render_documents(&app);
-                            let key = app.get_current_screen();
-                            this.open_documents(&key);
+                            if on_screen {
+                                this.open_documents(&app.get_current_screen());
+                            }
                         }
                     }
-                    Err(Err(errors)) if still_shown => this.show_document_errors(&app, &errors),
-                    Err(Err(_)) => {}
+                    Err(Err(errors)) => {
+                        if still_shown {
+                            this.show_document_errors(&app, &errors);
+                        }
+                        if !on_screen {
+                            this.fail(left_behind(&errors));
+                        }
+                    }
                     Err(Ok(error)) => this.fail(error),
                 }
             },
         );
     }
+
+    /// The user highlighted row `row` of the latest documents (`-1`: none).
+    fn select_recent(&self, row: i32) {
+        let selected = {
+            let mut inner = self.lock();
+            let data = &mut inner.documents;
+            data.selected = usize::try_from(row)
+                .ok()
+                .and_then(|row| data.recent_ids.get(row).copied());
+            data.selected.is_some()
+        };
+        self.with_window(|app| app.global::<Documents>().set_row_selected(selected));
+    }
+
+    /// Opens a `return` or a `discount` against the highlighted sale or purchase, prefilled from
+    /// it and dated today.
+    fn start_credit(&self, mode: &str) {
+        let Some(app) = self.window.upgrade() else {
+            return;
+        };
+        if app.get_busy() || !app.get_can_write() {
+            return;
+        }
+        let Some((client, ui_mode, shell)) = self.signed_in() else {
+            return;
+        };
+        let (kind, selected, generation, products) = {
+            let inner = self.lock();
+            let data = &inner.documents;
+            (
+                data.shown,
+                data.selected,
+                data.generation,
+                data.products.iter().filter_map(copy).collect::<Vec<_>>(),
+            )
+        };
+        let (Some(kind), Some(operation_id)) = (kind, selected) else {
+            return;
+        };
+        if kind == DocumentKind::Expense {
+            return;
+        }
+        let returning = mode == "return";
+        app.set_busy(true);
+        let secrets = self.secrets();
+        let used_token = client.token();
+        let this = self.clone();
+        self.bridge.spawn_ui(
+            async move {
+                let date = today();
+                let credit = if returning {
+                    prefill_return(&client, operation_id, &products, &date)
+                        .await
+                        .map(Credit::Return)
+                } else {
+                    prefill_discount(&client, operation_id, &date)
+                        .await
+                        .map(Credit::Discount)
+                };
+                credit.map_err(|error| {
+                    resolve_error(&error, used_token.as_deref(), secrets.as_ref(), &ui_mode)
+                })
+            },
+            move |result| {
+                if !this.is_current(shell) {
+                    return;
+                }
+                let Some(app) = this.window.upgrade() else {
+                    return;
+                };
+                app.set_busy(false);
+                match result {
+                    Ok(credit) => {
+                        // Dropped when the screen was left, reloaded or another row was
+                        // highlighted while it loaded: it is no longer what the user asked for.
+                        let current = {
+                            let inner = this.lock();
+                            let data = &inner.documents;
+                            data.shown == Some(kind)
+                                && data.generation == generation
+                                && data.selected == Some(operation_id)
+                        };
+                        let on_screen = current && Self::kind_on_screen(&app) == Some(kind);
+                        if on_screen && credit.source_kind() == kind {
+                            this.lock().documents.credit = Some(credit);
+                            this.render_credit(&app);
+                        }
+                    }
+                    Err(error) => this.fail(error),
+                }
+            },
+        );
+    }
+
+    /// Puts the return or discount being typed on its form, with the refund drop-down built
+    /// anew (translated, keeping the chosen account by id).
+    fn render_credit(&self, app: &AppWindow) {
+        let messages = app.global::<Messages>();
+        let credits = app.global::<Credits>();
+        let mut inner = self.lock();
+        let data = &mut inner.documents;
+        let Some(credit) = data.credit.clone() else {
+            drop(inner);
+            close_credit(app);
+            return;
+        };
+        let (mode, currency, source_date, contact_id, date, memo, refund) = match &credit {
+            Credit::Return(form) => (
+                "return",
+                form.currency.clone(),
+                form.source_date,
+                form.source_contact_id,
+                form.date.clone(),
+                form.memo.clone(),
+                form.refund_account_id,
+            ),
+            Credit::Discount(form) => (
+                "discount",
+                form.currency.clone(),
+                form.source_date,
+                form.source_contact_id,
+                form.date.clone(),
+                form.memo.clone(),
+                form.refund_account_id,
+            ),
+        };
+        let refunds: Vec<&MoneyAccountDto> = data
+            .accounts
+            .iter()
+            .filter(|account| account.active && account.currency.code() == currency)
+            .collect();
+        data.refund_ids = refunds.iter().map(|account| account.id).collect();
+        let mut refund_names = vec![messages.invoke_label_text("no_refund_account".into())];
+        refund_names.extend(
+            refunds
+                .iter()
+                .map(|account| SharedString::from(account.name.as_str())),
+        );
+        let refund_index = index_of(&data.refund_ids, refund, 1);
+        let contact = contact_name(&data.contacts, contact_id);
+        let money = Currency::parse(&currency).ok();
+        let lines: Vec<CreditLine> = match &credit {
+            Credit::Return(form) => form
+                .lines
+                .iter()
+                .map(|line| CreditLine {
+                    description: line.description.as_str().into(),
+                    sold: line.sold.to_string().into(),
+                    returnable: line.returnable.to_string().into(),
+                    amount: line.quantity.as_str().into(),
+                    serials: line.serials.join(", ").into(),
+                    serial_tracked: line.serial_tracked,
+                    ..CreditLine::default()
+                })
+                .collect(),
+            Credit::Discount(form) => form
+                .lines
+                .iter()
+                .map(|line| CreditLine {
+                    description: line.description.as_str().into(),
+                    subtotal: money
+                        .map(|money| format_amount(line.source_subtotal, money))
+                        .unwrap_or_default()
+                        .into(),
+                    amount: line.subtotal.as_str().into(),
+                    ..CreditLine::default()
+                })
+                .collect(),
+        };
+        drop(inner);
+        credits.set_source_date(source_date.to_string().into());
+        credits.set_source_contact(contact.into());
+        credits.set_currency(currency.into());
+        credits.set_date(date.into());
+        credits.set_memo(memo.into());
+        credits.set_refund_names(model(refund_names));
+        credits.set_refund_index(refund_index);
+        credits.set_lines(model(lines));
+        credits.set_errors(CreditErrors::default());
+        credits.set_mode(mode.into());
+    }
+
+    /// Reads what the user typed on the return or discount form back into it.
+    fn read_credit(&self, app: &AppWindow) {
+        let credits = app.global::<Credits>();
+        if credits.get_mode().is_empty() {
+            return;
+        }
+        let rows: Vec<CreditLine> = credits.get_lines().iter().collect();
+        let mut inner = self.lock();
+        let data = &mut inner.documents;
+        let refund = id_at(&data.refund_ids, credits.get_refund_index(), 1);
+        match &mut data.credit {
+            Some(Credit::Return(form)) => {
+                form.date = credits.get_date().into();
+                form.memo = credits.get_memo().into();
+                form.refund_account_id = refund;
+                for (line, row) in form.lines.iter_mut().zip(&rows) {
+                    line.quantity = row.amount.as_str().into();
+                    line.serials = if line.serial_tracked {
+                        split_serials(&row.serials)
+                    } else {
+                        Vec::new()
+                    };
+                }
+            }
+            Some(Credit::Discount(form)) => {
+                form.date = credits.get_date().into();
+                form.memo = credits.get_memo().into();
+                form.refund_account_id = refund;
+                for (line, row) in form.lines.iter_mut().zip(&rows) {
+                    line.subtotal = row.amount.as_str().into();
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// The user typed `text` in `field` (`amount` or `serials`) of line `row` of the return or
+    /// discount.
+    fn edit_credit_line(&self, row: i32, field: &str, text: &str) {
+        let Some(app) = self.window.upgrade() else {
+            return;
+        };
+        let lines = app.global::<Credits>().get_lines();
+        let Some((row, mut line)) = usize::try_from(row)
+            .ok()
+            .and_then(|row| Some((row, lines.row_data(row)?)))
+        else {
+            return;
+        };
+        match field {
+            "amount" => {
+                line.amount = text.into();
+                line.amount_error = "".into();
+            }
+            "serials" => {
+                line.serials = text.into();
+                line.serials_error = "".into();
+            }
+            _ => return,
+        }
+        lines.set_row_data(row, line);
+    }
+
+    /// Shows `errors` on the return or discount form.
+    fn show_credit_errors(&self, app: &AppWindow, errors: &FormErrors) {
+        let credits = app.global::<Credits>();
+        credits.set_errors(credit_errors(errors));
+        let lines = credits.get_lines();
+        for row in 0..lines.row_count() {
+            let Some(mut line) = lines.row_data(row) else {
+                continue;
+            };
+            let get = |field: &str| errors.get(&line_key(row, field));
+            line.amount_error = get("quantity")
+                .or_else(|| get("subtotal"))
+                .unwrap_or_default()
+                .into();
+            line.serials_error = get("serials").unwrap_or_default().into();
+            lines.set_row_data(row, line);
+        }
+    }
+
+    /// Records the return or discount on the form, like [`Controller::post_document`]: once
+    /// recorded its warnings are shown, the form closes and the list is reloaded.
+    fn post_credit(&self) {
+        let Some(app) = self.window.upgrade() else {
+            return;
+        };
+        if app.get_busy() || !app.get_can_write() {
+            return;
+        }
+        let Some((client, mode, shell)) = self.signed_in() else {
+            return;
+        };
+        self.read_credit(&app);
+        let Some(credit) = self.lock().documents.credit.clone() else {
+            return;
+        };
+        let kind = credit.source_kind();
+        self.show_credit_errors(&app, &FormErrors::default());
+        app.set_busy(true);
+        let secrets = self.secrets();
+        let used_token = client.token();
+        let this = self.clone();
+        self.bridge.spawn_ui(
+            async move {
+                let posted = match &credit {
+                    Credit::Return(form) => post_return(&client, form).await,
+                    Credit::Discount(form) => post_discount(&client, form).await,
+                };
+                match posted {
+                    Ok(posted) => Ok(posted),
+                    Err(PostError::Invalid(errors)) => Err(Err(errors)),
+                    Err(PostError::Failed(error)) => Err(Ok(resolve_error(
+                        &error,
+                        used_token.as_deref(),
+                        secrets.as_ref(),
+                        &mode,
+                    ))),
+                }
+            },
+            move |result: Result<PostedDocument, Result<UiError, FormErrors>>| {
+                if !this.is_current(shell) {
+                    return;
+                }
+                let Some(app) = this.window.upgrade() else {
+                    return;
+                };
+                app.set_busy(false);
+                let still_open = {
+                    let inner = this.lock();
+                    inner.documents.shown == Some(kind) && inner.documents.credit.is_some()
+                };
+                let on_screen = still_open && Self::kind_on_screen(&app) == Some(kind);
+                match result {
+                    Ok(posted) => {
+                        this.show_warnings(&app, &posted.warnings);
+                        if still_open {
+                            this.lock().documents.credit = None;
+                            close_credit(&app);
+                        }
+                        if on_screen {
+                            this.open_documents(&app.get_current_screen());
+                        }
+                    }
+                    Err(Err(errors)) => {
+                        if still_open {
+                            this.show_credit_errors(&app, &errors);
+                        }
+                        if !on_screen {
+                            this.fail(left_behind(&errors));
+                        }
+                    }
+                    Err(Ok(error)) => this.fail(error),
+                }
+            },
+        );
+    }
+}
+
+/// How the document on the form is settled.
+fn read_payment(documents: &Documents<'_>, data: &DocumentData) -> PaymentForm {
+    if documents.get_cash() {
+        PaymentForm::Cash {
+            money_account_id: id_at(&data.account_ids, documents.get_account_index(), 0),
+            amount: documents.get_amount().into(),
+        }
+    } else {
+        PaymentForm::Credit {
+            due_date: documents.get_due_date().into(),
+        }
+    }
+}
+
+/// Takes the return or discount form off the screen.
+fn close_credit(app: &AppWindow) {
+    let credits = app.global::<Credits>();
+    credits.set_mode("".into());
+    credits.set_lines(ModelRc::default());
+    credits.set_refund_names(ModelRc::default());
+    credits.set_errors(CreditErrors::default());
 }
 
 #[cfg(test)]

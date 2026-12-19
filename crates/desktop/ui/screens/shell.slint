@@ -54,7 +54,7 @@ export component Shell inherits Rectangle {
     callback open-my-account();
 
     property <bool> shows-catalog: root.current-screen == "products" || root.current-screen == "categories" || root.current-screen == "contacts" || root.current-screen == "money_accounts";
-    property <bool> shows-document: root.can-write && (root.current-screen == "sales" || root.current-screen == "purchases");
+    property <bool> shows-document: root.can-write && (root.current-screen == "sales" || root.current-screen == "purchases" || root.current-screen == "expenses");
     callback refresh();
     callback logout();
 
@@ -228,53 +228,64 @@ export component Shell inherits Rectangle {
                 }
             }
         }
-    }
 
-    if root.warnings.length > 0: warnings-toast := Rectangle {
-        x: Theme.spacing-xl;
-        y: root.height - self.height - Theme.spacing-xl;
-        width: root.width - 2 * Theme.spacing-xl;
-        height: self.preferred-height;
-        background: Theme.surface;
-        border-color: Theme.border;
-        border-width: 1px;
-        border-radius: 6px;
-        VerticalLayout {
-            padding: Theme.spacing-m;
+        // The warnings of the operation just recorded, then the error, stacked at the bottom of
+        // the window. They take their own room, so they never cover the screen's buttons; a long
+        // list of warnings scrolls.
+        if root.warnings.length > 0 || root.toast-code != "": VerticalLayout {
+            padding-left: Theme.spacing-xl;
+            padding-right: Theme.spacing-xl;
+            padding-bottom: Theme.spacing-m;
+            padding-top: Theme.spacing-s;
             spacing: Theme.spacing-s;
-            for warning in root.warnings: HorizontalLayout {
-                spacing: Theme.spacing-s;
-                Text {
-                    text: Messages.warning-text(warning.code, warning.detail);
-                    color: Theme.text;
-                    wrap: word-wrap;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                }
-                if warning.topic != "": HelpButton {
-                    topic: warning.topic;
-                }
-            }
-            HorizontalLayout {
-                alignment: end;
-                Button {
-                    text: @tr("Dismiss warnings");
-                    accessible-label: self.text;
-                    clicked => {
-                        root.warnings = [];
+            vertical-stretch: 0;
+
+            if root.warnings.length > 0: Rectangle {
+                background: Theme.surface;
+                border-color: Theme.border;
+                border-width: 1px;
+                border-radius: 6px;
+                VerticalLayout {
+                    padding: Theme.spacing-m;
+                    spacing: Theme.spacing-s;
+                    ScrollView {
+                        height: min(warning-list.preferred-height, 120px);
+                        warning-list := VerticalLayout {
+                            spacing: Theme.spacing-s;
+                            for warning in root.warnings: HorizontalLayout {
+                                spacing: Theme.spacing-s;
+                                Text {
+                                    text: Messages.warning-text(warning.code, warning.detail);
+                                    color: Theme.text;
+                                    wrap: word-wrap;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                if warning.topic != "": HelpButton {
+                                    topic: warning.topic;
+                                }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        Button {
+                            text: @tr("Dismiss warnings");
+                            accessible-label: self.text;
+                            clicked => {
+                                root.warnings = [];
+                            }
+                        }
                     }
                 }
             }
-        }
-    }
 
-    if root.toast-code != "": Toast {
-        x: Theme.spacing-xl;
-        y: root.height - self.height - Theme.spacing-xl - (root.warnings.length > 0 ? 200px : 0px);
-        width: root.width - 2 * Theme.spacing-xl;
-        text: Messages.error-text(root.toast-code, root.toast-detail);
-        dismissed => {
-            root.toast-code = "";
+            if root.toast-code != "": Toast {
+                text: Messages.error-text(root.toast-code, root.toast-detail);
+                dismissed => {
+                    root.toast-code = "";
+                }
+            }
         }
     }
 
