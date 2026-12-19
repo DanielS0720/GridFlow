@@ -368,6 +368,7 @@ impl<'a> PdfPage<'a> {
                 (Some(draw_sankey(&model, &names, &style, &options)?), None)
             }
             Err(Unavailable::NegativeTotal) => (None, Some(Label::NoteSankeyUnavailable)),
+            // Safety net: unreachable after the D7 "Otros" grouping caps every section.
             Err(Unavailable::TooManyCategories) => (None, Some(Label::NoteSankeyTooManyCategories)),
         };
         let title = text(lang, Label::IncomeStatementTitle);

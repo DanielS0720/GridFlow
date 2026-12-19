@@ -9,7 +9,7 @@ mod layout;
 mod model;
 
 pub use hit::HitTarget;
-pub use layout::{LayoutOptions, LinkBand, NodeBox, SankeyGeometry, layout};
+pub use layout::{LabelAnchor, LabelBox, LayoutOptions, LinkBand, NodeBox, SankeyGeometry, layout};
 pub use model::{
     GroupingOptions, SankeyGroup, SankeyLink, SankeyModel, SankeyNode, SankeyNodeId,
     SankeyNodeKind, from_statement, from_statement_grouped,

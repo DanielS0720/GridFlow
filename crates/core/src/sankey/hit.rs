@@ -129,6 +129,9 @@ mod tests {
             height: 1_000,
             node_width: 100,
             node_gap: 0,
+            margin: 0,
+            label_height: 2_800,
+            label_gap: 600,
         };
         let g = layout(&m, &options).unwrap();
         assert_eq!(g.hit(5_000, 500), Some(HitTarget::Link(1)));

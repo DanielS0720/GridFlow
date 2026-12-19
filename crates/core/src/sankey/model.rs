@@ -1380,6 +1380,45 @@ mod tests {
         );
     }
 
+    #[test]
+    fn exactly_three_percent_keeps_its_node() {
+        let s = opex_statement(
+            100_000,
+            &[(0x101, 3_000), (0x102, 2_999), (0x103, 2_999)],
+            0,
+        );
+        let m = from_statement(&s).unwrap();
+        m.validate().unwrap();
+        assert_eq!(
+            children(&m, is_opex_child),
+            vec![
+                (N::OpexCategory(id(0x101)), 3_000),
+                (N::OtherOpexCategories, 5_998),
+            ]
+        );
+        assert_eq!(group_of(&m, N::OtherOpexCategories).members.len(), 2);
+    }
+
+    #[test]
+    fn the_cap_alone_can_make_otros() {
+        let opex: Vec<(u128, i64)> = (0..9).map(|i| (0x101 + i, 10_000)).collect();
+        let s = opex_statement(100_000, &opex, 0);
+        let m = from_statement(&s).unwrap();
+        m.validate().unwrap();
+        let mut expected: Vec<(SankeyNodeId, i64)> = (0..7)
+            .map(|i| (N::OpexCategory(id(0x101 + i)), 10_000))
+            .collect();
+        expected.push((N::OtherOpexCategories, 20_000));
+        assert_eq!(children(&m, is_opex_child), expected);
+        assert_eq!(
+            group_of(&m, N::OtherOpexCategories).members,
+            vec![
+                (N::OpexCategory(id(0x108)), 10_000),
+                (N::OpexCategory(id(0x109)), 10_000),
+            ]
+        );
+    }
+
     fn fixed_lines_statement() -> IncomeStatement {
         statement(
             &[
