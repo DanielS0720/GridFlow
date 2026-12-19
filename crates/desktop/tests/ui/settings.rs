@@ -4,9 +4,9 @@ use gridflow_desktop::controller::Controller;
 use gridflow_desktop::files::FakePicker;
 use gridflow_desktop::prefs::{Mode, Prefs};
 use gridflow_desktop::secrets::{BANXICO_TOKEN_KEY, MemoryStore, SecretStore};
-use gridflow_desktop::{AppWindow, Settings, StartupScreen, Theme};
+use gridflow_desktop::{AppWindow, Maintenance, Settings, StartupScreen, Theme};
 use i_slint_backend_testing::AccessibleRole;
-use slint::{Color, ComponentHandle};
+use slint::{Color, ComponentHandle, Model};
 use tempfile::TempDir;
 
 use super::common::{fill, find, on_ui_thread, press, wait_for};
@@ -186,5 +186,62 @@ fn owner_saves_brand_logo_and_banxico_token() {
 
         drop(app);
         controller.shutdown();
+    });
+}
+
+#[test]
+fn backup_tab_keeps_its_footer_in_view() {
+    on_ui_thread(|| {
+        let (_dir, paths, bridge) = books();
+        let out = TempDir::new().unwrap();
+        let path = out.path().join("copia.db");
+        let app = AppWindow::new().unwrap();
+        app.show().unwrap();
+        app.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        let prefs = Prefs {
+            mode: Some(Mode::Local {
+                database: paths.default_database(),
+            }),
+            ..Prefs::default()
+        };
+        let controller = Controller::install(
+            &app,
+            bridge,
+            paths,
+            prefs,
+            Some(Arc::new(MemoryStore::new())),
+        );
+        controller.set_file_picker(Arc::new(FakePicker::new(Some(path.clone()), None)));
+        wait_for(&app, StartupScreen::Login);
+        fill(&app, "User name", "daniel");
+        fill(&app, "Password", "correct horse battery");
+        press(&app, "Sign in");
+        wait_for(&app, StartupScreen::Ready);
+
+        press(&app, "Settings");
+        wait_until(&app, |app| app.global::<Settings>().get_loaded());
+        press(&app, "Backup and sessions");
+        wait_until(&app, |app| {
+            app.global::<Maintenance>().get_sessions_loaded()
+        });
+        in_view(&app, "Make a backup…");
+        let tab = app.global::<Maintenance>();
+        assert!(tab.get_show_move());
+        assert!(tab.get_sessions().iter().any(|item| item.current));
+
+        press(&app, "Make a backup…");
+        wait_until(&app, |app| {
+            app.global::<Maintenance>().get_backup_status() == "saved"
+        });
+        assert!(
+            std::fs::read(&path)
+                .unwrap()
+                .starts_with(b"SQLite format 3\0")
+        );
+        assert_eq!(tab.get_backup_path(), path.display().to_string().as_str());
+
+        press(&app, "General");
+        in_view(&app, "Save changes");
     });
 }

@@ -2327,6 +2327,8 @@ dependencies = [
  "gridflow-client",
  "gridflow-core",
  "gridflow-store",
+ "gridflow-store-postgres",
+ "gridflow-store-sqlite",
  "i-slint-backend-testing",
  "image",
  "keyring",

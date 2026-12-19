@@ -953,12 +953,14 @@ impl Controller {
             .is_some_and(|session| can_administer(session.user.role));
         if allowed {
             self.load_settings();
+            self.open_maintenance();
         }
     }
 
     /// Another screen opened: an answer still running is dropped.
     pub(super) fn leave_settings(&self) {
         self.lock().settings.generation += 1;
+        self.leave_maintenance();
     }
 
     /// Empties the screen: after a sign-out.
@@ -1499,7 +1501,7 @@ impl Controller {
     /// The embedded API could not start again: the session cannot go on. The shell closes and
     /// the startup screen offers Retry (which starts the server again from the saved setting) or
     /// another mode.
-    fn server_lost(&self) {
+    pub(super) fn server_lost(&self) {
         let mode = {
             let mut inner = self.lock();
             inner.shell_generation += 1;

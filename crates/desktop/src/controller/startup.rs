@@ -289,7 +289,7 @@ fn placeholder_client() -> ApiClient {
 /// The store is borrowed (`&dyn SecretStore`, as the flow's functions take it), so it cannot move
 /// to `spawn_blocking`; `block_in_place` hands the worker's other tasks to another thread for the
 /// duration instead. It needs a multi-thread runtime; anywhere else the call runs as it is.
-fn off_worker<T>(call: impl FnOnce() -> T) -> T {
+pub(crate) fn off_worker<T>(call: impl FnOnce() -> T) -> T {
     use tokio::runtime::{Handle, RuntimeFlavor};
     match Handle::try_current() {
         Ok(handle) if handle.runtime_flavor() == RuntimeFlavor::MultiThread => {

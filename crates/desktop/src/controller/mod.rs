@@ -5,6 +5,7 @@ pub mod assets;
 pub mod catalogs;
 pub mod dashboard;
 pub mod documents;
+pub mod maintenance;
 pub mod my_account;
 pub mod operations;
 pub mod reports;
@@ -374,6 +375,8 @@ struct Inner {
     users: users::UsersData,
     /// What the "My account" panel keeps.
     my_account: my_account::MyAccountData,
+    /// What the "Backup and sessions" tab of Settings keeps.
+    maintenance: maintenance::MaintenanceData,
     /// The dialogs that ask where to save a file and which one to open.
     picker: Arc<dyn FilePicker>,
     /// Where the embedded API asks Banxico for suggested rates; `None` is Banxico's own URL.
@@ -459,6 +462,7 @@ impl Controller {
                 settings: settings::SettingsData::default(),
                 users: users::UsersData::default(),
                 my_account: my_account::MyAccountData::default(),
+                maintenance: maintenance::MaintenanceData::default(),
                 picker: Arc::new(RfdPicker),
                 banxico_url,
             })),
@@ -508,6 +512,7 @@ impl Controller {
         self.wire_settings(app);
         self.wire_users(app);
         self.wire_my_account(app);
+        self.wire_maintenance(app);
         app.on_quit(|| {
             let _ = slint::quit_event_loop();
         });
@@ -875,6 +880,7 @@ impl Controller {
         self.reset_settings(app);
         self.reset_users(app);
         self.reset_my_account(app);
+        self.reset_maintenance(app);
         apply_brand(app, None);
     }
 

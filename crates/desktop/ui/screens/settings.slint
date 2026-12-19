@@ -3,6 +3,7 @@ import { Theme } from "../theme.slint";
 import { Messages } from "../messages.slint";
 import { HelpButton } from "../widgets/help_button.slint";
 import { MoneyField } from "../widgets/money_field.slint";
+import { Maintenance, MaintenanceTab } from "maintenance.slint";
 
 // The errors of the form: `Messages.field-error` codes, empty for none. `form` and `form-detail`
 // are a `Messages.error-text` code and its fallback.
@@ -328,8 +329,8 @@ component Section inherits HorizontalLayout {
     }
 }
 
-// The settings of the business (owners only): the form scrolls; "Save changes" stays in view.
-export component SettingsScreen inherits VerticalLayout {
+// The settings of the business: the form scrolls; "Save changes" stays in view.
+component GeneralSettings inherits VerticalLayout {
     in property <bool> busy;
     // The local server is restarting with a new exchange-rate setting.
     in property <bool> restarting;
@@ -769,5 +770,64 @@ export component SettingsScreen inherits VerticalLayout {
                 Settings.save();
             }
         }
+    }
+}
+
+component TabButton inherits Button {
+    in property <int> index;
+    in property <bool> locked;
+
+    primary: Maintenance.tab == root.index;
+    accessible-label: self.text;
+    accessible-item-selectable: true;
+    accessible-item-selected: Maintenance.tab == root.index;
+    enabled: !root.locked;
+    clicked => {
+        if Maintenance.tab != root.index {
+            Maintenance.tab = root.index;
+            if root.index == 1 {
+                Maintenance.open();
+            }
+        }
+    }
+}
+
+// Settings (owners only), in two tabs: the business settings, and the backup, every user's
+// sessions and the move to a server.
+export component SettingsScreen inherits VerticalLayout {
+    in property <bool> busy;
+    // The local server is restarting (a new exchange-rate setting, or a move to a server).
+    in property <bool> restarting;
+    in property <bool> has-logo;
+    in property <image> logo;
+
+    spacing: Theme.spacing-m;
+
+    HorizontalLayout {
+        spacing: Theme.spacing-s;
+        alignment: start;
+        vertical-stretch: 0;
+        TabButton {
+            index: 0;
+            text: @tr("General");
+            locked: root.busy || root.restarting;
+        }
+        TabButton {
+            index: 1;
+            text: @tr("Backup and sessions");
+            locked: root.busy || root.restarting;
+        }
+    }
+    if Maintenance.tab == 0: GeneralSettings {
+        vertical-stretch: 1;
+        busy: root.busy;
+        restarting: root.restarting;
+        has-logo: root.has-logo;
+        logo: root.logo;
+    }
+    if Maintenance.tab == 1: MaintenanceTab {
+        vertical-stretch: 1;
+        busy: root.busy;
+        restarting: root.restarting;
     }
 }
