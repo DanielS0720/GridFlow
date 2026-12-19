@@ -1,0 +1,368 @@
+import { Button, CheckBox, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+import { HelpButton } from "../widgets/help_button.slint";
+
+// A user on the list. `role-index` is an index of `controller::users::ROLES` (owner,
+// bookkeeper, viewer); `me` marks the user signed in.
+export struct UserRow {
+    display-name: string,
+    username: string,
+    role-index: int,
+    active: bool,
+    me: bool,
+}
+
+// The errors of a form: `Messages.field-error` codes, empty for none. `form` and `form-detail`
+// are a `Messages.error-text` code and its fallback.
+export struct UserErrors {
+    username: string,
+    display-name: string,
+    password: string,
+    password-again: string,
+    form: string,
+    form-detail: string,
+}
+
+// What the users screen shows, set from Rust (`controller::users`). Owners only.
+export global Users {
+    in-out property <bool> loaded;
+    in-out property <[UserRow]> rows;
+    // What the last action did: `created`, `changed` or `password`; empty for nothing.
+    in-out property <string> status;
+
+    // A new user.
+    in-out property <UserErrors> errors;
+    in-out property <string> new-username;
+    in-out property <string> new-display-name;
+    in-out property <string> new-password;
+    in-out property <string> new-password-again;
+    in-out property <int> new-role-index: 1;
+
+    // A new password for the user in row `reset-row` (-1: the form is closed). `reset-own`:
+    // that user is the one signed in. `reset-confirming`: the owner is asked to confirm.
+    in-out property <int> reset-row: -1;
+    in-out property <string> reset-name;
+    in-out property <bool> reset-own;
+    in-out property <string> reset-password;
+    in-out property <string> reset-password-again;
+    in-out property <bool> reset-confirming;
+    in-out property <UserErrors> reset-errors;
+
+    // A change to the signed-in owner's own row waits for a confirmation, because it signs
+    // them out: `own-change` is `role` or `off`.
+    in-out property <bool> own-confirming;
+    in-out property <string> own-change;
+
+    callback create();
+    callback change-role(int, int);
+    callback set-active(int, bool);
+    callback choose-reset(int);
+    callback ask-reset();
+    callback confirm-reset();
+    callback cancel-reset();
+    callback confirm-own-change();
+    callback cancel-own-change();
+}
+
+component FieldError inherits Text {
+    in property <string> code;
+    text: Messages.field-error(root.code);
+    color: Theme.cost-or-loss;
+    font-size: Theme.font-size-small;
+    wrap: word-wrap;
+}
+
+component Hint inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.font-size-small;
+    wrap: word-wrap;
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> error;
+    in property <bool> secret;
+    in-out property <string> text;
+
+    spacing: Theme.spacing-xs;
+    horizontal-stretch: 1;
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+    }
+    LineEdit {
+        text <=> root.text;
+        input-type: root.secret ? InputType.password : InputType.text;
+        accessible-label: root.label;
+    }
+    if root.error != "": FieldError {
+        code: root.error;
+    }
+}
+
+component Section inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> topic;
+
+    spacing: Theme.spacing-s;
+    Text {
+        text: root.title;
+        font-size: 16px;
+        font-weight: 700;
+        color: Theme.brand-secondary;
+        vertical-alignment: center;
+    }
+    if root.topic != "": HelpButton {
+        topic: root.topic;
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+    }
+}
+
+// The users of the business (owners only): the list and its forms scroll; "Add user" stays in
+// view.
+export component UsersScreen inherits VerticalLayout {
+    in property <bool> busy;
+
+    spacing: Theme.spacing-m;
+
+    scroll := ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            width: scroll.visible-width;
+            padding-right: Theme.spacing-l;
+            spacing: Theme.spacing-s;
+            alignment: start;
+
+            Section {
+                title: @tr("Users");
+                topic: "roles";
+            }
+            Hint {
+                text: @tr("A business always keeps at least one active owner: GridFlow refuses to change the role of the last one or to turn it off. Make another user an owner first.");
+            }
+            Hint {
+                text: @tr("Changing a user's role or turning them off ends their sessions at once.");
+            }
+            for row[index] in Users.rows: HorizontalLayout {
+                spacing: Theme.spacing-m;
+                Text {
+                    text: row.me ? @tr("{} ({}, you)", row.display-name, row.username) : @tr("{} ({})", row.display-name, row.username);
+                    color: row.active ? Theme.text : Theme.text-muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                ComboBox {
+                    model: [Messages.role-text("owner"), Messages.role-text("bookkeeper"), Messages.role-text("viewer")];
+                    current-index: row.role-index;
+                    enabled: !root.busy;
+                    accessible-label: @tr("Role of {}", row.display-name);
+                    selected => {
+                        Users.change-role(index, self.current-index);
+                    }
+                }
+                CheckBox {
+                    text: @tr("Active");
+                    checked: row.active;
+                    enabled: !root.busy;
+                    accessible-label: @tr("{} is active", row.display-name);
+                    toggled => {
+                        Users.set-active(index, self.checked);
+                    }
+                }
+                Button {
+                    text: @tr("New password…");
+                    accessible-label: @tr("New password for {}", row.display-name);
+                    enabled: !root.busy;
+                    clicked => {
+                        Users.choose-reset(index);
+                    }
+                }
+            }
+
+            if Users.own-confirming: HorizontalLayout {
+                spacing: Theme.spacing-s;
+                Text {
+                    text: Users.own-change == "off" ? @tr("Turn yourself off? GridFlow signs you out at once, and only another owner can turn you on again.") : @tr("Change your own role? GridFlow signs you out at once; if you stop being an owner, only another owner can make you one again.");
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+                Button {
+                    text: @tr("Yes, change it and sign out");
+                    accessible-label: self.text;
+                    primary: true;
+                    enabled: !root.busy;
+                    clicked => {
+                        Users.confirm-own-change();
+                    }
+                }
+                Button {
+                    text: @tr("Keep it");
+                    accessible-label: self.text;
+                    clicked => {
+                        Users.cancel-own-change();
+                    }
+                }
+            }
+
+            if Users.reset-row >= 0: VerticalLayout {
+                spacing: Theme.spacing-s;
+                Section {
+                    title: @tr("New password for {}", Users.reset-name);
+                }
+                Hint {
+                    text: Users.reset-own ? @tr("This is your own password: once it is set, GridFlow signs you out and you sign in again with the new one.") : @tr("Every session of this user ends at once; they sign in again with the new password.");
+                }
+                HorizontalLayout {
+                    spacing: Theme.spacing-m;
+                    Field {
+                        label: @tr("New password");
+                        secret: true;
+                        text <=> Users.reset-password;
+                        error: Users.reset-errors.password;
+                    }
+                    Field {
+                        label: @tr("New password again");
+                        secret: true;
+                        text <=> Users.reset-password-again;
+                        error: Users.reset-errors.password-again;
+                    }
+                }
+                if !Users.reset-confirming: HorizontalLayout {
+                    spacing: Theme.spacing-s;
+                    alignment: start;
+                    Button {
+                        text: @tr("Set password");
+                        accessible-label: self.text;
+                        enabled: !root.busy;
+                        clicked => {
+                            Users.ask-reset();
+                        }
+                    }
+                    Button {
+                        text: @tr("Cancel");
+                        accessible-label: self.text;
+                        clicked => {
+                            Users.cancel-reset();
+                        }
+                    }
+                }
+                if Users.reset-confirming: HorizontalLayout {
+                    spacing: Theme.spacing-s;
+                    Text {
+                        text: Users.reset-own ? @tr("Set your own new password and sign out?") : @tr("Set a new password for {}?", Users.reset-name);
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                    Button {
+                        text: @tr("Yes, set the password");
+                        accessible-label: self.text;
+                        primary: true;
+                        enabled: !root.busy;
+                        clicked => {
+                            Users.confirm-reset();
+                        }
+                    }
+                    Button {
+                        text: @tr("Cancel");
+                        accessible-label: self.text;
+                        clicked => {
+                            Users.cancel-reset();
+                        }
+                    }
+                }
+                if Users.reset-errors.form != "": Text {
+                    text: Messages.error-text(Users.reset-errors.form, Users.reset-errors.form-detail);
+                    color: Theme.cost-or-loss;
+                    wrap: word-wrap;
+                }
+            }
+            Hint {
+                text: @tr("Only an owner sets passwords. If no owner can sign in, run gridflow-api reset-owner <username> on the server, or on this computer in local mode.");
+            }
+
+            Section {
+                title: @tr("Add a user");
+            }
+            HorizontalLayout {
+                spacing: Theme.spacing-m;
+                Field {
+                    label: @tr("User name");
+                    text <=> Users.new-username;
+                    error: Users.errors.username;
+                }
+                Field {
+                    label: @tr("Display name");
+                    text <=> Users.new-display-name;
+                    error: Users.errors.display-name;
+                }
+                VerticalLayout {
+                    spacing: Theme.spacing-xs;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: @tr("Role");
+                        color: Theme.text-muted;
+                    }
+                    ComboBox {
+                        model: [Messages.role-text("owner"), Messages.role-text("bookkeeper"), Messages.role-text("viewer")];
+                        current-index <=> Users.new-role-index;
+                        accessible-label: @tr("Role");
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.spacing-m;
+                Field {
+                    label: @tr("Password");
+                    secret: true;
+                    text <=> Users.new-password;
+                    error: Users.errors.password;
+                }
+                Field {
+                    label: @tr("Password again");
+                    secret: true;
+                    text <=> Users.new-password-again;
+                    error: Users.errors.password-again;
+                }
+            }
+            Hint {
+                text: @tr("Use {} to {} characters. Give the password to the new user in person.", Messages.min-password-chars, Messages.max-password-chars);
+            }
+        }
+    }
+
+    if Users.errors.form != "": Text {
+        text: Messages.error-text(Users.errors.form, Users.errors.form-detail);
+        color: Theme.cost-or-loss;
+        wrap: word-wrap;
+        vertical-stretch: 0;
+    }
+    HorizontalLayout {
+        spacing: Theme.spacing-s;
+        vertical-stretch: 0;
+        Text {
+            text: Users.status == "created" ? @tr("The user was added.") : Users.status == "changed" ? @tr("The user was changed.") : Users.status == "password" ? @tr("The password was set.") : "";
+            color: Theme.text-muted;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Button {
+            text: @tr("Add user");
+            accessible-label: self.text;
+            primary: true;
+            enabled: !root.busy && Users.loaded;
+            clicked => {
+                Users.create();
+            }
+        }
+    }
+}

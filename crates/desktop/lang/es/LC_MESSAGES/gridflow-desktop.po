@@ -456,8 +456,8 @@ msgstr "En GridFlow una operación confirmada no se edita ni se borra, para que 
 msgid "Period close"
 msgstr "Cierre de periodo"
 
-msgid "Closing a month freezes it: no new operation or cancellation can touch that month, so its reports stay the same. Only an owner closes periods, and only months that have already ended. When you close, GridFlow records the depreciation those months still need. If you later cancel an operation from a closed month, the cancellation is recorded in the open period.\n\nExample: on February 3 you close January, with sales of $50,000.00. In March you find a January sale of $1,160.00 recorded by mistake: you cancel it and the change lands in March. The January report still shows $50,000.00."
-msgstr "Cerrar un mes lo congela: ninguna operación nueva ni cancelación puede tocar ese mes, así que sus reportes no cambian. Solo un dueño cierra periodos, y solo meses que ya terminaron. Al cerrar, GridFlow registra la depreciación que esos meses tienen pendiente. Si después cancelas una operación de un mes cerrado, la cancelación se registra en el periodo abierto.\n\nEjemplo: el 3 de febrero cierras enero, con ventas de $50,000.00. En marzo descubres una venta de enero por $1,160.00 registrada por error: la cancelas y el cambio cae en marzo. El reporte de enero sigue mostrando $50,000.00."
+msgid "Closing a month freezes it: no new operation or cancellation can touch that month, so its reports stay the same. Only an owner closes periods, and only months that have already ended. A close cannot be undone: there is no way to reopen a month. When you close, GridFlow records the depreciation those months still need. If you later cancel an operation from a closed month, the cancellation is recorded in the open period.\n\nExample: on February 3 you close January, with sales of $50,000.00. In March you find a January sale of $1,160.00 recorded by mistake: you cancel it and the change lands in March. The January report still shows $50,000.00."
+msgstr "Cerrar un mes lo congela: ninguna operación nueva ni cancelación puede tocar ese mes, así que sus reportes no cambian. Solo un dueño cierra periodos, y solo meses que ya terminaron. Un cierre no se puede deshacer: no hay forma de reabrir un mes. Al cerrar, GridFlow registra la depreciación que esos meses tienen pendiente. Si después cancelas una operación de un mes cerrado, la cancelación se registra en el periodo abierto.\n\nEjemplo: el 3 de febrero cierras enero, con ventas de $50,000.00. En marzo descubres una venta de enero por $1,160.00 registrada por error: la cancelas y el cambio cae en marzo. El reporte de enero sigue mostrando $50,000.00."
 
 msgid "Comparisons"
 msgstr "Comparativos"
@@ -2021,3 +2021,247 @@ msgstr "Se guardó la configuración, pero no los datos del negocio: {}"
 
 msgid "Write decimals with a point, such as 10.5, and separate the rates with a comma and a space."
 msgstr "Escribe los decimales con punto, por ejemplo 10.5, y separa las tasas con una coma y un espacio."
+
+msgid "The business must keep at least one active owner, so this change was refused. Make another user an owner first."
+msgstr "El negocio debe conservar al menos un dueño activo, así que este cambio se rechazó. Primero haz dueño a otro usuario."
+
+msgid "The preferences could not be saved: {}"
+msgstr "No se pudieron guardar las preferencias: {}"
+
+msgid "Write the month as YYYY-MM, such as 2027-03."
+msgstr "Escribe el mes como AAAA-MM, por ejemplo 2027-03."
+
+msgid "Type the month's name as shown to confirm."
+msgstr "Escribe el nombre del mes como se muestra para confirmar."
+
+msgid "My sessions"
+msgstr "Mis sesiones"
+
+msgid "Close a session you no longer use, such as one on another computer. Closing this one signs you out."
+msgstr "Cierra una sesión que ya no uses, como una en otra computadora. Si cierras esta, sales de GridFlow."
+
+msgid "Loading…"
+msgstr "Cargando…"
+
+msgid "This session"
+msgstr "Esta sesión"
+
+msgid "Another session"
+msgstr "Otra sesión"
+
+msgid "Opened {}"
+msgstr "Abierta el {}"
+
+msgid "Last used {}"
+msgstr "Último uso el {}"
+
+msgid "Ends {}"
+msgstr "Vence el {}"
+
+msgid "Close and sign out"
+msgstr "Cerrar y salir"
+
+msgid "Close session"
+msgstr "Cerrar esa sesión"
+
+msgid "Close the session opened {}"
+msgstr "Cerrar la sesión abierta el {}"
+
+msgid "The session was closed."
+msgstr "La sesión se cerró."
+
+msgid "Preferences"
+msgstr "Preferencias"
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "Graphics compatibility mode"
+msgstr "Modo de compatibilidad gráfica"
+
+msgid "Draws the window without the graphics card's help. Turn it on if the window looks wrong or stays empty. It takes effect the next time GridFlow starts."
+msgstr "Dibuja la ventana sin ayuda de la tarjeta gráfica. Actívalo si la ventana se ve mal o se queda vacía. Se aplica la próxima vez que abras GridFlow."
+
+msgid "Saved. It takes effect the next time GridFlow starts."
+msgstr "Guardado. Se aplica la próxima vez que abras GridFlow."
+
+msgid "Change mode…"
+msgstr "Cambiar de modo…"
+
+msgid "Signs you out and goes back to choosing between this computer and a server."
+msgstr "Cierra tu sesión y vuelve a la elección entre esta computadora y un servidor."
+
+msgid "Only an owner changes passwords; ask an owner if you need yours changed"
+msgstr "Solo un dueño cambia contraseñas; pídele a un dueño que cambie la tuya"
+
+msgid "As an owner, you set passwords, yours included, on the Users screen."
+msgstr "Como dueño, pones las contraseñas, incluida la tuya, en la pantalla Usuarios."
+
+msgid "Open Users"
+msgstr "Abrir Usuarios"
+
+msgid "No period is closed yet."
+msgstr "Todavía no hay periodos cerrados."
+
+msgid "Closed through {}."
+msgstr "Cerrado hasta el {}."
+
+msgid "Closing a month also closes every month before it. A close cannot be undone: no operation can be recorded or cancelled in a closed month again."
+msgstr "Cerrar un mes también cierra todos los meses anteriores. Un cierre no se puede deshacer: ya no se podrá registrar ni cancelar ninguna operación en un mes cerrado."
+
+msgid "Month to close (YYYY-MM)"
+msgstr "Mes a cerrar (AAAA-MM)"
+
+msgid "Type the month's name to confirm"
+msgstr "Escribe el nombre del mes para confirmar"
+
+msgid "Type {0} to close through {1}"
+msgstr "Escribe {0} para cerrar hasta el {1}"
+
+msgid "Close period"
+msgstr "Cerrar periodo"
+
+msgid "The periods were closed through {}."
+msgstr "Los periodos se cerraron hasta el {}."
+
+msgid "A business always keeps at least one active owner: GridFlow refuses to change the role of the last one or to turn it off. Make another user an owner first."
+msgstr "Un negocio siempre conserva al menos un dueño activo: GridFlow no deja cambiar el rol del último ni desactivarlo. Primero haz dueño a otro usuario."
+
+msgid "Changing a user's role or turning them off ends their sessions at once."
+msgstr "Cambiar el rol de un usuario o desactivarlo cierra sus sesiones de inmediato."
+
+msgid "{} ({}, you)"
+msgstr "{} ({}, tú)"
+
+msgid "{} ({})"
+msgstr "{} ({})"
+
+msgid "Role of {}"
+msgstr "Rol de {}"
+
+msgid "{} is active"
+msgstr "{} está activo"
+
+msgid "New password…"
+msgstr "Nueva contraseña…"
+
+msgid "New password for {}"
+msgstr "Nueva contraseña para {}"
+
+msgid "This is your own password: once it is set, GridFlow signs you out and you sign in again with the new one."
+msgstr "Es tu propia contraseña: al ponerla, GridFlow cierra tu sesión y vuelves a entrar con la nueva."
+
+msgid "Every session of this user ends at once; they sign in again with the new password."
+msgstr "Todas las sesiones de este usuario se cierran de inmediato; vuelve a entrar con la nueva contraseña."
+
+msgid "New password"
+msgstr "Nueva contraseña"
+
+msgid "New password again"
+msgstr "Nueva contraseña otra vez"
+
+msgid "Set password"
+msgstr "Poner contraseña"
+
+msgid "Set your own new password and sign out?"
+msgstr "¿Poner tu nueva contraseña y cerrar tu sesión?"
+
+msgid "Set a new password for {}?"
+msgstr "¿Poner una nueva contraseña para {}?"
+
+msgid "Yes, set the password"
+msgstr "Sí, poner la contraseña"
+
+msgid "Only an owner sets passwords. If no owner can sign in, run gridflow-api reset-owner <username> on the server, or on this computer in local mode."
+msgstr "Solo un dueño pone contraseñas. Si ningún dueño puede iniciar sesión, ejecuta gridflow-api reset-owner <usuario> en el servidor, o en esta computadora en modo local."
+
+msgid "Add a user"
+msgstr "Agregar un usuario"
+
+msgid "Display name"
+msgstr "Nombre para mostrar"
+
+msgid "Role"
+msgstr "Rol"
+
+msgid "Use {} to {} characters. Give the password to the new user in person."
+msgstr "Usa de {} a {} caracteres. Entrega la contraseña al nuevo usuario en persona."
+
+msgid "The user was added."
+msgstr "El usuario se agregó."
+
+msgid "The user was changed."
+msgstr "El usuario se cambió."
+
+msgid "The password was set."
+msgstr "La contraseña se puso."
+
+msgid "Add user"
+msgstr "Agregar usuario"
+
+msgctxt "date"
+msgid "January"
+msgstr "enero"
+
+msgctxt "date"
+msgid "February"
+msgstr "febrero"
+
+msgctxt "date"
+msgid "March"
+msgstr "marzo"
+
+msgctxt "date"
+msgid "April"
+msgstr "abril"
+
+msgctxt "date"
+msgid "May"
+msgstr "mayo"
+
+msgctxt "date"
+msgid "June"
+msgstr "junio"
+
+msgctxt "date"
+msgid "July"
+msgstr "julio"
+
+msgctxt "date"
+msgid "August"
+msgstr "agosto"
+
+msgctxt "date"
+msgid "September"
+msgstr "septiembre"
+
+msgctxt "date"
+msgid "October"
+msgstr "octubre"
+
+msgctxt "date"
+msgid "November"
+msgstr "noviembre"
+
+msgctxt "date"
+msgid "December"
+msgstr "diciembre"
+
+msgctxt "long date"
+msgid "{0} {1}, {2}"
+msgstr "{1} de {0} de {2}"
+
+msgid "Turn yourself off? GridFlow signs you out at once, and only another owner can turn you on again."
+msgstr "¿Desactivarte? GridFlow cierra tu sesión de inmediato, y solo otro dueño puede volver a activarte."
+
+msgid "Change your own role? GridFlow signs you out at once; if you stop being an owner, only another owner can make you one again."
+msgstr "¿Cambiar tu propio rol? GridFlow cierra tu sesión de inmediato; si dejas de ser dueño, solo otro dueño puede volver a hacerte dueño."
+
+msgid "Yes, change it and sign out"
+msgstr "Sí, cambiarlo y cerrar sesión"
+
+msgid "Keep it"
+msgstr "Dejarlo así"
+
+msgid "You changed your own role or turned yourself off, so your session ended. Sign in again if your access allows it."
+msgstr "Cambiaste tu propio rol o te desactivaste, así que tu sesión terminó. Vuelve a iniciar sesión si tu acceso lo permite."

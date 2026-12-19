@@ -5,11 +5,13 @@ pub mod assets;
 pub mod catalogs;
 pub mod dashboard;
 pub mod documents;
+pub mod my_account;
 pub mod operations;
 pub mod reports;
 pub mod settings;
 pub mod settlements;
 pub mod startup;
+pub mod users;
 
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -368,6 +370,10 @@ struct Inner {
     reports: reports::ReportData,
     /// What the settings screen keeps.
     settings: settings::SettingsData,
+    /// What the users screen keeps.
+    users: users::UsersData,
+    /// What the "My account" panel keeps.
+    my_account: my_account::MyAccountData,
     /// The dialogs that ask where to save a file and which one to open.
     picker: Arc<dyn FilePicker>,
     /// Where the embedded API asks Banxico for suggested rates; `None` is Banxico's own URL.
@@ -451,6 +457,8 @@ impl Controller {
                 dashboard: dashboard::DashboardData::default(),
                 reports: reports::ReportData::default(),
                 settings: settings::SettingsData::default(),
+                users: users::UsersData::default(),
+                my_account: my_account::MyAccountData::default(),
                 picker: Arc::new(RfdPicker),
                 banxico_url,
             })),
@@ -498,6 +506,8 @@ impl Controller {
         self.wire_dashboard(app);
         self.wire_reports(app);
         self.wire_settings(app);
+        self.wire_users(app);
+        self.wire_my_account(app);
         app.on_quit(|| {
             let _ = slint::quit_event_loop();
         });
@@ -830,6 +840,10 @@ impl Controller {
         self.open_dashboard(&current);
         self.open_reports(&current);
         self.open_settings(&current);
+        self.open_users(&current);
+        if app.get_my_account_open() {
+            self.load_my_account_panel();
+        }
     }
 
     /// Puts the shell back as it is before anyone signs in.
@@ -859,6 +873,8 @@ impl Controller {
         self.reset_dashboard(app);
         self.reset_reports(app);
         self.reset_settings(app);
+        self.reset_users(app);
+        self.reset_my_account(app);
         apply_brand(app, None);
     }
 
@@ -985,8 +1001,30 @@ impl Controller {
         });
     }
 
+    /// The session ended here (one's own password set, the session in use closed, a change of
+    /// mode): the shell closes and `state` is shown. The stored token was already dealt with.
+    fn signed_out(&self, state: StartupState) {
+        let session = {
+            let mut inner = self.lock();
+            inner.shell_generation += 1;
+            inner.session.take()
+        };
+        if let Some(session) = session {
+            session.client.set_token(None);
+        }
+        self.with_window(|app| {
+            app.set_busy(false);
+            self.clear_shell(app);
+        });
+        self.show(state);
+    }
+
     /// Shows the UI in `code` (`es` or `en`) at once and remembers the choice.
     fn switch_language(&self, code: &str) {
+        // While busy (a change of mode saving the preferences), nothing else saves them.
+        if self.window.upgrade().is_none_or(|app| app.get_busy()) {
+            return;
+        }
         let code = if code == "en" { "en" } else { "es" };
         crate::set_language(code);
         self.with_window(|app| {

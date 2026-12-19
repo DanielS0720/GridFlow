@@ -85,6 +85,110 @@ export global Settings {
     in-out property <string> probe-error;
     in-out property <string> probe-error-detail;
 
+    // The period close. `closed-through` is the last closed day (`YYYY-MM-DD`), empty while no
+    // period is closed; `close-month` is the month to close as typed (`YYYY-MM`) and
+    // `close-month-number` its month (1 to 12; 0 when it is not a month). The close-error
+    // fields are a `Messages.field-error` code each, and a `Messages.error-text` code and detail.
+    in-out property <string> closed-through;
+    in-out property <string> close-month;
+    in-out property <int> close-month-number;
+    // The last day of that month and its year, shown in the confirmation.
+    in-out property <int> close-through-day;
+    in-out property <int> close-through-year;
+    in-out property <string> close-confirmation;
+    in-out property <string> close-error-through;
+    in-out property <string> close-error-confirmation;
+    in-out property <string> close-error;
+    in-out property <string> close-error-detail;
+
+    // The name of month `month` (1 is January) in the language of the UI: typing it confirms a
+    // close.
+    public pure function month-name(month: int) -> string {
+        if month == 1 {
+            return @tr("January");
+        }
+        if month == 2 {
+            return @tr("February");
+        }
+        if month == 3 {
+            return @tr("March");
+        }
+        if month == 4 {
+            return @tr("April");
+        }
+        if month == 5 {
+            return @tr("May");
+        }
+        if month == 6 {
+            return @tr("June");
+        }
+        if month == 7 {
+            return @tr("July");
+        }
+        if month == 8 {
+            return @tr("August");
+        }
+        if month == 9 {
+            return @tr("September");
+        }
+        if month == 10 {
+            return @tr("October");
+        }
+        if month == 11 {
+            return @tr("November");
+        }
+        if month == 12 {
+            return @tr("December");
+        }
+        return "";
+    }
+
+    // The month's name as it is written inside a date ("31 de marzo de 2026").
+    public pure function date-month(month: int) -> string {
+        if month == 1 {
+            return @tr("date" => "January");
+        }
+        if month == 2 {
+            return @tr("date" => "February");
+        }
+        if month == 3 {
+            return @tr("date" => "March");
+        }
+        if month == 4 {
+            return @tr("date" => "April");
+        }
+        if month == 5 {
+            return @tr("date" => "May");
+        }
+        if month == 6 {
+            return @tr("date" => "June");
+        }
+        if month == 7 {
+            return @tr("date" => "July");
+        }
+        if month == 8 {
+            return @tr("date" => "August");
+        }
+        if month == 9 {
+            return @tr("date" => "September");
+        }
+        if month == 10 {
+            return @tr("date" => "October");
+        }
+        if month == 11 {
+            return @tr("date" => "November");
+        }
+        if month == 12 {
+            return @tr("date" => "December");
+        }
+        return "";
+    }
+
+    // A full date, such as "March 31, 2026".
+    public pure function long-date(day: int, month: int, year: int) -> string {
+        return @tr("long date" => "{0} {1}, {2}", date-month(month), day, year);
+    }
+
     callback colour-edited();
     callback regime-changed();
     callback save();
@@ -92,6 +196,8 @@ export global Settings {
     callback remove-logo();
     callback save-token();
     callback probe();
+    callback close-month-edited();
+    callback close-period();
 }
 
 component FieldError inherits Text {
@@ -589,6 +695,52 @@ export component SettingsScreen inherits VerticalLayout {
                 color: Settings.probe-status == "error" ? Theme.cost-or-loss : Theme.text;
                 wrap: word-wrap;
             }
+
+            Section {
+                title: @tr("Period close");
+                topic: "period_close";
+            }
+            Text {
+                text: Settings.closed-through == "" ? @tr("No period is closed yet.") : @tr("Closed through {}.", Settings.closed-through);
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            Hint {
+                text: @tr("Closing a month also closes every month before it. A close cannot be undone: no operation can be recorded or cancelled in a closed month again.");
+            }
+            HorizontalLayout {
+                spacing: Theme.spacing-m;
+                Field {
+                    label: @tr("Month to close (YYYY-MM)");
+                    placeholder: "2027-03";
+                    text <=> Settings.close-month;
+                    error: Settings.close-error-through;
+                    edited => {
+                        Settings.close-month-edited();
+                    }
+                }
+                Field {
+                    label: Settings.close-month-number == 0 ? @tr("Type the month's name to confirm") : @tr("Type {0} to close through {1}", Settings.month-name(Settings.close-month-number), Settings.long-date(Settings.close-through-day, Settings.close-month-number, Settings.close-through-year));
+                    text <=> Settings.close-confirmation;
+                    error: Settings.close-error-confirmation;
+                }
+                VerticalLayout {
+                    alignment: end;
+                    Button {
+                        text: @tr("Close period");
+                        accessible-label: self.text;
+                        enabled: !root.busy && Settings.loaded && Settings.close-month-number != 0 && Settings.close-confirmation != "";
+                        clicked => {
+                            Settings.close-period();
+                        }
+                    }
+                }
+            }
+            if Settings.close-error != "": Text {
+                text: Messages.error-text(Settings.close-error, Settings.close-error-detail);
+                color: Theme.cost-or-loss;
+                wrap: word-wrap;
+            }
         }
     }
 
@@ -602,7 +754,7 @@ export component SettingsScreen inherits VerticalLayout {
         spacing: Theme.spacing-s;
         vertical-stretch: 0;
         Text {
-            text: root.restarting ? @tr("Restarting the local server…") : Settings.status == "saved" ? @tr("The settings were saved.") : Settings.status == "unchanged" ? @tr("Nothing changed.") : Settings.status == "logo" ? @tr("The logo was updated.") : Settings.status == "token" ? @tr("The token was saved.") : Settings.status == "no_token" ? @tr("The token was removed.") : "";
+            text: root.restarting ? @tr("Restarting the local server…") : Settings.status == "saved" ? @tr("The settings were saved.") : Settings.status == "unchanged" ? @tr("Nothing changed.") : Settings.status == "logo" ? @tr("The logo was updated.") : Settings.status == "token" ? @tr("The token was saved.") : Settings.status == "no_token" ? @tr("The token was removed.") : Settings.status == "closed" ? @tr("The periods were closed through {}.", Settings.closed-through) : "";
             color: Theme.text-muted;
             vertical-alignment: center;
             overflow: elide;

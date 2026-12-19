@@ -4,12 +4,12 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::Path as UrlPath;
 use axum::routing::get;
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use gridflow_client::{ApiClient, Url};
 use gridflow_core::{IsrBasis, TaxRegime};
 use gridflow_desktop::controller::settings::{
-    Probe, RegimeForm, SaveError, SettingsForm, TaxesForm, apply_banxico_token, changes,
-    probe_rate, read_logo, save_settings, upload_logo,
+    ClosePeriodForm, Probe, RegimeForm, SaveError, SettingsForm, TaxesForm, apply_banxico_token,
+    changes, close_period, confirms_month, probe_rate, read_logo, save_settings, upload_logo,
 };
 use gridflow_desktop::controller::startup::{Backend, SetupForm, connect, setup};
 use gridflow_desktop::controller::{UiError, handle_error};
@@ -487,6 +487,96 @@ async fn profile_failure_keeps_the_saved_settings() {
     form.business.legal_name = "López S.A.".into();
     let saved = save(client, &form).await.unwrap();
     assert_eq!(saved.business.legal_name, "López S.A.");
+
+    books.close().await;
+}
+
+fn last_month() -> (String, NaiveDate) {
+    let first = chrono::Utc::now().date_naive().with_day(1).unwrap();
+    let end = first.pred_opt().unwrap();
+    (end.format("%Y-%m").to_string(), end)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_period_needs_confirmation() {
+    let books = books("MXN").await;
+    let client = &books.client;
+    assert_eq!(client.settings().await.unwrap().closed_through, None);
+
+    let blank = ClosePeriodForm {
+        through: " ".into(),
+    };
+    assert_eq!(
+        blank.to_request().unwrap_err().get("through"),
+        Some("required")
+    );
+    for text in ["2027-13", "03/2027", "2027-3-31", "marzo"] {
+        let form = ClosePeriodForm {
+            through: text.into(),
+        };
+        assert_eq!(
+            form.to_request().unwrap_err().get("through"),
+            Some("invalid_month"),
+            "{text}"
+        );
+    }
+    let february = ClosePeriodForm {
+        through: " 2028-02 ".into(),
+    };
+    assert_eq!(
+        february.to_request().unwrap().through,
+        NaiveDate::from_ymd_opt(2028, 2, 29).unwrap()
+    );
+    assert_eq!(february.month(), Some(2));
+
+    assert!(confirms_month(" MARZO ", "marzo"));
+    assert!(confirms_month("márzo", "Marzo"));
+    assert!(confirms_month("september", "September"));
+    assert!(!confirms_month("", "marzo"));
+    assert!(!confirms_month("mar", "marzo"));
+    assert!(!confirms_month("March", "marzo"));
+
+    let (month, end) = last_month();
+    let form = ClosePeriodForm { through: month };
+    let Err(SaveError::Invalid(errors)) = close_period(client, &form, "nope", "Nombre").await
+    else {
+        panic!("a close without its confirmation is refused");
+    };
+    assert_eq!(errors.get("confirmation"), Some("confirmation"));
+    assert_eq!(client.settings().await.unwrap().closed_through, None);
+
+    let closed = close_period(client, &form, "nombre", "Nombre")
+        .await
+        .unwrap();
+    assert_eq!(closed.closed_through, end);
+    assert_eq!(client.settings().await.unwrap().closed_through, Some(end));
+
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn future_month_close_shows_the_api_message() {
+    let books = books("MXN").await;
+    let client = &books.client;
+    let month = chrono::Utc::now()
+        .date_naive()
+        .checked_add_months(chrono::Months::new(1))
+        .unwrap()
+        .format("%Y-%m")
+        .to_string();
+    let form = ClosePeriodForm { through: month };
+    let Err(SaveError::Invalid(errors)) = close_period(client, &form, "x", "x").await else {
+        panic!("the API refuses a month that has not ended");
+    };
+    assert_eq!(errors.get("form"), Some("validation_error"));
+    assert!(
+        errors
+            .get("form_detail")
+            .unwrap()
+            .contains("cannot be closed before its last day"),
+        "{errors:?}"
+    );
+    assert_eq!(client.settings().await.unwrap().closed_through, None);
 
     books.close().await;
 }
