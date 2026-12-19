@@ -111,7 +111,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 |-------|----------|----|--------|
 | T1 | Decisiones del dueño y hoja de ruta de la Fase 4 | [#76](https://github.com/DanielS0720/GridFlow/pull/76) | ✅ |
 | T2 | Reportes JSON y logo sin caché, y límite de renders pesados de PNG y PDF (M3, M4) | [#77](https://github.com/DanielS0720/GridFlow/pull/77) | ✅ |
-| T3 | Sankey: agrupar las categorías pequeñas en "Otros" (D7-C) | — | ✅ |
+| T3 | Sankey: agrupar las categorías pequeñas en "Otros" (D7-C) | [#78](https://github.com/DanielS0720/GridFlow/pull/78) | ✅ |
 | T4 | Sankey: margen exterior y etiquetas que no se encimen, calculados en `core` (I3) | — | 📝 |
 | T5 | `/docs` funciona sin internet, con Swagger UI incluido (D8-B) | — | 📝 |
 | T6 | Tasas de IVA de la instalación como campo de la configuración | — | 📝 |
