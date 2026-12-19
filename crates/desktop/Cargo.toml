@@ -19,15 +19,21 @@ path = "src/main.rs"
 
 [dependencies]
 directories = "6.0"
+gridflow-api = { path = "../api" }
+gridflow-store = { path = "../store" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }
 thiserror = { workspace = true }
+tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
 url = "2"
 
 [build-dependencies]
 slint-build = "1.19.1"
 
 [dev-dependencies]
+gridflow-client = { path = "../client" }
 i-slint-backend-testing = "=1.19.1"
+sqlx = { workspace = true, features = ["sqlite"] }
 tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

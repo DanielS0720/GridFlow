@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::Arc;
 
 use gridflow_store::{Store, StoreError};
@@ -172,6 +173,15 @@ pub async fn open_existing_store(url: &str) -> Result<Arc<dyn Store>, StoreError
     } else {
         open_store(url).await
     }
+}
+
+/// Opens (creating it if missing) the SQLite database file at `path`, as [`open_store`] does for
+/// a `sqlite:` URL but without writing the path into a URL, so spaces and accents in it are
+/// safe. A database from a newer GridFlow is refused with
+/// [`StoreError::Conflict`]`("database_too_new")` and left untouched. For the desktop app's
+/// embedded API.
+pub async fn open_sqlite_file(path: &Path) -> Result<Arc<dyn Store>, StoreError> {
+    Ok(Arc::new(SqliteStore::open_file(path).await?))
 }
 
 #[cfg(test)]

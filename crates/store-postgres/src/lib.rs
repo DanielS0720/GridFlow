@@ -1369,4 +1369,8 @@ impl Store for PgStore {
     async fn backup_to(&self, _target: &Path) -> Result<(), StoreError> {
         Err(StoreError::Unsupported("backup"))
     }
+
+    async fn close(&self) {
+        self.pool.close().await;
+    }
 }

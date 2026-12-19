@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use chrono::{NaiveDate, TimeDelta, Utc};
 use gridflow_core::{AccountRef, Currency, JournalEntry, JournalLine, SystemAccount};
 use gridflow_store::{AdjustmentKind, BusinessSettings, NewUser, Role, Store, StoreError};
-use gridflow_store_sqlite::SqliteStore;
+use gridflow_store_sqlite::{LATEST_SCHEMA_VERSION, SqliteStore};
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use sqlx::{AssertSqlSafe, Connection, SqliteConnection};
@@ -1870,5 +1870,74 @@ async fn migration_10_lets_stock_lookups_by_layer_and_serial_item_use_an_index()
         );
     }
     conn.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn open_file_takes_a_path_with_spaces_and_accents() {
+    let dir = scratch_dir().join("Mis Documentos Contabilidad Año");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("libro de cuentas ñandú.db");
+
+    let store = SqliteStore::open_file(&path).await.unwrap();
+    assert_eq!(store.schema_version().await, Ok(LATEST_SCHEMA_VERSION));
+    store.close().await;
+    assert!(path.is_file());
+
+    let reopened = SqliteStore::open_file(&path).await.unwrap();
+    assert_eq!(reopened.is_initialized().await, Ok(false));
+    reopened.close().await;
+    std::fs::remove_dir_all(dir.parent().unwrap()).ok();
+}
+
+#[tokio::test]
+async fn close_releases_the_database_file() {
+    let dir = scratch_dir();
+    let path = dir.join("books.db");
+    let store = SqliteStore::open_file(&path).await.unwrap();
+    assert_eq!(store.is_initialized().await, Ok(false));
+
+    store.close().await;
+    let moved = dir.join("moved.db");
+    std::fs::rename(&path, &moved).unwrap();
+    assert!(moved.is_file());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+async fn newer_database(path: &Path) -> Vec<u8> {
+    SqliteStore::open_file(path).await.unwrap().close().await;
+    let options = SqliteConnectOptions::new().filename(path);
+    let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
+         VALUES (99, 'from the future', 1, x'00', 0)",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    conn.close().await.unwrap();
+    std::fs::read(path).unwrap()
+}
+
+#[tokio::test]
+async fn a_database_from_a_newer_gridflow_is_refused_untouched() {
+    let dir = scratch_dir();
+    let path = dir.join("books.db");
+    let before = newer_database(&path).await;
+
+    assert_eq!(
+        SqliteStore::open_file(&path).await.err(),
+        Some(StoreError::Conflict("database_too_new"))
+    );
+    assert_eq!(
+        SqliteStore::connect(&url(&path)).await.err(),
+        Some(StoreError::Conflict("database_too_new"))
+    );
+    assert_eq!(
+        SqliteStore::connect_existing(&url(&path)).await.err(),
+        Some(StoreError::Conflict("database_too_new"))
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(backups_in(&dir).is_empty());
     std::fs::remove_dir_all(&dir).ok();
 }

@@ -84,16 +84,31 @@ pub async fn vacuum_into(pool: &SqlitePool, target: &Path) -> Result<(), StoreEr
     Ok(())
 }
 
-/// The versions of the migrations that were applied successfully. Empty when the database has
-/// never been migrated, in which case the bookkeeping table does not exist yet.
-async fn applied_versions(pool: &SqlitePool) -> Result<Vec<i64>, StoreError> {
-    let has_table: bool = sqlx::query_scalar(
+/// The highest migration version recorded as applied (successfully or not), or `None` for a
+/// database that was never migrated.
+pub(crate) async fn highest_applied_version(pool: &SqlitePool) -> Result<Option<i64>, StoreError> {
+    if !has_migrations_table(pool).await? {
+        return Ok(None);
+    }
+    sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
+        .fetch_one(pool)
+        .await
+        .map_err(backend)
+}
+
+async fn has_migrations_table(pool: &SqlitePool) -> Result<bool, StoreError> {
+    sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')",
     )
     .fetch_one(pool)
     .await
-    .map_err(backend)?;
-    if !has_table {
+    .map_err(backend)
+}
+
+/// The versions of the migrations that were applied successfully. Empty when the database has
+/// never been migrated, in which case the bookkeeping table does not exist yet.
+async fn applied_versions(pool: &SqlitePool) -> Result<Vec<i64>, StoreError> {
+    if !has_migrations_table(pool).await? {
         return Ok(Vec::new());
     }
     sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success = 1")

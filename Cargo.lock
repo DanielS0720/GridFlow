@@ -2263,13 +2263,18 @@ name = "gridflow-desktop"
 version = "0.2.0"
 dependencies = [
  "directories",
+ "gridflow-api",
+ "gridflow-client",
+ "gridflow-store",
  "i-slint-backend-testing",
  "serde",
  "serde_json",
  "slint",
  "slint-build",
+ "sqlx",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "url",
 ]
 
