@@ -4,7 +4,7 @@ use std::sync::Arc;
 use gridflow_api::cli::{self, Command};
 use gridflow_api::clock::SystemClock;
 use gridflow_api::fx::{BanxicoFix, FxSource};
-use gridflow_api::{AppState, Config, open_store, serve};
+use gridflow_api::{AppState, Config, RenderLimiter, open_store, serve};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
@@ -82,7 +82,13 @@ async fn run() -> Result<(), String> {
         .map_err(|error| format!("cannot read the bound address: {error}"))?;
     tracing::info!(%address, "GridFlow API listening");
     let clock = Arc::new(SystemClock);
-    serve(listener, AppState { store, fx, clock }, shutdown_signal())
+    let state = AppState {
+        store,
+        fx,
+        clock,
+        render: RenderLimiter::default(),
+    };
+    serve(listener, state, shutdown_signal())
         .await
         .map_err(|error| format!("server error: {error}"))
 }

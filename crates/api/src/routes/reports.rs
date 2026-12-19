@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, HashMap};
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::HeaderValue;
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_SECURITY_POLICY, CONTENT_TYPE,
     X_CONTENT_TYPE_OPTIONS,
 };
+use axum::http::{HeaderName, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use chrono::{Datelike, NaiveDate};
 use gridflow_core::sankey::{
@@ -417,6 +417,8 @@ fn comparison(
 ///
 /// When a section total is negative (a period whose reversals outweigh its entries) the Sankey
 /// cannot be drawn: `sankey` is empty and the note `sankey_unavailable` is added.
+///
+/// The answer is computed on every request and never cached (`Cache-Control: no-store`).
 #[utoipa::path(
     get,
     path = "/reports/income-statement",
@@ -435,14 +437,14 @@ pub async fn income_statement(
     State(state): State<AppState>,
     _user: AuthUser,
     ApiQuery(request): ApiQuery<ReportQuery>,
-) -> Result<Json<IncomeStatementReport>, ApiError> {
+) -> Result<NoStoreJson<IncomeStatementReport>, ApiError> {
     let prepared = Prepared::new(&state, request, ReportKind::Flow).await?;
 
     let mut reader = state.store.read_snapshot().await?;
     let built = income_report(reader.as_mut(), &prepared).await?;
     drop(reader);
 
-    Ok(Json(built.report))
+    Ok(no_store(built.report))
 }
 
 /// The income statement report, and what its PDF needs besides.
@@ -546,6 +548,15 @@ fn image_response(content_type: &'static str, body: Vec<u8>) -> Response {
         body,
     )
         .into_response()
+}
+
+/// A JSON report answer. Reports are computed on request (D7-A) and show the business's private
+/// figures, so no cache may keep them (`Cache-Control: no-store`).
+type NoStoreJson<T> = ([(HeaderName, &'static str); 1], Json<T>);
+
+/// `body` as a [`NoStoreJson`] answer.
+fn no_store<T>(body: T) -> NoStoreJson<T> {
+    ([(CACHE_CONTROL, "no-store")], Json(body))
 }
 
 /// The Sankey of the income statement of a period as an SVG document, in the business's colours.
@@ -686,6 +697,7 @@ pub async fn income_statement_sankey_svg(
         (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
         (status = 422, description = "The period is missing, incomplete, has fields its kind does not take, is not a valid date range or is longer than five years; the width, height or scale is out of range or the PNG would have more than 16 000 000 pixels; or a parameter is invalid or unknown, `as_of` included (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
+        (status = 503, description = "Too many PNG or PDF reports are being rendered at once; try again after the seconds of `Retry-After` (`server_busy`)", body = ErrorBody),
     )
 )]
 pub async fn income_statement_sankey_png(
@@ -697,9 +709,7 @@ pub async fn income_statement_sankey_png(
         query::split(pairs, &["width", "height", "scale"])?;
     let (size, scale) = sizes.size()?;
     let svg = sankey_document(&state, request, size).await?;
-    let png = tokio::task::spawn_blocking(move || svg_to_png(&svg, scale))
-        .await
-        .map_err(|error| ApiError::Backend(format!("the PNG rendering failed: {error}")))??;
+    let png = state.render.run(move || svg_to_png(&svg, scale)).await??;
     Ok(image_response(PNG_TYPE, png))
 }
 
@@ -1271,9 +1281,7 @@ async fn pdf_download(
 ) -> Result<Response, ApiError> {
     let document = pdf_document(state, template, request).await?;
     let filename = document.filename.clone();
-    let pdf = tokio::task::spawn_blocking(move || document.render())
-        .await
-        .map_err(|error| ApiError::Backend(format!("the PDF rendering failed: {error}")))??;
+    let pdf = state.render.run(move || document.render()).await??;
     pdf_response(&filename, pdf)
 }
 
@@ -1303,6 +1311,7 @@ async fn pdf_download(
         (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
         (status = 422, description = "The period is missing, incomplete, has fields its kind does not take, is not a valid date range, is longer than five years, or a parameter is invalid or unknown, `as_of` included (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed, or the PDF could not be rendered", body = ErrorBody),
+        (status = 503, description = "Too many PNG or PDF reports are being rendered at once; try again after the seconds of `Retry-After` (`server_busy`)", body = ErrorBody),
     )
 )]
 pub async fn income_statement_pdf(
@@ -1482,6 +1491,8 @@ fn changes(figures: &Compared) -> (Option<ChangeDto>, Option<ChangeDto>) {
 /// largest line takes the remainder so the lines add up to exactly 10 000, and so do the levels.
 /// When the total is not positive every share is `null`. A line that only a comparison period
 /// has is listed with an amount of 0.
+///
+/// The answer is computed on every request and never cached (`Cache-Control: no-store`).
 #[utoipa::path(
     get,
     path = "/reports/expenses",
@@ -1500,14 +1511,14 @@ pub async fn expenses(
     State(state): State<AppState>,
     _user: AuthUser,
     ApiQuery(request): ApiQuery<ReportQuery>,
-) -> Result<Json<ExpensesReport>, ApiError> {
+) -> Result<NoStoreJson<ExpensesReport>, ApiError> {
     let prepared = Prepared::new(&state, request, ReportKind::Flow).await?;
 
     let mut reader = state.store.read_snapshot().await?;
     let (report, _) = expenses_report(reader.as_mut(), &prepared).await?;
     drop(reader);
 
-    Ok(Json(report))
+    Ok(no_store(report))
 }
 
 /// The expense breakdown of `prepared`, read through `reader`, and the remarks of its `notes`.
@@ -1688,6 +1699,8 @@ fn sales_rows(
 /// only. An operation cancelled in a later period counts on its own date and back on its
 /// cancellation's date, as on the income statement, whose revenue the report's total always
 /// equals. A row that only a comparison period has is listed with zero figures.
+///
+/// The answer is computed on every request and never cached (`Cache-Control: no-store`).
 #[utoipa::path(
     get,
     path = "/reports/sales",
@@ -1706,7 +1719,7 @@ pub async fn sales(
     State(state): State<AppState>,
     _user: AuthUser,
     ApiQuery(request): ApiQuery<ReportQuery>,
-) -> Result<Json<SalesReport>, ApiError> {
+) -> Result<NoStoreJson<SalesReport>, ApiError> {
     let prepared = Prepared::new(&state, request, ReportKind::Flow).await?;
     // Display data, read before the snapshot opens (see `Prepared::new`).
     let products = products(&state).await?;
@@ -1715,7 +1728,7 @@ pub async fn sales(
     let report = sales_report(reader.as_mut(), &prepared, &products).await?;
     drop(reader);
 
-    Ok(Json(report))
+    Ok(no_store(report))
 }
 
 /// Every product's name and SKU, by id: display data, read through the store before a snapshot
@@ -1858,6 +1871,8 @@ fn net_label(status: NetStatus) -> Label {
 /// negative is in favour ("IVA a favor"). Months are calendar months clipped to the period.
 /// `output_pending` and `input_pending` are the VAT still pending at the period's end, or today
 /// when the period ends later, as every point-in-time value. Comparatives are on `net`.
+///
+/// The answer is computed on every request and never cached (`Cache-Control: no-store`).
 #[utoipa::path(
     get,
     path = "/reports/vat",
@@ -1876,14 +1891,14 @@ pub async fn vat(
     State(state): State<AppState>,
     _user: AuthUser,
     ApiQuery(request): ApiQuery<ReportQuery>,
-) -> Result<Json<VatReport>, ApiError> {
+) -> Result<NoStoreJson<VatReport>, ApiError> {
     let prepared = Prepared::new(&state, request, ReportKind::Flow).await?;
 
     let mut reader = state.store.read_snapshot().await?;
     let report = vat_report(reader.as_mut(), &prepared).await?;
     drop(reader);
 
-    Ok(Json(report))
+    Ok(no_store(report))
 }
 
 /// The VAT report of `prepared`, read through `reader`.
@@ -2056,6 +2071,8 @@ fn product_name(products: &Products, id: Option<Uuid>, lang: Lang) -> String {
 /// the inventory adjustment lines of kind `shrinkage` in the period (a cancellation takes them
 /// back on its own date) and equals the income statement's shrinkage line; lines whose kind was
 /// never recorded are listed apart under `unclassified`.
+///
+/// The answer is computed on every request and never cached (`Cache-Control: no-store`).
 #[utoipa::path(
     get,
     path = "/reports/inventory",
@@ -2074,7 +2091,7 @@ pub async fn inventory(
     State(state): State<AppState>,
     _user: AuthUser,
     ApiQuery(request): ApiQuery<ReportQuery>,
-) -> Result<Json<InventoryReport>, ApiError> {
+) -> Result<NoStoreJson<InventoryReport>, ApiError> {
     let prepared = Prepared::new(&state, request, ReportKind::PointInTime).await?;
     // Display data, read before the snapshot opens (see `Prepared::new`).
     let products = products(&state).await?;
@@ -2083,7 +2100,7 @@ pub async fn inventory(
     let report = inventory_report(reader.as_mut(), &prepared, &products).await?;
     drop(reader);
 
-    Ok(Json(report))
+    Ok(no_store(report))
 }
 
 /// The inventory report of `prepared`, read through `reader`.
@@ -2260,14 +2277,14 @@ async fn open_items_response(
     state: AppState,
     request: ReportQuery,
     kind: OpenItemKind,
-) -> Result<Json<OpenItemsReport>, ApiError> {
+) -> Result<NoStoreJson<OpenItemsReport>, ApiError> {
     let prepared = Prepared::new(&state, request, ReportKind::PointInTime).await?;
 
     let mut reader = state.store.read_snapshot().await?;
     let report = open_items_report(reader.as_mut(), &prepared, kind).await?;
     drop(reader);
 
-    Ok(Json(report))
+    Ok(no_store(report))
 }
 
 /// The receivables or payables report of `prepared`, read through `reader`.
@@ -2344,6 +2361,8 @@ async fn open_items_report(
 /// `as_of − due_date` in days: 0 or less is `not_due`, then `d1_30`, `d31_60`, `d61_90` and
 /// `over_90`; an item without a due date is `no_due_date`. Totals are per bucket and per
 /// contact, in the base currency.
+///
+/// The answer is computed on every request and never cached (`Cache-Control: no-store`).
 #[utoipa::path(
     get,
     path = "/reports/receivables",
@@ -2362,7 +2381,7 @@ pub async fn receivables(
     State(state): State<AppState>,
     _user: AuthUser,
     ApiQuery(request): ApiQuery<ReportQuery>,
-) -> Result<Json<OpenItemsReport>, ApiError> {
+) -> Result<NoStoreJson<OpenItemsReport>, ApiError> {
     open_items_response(state, request, OpenItemKind::Receivable).await
 }
 
@@ -2370,6 +2389,8 @@ pub async fn receivables(
 ///
 /// As the receivables report, over payables: `total` equals minus the ledger's payables balance
 /// on `as_of`.
+///
+/// The answer is computed on every request and never cached (`Cache-Control: no-store`).
 #[utoipa::path(
     get,
     path = "/reports/payables",
@@ -2388,7 +2409,7 @@ pub async fn payables(
     State(state): State<AppState>,
     _user: AuthUser,
     ApiQuery(request): ApiQuery<ReportQuery>,
-) -> Result<Json<OpenItemsReport>, ApiError> {
+) -> Result<NoStoreJson<OpenItemsReport>, ApiError> {
     open_items_response(state, request, OpenItemKind::Payable).await
 }
 
@@ -2463,6 +2484,8 @@ pub struct MoneyAccountsReport {
 /// on its own date with the opposite sign: a cancelled receipt is an outflow then.
 /// `opening + inflows − outflows = closing` always holds, even when the movement lists are cut
 /// at 1000 movements (`movements_truncated`).
+///
+/// The answer is computed on every request and never cached (`Cache-Control: no-store`).
 #[utoipa::path(
     get,
     path = "/reports/money-accounts",
@@ -2481,7 +2504,7 @@ pub async fn money_accounts(
     State(state): State<AppState>,
     _user: AuthUser,
     ApiQuery(request): ApiQuery<ReportQuery>,
-) -> Result<Json<MoneyAccountsReport>, ApiError> {
+) -> Result<NoStoreJson<MoneyAccountsReport>, ApiError> {
     let prepared = Prepared::new(&state, request, ReportKind::PointInTime).await?;
     // Display data, read before the snapshot opens (see `Prepared::new`).
     let accounts = account_names(&state).await?;
@@ -2490,7 +2513,7 @@ pub async fn money_accounts(
     let report = money_report(reader.as_mut(), &prepared, &accounts).await?;
     drop(reader);
 
-    Ok(Json(report))
+    Ok(no_store(report))
 }
 
 /// Every money account's name and currency, by id: display data, read through the store before
@@ -2614,6 +2637,8 @@ fn state_label(state: AssetState) -> Label {
 /// or before `as_of`, unless the asset is disposed by then. `depreciation_in_period` is the
 /// depreciation posted in the period plus that of its months not posted yet (the same months
 /// the income statement adds), so the rows add up to the income statement's depreciation.
+///
+/// The answer is computed on every request and never cached (`Cache-Control: no-store`).
 #[utoipa::path(
     get,
     path = "/reports/fixed-assets",
@@ -2632,14 +2657,14 @@ pub async fn fixed_assets(
     State(state): State<AppState>,
     _user: AuthUser,
     ApiQuery(request): ApiQuery<ReportQuery>,
-) -> Result<Json<FixedAssetsReport>, ApiError> {
+) -> Result<NoStoreJson<FixedAssetsReport>, ApiError> {
     let prepared = Prepared::new(&state, request, ReportKind::PointInTime).await?;
 
     let mut reader = state.store.read_snapshot().await?;
     let report = assets_report(reader.as_mut(), &prepared).await?;
     drop(reader);
 
-    Ok(Json(report))
+    Ok(no_store(report))
 }
 
 /// The fixed assets report of `prepared`, read through `reader`.
@@ -2697,6 +2722,7 @@ async fn assets_report(
         (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
         (status = 422, description = "The period is missing, incomplete, has fields its kind does not take, is not a valid date range, is longer than five years, or a parameter is invalid or unknown, `as_of` included (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed, or the PDF could not be rendered", body = ErrorBody),
+        (status = 503, description = "Too many PNG or PDF reports are being rendered at once; try again after the seconds of `Retry-After` (`server_busy`)", body = ErrorBody),
     )
 )]
 pub async fn expenses_pdf(
@@ -2729,6 +2755,7 @@ pub async fn expenses_pdf(
         (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
         (status = 422, description = "The period is missing, incomplete, has fields its kind does not take, is not a valid date range, is longer than five years, or a parameter is invalid or unknown, `as_of` included (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed, or the PDF could not be rendered", body = ErrorBody),
+        (status = 503, description = "Too many PNG or PDF reports are being rendered at once; try again after the seconds of `Retry-After` (`server_busy`)", body = ErrorBody),
     )
 )]
 pub async fn sales_pdf(
@@ -2760,6 +2787,7 @@ pub async fn sales_pdf(
         (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
         (status = 422, description = point_in_time_errors!(), body = ErrorBody),
         (status = 500, description = "The storage backend failed, or the PDF could not be rendered", body = ErrorBody),
+        (status = 503, description = "Too many PNG or PDF reports are being rendered at once; try again after the seconds of `Retry-After` (`server_busy`)", body = ErrorBody),
     )
 )]
 pub async fn inventory_pdf(
@@ -2792,6 +2820,7 @@ pub async fn inventory_pdf(
         (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
         (status = 422, description = "The period is missing, incomplete, has fields its kind does not take, is not a valid date range, is longer than five years, or a parameter is invalid or unknown, `as_of` included (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed, or the PDF could not be rendered", body = ErrorBody),
+        (status = 503, description = "Too many PNG or PDF reports are being rendered at once; try again after the seconds of `Retry-After` (`server_busy`)", body = ErrorBody),
     )
 )]
 pub async fn vat_pdf(
@@ -2823,6 +2852,7 @@ pub async fn vat_pdf(
         (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
         (status = 422, description = point_in_time_errors!(), body = ErrorBody),
         (status = 500, description = "The storage backend failed, or the PDF could not be rendered", body = ErrorBody),
+        (status = 503, description = "Too many PNG or PDF reports are being rendered at once; try again after the seconds of `Retry-After` (`server_busy`)", body = ErrorBody),
     )
 )]
 pub async fn receivables_pdf(
@@ -2854,6 +2884,7 @@ pub async fn receivables_pdf(
         (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
         (status = 422, description = point_in_time_errors!(), body = ErrorBody),
         (status = 500, description = "The storage backend failed, or the PDF could not be rendered", body = ErrorBody),
+        (status = 503, description = "Too many PNG or PDF reports are being rendered at once; try again after the seconds of `Retry-After` (`server_busy`)", body = ErrorBody),
     )
 )]
 pub async fn payables_pdf(
@@ -2886,6 +2917,7 @@ pub async fn payables_pdf(
         (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
         (status = 422, description = point_in_time_errors!(), body = ErrorBody),
         (status = 500, description = "The storage backend failed, or the PDF could not be rendered", body = ErrorBody),
+        (status = 503, description = "Too many PNG or PDF reports are being rendered at once; try again after the seconds of `Retry-After` (`server_busy`)", body = ErrorBody),
     )
 )]
 pub async fn money_accounts_pdf(
@@ -2918,6 +2950,7 @@ pub async fn money_accounts_pdf(
         (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
         (status = 422, description = point_in_time_errors!(), body = ErrorBody),
         (status = 500, description = "The storage backend failed, or the PDF could not be rendered", body = ErrorBody),
+        (status = 503, description = "Too many PNG or PDF reports are being rendered at once; try again after the seconds of `Retry-After` (`server_busy`)", body = ErrorBody),
     )
 )]
 pub async fn fixed_assets_pdf(
@@ -2953,6 +2986,7 @@ pub async fn fixed_assets_pdf(
         (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
         (status = 422, description = "The period is missing, incomplete, has fields its kind does not take, is not a valid date range, is longer than five years, or a parameter is invalid or unknown, `as_of` included (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed, or the PDF could not be rendered", body = ErrorBody),
+        (status = 503, description = "Too many PNG or PDF reports are being rendered at once; try again after the seconds of `Retry-After` (`server_busy`)", body = ErrorBody),
     )
 )]
 pub async fn package_pdf(

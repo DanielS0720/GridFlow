@@ -3,7 +3,7 @@
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::header::{CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use chrono::{SubsecRound, Utc};
@@ -206,7 +206,8 @@ pub async fn update_business_profile(
 
 /// The business logo, with the media type it was uploaded as. It is served with
 /// `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` that lets an SVG neither run
-/// scripts nor load anything.
+/// scripts nor load anything. It is private to the business and the owner can replace it at any
+/// time, so it is never cached (`Cache-Control: no-store`).
 #[utoipa::path(
     get,
     path = "/business-profile/logo",
@@ -234,6 +235,7 @@ pub async fn get_logo(
     Ok((
         [
             (CONTENT_TYPE, media_type),
+            (CACHE_CONTROL, HeaderValue::from_static("no-store")),
             (X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
             (
                 HeaderName::from_static("content-security-policy"),

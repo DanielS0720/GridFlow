@@ -337,11 +337,11 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
   - `Cache-Control: no-store` on the nine JSON report handlers (`income_statement`, `expenses`, `sales`, `vat`, `inventory`, `receivables`, `payables`, `money_accounts`, `fixed_assets`) and on `get_logo`. OpenAPI descriptions say so.
   - `common::spawn_app_with_limiter(limiter: RenderLimiter) -> TestApp`.
 
-- [ ] **Step 1: Write the failing tests:** unit `run_waits_then_reports_busy` (permits 1, wait 50 ms, a held permit → `Err(Busy)`; after dropping it → `Ok`), `default_permits_are_between_1_and_4`; API (SQLite) `json_reports_are_no_store` (each of the nine JSON paths → header `no-store`), `logo_is_no_store`, `png_and_pdf_answer_503_when_busy` (limiter (1, 0 ms), a held permit: `sankey.png` and `package/pdf` → 503, `server_busy`, `Retry-After: 5`; `sankey.svg` → 200), `busy_error_maps_to_503` in `error.rs`.
-- [ ] **Step 2:** `cargo test -p gridflow-api` → the new tests fail.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** `cargo test --workspace` (PG URL set) → pass.
-- [ ] **Step 5:** Commit `feat(api): no-store report answers and a render concurrency limit`.
+- [x] **Step 1: Write the failing tests:** unit `run_waits_then_reports_busy` (permits 1, wait 50 ms, a held permit → `Err(Busy)`; after dropping it → `Ok`), `default_permits_are_between_1_and_4`; API (SQLite) `json_reports_are_no_store` (each of the nine JSON paths → header `no-store`), `logo_is_no_store`, `png_and_pdf_answer_503_when_busy` (limiter (1, 0 ms), a held permit: `sankey.png` and `package/pdf` → 503, `server_busy`, `Retry-After: 5`; `sankey.svg` → 200), `busy_error_maps_to_503` in `error.rs`.
+- [x] **Step 2:** `cargo test -p gridflow-api` → the new tests fail.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** `cargo test --workspace` (PG URL set) → pass.
+- [x] **Step 5:** Commit `feat(api): no-store report answers and a render concurrency limit`.
 
 ---
 

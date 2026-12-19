@@ -6,12 +6,12 @@ use chrono::NaiveDate;
 use common::{
     TestApp, account, assert_error, category_id, created, engines_at, get, post, spawn_app_at,
 };
-use gridflow_api::AppState;
 use gridflow_api::clock::FixedClock;
 use gridflow_api::reports::build::money::money_accounts;
 use gridflow_api::reports::pdf::Template;
 use gridflow_api::reports::query::ReportQuery;
 use gridflow_api::routes::reports::pdf_document;
+use gridflow_api::{AppState, RenderLimiter};
 use gridflow_core::{AccountRef, DateRange, SystemAccount};
 use serde_json::{Value, json};
 
@@ -791,6 +791,7 @@ async fn package_cells(app: &TestApp, query: &str, section: &str, table: &str) -
         store: app.store().clone(),
         fx: None,
         clock: Arc::new(FixedClock(today())),
+        render: RenderLimiter::default(),
     };
     let request: ReportQuery = serde_urlencoded::from_str(query).unwrap();
     let document = pdf_document(&state, Template::Package, request)
@@ -810,6 +811,7 @@ async fn package_title(app: &TestApp, query: &str, section: &str, table: &str) -
         store: app.store().clone(),
         fx: None,
         clock: Arc::new(FixedClock(today())),
+        render: RenderLimiter::default(),
     };
     let request: ReportQuery = serde_urlencoded::from_str(query).unwrap();
     let document = pdf_document(&state, Template::Package, request)
