@@ -8,6 +8,7 @@ pub mod embedded;
 pub mod help;
 pub mod paths;
 pub mod prefs;
+pub mod sankey_view;
 pub mod secrets;
 
 /// The environment variable that forces the software renderer (`GRIDFLOW_RENDERER=software`).

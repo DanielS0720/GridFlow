@@ -1,0 +1,177 @@
+import { Theme } from "../theme.slint";
+
+// A link band of the Sankey: its closed SVG path in pixels of the scene, its colour and opacity.
+export struct BandItem {
+    path: string,
+    color: color,
+    opacity: float,
+}
+
+// A node rectangle, in pixels of the scene.
+export struct NodeItem {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    color: color,
+}
+
+// A node's label: `x` is where the text starts (or ends, with `end-anchor`), `y` the centre of
+// its two lines, in pixels of the scene. A label that is not `visible` is shown on hover only.
+export struct LabelItem {
+    x: float,
+    y: float,
+    end-anchor: bool,
+    name: string,
+    amount: string,
+    visible: bool,
+}
+
+// A category an "Otros" node holds, in the hover text.
+export struct MemberRow {
+    name: string,
+    amount: string,
+}
+
+// The Sankey laid out by Rust (`sankey_view::SankeyScene`): one `Path` per band whose view box is
+// the scene, so path units are pixels; a `Rectangle` per node; the visible labels. The pointer
+// position is reported to Rust, which says what lies under it (`hover`), and so is every size
+// change (`resized`), after which Rust lays the scene out again.
+export component SankeyView inherits Rectangle {
+    in property <float> scene-width;
+    in property <float> scene-height;
+    in property <[BandItem]> bands;
+    in property <[NodeItem]> nodes;
+    in property <[LabelItem]> labels;
+    in property <bool> tooltip-visible;
+    in property <string> tooltip-title;
+    in property <string> tooltip-amount;
+    in property <string> tooltip-share;
+    in property <[MemberRow]> tooltip-members;
+    in property <length> tooltip-x;
+    in property <length> tooltip-y;
+
+    // The pointer is at this point of the scene; a negative point means it left.
+    callback hover(length, length);
+    // The widget is now this large.
+    callback resized(length, length);
+
+    accessible-role: image;
+    accessible-label: @tr("Flow diagram");
+    clip: true;
+
+    init => {
+        root.resized(self.width, self.height);
+    }
+    changed width => {
+        root.resized(self.width, self.height);
+    }
+    changed height => {
+        root.resized(self.width, self.height);
+    }
+
+    for band in root.bands: Path {
+        x: 0px;
+        y: 0px;
+        width: root.scene-width * 1px;
+        height: root.scene-height * 1px;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: root.scene-width;
+        viewbox-height: root.scene-height;
+        commands: band.path;
+        fill: band.color.with-alpha(band.opacity);
+    }
+
+    for node in root.nodes: Rectangle {
+        x: node.x * 1px;
+        y: node.y * 1px;
+        width: node.w * 1px;
+        height: node.h * 1px;
+        background: node.color;
+    }
+
+    for label in root.labels: Rectangle {
+        // The two lines of the SVG label: the name just above the centre, the amount below it.
+        // Names are at most 40 characters, so 320 px holds them.
+        x: label.end-anchor ? label.x * 1px - self.width : label.x * 1px;
+        y: label.y * 1px - 15px;
+        width: 320px;
+        height: 30px;
+        visible: label.visible;
+        VerticalLayout {
+            Text {
+                text: label.name;
+                font-size: 12px;
+                font-weight: 600;
+                color: Theme.brand-primary;
+                horizontal-alignment: label.end-anchor ? right : left;
+            }
+            Text {
+                text: label.amount;
+                font-size: 11px;
+                color: Theme.brand-secondary;
+                horizontal-alignment: label.end-anchor ? right : left;
+            }
+        }
+    }
+
+    area := TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.move {
+                root.hover(self.mouse-x, self.mouse-y);
+            }
+        }
+        changed has-hover => {
+            if !self.has-hover {
+                root.hover(-1px, -1px);
+            }
+        }
+    }
+
+    if root.tooltip-visible: Rectangle {
+        // Beside the pointer, kept inside the widget.
+        x: min(root.tooltip-x + 16px, max(0px, root.width - self.width));
+        y: min(root.tooltip-y + 16px, max(0px, root.height - self.height));
+        width: 300px;
+        height: tip.preferred-height;
+        background: Theme.background;
+        border-color: Theme.border;
+        border-width: 1px;
+        border-radius: 6px;
+        drop-shadow-blur: 6px;
+        drop-shadow-color: #00000030;
+        tip := VerticalLayout {
+            padding: Theme.spacing-s;
+            spacing: Theme.spacing-xs;
+            Text {
+                text: root.tooltip-title;
+                font-weight: 700;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.tooltip-amount;
+                color: Theme.text;
+            }
+            if root.tooltip-share != "": Text {
+                text: @tr("{} of revenue", root.tooltip-share);
+                color: Theme.text-muted;
+            }
+            for member in root.tooltip-members: HorizontalLayout {
+                spacing: Theme.spacing-s;
+                Text {
+                    text: member.name;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: member.amount;
+                    color: Theme.text-muted;
+                    horizontal-alignment: right;
+                }
+            }
+        }
+    }
+}

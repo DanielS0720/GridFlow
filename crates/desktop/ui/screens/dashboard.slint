@@ -1,0 +1,202 @@
+import { Theme } from "../theme.slint";
+import { HelpButton } from "../widgets/help_button.slint";
+import { SankeyView, BandItem, NodeItem, LabelItem, MemberRow } from "../widgets/sankey.slint";
+
+// A KPI card, already formatted by Rust (`controller::dashboard::KpiView`).
+export struct KpiCard {
+    // `revenue`, `gross_profit`, `operating_profit` or `net_profit`.
+    key: string,
+    label: string,
+    amount: string,
+    // The amount is a loss.
+    negative: bool,
+    // The share of revenue; empty for revenue and without revenue.
+    margin: string,
+    // Against the previous month: `+12.5%`, `0.0%` or `—`.
+    change: string,
+    // `▲`, `▼`, `–` or empty.
+    trend: string,
+    // `good` (green), `bad` (red) or `flat`.
+    tone: string,
+    // The help topic of the figure; empty for none.
+    topic: string,
+}
+
+// What the dashboard shows, set from Rust (`controller::dashboard`).
+export global Dashboard {
+    // The month was read at least once.
+    in-out property <bool> loaded;
+    // The month, such as "March 2027".
+    in-out property <string> period;
+    in-out property <[KpiCard]> kpis;
+    // The texts of the report's notes.
+    in-out property <[string]> notes;
+    // Why there is no diagram: `no_data`, `unavailable`, `too_small`; empty when there is one.
+    in-out property <string> message;
+
+    in-out property <float> scene-width;
+    in-out property <float> scene-height;
+    in-out property <[BandItem]> bands;
+    in-out property <[NodeItem]> nodes;
+    in-out property <[LabelItem]> labels;
+
+    in-out property <bool> tooltip-visible;
+    in-out property <string> tooltip-title;
+    in-out property <string> tooltip-amount;
+    in-out property <string> tooltip-share;
+    in-out property <[MemberRow]> tooltip-members;
+    in-out property <length> tooltip-x;
+    in-out property <length> tooltip-y;
+
+    callback hover(length, length);
+    callback resized(length, length);
+}
+
+component Card inherits Rectangle {
+    in property <KpiCard> kpi;
+
+    background: Theme.surface;
+    border-color: Theme.border;
+    border-width: 1px;
+    border-radius: 6px;
+    horizontal-stretch: 1;
+
+    VerticalLayout {
+        padding: Theme.spacing-m;
+        spacing: Theme.spacing-xs;
+        HorizontalLayout {
+            spacing: Theme.spacing-xs;
+            Text {
+                text: root.kpi.label;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            if root.kpi.topic != "": HelpButton {
+                topic: root.kpi.topic;
+            }
+        }
+        Text {
+            text: root.kpi.amount;
+            font-size: 26px;
+            font-weight: 700;
+            color: root.kpi.negative ? Theme.cost-or-loss : Theme.text;
+        }
+        HorizontalLayout {
+            spacing: Theme.spacing-xs;
+            height: 26px;
+            if root.kpi.margin != "": Text {
+                text: @tr("Margin {}", root.kpi.margin);
+                color: Theme.text-muted;
+                vertical-alignment: center;
+            }
+            if root.kpi.margin != "": HelpButton {
+                topic: "margin";
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+        }
+        Text {
+            text: root.kpi.trend == "" ? @tr("{} vs. previous month", root.kpi.change) : @tr("{} {} vs. previous month", root.kpi.trend, root.kpi.change);
+            color: root.kpi.tone == "good" ? Theme.profit : root.kpi.tone == "bad" ? Theme.cost-or-loss : Theme.text-muted;
+            font-weight: 600;
+        }
+    }
+}
+
+// The dashboard: the month's KPIs and its Sankey with hover text (§8.3).
+export component DashboardScreen inherits VerticalLayout {
+    spacing: Theme.spacing-m;
+
+    HorizontalLayout {
+        spacing: Theme.spacing-s;
+        vertical-stretch: 0;
+        Text {
+            text: Dashboard.period;
+            font-size: Theme.font-size-body;
+            font-weight: 600;
+            color: Theme.brand-secondary;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.spacing-m;
+        vertical-stretch: 0;
+        for kpi in Dashboard.kpis: Card {
+            kpi: kpi;
+        }
+    }
+
+    for note in Dashboard.notes: Text {
+        text: note;
+        color: Theme.text-muted;
+        font-size: Theme.font-size-small;
+        wrap: word-wrap;
+        vertical-stretch: 0;
+    }
+
+    HorizontalLayout {
+        spacing: Theme.spacing-xs;
+        vertical-stretch: 0;
+        Text {
+            text: @tr("Where the month's money went");
+            font-weight: 700;
+            color: Theme.brand-secondary;
+            vertical-alignment: center;
+        }
+        HelpButton {
+            topic: "reading_the_sankey";
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+    }
+
+    Rectangle {
+        vertical-stretch: 1;
+        min-height: 200px;
+        border-color: Theme.border;
+        border-width: 1px;
+        border-radius: 6px;
+
+        SankeyView {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            scene-width: Dashboard.scene-width;
+            scene-height: Dashboard.scene-height;
+            bands: Dashboard.bands;
+            nodes: Dashboard.nodes;
+            labels: Dashboard.labels;
+            tooltip-visible: Dashboard.tooltip-visible;
+            tooltip-title: Dashboard.tooltip-title;
+            tooltip-amount: Dashboard.tooltip-amount;
+            tooltip-share: Dashboard.tooltip-share;
+            tooltip-members: Dashboard.tooltip-members;
+            tooltip-x: Dashboard.tooltip-x;
+            tooltip-y: Dashboard.tooltip-y;
+            hover(x, y) => {
+                Dashboard.hover(x, y);
+            }
+            resized(width, height) => {
+                Dashboard.resized(width, height);
+            }
+        }
+
+        if Dashboard.loaded && Dashboard.message != "": Text {
+            width: parent.width;
+            height: parent.height;
+            text: Dashboard.message == "no_data" ? @tr("No data for this month yet") : Dashboard.message == "unavailable" ? @tr("The flow diagram is not available for this month because a total is negative.") : @tr("The flow diagram does not fit this window; make the window larger.");
+            color: Theme.text-muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}

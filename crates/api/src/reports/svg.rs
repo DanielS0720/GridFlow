@@ -23,8 +23,8 @@ const COST_OR_LOSS: &str = "#C62828";
 const NEUTRAL: &str = "#546E7A";
 /// The background, so that the PNG is never transparent.
 const BACKGROUND: &str = "#FFFFFF";
-/// The opacity of a link band.
-const LINK_OPACITY: &str = "0.35";
+/// The opacity of a link band. The app draws its bands with it too (§4).
+pub const LINK_OPACITY: &str = "0.35";
 /// Where the baselines of a label's two lines sit, from the centre of its label block (placed
 /// by the layout), in centi-pixels: the name just above the centre and the amount below it.
 const NAME_BASELINE: i64 = -100;
@@ -48,8 +48,9 @@ pub struct SankeyStyle {
     pub currency: Currency,
 }
 
-/// The fixed colour of a node kind.
-fn kind_colour(kind: SankeyNodeKind) -> &'static str {
+/// The fixed colour of a node kind (`#RRGGBB`), the same in the SVG, the PNG, the PDF and the
+/// app (§4, §8.4). A link takes the colour of its source node.
+pub fn kind_colour(kind: SankeyNodeKind) -> &'static str {
     match kind {
         SankeyNodeKind::Revenue => NEUTRAL,
         SankeyNodeKind::Profit => PROFIT,
@@ -81,8 +82,8 @@ fn escape(value: &str) -> String {
 }
 
 /// `name` cut to [`MAX_NAME_CHARS`] characters (not bytes), the last one `…`, when it is
-/// longer.
-fn cut(name: &str) -> String {
+/// longer. The app cuts the labels it draws with it too (§4).
+pub fn cut(name: &str) -> String {
     if name.chars().count() <= MAX_NAME_CHARS {
         return name.to_owned();
     }

@@ -943,6 +943,9 @@ impl Controller {
         if screen != Some(Screen::Operations) {
             self.leave_operations();
         }
+        if screen != Some(Screen::Dashboard) {
+            self.leave_dashboard();
+        }
         self.open_catalog(key);
         self.open_documents(key);
         self.open_settlements(key);
@@ -950,6 +953,7 @@ impl Controller {
         self.open_fixed_assets(key);
         self.open_opening(key);
         self.open_operations(key);
+        self.open_dashboard(key);
     }
 
     /// Loads the catalog of the screen `key`, if it shows one; while it loads, the previous

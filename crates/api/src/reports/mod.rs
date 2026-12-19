@@ -50,6 +50,20 @@ pub enum Note {
 }
 
 impl Note {
+    /// Every note, in the order a report lists them.
+    pub const ALL: [Note; 5] = [
+        Note::IsrEstimate,
+        Note::IsrRecordedInformative,
+        Note::IsrConfigInvalid,
+        Note::UnpostedDepreciation,
+        Note::SankeyUnavailable,
+    ];
+
+    /// The note whose [`Note::key`] is `key`, if any.
+    pub fn from_key(key: &str) -> Option<Note> {
+        Note::ALL.into_iter().find(|note| note.key() == key)
+    }
+
     /// The stable key. Never change an existing value.
     pub fn key(&self) -> &'static str {
         match self {
@@ -362,8 +376,11 @@ mod tests {
             (Note::UnpostedDepreciation, "unposted_depreciation"),
             (Note::SankeyUnavailable, "sankey_unavailable"),
         ];
+        assert_eq!(Note::ALL.len(), notes.len());
+        assert_eq!(Note::from_key("unknown"), None);
         for (note, key) in notes {
             assert_eq!(note.key(), key);
+            assert_eq!(Note::from_key(key), Some(note));
             assert!(!text(Lang::Es, note.label()).is_empty());
         }
     }

@@ -373,7 +373,8 @@ impl Context<'_> {
     }
 }
 
-fn kind_key(kind: SankeyNodeKind) -> &'static str {
+/// The `kind` of a [`SankeyNodeDto`]: `revenue`, `cost`, `profit`, `loss` or `tax`.
+pub fn kind_key(kind: SankeyNodeKind) -> &'static str {
     match kind {
         SankeyNodeKind::Revenue => "revenue",
         SankeyNodeKind::Cost => "cost",
@@ -808,9 +809,10 @@ fn against(lang: Lang, column: Label) -> String {
     format!("vs. {}", lower_first(text(lang, column)))
 }
 
-/// Which way a figure is better, which decides the colour of its changes.
+/// Which way a figure is better, which decides the colour of its changes in the PDF and in the
+/// app's dashboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Better {
+pub enum Better {
     /// Revenue and profits: a rise is green.
     Higher,
     /// Expenses: a rise is red.
@@ -841,7 +843,7 @@ fn change_cell(change: &ChangeDto) -> String {
 /// prints as a percentage other than 0.0 % gets an arrow: without a comparable amount
 /// (`change_bp` is `null`) it reads "—" with no arrow, and a change that prints as 0.0 % (under
 /// 5 basis points either way) is neutral even when the raw amounts differ.
-fn kpi_change(change: &ChangeDto, against: String, better: Better) -> KpiChange {
+pub fn kpi_change(change: &ChangeDto, against: String, better: Better) -> KpiChange {
     let (arrow, rise, printed) = match change.change_bp {
         None => ("", None, "—".to_owned()),
         Some(bp) if format::percent_bp(bp) == format::percent_bp(0) => {
