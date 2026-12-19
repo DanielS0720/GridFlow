@@ -23,7 +23,7 @@ flowchart LR
 | 1 | **Fundaciones** | Dinero, monedas, tipo de cambio, IVA, libro de partida doble, almacenamiento SQLite + PostgreSQL, API con configuración inicial, login y usuarios, CI | [phase-1-foundations](superpowers/plans/2026-12-16-phase-1-foundations.md) | ✅ 13/13 tareas |
 | 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | [phase-2-buy-sell](superpowers/plans/2026-12-17-phase-2-buy-sell.md) | ✅ 23/23 tareas |
 | 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA, régimen fiscal con ISR estimado, y los pendientes de la Fase 2 (fechas de salidas de inventario, avisos, series reutilizables, paginación) | [phase-3-reports](superpowers/plans/2026-12-17-phase-3-reports.md) | ✅ 25/25 tareas |
-| 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés, respaldo, sesiones de todos los usuarios para el dueño, mudanza de SQLite a PostgreSQL, y los pendientes de la Fase 3 (reportes sin caché, límite de renders, etiquetas del Sankey, `/docs` sin internet) | [phase-4-desktop](superpowers/plans/2026-12-18-phase-4-desktop.md) | 🔄 4/34 tareas |
+| 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés, respaldo, sesiones de todos los usuarios para el dueño, mudanza de SQLite a PostgreSQL, y los pendientes de la Fase 3 (reportes sin caché, límite de renders, etiquetas del Sankey, `/docs` sin internet) | [phase-4-desktop](superpowers/plans/2026-12-18-phase-4-desktop.md) | 🔄 5/34 tareas |
 | 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida | — | 📝 |
 | 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue, README | — | 📝 |
 
@@ -113,7 +113,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T2 | Reportes JSON y logo sin caché, y límite de renders pesados de PNG y PDF (M3, M4) | [#77](https://github.com/DanielS0720/GridFlow/pull/77) | ✅ |
 | T3 | Sankey: agrupar las categorías pequeñas en "Otros" (D7-C) | [#78](https://github.com/DanielS0720/GridFlow/pull/78) | ✅ |
 | T4 | Sankey: margen exterior y etiquetas que no se encimen, calculados en `core` (I3) | [#79](https://github.com/DanielS0720/GridFlow/pull/79) | ✅ |
-| T5 | `/docs` funciona sin internet, con Swagger UI incluido (D8-B) | — | 📝 |
+| T5 | `/docs` funciona sin internet, con Swagger UI incluido (D8-B) | [#80](https://github.com/DanielS0720/GridFlow/pull/80) | ✅ |
 | T6 | Tasas de IVA de la instalación como campo de la configuración | — | 📝 |
 | T7 | Los tipos de la API se pueden escribir y leer en ambos sentidos (D2-B) | — | 📝 |
 | T8 | Respaldo de la base SQLite que descarga el dueño (Q1) | — | 📝 |
@@ -149,7 +149,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | Tema | Por qué importa | Cuándo decidir |
 |------|-----------------|----------------|
 | ~~Límite de intentos de login~~ | **Decidido (2A):** por IP y por usuario, con bloqueo temporal y respuesta 429 | Se implementa antes del modo servidor (Fase 6) |
-| ~~Documentación `/docs` sin internet~~ | **Decidido (D8-B):** Swagger UI con sus archivos incluidos en el programa, en lugar de Scalar con su CDN; cambia el aspecto de `/docs` | Se implementa en la Fase 4 (T5) |
+| ~~Documentación `/docs` sin internet~~ | **Decidido (D8-B):** Swagger UI con sus archivos incluidos en el programa, en lugar de Scalar con su CDN; cambia el aspecto de `/docs` | Hecho en la Fase 4 (T5) |
 | ~~Checks obligatorios en `develop`~~ | **Decidido:** `lint` y `test-linux` obligatorios; Windows y macOS corren sin bloquear; el dueño puede saltar la regla (fallback Docker) | Activo desde 2026-12-17 |
 | Cuenta bot para los agentes | Hoy los agentes usan tu cuenta de GitHub | Opcional |
 | ~~Régimen fiscal~~ | **Decidido:** selector en la configuración con presets (RESICO PF, Actividad Empresarial, persona moral general) y opción "sin régimen" | Se implementa en la Fase 3 (T10 y T14) |

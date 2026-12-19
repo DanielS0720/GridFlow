@@ -1,12 +1,10 @@
 //! The OpenAPI document and the interactive documentation page.
 
-use axum::Json;
 use axum::Router;
-use axum::routing::get;
 use utoipa::openapi::OpenApi as OpenApiDocument;
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
-use utoipa_scalar::{Scalar, Servable};
+use utoipa_swagger_ui::{Config, SwaggerUi};
 
 use crate::AppState;
 
@@ -82,10 +80,13 @@ pub const OPENAPI_PATH: &str = "/api/v1/openapi.json";
 /// Where the interactive documentation page is served.
 pub const DOCS_PATH: &str = "/docs";
 
-/// Serves `document` as JSON at [`OPENAPI_PATH`] and as a Scalar page at [`DOCS_PATH`].
+/// Serves `document` as JSON at [`OPENAPI_PATH`] and as a Swagger UI page at [`DOCS_PATH`].
+///
+/// Swagger UI's files are compiled into the binary, so the page loads with no internet access,
+/// and its online validator badge is turned off. `GET /docs` redirects to `/docs/`.
 pub fn docs_router(document: OpenApiDocument) -> Router<AppState> {
-    let json = document.clone();
-    Router::new()
-        .route(OPENAPI_PATH, get(move || async move { Json(json) }))
-        .merge(Scalar::with_url(DOCS_PATH, document))
+    SwaggerUi::new(DOCS_PATH)
+        .url(OPENAPI_PATH, document)
+        .config(Config::new([OPENAPI_PATH]).validator_url("none"))
+        .into()
 }

@@ -4,6 +4,7 @@ use common::spawn_app;
 use gridflow_store::Store;
 use gridflow_store_sqlite::SqliteStore;
 use serde_json::Value;
+use url::Url;
 
 #[tokio::test]
 async fn health_reports_a_fresh_store_as_uninitialized() {
@@ -39,6 +40,95 @@ async fn docs_page_is_served_as_html() {
         .unwrap()
         .to_owned();
     assert!(content_type.starts_with("text/html"), "{content_type}");
+}
+
+fn attribute_values(html: &str, attribute: &str) -> Vec<String> {
+    let needle = format!("{attribute}=\"");
+    let mut values = Vec::new();
+    let mut rest = html;
+    while let Some(start) = rest.find(&needle) {
+        let after = &rest[start + needle.len()..];
+        let end = after.find('"').unwrap();
+        values.push(after[..end].to_owned());
+        rest = &after[end..];
+    }
+    values
+}
+
+#[tokio::test]
+async fn docs_without_a_trailing_slash_redirects_to_the_page() {
+    let app = spawn_app().await;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let response = client.get(app.url("/docs")).send().await.unwrap();
+    assert!(response.status().is_redirection(), "{}", response.status());
+    assert_eq!(response.headers()["location"], "/docs/");
+}
+
+#[tokio::test]
+async fn docs_page_needs_no_internet() {
+    let app = spawn_app().await;
+    let page = Url::parse(&app.url("/docs/")).unwrap();
+    let response = app.client.get(page.clone()).send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert!(
+        response.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/html")
+    );
+    let html = response.text().await.unwrap();
+    let mut references = attribute_values(&html, "src");
+    references.extend(attribute_values(&html, "href"));
+    assert!(
+        references
+            .iter()
+            .any(|reference| reference.ends_with(".js"))
+    );
+    assert!(
+        references
+            .iter()
+            .any(|reference| reference.ends_with(".css"))
+    );
+    for reference in references {
+        assert!(
+            !reference.contains("http://") && !reference.contains("https://"),
+            "{reference}"
+        );
+        let resource = app
+            .client
+            .get(page.join(&reference).unwrap())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resource.status(), 200, "{reference}");
+    }
+}
+
+#[tokio::test]
+async fn swagger_validator_is_off() {
+    let app = spawn_app().await;
+    let response = app
+        .client
+        .get(app.url("/docs/swagger-initializer.js"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let script: String = response
+        .text()
+        .await
+        .unwrap()
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect();
+    assert!(script.contains(r#""validatorUrl":"none""#), "{script}");
+    assert!(
+        script.contains(r#""url":"/api/v1/openapi.json""#),
+        "{script}"
+    );
 }
 
 #[tokio::test]
