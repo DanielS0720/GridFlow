@@ -53,7 +53,10 @@ pub use warning::Warning;
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PaymentTerms {
     /// Left owing as an open item, optionally with a due date on or after the document date.
-    Credit { due_date: Option<NaiveDate> },
+    Credit {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        due_date: Option<NaiveDate>,
+    },
     /// Paid in full from `money_account_id`, an account in the document currency or the base
     /// currency. `amount` is in the account's currency: it defaults to the document total when
     /// the account is in the document currency and is required otherwise.

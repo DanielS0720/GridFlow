@@ -1,5 +1,7 @@
 //! `POST /api/v1/setup`.
 
+use std::fmt;
+
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -10,7 +12,7 @@ use utoipa::ToSchema;
 
 use crate::AppState;
 use crate::auth::password::{hash_password_blocking, validate_password};
-use crate::dto::UserDto;
+use crate::dto::{REDACTED, UserDto};
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::ApiJson;
 use crate::validate;
@@ -71,7 +73,7 @@ fn seed_categories(locale: Locale) -> Vec<NewCategory> {
 }
 
 /// What the first-run setup needs: the business and its owner.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct SetupRequest {
     /// The business name, 1 to 200 characters after trimming.
     #[schema(example = "Acme Supplies")]
@@ -98,6 +100,20 @@ pub struct SetupRequest {
     /// The language of the starting categories: `es` (the default) or `en`.
     #[serde(default)]
     pub locale: Locale,
+}
+
+/// Shows the password as `<redacted>`, so a request can be logged safely.
+impl fmt::Debug for SetupRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SetupRequest")
+            .field("business_name", &self.business_name)
+            .field("base_currency", &self.base_currency)
+            .field("username", &self.username)
+            .field("display_name", &self.display_name)
+            .field("password", &REDACTED)
+            .field("locale", &self.locale)
+            .finish()
+    }
 }
 
 /// The created owner.
@@ -188,6 +204,16 @@ mod tests {
             password: "correct horse battery".into(),
             locale: Locale::default(),
         }
+    }
+
+    #[test]
+    fn debug_hides_the_password() {
+        let shown = format!("{:?}", request());
+        assert!(!shown.contains("correct horse battery"), "{shown}");
+        assert!(
+            shown.contains("Daniel") && shown.contains(REDACTED),
+            "{shown}"
+        );
     }
 
     #[test]
