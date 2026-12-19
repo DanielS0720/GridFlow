@@ -247,7 +247,16 @@ async fn collect_two_invoices_partially() {
     assert_eq!(rows[1].outstanding, 232_000);
     assert_eq!(rows[0].due_date, Some(day("2026-04-30")));
 
+    let dollars = account(client, "Cuenta USD", "USD").await;
     let accounts = books.accounts().await;
+    let mut from_dollars = settlement(OpenItemKind::Receivable, "2026-03-20", dollars);
+    from_dollars.allocations = allocate(&rows, &["100.00", ""]);
+    from_dollars.account_amount = "5.00".into();
+    let errors = from_dollars
+        .to_request(mxn(), &accounts, &rows)
+        .unwrap_err();
+    assert_eq!(errors.get("money_account_id"), Some("account_currency"));
+
     let mut form = settlement(OpenItemKind::Receivable, "2026-03-20", bank);
     form.allocations = allocate(&rows, &["", ""]);
     let errors = form.to_request(mxn(), &accounts, &rows).unwrap_err();

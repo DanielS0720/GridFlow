@@ -178,6 +178,7 @@ fn pay_every_payable_with_the_post_action_in_view() {
         press(&app, "Post payment");
         wait_until(&app, |app| {
             app.global::<Settlements>().get_items().row_count() == 0
+                && app.global::<Settlements>().get_recent_rows().row_count() == 1
                 && app.get_warnings().row_count() == 1
         });
         let warning = app.get_warnings().row_data(0).unwrap();

@@ -392,6 +392,9 @@ impl Controller {
         let messages = app.global::<Messages>();
         messages.set_min_password_chars(i32::try_from(MIN_PASSWORD_CHARS).unwrap_or(i32::MAX));
         messages.set_max_password_chars(i32::try_from(MAX_PASSWORD_CHARS).unwrap_or(i32::MAX));
+        messages.set_max_allocations(
+            i32::try_from(gridflow_api::ops::settlement::MAX_ALLOCATIONS).unwrap_or(i32::MAX),
+        );
         app.set_app_version(APP_VERSION.into());
         app.set_default_database(paths.default_database().display().to_string().into());
         app.set_data_folder(paths.data_dir.display().to_string().into());

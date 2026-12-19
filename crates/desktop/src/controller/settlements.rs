@@ -502,24 +502,33 @@ pub async fn post_owner_movement(
         .map_err(|error| refusal(error, |_, _| None))
 }
 
-/// The dates of the operations `ids`, read from the list of active operations a page of
-/// [`PAGE_LIMIT`] at a time, newest first, until every one is found. The list is not filtered
-/// by kind: payables come from purchases, expenses, fixed assets and the opening, and the API
-/// filters by one kind only.
+/// The most pages of operations read to find the dates of the open items' documents: a document
+/// older than the latest `DATE_PAGES × PAGE_LIMIT` active operations shows no date (its due date
+/// still shows), so one old open document never makes every load read the whole book.
+pub const DATE_PAGES: usize = 2;
+
+/// The dates of the operations `ids`, read from the list of active operations `page_size` at a
+/// time, newest first, until every one is found or `max_pages` were read. The list is not
+/// filtered by kind: payables come from purchases, expenses, fixed assets and the opening, and
+/// the API filters by one kind only.
 async fn operation_dates(
     client: &ApiClient,
     ids: &HashSet<Uuid>,
+    page_size: u32,
+    max_pages: usize,
 ) -> Result<HashMap<Uuid, NaiveDate>, ClientError> {
     let mut dates = HashMap::with_capacity(ids.len());
     let mut cursor = None;
-    while dates.len() < ids.len() {
+    let mut pages = 0;
+    while dates.len() < ids.len() && pages < max_pages {
+        pages += 1;
         let query = OperationsQuery {
             kind: None,
             from: None,
             to: None,
             status: Some(OperationStatus::Active),
             contact_id: None,
-            limit: Some(PAGE_LIMIT),
+            limit: Some(page_size),
             cursor,
         };
         let page = client.operations(&query).await?;
@@ -543,11 +552,22 @@ pub async fn open_item_rows(
     client: &ApiClient,
     kind: OpenItemKind,
 ) -> Result<Vec<OpenItemRow>, ClientError> {
+    let contacts = client.contacts().await?.contacts;
+    rows_with(client, kind, &contacts, PAGE_LIMIT).await
+}
+
+/// [`open_item_rows`] with the contacts already loaded, reading the document dates `page_size`
+/// operations at a time, at most [`DATE_PAGES`] pages.
+async fn rows_with(
+    client: &ApiClient,
+    kind: OpenItemKind,
+    contacts: &[ContactDto],
+    page_size: u32,
+) -> Result<Vec<OpenItemRow>, ClientError> {
     let query = OpenItemsQuery { kind, open: true };
-    let (items, contacts) = tokio::try_join!(client.open_items(&query), client.contacts())?;
-    let items = items.open_items;
+    let items = client.open_items(&query).await?.open_items;
     let documents: HashSet<Uuid> = items.iter().map(|item| item.operation_id).collect();
-    let dates = operation_dates(client, &documents).await?;
+    let dates = operation_dates(client, &documents, page_size, DATE_PAGES).await?;
     Ok(items
         .iter()
         .filter_map(|item| {
@@ -555,7 +575,7 @@ pub async fn open_item_rows(
             Some(OpenItemRow {
                 id: item.id,
                 document_date: dates.get(&item.operation_id).copied(),
-                contact: contact_name(&contacts.contacts, item.contact_id),
+                contact: contact_name(contacts, item.contact_id),
                 currency,
                 outstanding: item.outstanding,
                 due_date: item.due_date,
@@ -697,19 +717,21 @@ impl Controller {
         let this = self.clone();
         self.bridge.spawn_ui(
             async move {
-                let rows = async {
-                    match movement.item_kind() {
-                        Some(kind) => open_item_rows(&client, kind).await,
-                        None => Ok(Vec::new()),
-                    }
+                let loaded = async {
+                    let (accounts, contacts, recent) = tokio::try_join!(
+                        client.money_accounts(),
+                        client.contacts(),
+                        recent_movements(&client, movement),
+                    )?;
+                    let rows = match movement.item_kind() {
+                        Some(kind) => {
+                            rows_with(&client, kind, &contacts.contacts, PAGE_LIMIT).await?
+                        }
+                        None => Vec::new(),
+                    };
+                    Ok((accounts, contacts, rows, recent))
                 };
-                let loaded = tokio::try_join!(
-                    client.money_accounts(),
-                    client.contacts(),
-                    rows,
-                    recent_movements(&client, movement),
-                );
-                loaded.map_err(|error| {
+                loaded.await.map_err(|error: ClientError| {
                     resolve_error(&error, used_token.as_deref(), secrets.as_ref(), &mode)
                 })
             },
@@ -805,11 +827,11 @@ impl Controller {
         }
         let from = id_at(&data.account_ids, settlements.get_account_index(), 0);
         let to = id_at(&data.account_ids, settlements.get_to_account_index(), 0);
-        let amounts: HashMap<Uuid, SharedString> = data
+        let typed: HashMap<Uuid, (SharedString, SharedString)> = data
             .item_ids
             .iter()
             .zip(&typed)
-            .map(|(id, item)| (*id, item.amount.clone()))
+            .map(|(id, item)| (*id, (item.amount.clone(), item.amount_error.clone())))
             .collect();
         let accounts: Vec<&MoneyAccountDto> = data.accounts.iter().filter(|a| a.active).collect();
         data.account_ids = accounts.iter().map(|account| account.id).collect();
@@ -835,8 +857,14 @@ impl Controller {
                 contact: row.contact.as_str().into(),
                 currency: row.currency.code().into(),
                 outstanding: format_amount(row.outstanding, row.currency).into(),
-                amount: amounts.get(&row.id).cloned().unwrap_or_default(),
-                amount_error: "".into(),
+                amount: typed
+                    .get(&row.id)
+                    .map(|(amount, _)| amount.clone())
+                    .unwrap_or_default(),
+                amount_error: typed
+                    .get(&row.id)
+                    .map(|(_, error)| error.clone())
+                    .unwrap_or_default(),
             })
             .collect();
         let recent: Vec<ModelRc<StandardListViewItem>> =
@@ -915,6 +943,9 @@ impl Controller {
         match movement {
             Movement::Collection | Movement::Payment => {
                 let documents = self.items_currency(app);
+                // Only what the API takes for this account and these items: a rate for a
+                // foreign account in the items' currency, the base amount for a base-currency
+                // account paying foreign items.
                 match (from, documents) {
                     (Some(account), Some(documents)) if account != documents && account == base => {
                         Asked {
@@ -922,10 +953,12 @@ impl Controller {
                             ..Asked::default()
                         }
                     }
-                    (Some(account), _) if account != base => Asked {
-                        rate: Some(account.code()),
-                        ..Asked::default()
-                    },
+                    (Some(account), Some(documents)) if account == documents && account != base => {
+                        Asked {
+                            rate: Some(account.code()),
+                            ..Asked::default()
+                        }
+                    }
                     _ => Asked::default(),
                 }
             }
@@ -984,6 +1017,16 @@ impl Controller {
             _ => None,
         });
         settlements.set_allocated_text(allocated.unwrap_or_else(|| "—".to_owned()).into());
+    }
+
+    /// The amounts changed: the fields asked for follow the items' currency, and a rate field
+    /// that just appeared asks for a suggestion.
+    fn refresh_and_ask(&self, app: &AppWindow) {
+        let had_rate = app.global::<Settlements>().get_show_rate();
+        self.refresh_settlement(app);
+        if !had_rate && app.global::<Settlements>().get_show_rate() {
+            self.ask_for_settlement_rate(app);
+        }
     }
 
     /// A field changed: another movement starts a new form and loads what it needs; the fields
@@ -1109,7 +1152,7 @@ impl Controller {
         item.amount = amount.into();
         item.amount_error = "".into();
         items.set_row_data(index, item);
-        self.refresh_settlement(&app);
+        self.refresh_and_ask(&app);
     }
 
     /// "Everything in full": every item gets its whole outstanding amount.
@@ -1120,16 +1163,28 @@ impl Controller {
         let Some(Draft::Settlement(mut form, rows)) = self.read_settlement(&app) else {
             return;
         };
+        let currency_of = |id: Uuid| rows.iter().find(|row| row.id == id).map(|row| row.currency);
+        // One payment settles items of one currency: the currency of the first item with an
+        // amount, or of the first item.
+        let currency = form
+            .allocations
+            .iter()
+            .find(|allocation| !allocation.amount.trim().is_empty())
+            .or(form.allocations.first())
+            .and_then(|allocation| currency_of(allocation.open_item_id));
         form.pay_in_full(&rows);
         let items = app.global::<Settlements>().get_items();
         for (index, allocation) in form.allocations.iter().enumerate() {
+            if currency_of(allocation.open_item_id) != currency {
+                continue;
+            }
             if let Some(mut item) = items.row_data(index) {
                 item.amount = allocation.amount.as_str().into();
                 item.amount_error = "".into();
                 items.set_row_data(index, item);
             }
         }
-        self.refresh_settlement(&app);
+        self.refresh_and_ask(&app);
     }
 
     /// The form on screen, with only the fields it asks for.
@@ -1303,6 +1358,9 @@ impl Controller {
                     Ok(posted) => {
                         this.show_settlement_warnings(&app, &posted.warnings);
                         if still_shown {
+                            // The settled rows are gone until the reload lands, so they cannot
+                            // be posted twice.
+                            this.lock().settlements.rows.clear();
                             this.new_settlement(&app);
                             this.render_settlements(&app);
                             if on_screen {
@@ -1314,7 +1372,11 @@ impl Controller {
                         if still_shown {
                             this.show_settlement_errors(&app, &errors);
                         }
-                        if !on_screen {
+                        if on_screen {
+                            // A refusal may come from items settled or cancelled meanwhile: the
+                            // reload keeps the typed amounts and their errors by id.
+                            this.load_settlements();
+                        } else {
                             this.fail(left_behind(&errors));
                         }
                     }
@@ -1328,6 +1390,117 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::controller::catalogs::{
+        MoneyAccountForm, ProductForm, create_money_account, create_product,
+    };
+    use crate::controller::documents::{
+        DocumentForm, DocumentKind, LineForm, PaymentForm, TaxChoice, post_document,
+    };
+    use crate::controller::startup::{Backend, SetupForm, connect, setup};
+    use crate::prefs::Mode;
+    use crate::secrets::MemoryStore;
+    use gridflow_store::MoneyAccountKind;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn document_dates_stop_after_the_page_cap() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mode = Mode::Local {
+            database: dir.path().join("books.db"),
+        };
+        let (backend, client, _) = connect(&mode, &MemoryStore::new(), None).await;
+        let form = SetupForm {
+            business_name: "Ferretería López".into(),
+            base_currency: "MXN".into(),
+            locale: "es".into(),
+            username: "daniel".into(),
+            display_name: "Daniel Suárez".into(),
+            password: "correct horse battery".into(),
+            password_again: "correct horse battery".into(),
+        };
+        let client = setup(&client, &form).await.unwrap().client;
+        let mxn = Currency::parse("MXN").unwrap();
+        let drill = create_product(
+            &client,
+            &ProductForm {
+                name: "Taladro".into(),
+                unit: "pza".into(),
+                ..ProductForm::default()
+            },
+        )
+        .await
+        .unwrap();
+        let till = create_money_account(
+            &client,
+            &MoneyAccountForm {
+                name: "Caja".into(),
+                kind: MoneyAccountKind::Cash,
+                currency: "MXN".into(),
+                active: true,
+            },
+        )
+        .await
+        .unwrap();
+        let purchase = DocumentForm {
+            kind: DocumentKind::Purchase,
+            date: "2026-03-01".into(),
+            contact_id: None,
+            currency: "MXN".into(),
+            rate: String::new(),
+            memo: String::new(),
+            payment: PaymentForm::Credit {
+                due_date: String::new(),
+            },
+            lines: vec![LineForm {
+                product_id: Some(drill),
+                quantity: "1".into(),
+                unit_price: "100.00".into(),
+                tax: TaxChoice::Rate(1600),
+                serials: Vec::new(),
+            }],
+        };
+        let products = client.products().await.unwrap().products;
+        let bought = post_document(&client, &purchase, mxn, &products, &[])
+            .await
+            .unwrap();
+        let accounts = client.money_accounts().await.unwrap().money_accounts;
+        for day in ["2026-03-02", "2026-03-03"] {
+            let contribution = OwnerMovementForm {
+                direction: OwnerDirection::Contribution,
+                date: day.into(),
+                money_account_id: Some(till),
+                amount: "10.00".into(),
+                rate: String::new(),
+                memo: String::new(),
+            };
+            post_owner_movement(&client, &contribution, mxn, &accounts)
+                .await
+                .unwrap();
+        }
+
+        let rows = rows_with(&client, OpenItemKind::Payable, &[], 1)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].document_date, None);
+        assert_eq!(rows[0].outstanding, 11_600);
+
+        let ids = HashSet::from([bought.operation_id]);
+        let found = operation_dates(&client, &ids, 1, DATE_PAGES + 1)
+            .await
+            .unwrap();
+        assert_eq!(
+            found.get(&bought.operation_id),
+            NaiveDate::from_ymd_opt(2026, 3, 1).as_ref()
+        );
+        let rows = rows_with(&client, OpenItemKind::Payable, &[], PAGE_LIMIT)
+            .await
+            .unwrap();
+        assert_eq!(rows[0].document_date, NaiveDate::from_ymd_opt(2026, 3, 1));
+
+        if let Some(Backend::Local(api)) = backend {
+            api.stop().await.unwrap();
+        }
+    }
 
     #[test]
     fn movements_map_to_drop_down_indices_and_keys() {

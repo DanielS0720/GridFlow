@@ -5,6 +5,9 @@ export global Messages {
     // The password limits of the API, set from Rust (`gridflow_api::auth::password`).
     in property <int> min-password-chars;
     in property <int> max-password-chars;
+    // The most open items one collection or payment settles, set from Rust
+    // (`gridflow_api::ops::settlement::MAX_ALLOCATIONS`).
+    in property <int> max-allocations;
 
     pure public function error-text(code: string, fallback: string) -> string {
         if code == "network" {
@@ -225,7 +228,7 @@ export global Messages {
             return @tr("Write how much goes to at least one document.");
         }
         if code == "too_many_allocations" {
-            return @tr("Apply the money to at most {} documents at once.", 100);
+            return @tr("Apply the money to at most {} documents at once.", max-allocations);
         }
         if code == "exceeds_outstanding" {
             return @tr("That is more than what is still owed on this document.");
@@ -235,6 +238,12 @@ export global Messages {
         }
         if code == "amount_mismatch" {
             return @tr("The amount must equal the total applied to the documents.");
+        }
+        if code == "unknown_item" {
+            return @tr("This document is no longer open. Refresh the list.");
+        }
+        if code == "unknown_account" {
+            return @tr("This money account is no longer available. Choose another one.");
         }
         if code == "same_account" {
             return @tr("Choose two different accounts.");

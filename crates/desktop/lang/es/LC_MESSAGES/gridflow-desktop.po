@@ -1124,3 +1124,9 @@ msgstr "Aún no hay nada registrado."
 
 msgid "Contact"
 msgstr "Contacto"
+
+msgid "This document is no longer open. Refresh the list."
+msgstr "Este documento ya no está pendiente. Actualiza la lista."
+
+msgid "This money account is no longer available. Choose another one."
+msgstr "Esta cuenta de dinero ya no está disponible. Elige otra."
