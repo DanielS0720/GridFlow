@@ -1,0 +1,390 @@
+import { Button, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+import { DataTable } from "../widgets/data_table.slint";
+import { DateField } from "../widgets/date_field.slint";
+import { HelpButton } from "../widgets/help_button.slint";
+
+// An open receivable or payable, already formatted by Rust, with the amount the user applies to
+// it (in its own currency; blank leaves it out).
+export struct OpenItemLine {
+    document-date: string,
+    due-date: string,
+    contact: string,
+    currency: string,
+    outstanding: string,
+    amount: string,
+    amount-error: string,
+}
+
+// The errors of the form: `Messages.field-error` codes, empty for none. `form` and `form-detail`
+// are a `Messages.error-text` code and its fallback.
+export struct SettlementErrors {
+    date: string,
+    money-account: string,
+    to-account: string,
+    amount: string,
+    received: string,
+    rate: string,
+    memo: string,
+    allocations: string,
+    form: string,
+    form-detail: string,
+}
+
+// What the collections, payments, transfers and owner movements screen shows, set from Rust
+// (`controller::settlements`). The drop-downs are built by Rust.
+export global Settlements {
+    // What is recorded, in Rust's order; `mode` is its key: `collection`, `payment`,
+    // `transfer`, `owner_contribution` or `owner_withdrawal`.
+    in-out property <[string]> mode-names;
+    in-out property <int> mode-index;
+    in-out property <string> mode: "collection";
+    in-out property <string> base-currency;
+    in-out property <string> date;
+    in-out property <string> memo;
+    // The active money accounts; on a transfer, `account-index` is the sending one.
+    in-out property <[string]> account-names;
+    in-out property <int> account-index;
+    in-out property <int> to-account-index;
+    // The amount that moves, typed in `amount-currency`; asked for when `show-amount` is set.
+    in-out property <bool> show-amount;
+    in-out property <string> amount;
+    in-out property <string> amount-currency;
+    // A transfer between currencies: what the receiving account gets.
+    in-out property <bool> show-received;
+    in-out property <string> received;
+    in-out property <string> received-currency;
+    // The exchange rate of `rate-currency` to the base currency, when the API asks for one.
+    in-out property <bool> show-rate;
+    in-out property <string> rate;
+    in-out property <string> rate-currency;
+    in-out property <[OpenItemLine]> items;
+    // The sum of the amounts applied, formatted; a dash while it cannot be added up.
+    in-out property <string> allocated-text: "—";
+    in-out property <SettlementErrors> errors;
+    in-out property <[[StandardListViewItem]]> recent-rows;
+
+    // A field changed: `mode`, `date`, `account`, `to_account`, `amount`, `received`, `rate`, `memo`.
+    callback edited(string);
+    // Item `row`, new amount.
+    callback edit-item(int, string);
+    // Item `row` gets its whole outstanding amount.
+    callback fill-item(int);
+    // Every item gets its whole outstanding amount.
+    callback fill-all();
+    callback post();
+    callback clear();
+}
+
+component FieldError inherits Text {
+    in property <string> code;
+    text: Messages.field-error(root.code);
+    color: Theme.cost-or-loss;
+    font-size: Theme.font-size-small;
+    wrap: word-wrap;
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> error;
+    in property <string> field;
+    in-out property <string> text;
+
+    spacing: Theme.spacing-xs;
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+    }
+    LineEdit {
+        text <=> root.text;
+        accessible-label: root.label;
+        edited => {
+            Settlements.edited(root.field);
+        }
+    }
+    if root.error != "": FieldError {
+        code: root.error;
+    }
+}
+
+component Choice inherits VerticalLayout {
+    in property <string> label;
+    in property <string> field;
+    in property <[string]> model;
+    in property <string> error;
+    in-out property <int> current-index;
+
+    spacing: Theme.spacing-xs;
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+    }
+    ComboBox {
+        model: root.model;
+        current-index <=> root.current-index;
+        accessible-label: root.label;
+        selected => {
+            Settlements.edited(root.field);
+        }
+    }
+    if root.error != "": FieldError {
+        code: root.error;
+    }
+}
+
+// The screen: what to record, its form, the actions (always in view) and the latest ones.
+export component SettlementScreen inherits VerticalLayout {
+    in property <bool> busy;
+
+    property <bool> collecting: Settlements.mode == "collection";
+    property <bool> paying: Settlements.mode == "payment";
+    property <bool> settling: root.collecting || root.paying;
+    property <bool> transfer: Settlements.mode == "transfer";
+    property <bool> withdrawal: Settlements.mode == "owner_withdrawal";
+
+    spacing: Theme.spacing-m;
+
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding-right: Theme.spacing-l;
+            spacing: Theme.spacing-s;
+            alignment: start;
+
+            HorizontalLayout {
+                spacing: Theme.spacing-m;
+                Choice {
+                    label: @tr("What to record");
+                    field: "mode";
+                    model: Settlements.mode-names;
+                    current-index <=> Settlements.mode-index;
+                }
+                DateField {
+                    label: @tr("Date");
+                    text <=> Settlements.date;
+                    error: Settlements.errors.date;
+                    edited => {
+                        Settlements.edited("date");
+                    }
+                }
+                Choice {
+                    label: root.transfer ? @tr("From account") : root.collecting ? @tr("Into account") : root.paying ? @tr("From account") : @tr("Money account");
+                    field: "account";
+                    model: Settlements.account-names;
+                    current-index <=> Settlements.account-index;
+                    error: Settlements.errors.money-account;
+                }
+                if root.transfer: Choice {
+                    label: @tr("To account");
+                    field: "to_account";
+                    model: Settlements.account-names;
+                    current-index <=> Settlements.to-account-index;
+                    error: Settlements.errors.to-account;
+                }
+                if root.settling: HelpButton {
+                    topic: root.collecting ? "receivables" : "payables";
+                }
+                if root.settling: HelpButton {
+                    topic: "exchange_difference";
+                }
+            }
+
+            HorizontalLayout {
+                spacing: Theme.spacing-m;
+                if Settlements.show-amount: Field {
+                    label: Settlements.amount-currency == "" ? @tr("Amount") : root.collecting ? @tr("Amount collected, in {}", Settlements.amount-currency) : root.paying ? @tr("Amount paid, in {}", Settlements.amount-currency) : root.transfer ? @tr("Amount sent, in {}", Settlements.amount-currency) : @tr("Amount, in {}", Settlements.amount-currency);
+                    field: "amount";
+                    text <=> Settlements.amount;
+                    error: Settlements.errors.amount;
+                }
+                if Settlements.show-received: Field {
+                    label: @tr("Amount received, in {}", Settlements.received-currency);
+                    field: "received";
+                    text <=> Settlements.received;
+                    error: Settlements.errors.received;
+                }
+                if Settlements.show-rate: HorizontalLayout {
+                    spacing: Theme.spacing-xs;
+                    Field {
+                        label: @tr("Exchange rate of {} to {}", Settlements.rate-currency, Settlements.base-currency);
+                        field: "rate";
+                        text <=> Settlements.rate;
+                        error: Settlements.errors.rate;
+                    }
+                    HelpButton {
+                        topic: "fix_rate";
+                    }
+                }
+            }
+            if root.settling && Settlements.show-amount: Text {
+                text: @tr("Write the money that left or entered the account. The difference from the value the documents were recorded at is an exchange gain or loss.");
+                color: Theme.text-muted;
+                wrap: word-wrap;
+            }
+            if root.withdrawal: Text {
+                text: @tr("A withdrawal takes money out of the business; it is not an expense and does not lower the profit.");
+                color: Theme.text-muted;
+                wrap: word-wrap;
+            }
+
+            Field {
+                label: @tr("Memo");
+                field: "memo";
+                text <=> Settlements.memo;
+                error: Settlements.errors.memo;
+            }
+
+            if root.settling: HorizontalLayout {
+                spacing: Theme.spacing-s;
+                Text {
+                    text: root.collecting ? @tr("Invoices to collect") : @tr("Documents to pay");
+                    font-weight: 700;
+                    color: Theme.brand-secondary;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: @tr("VAT counts when it is collected or paid");
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+                HelpButton {
+                    topic: "cash_basis_vat";
+                }
+                Button {
+                    text: @tr("Everything in full");
+                    accessible-label: self.text;
+                    enabled: !root.busy && Settlements.items.length > 0;
+                    clicked => {
+                        Settlements.fill-all();
+                    }
+                }
+            }
+            if root.settling: Text {
+                text: @tr("Write how much goes to each document, in its currency; leave a line blank to keep it out.");
+                color: Theme.text-muted;
+                wrap: word-wrap;
+            }
+            if root.settling: VerticalLayout {
+                spacing: Theme.spacing-s;
+                for item[row] in Settlements.items: VerticalLayout {
+                    spacing: Theme.spacing-xs;
+                    HorizontalLayout {
+                        spacing: Theme.spacing-s;
+                        Text {
+                            horizontal-stretch: 3;
+                            text: item.contact == "" ? item.document-date : @tr("{} · {}", item.document-date, item.contact);
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            horizontal-stretch: 2;
+                            text: item.due-date == "" ? @tr("No due date") : @tr("Due {}", item.due-date);
+                            color: Theme.text-muted;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            horizontal-stretch: 2;
+                            text: @tr("Owed: {} {}", item.outstanding, item.currency);
+                            vertical-alignment: center;
+                        }
+                        LineEdit {
+                            horizontal-stretch: 2;
+                            text: item.amount;
+                            placeholder-text: @tr("Amount applied");
+                            accessible-label: @tr("Amount applied, document {}", row + 1);
+                            edited(text) => {
+                                Settlements.edit-item(row, text);
+                            }
+                        }
+                        Button {
+                            text: @tr("In full");
+                            accessible-label: @tr("In full, document {}", row + 1);
+                            enabled: !root.busy;
+                            clicked => {
+                                Settlements.fill-item(row);
+                            }
+                        }
+                    }
+                    if item.amount-error != "": FieldError {
+                        code: item.amount-error;
+                    }
+                }
+                if Settlements.items.length == 0: Text {
+                    text: root.collecting ? @tr("Nobody owes the business anything.") : @tr("The business owes nothing.");
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                }
+                if Settlements.errors.allocations != "": FieldError {
+                    code: Settlements.errors.allocations;
+                }
+            }
+        }
+    }
+
+    // The total and the actions stay in view below the form, however many documents it lists.
+    VerticalLayout {
+        padding-right: Theme.spacing-l;
+        spacing: Theme.spacing-s;
+        if root.settling: HorizontalLayout {
+            spacing: Theme.spacing-l;
+            alignment: end;
+            Text {
+                text: @tr("Applied");
+                color: Theme.text-muted;
+            }
+            Text {
+                text: Settlements.allocated-text;
+                font-weight: 700;
+            }
+        }
+
+        if Settlements.errors.form != "": Text {
+            text: Messages.error-text(Settlements.errors.form, Settlements.errors.form-detail);
+            color: Theme.cost-or-loss;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            spacing: Theme.spacing-s;
+            Button {
+                text: @tr("Clear");
+                accessible-label: self.text;
+                enabled: !root.busy;
+                clicked => {
+                    Settlements.clear();
+                }
+            }
+            Button {
+                text: root.collecting ? @tr("Post collection") : root.paying ? @tr("Post payment") : root.transfer ? @tr("Post transfer") : root.withdrawal ? @tr("Post withdrawal") : @tr("Post contribution");
+                accessible-label: self.text;
+                primary: true;
+                enabled: !root.busy;
+                clicked => {
+                    Settlements.post();
+                }
+            }
+        }
+    }
+
+    // The list gives up room first on a small window, so the actions above stay in view.
+    DataTable {
+        min-height: 96px;
+        preferred-height: 160px;
+        vertical-stretch: 0;
+        label: root.collecting ? @tr("Latest collections") : root.paying ? @tr("Latest payments") : root.transfer ? @tr("Latest transfers") : root.withdrawal ? @tr("Latest withdrawals") : @tr("Latest contributions");
+        empty-text: @tr("Nothing recorded yet.");
+        columns: [
+            { title: @tr("Date") },
+            { title: @tr("Contact") },
+            { title: @tr("Currency") },
+            { title: @tr("Memo") },
+            { title: @tr("Status") },
+        ];
+        rows: Settlements.recent-rows;
+    }
+}

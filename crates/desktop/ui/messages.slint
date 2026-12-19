@@ -221,6 +221,24 @@ export global Messages {
         if code == "nothing_entered" {
             return @tr("Fill in at least one line.");
         }
+        if code == "no_allocations" {
+            return @tr("Write how much goes to at least one document.");
+        }
+        if code == "too_many_allocations" {
+            return @tr("Apply the money to at most {} documents at once.", 100);
+        }
+        if code == "exceeds_outstanding" {
+            return @tr("That is more than what is still owed on this document.");
+        }
+        if code == "mixed_currencies" {
+            return @tr("Apply the money to documents in one currency only.");
+        }
+        if code == "amount_mismatch" {
+            return @tr("The amount must equal the total applied to the documents.");
+        }
+        if code == "same_account" {
+            return @tr("Choose two different accounts.");
+        }
         return @tr("This value is not valid.");
     }
 
@@ -406,6 +424,21 @@ export global Messages {
         }
         if key == "no_refund_account" {
             return @tr("No refund account");
+        }
+        if key == "collection" {
+            return @tr("Collection from a customer");
+        }
+        if key == "payment" {
+            return @tr("Payment to a supplier");
+        }
+        if key == "transfer" {
+            return @tr("Transfer between accounts");
+        }
+        if key == "owner_contribution" {
+            return @tr("Owner contribution");
+        }
+        if key == "owner_withdrawal" {
+            return @tr("Owner withdrawal");
         }
         return key;
     }

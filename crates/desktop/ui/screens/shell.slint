@@ -10,6 +10,7 @@ import { HelpButton, HelpPanel } from "../widgets/help_button.slint";
 import { Help } from "../help.slint";
 import { CatalogScreen } from "catalogs.slint";
 import { DocumentScreen } from "documents.slint";
+import { SettlementScreen } from "settlements.slint";
 
 export { DataTable, MoneyField, DateField, Toast, HelpButton }
 
@@ -55,6 +56,7 @@ export component Shell inherits Rectangle {
 
     property <bool> shows-catalog: root.current-screen == "products" || root.current-screen == "categories" || root.current-screen == "contacts" || root.current-screen == "money_accounts";
     property <bool> shows-document: root.can-write && (root.current-screen == "sales" || root.current-screen == "purchases" || root.current-screen == "expenses");
+    property <bool> shows-settlement: root.can-write && root.current-screen == "settlements";
     callback refresh();
     callback logout();
 
@@ -186,7 +188,7 @@ export component Shell inherits Rectangle {
             }
 
             VerticalBox {
-                alignment: root.shows-catalog || root.shows-document ? LayoutAlignment.stretch : LayoutAlignment.start;
+                alignment: root.shows-catalog || root.shows-document || root.shows-settlement ? LayoutAlignment.stretch : LayoutAlignment.start;
                 horizontal-stretch: 1;
                 // Titles take a brand colour (§8.4).
                 Text {
@@ -205,6 +207,10 @@ export component Shell inherits Rectangle {
                 if root.shows-document: DocumentScreen {
                     vertical-stretch: 1;
                     kind: root.current-screen;
+                    busy: root.busy;
+                }
+                if root.shows-settlement: SettlementScreen {
+                    vertical-stretch: 1;
                     busy: root.busy;
                 }
             }

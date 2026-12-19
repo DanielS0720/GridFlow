@@ -813,9 +813,10 @@ Each screen task: a controller with plain Rust view data and form types, its `.s
 **Interfaces:**
 - Consumes: Task 12 (`open_items`, `collection`, `payment`, `transfer`, `owner_contribution`, `owner_withdrawal`).
 - Produces: `SettlementForm { kind: OpenItemKind, date, money_account_id, account_amount, rate, allocations: Vec<AllocationForm { open_item_id, amount }> }` → `SettlementRequest`; `open_item_rows(client, kind) -> Vec<OpenItemRow { id, document_date, contact, currency, outstanding, due_date }>`; "pay in full" fills each allocation with its outstanding; `TransferForm`, `OwnerMovementForm`. `HelpTopic::{Receivables, Payables, ExchangeDifference, CashBasisVat}` beside the form.
-- [ ] **Step 1: Write the failing tests:** `collect_two_invoices_partially`; `usd_payment_from_mxn_account_shows_rate_deviation_on_typo`; `payment_before_invoice_date_422_on_date`; `transfer_between_currencies`; `owner_withdrawal_below_zero_warns`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(desktop): collections, payments and money movement screens`.
+- As built: `SettlementForm` also carries `memo`, and `to_request(base, accounts, rows)` reads each allocation in its item's currency and only applies the API's own rules (an account in the items' currency moves exactly the allocated sum, blank meaning that sum, and takes a rate when foreign; a base-currency account paying foreign items needs the base amount and takes no rate; no client-side conversion check, as the API has none). `open_item_rows` joins `contacts()` by id and takes the document dates from the active operations listed a page of 500 at a time until all are found (the API filters by one kind only, and payables come from several). `OwnerMovementForm { direction: OwnerDirection, date, money_account_id, amount, rate, memo }`; `post_settlement`, `post_transfer`, `post_owner_movement` return `PostedDocument`/`PostError` like Task 24, and the `422` of a date before the settled document lands on the date by matching the API's message (no dedicated code yet). One screen (`Settlements` global) picks the movement from a drop-down; its Post action sits in a sticky footer, checked at 1280 × 720 by `ui/settlements.rs`. `rate_deviation` and `negative_balance` (also after an owner withdrawal) show as toasts.
+- [x] **Step 1: Write the failing tests:** `collect_two_invoices_partially`; `usd_payment_from_mxn_account_shows_rate_deviation_on_typo`; `payment_before_invoice_date_422_on_date`; `transfer_between_currencies`; `owner_withdrawal_below_zero_warns`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(desktop): collections, payments and money movement screens`.
 
 ---
 

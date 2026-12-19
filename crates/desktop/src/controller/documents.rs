@@ -51,7 +51,7 @@ const UNIT_MILLI: i64 = 1_000;
 /// How many of the latest documents the screen lists.
 pub const RECENT_LIMIT: u32 = 20;
 /// The most operations the API lists at once.
-const PAGE_LIMIT: u32 = 500;
+pub(super) const PAGE_LIMIT: u32 = 500;
 /// The `Messages.label-text` keys of the ways to pay, in the order of the payment drop-down.
 const PAYMENT_KEYS: [&str; 2] = ["paid_now", "on_credit"];
 /// How the API's `422` about a return or discount dated before its document starts.
@@ -268,7 +268,7 @@ fn line_key(index: usize, field: &str) -> String {
 }
 
 /// A date typed as `YYYY-MM-DD`; blank is `None` (and `required` when `required` is set).
-fn date_field(
+pub(super) fn date_field(
     errors: &mut FormErrors,
     field: &'static str,
     text: &str,
@@ -307,7 +307,7 @@ fn currency_field(errors: &mut FormErrors, text: &str) -> Option<Currency> {
 }
 
 /// The memo, trimmed; `None` when blank.
-fn memo_field(errors: &mut FormErrors, text: &str) -> Option<String> {
+pub(super) fn memo_field(errors: &mut FormErrors, text: &str) -> Option<String> {
     let memo = text.trim();
     if memo.chars().count() > MAX_MEMO_CHARS {
         errors.add("memo", "memo_too_long");
@@ -1182,7 +1182,10 @@ fn is_serial_code(code: &str) -> bool {
 /// An API refusal shown on the form: on the line `line_of(code, message)` finds (its quantity
 /// for a stock error, its serial numbers otherwise), on the date of a closed period or of a
 /// return or discount dated before its document, and always as the form's message.
-fn refusal(error: ClientError, line_of: impl Fn(&str, &str) -> Option<usize>) -> PostError {
+pub(super) fn refusal(
+    error: ClientError,
+    line_of: impl Fn(&str, &str) -> Option<usize>,
+) -> PostError {
     let ClientError::Api {
         status: 409 | 422,
         code,
@@ -1574,7 +1577,7 @@ pub fn operation_rows(operations: &[OperationDto], contacts: &[ContactDto]) -> V
         .collect()
 }
 
-fn contact_name(contacts: &[ContactDto], id: Option<Uuid>) -> String {
+pub(super) fn contact_name(contacts: &[ContactDto], id: Option<Uuid>) -> String {
     id.and_then(|id| contacts.iter().find(|contact| contact.id == id))
         .map(|contact| contact.name.clone())
         .unwrap_or_default()
@@ -1639,7 +1642,7 @@ struct Chosen {
 }
 
 /// The id at drop-down `index`, whose first `offset` entries have none.
-fn id_at(ids: &[Uuid], index: i32, offset: usize) -> Option<Uuid> {
+pub(super) fn id_at(ids: &[Uuid], index: i32, offset: usize) -> Option<Uuid> {
     usize::try_from(index)
         .ok()
         .and_then(|index| index.checked_sub(offset))
@@ -1648,7 +1651,7 @@ fn id_at(ids: &[Uuid], index: i32, offset: usize) -> Option<Uuid> {
 
 /// The drop-down index of `id`, whose first `offset` entries have none; the first entry when it
 /// is not offered.
-fn index_of(ids: &[Uuid], id: Option<Uuid>, offset: usize) -> i32 {
+pub(super) fn index_of(ids: &[Uuid], id: Option<Uuid>, offset: usize) -> i32 {
     id.and_then(|id| ids.iter().position(|item| *item == id))
         .and_then(|index| i32::try_from(index + offset).ok())
         .unwrap_or(0)
@@ -1660,7 +1663,7 @@ fn tax_at(taxes: &[TaxChoice], index: i32) -> Option<TaxChoice> {
         .and_then(|index| taxes.get(index).copied())
 }
 
-fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
+pub(super) fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(items))
 }
 
@@ -1699,7 +1702,7 @@ fn credit_errors(errors: &FormErrors) -> CreditErrors {
 }
 
 /// The toast for a refusal that came back after its form left the screen.
-fn left_behind(errors: &FormErrors) -> UiError {
+pub(super) fn left_behind(errors: &FormErrors) -> UiError {
     match errors.get("form") {
         Some(code) => UiError::Message {
             code: code.to_owned(),
@@ -1713,7 +1716,7 @@ fn left_behind(errors: &FormErrors) -> UiError {
 }
 
 /// Today on this computer, `YYYY-MM-DD`.
-fn today() -> String {
+pub(super) fn today() -> String {
     chrono::Local::now().date_naive().to_string()
 }
 
@@ -1764,7 +1767,7 @@ impl Controller {
     }
 
     /// The base currency of the session, if someone is signed in.
-    fn base_currency(&self) -> Option<Currency> {
+    pub(super) fn base_currency(&self) -> Option<Currency> {
         self.lock()
             .session
             .as_ref()

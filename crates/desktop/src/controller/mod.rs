@@ -3,6 +3,7 @@
 
 pub mod catalogs;
 pub mod documents;
+pub mod settlements;
 pub mod startup;
 
 use std::io::Cursor;
@@ -345,6 +346,8 @@ struct Inner {
     catalogs: catalogs::CatalogData,
     /// What the sale, purchase and expense screens loaded.
     documents: documents::DocumentData,
+    /// What the collections, payments and money movements screen loaded.
+    settlements: settlements::SettlementData,
     /// Where the embedded API asks Banxico for suggested rates; `None` is Banxico's own URL.
     /// Only tests point it elsewhere ([`Controller::install_with_banxico_url`]).
     banxico_url: Option<String>,
@@ -415,6 +418,7 @@ impl Controller {
                 shell_generation: 0,
                 catalogs: catalogs::CatalogData::default(),
                 documents: documents::DocumentData::default(),
+                settlements: settlements::SettlementData::default(),
                 banxico_url,
             })),
         };
@@ -451,6 +455,7 @@ impl Controller {
         app.on_navigate(move |key| this.navigate(&key));
         self.wire_catalogs(app);
         self.wire_documents(app);
+        self.wire_settlements(app);
         app.on_quit(|| {
             let _ = slint::quit_event_loop();
         });
@@ -746,6 +751,7 @@ impl Controller {
         let current = app.get_current_screen();
         self.open_catalog(&current);
         self.open_documents(&current);
+        self.open_settlements(&current);
     }
 
     /// Puts the shell back as it is before anyone signs in.
@@ -766,6 +772,7 @@ impl Controller {
         app.set_toast_detail("".into());
         self.reset_catalogs(app);
         self.reset_documents(app);
+        self.reset_settlements(app);
         apply_brand(app, None);
     }
 
@@ -900,6 +907,7 @@ impl Controller {
             app.set_language(code.into());
             self.render_catalog(app);
             self.render_documents(app);
+            self.render_settlements(app);
         });
         let mut inner = self.lock();
         if inner.prefs.language.as_deref() == Some(code) {

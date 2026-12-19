@@ -927,8 +927,12 @@ impl Controller {
         if screen.and_then(DocumentKind::of).is_none() {
             self.leave_documents();
         }
+        if screen != Some(Screen::Settlements) {
+            self.leave_settlements();
+        }
         self.open_catalog(key);
         self.open_documents(key);
+        self.open_settlements(key);
     }
 
     /// Loads the catalog of the screen `key`, if it shows one; while it loads, the previous
