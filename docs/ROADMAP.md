@@ -129,7 +129,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T18 | Almacén seguro de la sesión; sin almacén, no se guarda (D3-B) | [#93](https://github.com/DanielS0720/GridFlow/pull/93) | ✅ |
 | T19 | Arranque: modo, versión, configuración inicial, inicio y cierre de sesión (D5-A) | [#94](https://github.com/DanielS0720/GridFlow/pull/94) | ✅ |
 | T20 | Estructura de la app: menú por rol, idioma en caliente, errores y fin de sesión | [#95](https://github.com/DanielS0720/GridFlow/pull/95) | ✅ |
-| T21 | Ayuda contextual en español e inglés | — | ✅ |
+| T21 | Ayuda contextual en español e inglés | [#96](https://github.com/DanielS0720/GridFlow/pull/96) | ✅ |
 | T22 | Catálogos: productos, categorías, contactos y cuentas de dinero | — | 📝 |
 | T23 | Ventas y compras | — | 📝 |
 | T24 | Gastos, devoluciones y descuentos | — | 📝 |
