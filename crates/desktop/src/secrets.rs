@@ -48,7 +48,8 @@ pub trait SecretStore: Send + Sync {
     /// Forgets the secret kept under `key`. A key with no secret is not an error.
     fn delete(&self, key: &str) -> Result<(), SecretError>;
     /// Whether secrets outlive the app: `true` for the operating system's store, `false` for
-    /// memory.
+    /// memory. `true` only means the probe at start-up worked; a later `set` can still fail, so
+    /// a caller claims a saved session only after its `set` returned `Ok`.
     fn persistent(&self) -> bool;
 }
 
@@ -154,13 +155,19 @@ pub fn select_secret_store(candidate: Box<dyn SecretStore>) -> Box<dyn SecretSto
     }
 }
 
+/// The key the start-up probe uses. It carries the process id: two GridFlow processes that start
+/// together (different data folders share one operating system store) must not delete each
+/// other's probe.
+fn probe_key() -> String {
+    format!("probe:{}", std::process::id())
+}
+
 /// Sets, reads back and deletes a probe key. The delete is tried even when the read fails, so a
-/// failed probe leaves as little behind as it can.
-///
-/// The key carries the process id: two GridFlow processes that start together (different data
-/// folders share one operating system store) must not delete each other's probe.
+/// failed probe leaves as little behind as it can. A process killed between the set and the
+/// delete can still leave a `probe:<pid>` entry in the operating system's store; it holds the
+/// non-secret text `probe` and nothing reads it.
 fn probe(store: &dyn SecretStore) -> Result<(), SecretError> {
-    let key = format!("probe:{}", std::process::id());
+    let key = probe_key();
     store.set(&key, PROBE_VALUE)?;
     let read = store.get(&key);
     let deleted = store.delete(&key);
@@ -178,6 +185,7 @@ pub fn open_secret_store() -> Box<dyn SecretStore> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Break {
@@ -301,39 +309,52 @@ mod tests {
         assert_eq!(store.get("session:y").unwrap().as_deref(), Some("other"));
     }
 
+    /// A store that logs every call it gets and can fail its reads.
+    struct Recording {
+        calls: Arc<Mutex<Vec<String>>>,
+        inner: Arc<MemoryStore>,
+        get_fails: bool,
+    }
+
+    impl Recording {
+        fn new(get_fails: bool) -> (Recording, Arc<Mutex<Vec<String>>>, Arc<MemoryStore>) {
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let inner = Arc::new(MemoryStore::new());
+            let store = Recording {
+                calls: calls.clone(),
+                inner: inner.clone(),
+                get_fails,
+            };
+            (store, calls, inner)
+        }
+    }
+
+    impl SecretStore for Recording {
+        fn get(&self, key: &str) -> Result<Option<String>, SecretError> {
+            self.calls.lock().unwrap().push(format!("get {key}"));
+            if self.get_fails {
+                return Err(SecretError::new("the store is locked"));
+            }
+            self.inner.get(key)
+        }
+        fn set(&self, key: &str, value: &str) -> Result<(), SecretError> {
+            self.calls.lock().unwrap().push(format!("set {key}"));
+            self.inner.set(key, value)
+        }
+        fn delete(&self, key: &str) -> Result<(), SecretError> {
+            self.calls.lock().unwrap().push(format!("delete {key}"));
+            self.inner.delete(key)
+        }
+        fn persistent(&self) -> bool {
+            true
+        }
+    }
+
     #[test]
     fn the_probe_touches_no_real_key_and_cleans_up() {
-        use std::sync::Arc;
-
-        struct Recording {
-            calls: Arc<Mutex<Vec<String>>>,
-            inner: Arc<MemoryStore>,
-        }
-        impl SecretStore for Recording {
-            fn get(&self, key: &str) -> Result<Option<String>, SecretError> {
-                self.calls.lock().unwrap().push(format!("get {key}"));
-                self.inner.get(key)
-            }
-            fn set(&self, key: &str, value: &str) -> Result<(), SecretError> {
-                self.calls.lock().unwrap().push(format!("set {key}"));
-                self.inner.set(key, value)
-            }
-            fn delete(&self, key: &str) -> Result<(), SecretError> {
-                self.calls.lock().unwrap().push(format!("delete {key}"));
-                self.inner.delete(key)
-            }
-            fn persistent(&self) -> bool {
-                true
-            }
-        }
-
-        let calls = Arc::new(Mutex::new(Vec::new()));
-        let inner = Arc::new(MemoryStore::new());
+        let (recording, calls, inner) = Recording::new(false);
         inner.set("session:x", "token").unwrap();
-        let store = select_secret_store(Box::new(Recording {
-            calls: calls.clone(),
-            inner: inner.clone(),
-        }));
+        let store = select_secret_store(Box::new(recording));
         assert!(store.persistent());
 
         let calls = calls.lock().unwrap().clone();
@@ -341,9 +362,32 @@ mod tests {
         let key = calls[0].strip_prefix("set ").expect("the probe sets first");
         assert_eq!(calls[1], format!("get {key}"));
         assert_eq!(calls[2], format!("delete {key}"));
-        assert!(key.starts_with("probe"), "{key}");
+        assert_eq!(key, probe_key());
         assert_eq!(inner.entries().len(), 1, "the probe key is deleted again");
         assert_eq!(inner.get("session:x").unwrap().as_deref(), Some("token"));
+    }
+
+    #[test]
+    fn the_probe_still_deletes_its_key_when_the_read_fails() {
+        let (recording, calls, inner) = Recording::new(true);
+        inner.set("session:x", "token").unwrap();
+        let store = select_secret_store(Box::new(recording));
+        assert!(!store.persistent());
+
+        let calls = calls.lock().unwrap().clone();
+        assert_eq!(
+            calls,
+            [
+                format!("set {}", probe_key()),
+                format!("get {}", probe_key()),
+                format!("delete {}", probe_key()),
+            ]
+        );
+        assert_eq!(inner.entries().len(), 1, "the probe key is deleted again");
+        assert_eq!(
+            inner.entries().get("session:x").map(String::as_str),
+            Some("token")
+        );
     }
 
     #[test]
@@ -396,6 +440,10 @@ mod tests {
 
         let opened = open_secret_store();
         assert!(opened.persistent(), "the probe worked on this machine");
-        assert_eq!(opened.get("probe").unwrap(), None);
+        assert_eq!(
+            opened.get(&probe_key()).unwrap(),
+            None,
+            "the probe cleaned up after itself"
+        );
     }
 }
