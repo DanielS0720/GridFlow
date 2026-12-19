@@ -781,6 +781,7 @@ impl Controller {
 
     /// Puts the shell back as it is before anyone signs in.
     fn clear_shell(&self, app: &AppWindow) {
+        app.set_correcting(false);
         app.set_business_name("".into());
         app.set_user_name("".into());
         app.set_user_role("".into());

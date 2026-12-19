@@ -82,6 +82,8 @@ export global Operations {
     in-out property <string> blocked;
     // "Correct" can open its form filled in.
     in-out property <bool> can-correct;
+    // A line is of a product tracked by serial number: a correction asks for them again.
+    in-out property <bool> serial-tracked;
     // Its date is in a closed period: the cancellation is recorded on `cancel-date`.
     in-out property <bool> period-closed;
     in-out property <string> closed-through;
@@ -561,6 +563,15 @@ export component OperationScreen inherits VerticalLayout {
                         spacing: Theme.spacing-s;
                         Text {
                             text: Operations.confirming == "correct" ? @tr("GridFlow first cancels this operation: it records the opposite movement, linked to it, and nothing is deleted. Then it opens the form of this kind filled in with the same data, dated as the cancellation, so you can fix it and record it. If you leave that form without recording it, the operation stays cancelled.") : @tr("GridFlow records the opposite movement, linked to this operation, so it no longer counts. Nothing is deleted, and the operation stays in the list as cancelled.");
+                            wrap: word-wrap;
+                        }
+                        if Operations.confirming == "correct" && Operations.serial-tracked: Text {
+                            text: @tr("The serial numbers of its units are not kept with the operation: the form asks for them again, so note them down before you go on.");
+                            wrap: word-wrap;
+                            font-weight: 700;
+                        }
+                        if Operations.confirming == "correct" && Operations.period-closed && Operations.rate != "": Text {
+                            text: @tr("Its period is closed, so the corrected form is dated in the open period but keeps the original exchange rate, {}. Change it on the form if the new date needs another rate.", Operations.rate);
                             wrap: word-wrap;
                         }
                         HorizontalLayout {

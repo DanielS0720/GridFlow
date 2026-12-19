@@ -11,11 +11,14 @@ use gridflow_desktop::controller::catalogs::{
 use gridflow_desktop::controller::documents::{
     DocumentForm, DocumentKind, LineForm, PaymentForm, TaxChoice, post_document,
 };
+use gridflow_desktop::controller::settlements::{
+    OwnerDirection, OwnerMovementForm, post_owner_movement,
+};
 use gridflow_desktop::controller::startup::{Backend, SetupForm, connect, setup};
 use gridflow_desktop::paths::AppPaths;
 use gridflow_desktop::prefs::{Mode, Prefs};
 use gridflow_desktop::secrets::MemoryStore;
-use gridflow_desktop::{AppWindow, Documents, Operations, StartupScreen};
+use gridflow_desktop::{AppWindow, Documents, Operations, Settlements, StartupScreen};
 use gridflow_store::{ContactKind, MoneyAccountKind};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use slint::{ComponentHandle, Model};
@@ -73,7 +76,7 @@ fn books() -> Books {
         )
         .await
         .unwrap();
-        create_money_account(
+        let till = create_money_account(
             &client,
             &MoneyAccountForm {
                 name: "Caja".into(),
@@ -142,6 +145,18 @@ fn books() -> Books {
             ..purchase.clone()
         };
         post_document(&client, &april, mxn, &products, &[])
+            .await
+            .unwrap();
+        let accounts = client.money_accounts().await.unwrap().money_accounts;
+        let contribution = OwnerMovementForm {
+            direction: OwnerDirection::Contribution,
+            date: "2026-04-20".into(),
+            money_account_id: Some(till),
+            amount: "10.00".into(),
+            rate: String::new(),
+            memo: "Aporte".into(),
+        };
+        post_owner_movement(&client, &contribution, mxn, &accounts)
             .await
             .unwrap();
         client
@@ -228,7 +243,7 @@ fn correct_a_long_sale_from_a_closed_period_with_the_actions_in_view() {
 
         press(&app, "Operations");
         wait_until(&app, |app| {
-            app.global::<Operations>().get_rows().row_count() == 3
+            app.global::<Operations>().get_rows().row_count() == 4
         });
         let operations = app.global::<Operations>();
         operations.set_status_index(1);
@@ -239,7 +254,7 @@ fn correct_a_long_sale_from_a_closed_period_with_the_actions_in_view() {
         operations.set_from("2026-04-01".into());
         operations.invoke_filter_edited("from".into());
         wait_until(&app, |app| {
-            app.global::<Operations>().get_rows().row_count() == 1
+            app.global::<Operations>().get_rows().row_count() == 2
         });
         operations.set_from("2026-04".into());
         operations.invoke_filter_edited("from".into());
@@ -247,12 +262,12 @@ fn correct_a_long_sale_from_a_closed_period_with_the_actions_in_view() {
         operations.set_from("2026-04-31".into());
         operations.invoke_filter_edited("from".into());
         assert_eq!(operations.get_errors().from, "invalid_date");
-        assert_eq!(operations.get_rows().row_count(), 1);
+        assert_eq!(operations.get_rows().row_count(), 2);
         operations.set_from("".into());
         operations.set_status_index(0);
         operations.invoke_filter_edited("from".into());
         wait_until(&app, |app| {
-            app.global::<Operations>().get_rows().row_count() == 3
+            app.global::<Operations>().get_rows().row_count() == 4
         });
         assert!(!has(&app, AccessibleRole::Button, "Load more"));
 
@@ -280,6 +295,9 @@ fn correct_a_long_sale_from_a_closed_period_with_the_actions_in_view() {
         assert_eq!(operations.get_confirming(), "");
         press(&app, "Correct");
         press(&app, "Cancel and open the form");
+        assert!(app.get_busy());
+        press(&app, "Purchases");
+        assert_eq!(app.get_current_screen(), "operations");
         wait_until(&app, |app| {
             app.get_current_screen() == "sales"
                 && app.global::<Documents>().get_lines().row_count() == LINES
@@ -297,7 +315,7 @@ fn correct_a_long_sale_from_a_closed_period_with_the_actions_in_view() {
 
         press(&app, "Operations");
         wait_until(&app, |app| {
-            app.global::<Operations>().get_rows().row_count() == 5
+            app.global::<Operations>().get_rows().row_count() == 6
         });
         operations.invoke_select_row(row_dated(&app, "2026-03-01"));
         wait_until(&app, |app| {
@@ -311,6 +329,34 @@ fn correct_a_long_sale_from_a_closed_period_with_the_actions_in_view() {
         });
         assert_eq!(operations.get_errors().form_help, "inventory_adjustment");
         in_view(&app, "Cancel operation");
+
+        operations.invoke_select_row(row_dated(&app, "2026-04-20"));
+        wait_until(&app, |app| {
+            let operations = app.global::<Operations>();
+            operations.get_has_detail() && operations.get_kind() == "owner_contribution"
+        });
+        press(&app, "Correct");
+        press(&app, "Cancel and open the form");
+        app.set_current_screen("sales".into());
+        wait_until(&app, |app| app.get_toast_code() == "correction_not_opened");
+        assert_eq!(app.get_current_screen(), "sales");
+        press(&app, "Collections and payments");
+        wait_until(&app, |app| {
+            let settlements = app.global::<Settlements>();
+            settlements.get_mode() == "owner_contribution" && settlements.get_memo() == "Aporte"
+        });
+        let settlements = app.global::<Settlements>();
+        assert_eq!(settlements.get_amount(), "10.00");
+        assert_eq!(settlements.get_date(), "2026-04-20");
+        press(&app, "Operations");
+        wait_until(&app, |app| {
+            app.global::<Operations>().get_rows().row_count() == 7
+        });
+        operations.invoke_select_row(row_dated(&app, "2026-03-01"));
+        wait_until(&app, |app| {
+            let operations = app.global::<Operations>();
+            operations.get_has_detail() && operations.get_kind() == "purchase"
+        });
 
         app.set_can_write(false);
         assert!(!has(&app, AccessibleRole::Button, "Cancel operation"));

@@ -21,8 +21,8 @@ use uuid::Uuid;
 use super::catalogs::copy;
 use super::documents::{
     PAGE_LIMIT, PostError, PostedDocument, RECENT_LIMIT, RateGuard, amount_text, contact_name,
-    date_field, id_at, index_of, left_behind, memo_field, model, operation_rows, refusal,
-    suggest_rate, today, warning_notes,
+    date_field, id_at, index_of, left_behind, memo_field, model, operation_rows, rate_text,
+    refusal, suggest_rate, today, warning_notes,
 };
 use super::operations::CorrectionDraft;
 use super::startup::FormErrors;
@@ -215,7 +215,7 @@ impl SettlementForm {
             date: date.to_owned(),
             money_account_id: Some(account.id),
             account_amount: amount_text(movement.amount, account.currency),
-            rate: detail.header.rate.clone().unwrap_or_default(),
+            rate: rate_text(detail.header.rate.as_deref()),
             memo: detail.header.memo.clone(),
             allocations,
         })
@@ -403,7 +403,7 @@ impl TransferForm {
             } else {
                 amount_text(received.amount, to.currency)
             },
-            rate: detail.header.rate.clone().unwrap_or_default(),
+            rate: rate_text(detail.header.rate.as_deref()),
             memo: detail.header.memo.clone(),
         })
     }
@@ -511,7 +511,7 @@ impl OwnerMovementForm {
             date: date.to_owned(),
             money_account_id: Some(account.id),
             amount: amount_text(movement.amount, account.currency),
-            rate: detail.header.rate.clone().unwrap_or_default(),
+            rate: rate_text(detail.header.rate.as_deref()),
             memo: detail.header.memo.clone(),
         })
     }
@@ -727,8 +727,6 @@ pub(super) struct SettlementData {
     /// Counts loads; a load whose number is no longer current is dropped.
     generation: u64,
     rate: RateGuard,
-    /// A corrected movement (§7.7) to put on the form once its accounts and items are loaded.
-    pending: Option<CorrectionDraft>,
 }
 
 /// A form read from the screen.
@@ -813,6 +811,9 @@ impl Controller {
         if Screen::from_key(key) != Some(Screen::Settlements) {
             return;
         }
+        if let Some(movement) = self.staged_correction(draft_movement) {
+            self.switch_movement(movement);
+        }
         let first = {
             let mut inner = self.lock();
             let data = &mut inner.settlements;
@@ -878,8 +879,9 @@ impl Controller {
                         }
                         this.with_window(|app| {
                             this.render_settlements(app);
-                            let pending = this.lock().settlements.pending.take();
-                            if let Some(draft) = pending {
+                            let draft = this
+                                .take_correction(|draft| draft_movement(draft) == Some(movement));
+                            if let Some(draft) = draft {
                                 this.put_settlement(app, &draft);
                             }
                             this.ask_for_settlement_rate(app);
@@ -891,13 +893,9 @@ impl Controller {
         );
     }
 
-    /// Opens the screen with `draft`, a corrected collection, payment, transfer or owner
-    /// movement (§7.7), on its form: the screen switches to its movement, and the draft is put
-    /// there once the accounts and the open items are loaded, replacing what was being typed.
-    pub(super) fn open_corrected_settlement(&self, app: &AppWindow, draft: CorrectionDraft) {
-        let Some(movement) = draft_movement(&draft) else {
-            return;
-        };
+    /// Shows `movement`, the movement of a corrected form (§7.7) about to be opened, instead of
+    /// the one on screen.
+    fn switch_movement(&self, movement: Movement) {
         let (changed, shown) = {
             let mut inner = self.lock();
             let data = &mut inner.settlements;
@@ -910,15 +908,14 @@ impl Controller {
             (changed, data.shown)
         };
         if changed && shown {
-            let settlements = app.global::<Settlements>();
-            settlements.set_mode(movement.key().into());
-            settlements.set_items(ModelRc::default());
-            self.new_settlement(app);
-            self.render_settlements(app);
+            self.with_window(|app| {
+                let settlements = app.global::<Settlements>();
+                settlements.set_mode(movement.key().into());
+                settlements.set_items(ModelRc::default());
+                self.new_settlement(app);
+                self.render_settlements(app);
+            });
         }
-        app.set_current_screen(Screen::Settlements.key().into());
-        self.lock().settlements.pending = Some(draft);
-        self.navigate(Screen::Settlements.key());
     }
 
     /// Puts `draft` on the form, if the screen shows its movement: the accounts by id, the
@@ -927,7 +924,7 @@ impl Controller {
     fn put_settlement(&self, app: &AppWindow, draft: &CorrectionDraft) {
         let settlements = app.global::<Settlements>();
         let items = settlements.get_items();
-        let (account_index, to_index, item_ids) = {
+        let (account_index, to_index, item_ids, changed) = {
             let mut inner = self.lock();
             let data = &mut inner.settlements;
             if draft_movement(draft) != Some(data.movement) {
@@ -940,10 +937,24 @@ impl Controller {
                 CorrectionDraft::Owner(form) => (form.money_account_id, None),
                 _ => (None, None),
             };
+            let gone = |id: Option<Uuid>| id.is_some_and(|id| !data.account_ids.contains(&id));
+            let mut changed = Vec::new();
+            if gone(from) || gone(to) {
+                changed.push("account");
+            }
+            if let CorrectionDraft::Settlement(form) = draft
+                && form
+                    .allocations
+                    .iter()
+                    .any(|allocation| !data.item_ids.contains(&allocation.open_item_id))
+            {
+                changed.push("item");
+            }
             (
                 index_of(&data.account_ids, from, 0),
                 index_of(&data.account_ids, to, 0),
                 data.item_ids.clone(),
+                changed,
             )
         };
         let (date, memo, amount, received, rate) = match draft {
@@ -990,6 +1001,7 @@ impl Controller {
         }
         settlements.set_errors(SettlementErrors::default());
         self.refresh_settlement(app);
+        self.warn_correction_changed(app, &changed);
     }
 
     /// Another screen opened: loads and rate suggestions still running are dropped.

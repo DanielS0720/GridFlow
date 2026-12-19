@@ -3,7 +3,7 @@ use gridflow_api::routes::money_accounts::MoneyAccountDto;
 use gridflow_api::routes::periods::ClosePeriodRequest;
 use gridflow_client::ApiClient;
 use gridflow_core::{AssetCategory, Currency};
-use gridflow_desktop::controller::assets::{AssetForm, post_asset};
+use gridflow_desktop::controller::assets::{AssetForm, DisposalForm, post_asset, post_disposal};
 use gridflow_desktop::controller::catalogs::{
     ContactForm, MoneyAccountForm, ProductForm, create_contact, create_money_account,
     create_product,
@@ -763,6 +763,225 @@ async fn has_dependents_is_explained() {
     cancel(client, collected, "2026-03-20").await.unwrap();
     cancel(client, sold, "2026-03-10").await.unwrap();
     assert_eq!(books.status(sold).await, OperationStatus::Cancelled);
+
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn foreign_currency_corrections_keep_rates_and_amounts() {
+    let books = books().await;
+    let client = &books.client;
+    let till = account(client, "Caja", "MXN").await;
+    let dollars = account(client, "Dólares", "USD").await;
+    let customer = contact(client, "Constructora Ruiz", ContactKind::Customer).await;
+    let drill = drill(client).await;
+    books
+        .document(&document(
+            DocumentKind::Purchase,
+            "2026-03-01",
+            credit(""),
+            vec![line(drill, "10", "100.00", IVA16)],
+        ))
+        .await;
+    let accounts = books.accounts().await;
+
+    let mut sale = document(
+        DocumentKind::Sale,
+        "2026-03-10",
+        PaymentForm::Cash {
+            money_account_id: Some(till),
+            amount: "2,001.00".into(),
+        },
+        vec![line(drill, "1", "100.00", IVA16)],
+    );
+    sale.currency = "USD".into();
+    sale.rate = "17.25".into();
+    let request = sale.to_sale(mxn(), &accounts).unwrap();
+    let sold = books.document(&sale).await;
+    let correction = correct(client, &books.loaded(sold).await, "2026-03-10", &accounts)
+        .await
+        .unwrap();
+    let CorrectionDraft::Document(form) = correction.draft else {
+        panic!("expected a sale form");
+    };
+    assert_eq!(form.currency, "USD");
+    assert_eq!(form.rate, "17.25");
+    assert_eq!(
+        form.payment,
+        PaymentForm::Cash {
+            money_account_id: Some(till),
+            amount: "2,001.00".into(),
+        }
+    );
+    assert_eq!(
+        without_date(form.to_sale(mxn(), &accounts).unwrap()),
+        without_date(&request)
+    );
+
+    let mut owed = document(
+        DocumentKind::Sale,
+        "2026-03-11",
+        credit(""),
+        vec![line(drill, "2", "100.00", IVA16)],
+    );
+    owed.contact_id = Some(customer);
+    owed.currency = "USD".into();
+    owed.rate = "17.00".into();
+    books.document(&owed).await;
+    let rows = open_item_rows(client, OpenItemKind::Receivable)
+        .await
+        .unwrap();
+    for (date, money_account_id, account_amount, rate) in [
+        ("2026-03-20", dollars, "", "17.5"),
+        ("2026-03-21", till, "900.00", ""),
+    ] {
+        let collection = SettlementForm {
+            kind: OpenItemKind::Receivable,
+            date: date.into(),
+            money_account_id: Some(money_account_id),
+            account_amount: account_amount.into(),
+            rate: rate.into(),
+            memo: String::new(),
+            allocations: vec![AllocationForm {
+                open_item_id: rows[0].id,
+                amount: "50.00".into(),
+            }],
+        };
+        let rows = open_item_rows(client, OpenItemKind::Receivable)
+            .await
+            .unwrap();
+        let request = collection.to_request(mxn(), &accounts, &rows).unwrap();
+        let collected = post_settlement(client, &collection, mxn(), &accounts, &rows)
+            .await
+            .unwrap()
+            .operation_id;
+        let view = books
+            .view(collected, chrono::Local::now().date_naive())
+            .await;
+        assert_eq!(view.settlements[0].amount, "50.00 USD");
+        let correction = correct(client, &books.loaded(collected).await, date, &accounts)
+            .await
+            .unwrap();
+        let CorrectionDraft::Settlement(form) = correction.draft else {
+            panic!("expected a collection form");
+        };
+        assert_eq!(form.allocations[0].amount, "50.00");
+        let rows = open_item_rows(client, OpenItemKind::Receivable)
+            .await
+            .unwrap();
+        assert_eq!(
+            without_date(form.to_request(mxn(), &accounts, &rows).unwrap()),
+            without_date(&request)
+        );
+        if money_account_id == till {
+            assert_eq!(form.account_amount, "900.00");
+            assert_eq!(form.rate, "");
+        } else {
+            assert_eq!(form.rate, "17.5");
+        }
+    }
+
+    let transfer = TransferForm {
+        date: "2026-03-22".into(),
+        from_account_id: Some(dollars),
+        to_account_id: Some(till),
+        amount_sent: "10.00".into(),
+        amount_received: "175.00".into(),
+        rate: String::new(),
+        memo: String::new(),
+    };
+    let request = transfer.to_request(mxn(), &accounts).unwrap();
+    let moved = post_transfer(client, &transfer, mxn(), &accounts)
+        .await
+        .unwrap()
+        .operation_id;
+    let correction = correct(client, &books.loaded(moved).await, "2026-03-22", &accounts)
+        .await
+        .unwrap();
+    let CorrectionDraft::Transfer(form) = correction.draft else {
+        panic!("expected a transfer form");
+    };
+    assert_eq!(form.amount_sent, "10.00");
+    assert_eq!(form.amount_received, "175.00");
+    assert_eq!(
+        without_date(form.to_request(mxn(), &accounts).unwrap()),
+        without_date(&request)
+    );
+
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn asset_disposal_corrects_into_its_form() {
+    let books = books().await;
+    let client = &books.client;
+    let till = account(client, "Caja", "MXN").await;
+    let accounts = books.accounts().await;
+    let laptop = AssetForm {
+        date: "2026-01-10".into(),
+        contact_id: None,
+        currency: "MXN".into(),
+        rate: String::new(),
+        memo: String::new(),
+        payment: cash(till),
+        name: "Laptop".into(),
+        category: AssetCategory::Computer,
+        subtotal: "20,000.00".into(),
+        tax: IVA16,
+        annual_rate: "30".into(),
+        in_service_date: "2026-01-10".into(),
+    };
+    post_asset(client, &laptop, mxn(), &accounts).await.unwrap();
+    let asset_id = client.fixed_assets().await.unwrap().fixed_assets[0].id;
+    for (date, sold) in [("2026-04-15", true), ("2026-05-20", false)] {
+        let disposal = DisposalForm {
+            asset_id: Some(asset_id),
+            date: date.into(),
+            memo: "Venta a empleado".into(),
+            sold,
+            money_account_id: if sold { Some(till) } else { None },
+            price: if sold {
+                "5,000.00".into()
+            } else {
+                String::new()
+            },
+            tax: if sold { IVA16 } else { TaxChoice::Exempt },
+        };
+        let (_, request) = disposal.to_request(mxn(), &accounts).unwrap();
+        let disposed = post_disposal(client, &disposal, mxn(), &accounts)
+            .await
+            .unwrap()
+            .operation_id;
+        let view = books
+            .view(disposed, chrono::Local::now().date_naive())
+            .await;
+        assert!(view.correctable);
+        let correction = correct(client, &books.loaded(disposed).await, date, &accounts)
+            .await
+            .unwrap();
+        let CorrectionDraft::Disposal(form) = correction.draft else {
+            panic!("expected a disposal form");
+        };
+        assert_eq!(form, disposal);
+        let (asset, again) = form.to_request(mxn(), &accounts).unwrap();
+        assert_eq!(asset, asset_id);
+        assert_eq!(
+            serde_json::to_value(&again).unwrap(),
+            serde_json::to_value(&request).unwrap()
+        );
+        if sold {
+            post_disposal(client, &form, mxn(), &accounts)
+                .await
+                .unwrap();
+            let redone = client.fixed_assets().await.unwrap().fixed_assets[0]
+                .disposal_operation_id
+                .unwrap();
+            let correction = correct(client, &books.loaded(redone).await, date, &accounts)
+                .await
+                .unwrap();
+            assert!(matches!(correction.draft, CorrectionDraft::Disposal(_)));
+        }
+    }
 
     books.close().await;
 }

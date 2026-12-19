@@ -17,14 +17,14 @@ use gridflow_api::routes::purchases::PostedOperationResponse;
 use gridflow_client::{ApiClient, ClientError};
 use gridflow_core::{Currency, format_amount};
 use gridflow_store::{OpenItemKind, OperationKind, OperationStatus};
-use slint::{ComponentHandle, ModelRc, SharedString, StandardListViewItem};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, StandardListViewItem};
 use uuid::Uuid;
 
-use super::assets::AssetForm;
+use super::assets::{AssetForm, DisposalForm};
 use super::catalogs::copy;
 use super::documents::{
-    self, DocumentForm, ExpenseForm, OperationRow, PostError, contact_name, date_field, id_at,
-    index_of, left_behind, model, operation_rows, warning_notes,
+    DocumentForm, DocumentKind, ExpenseForm, OperationRow, PostError, contact_name, date_field,
+    id_at, index_of, left_behind, model, operation_rows, warning_notes,
 };
 use super::settlements::{OwnerMovementForm, SettlementForm, TransferForm};
 use super::startup::FormErrors;
@@ -129,6 +129,9 @@ pub struct LoadedOperation {
     pub due_date: Option<NaiveDate>,
     /// The fixed asset an asset purchase bought.
     pub asset: Option<FixedAssetDto>,
+    /// A line sells or buys a product tracked by serial number: a correction asks for its
+    /// serial numbers again, as the recorded detail does not carry them.
+    pub serial_tracked: bool,
 }
 
 /// The receivables or payables an operation of `kind` leaves owing or settles.
@@ -183,12 +186,25 @@ pub async fn load_operation(client: &ApiClient, id: Uuid) -> Result<LoadedOperat
     } else {
         None
     };
+    let products: HashSet<Uuid> = detail
+        .lines
+        .iter()
+        .filter_map(|line| line.product_id)
+        .collect();
+    let serial_tracked = !products.is_empty()
+        && client
+            .products()
+            .await?
+            .products
+            .iter()
+            .any(|product| product.serial_tracked && products.contains(&product.id));
     Ok(LoadedOperation {
         detail,
         closed_through: settings.closed_through,
         item_currencies,
         due_date,
         asset,
+        serial_tracked,
     })
 }
 
@@ -254,6 +270,8 @@ pub struct OperationDetailView {
     pub blocked: Option<&'static str>,
     /// "Corregir" can open a form of its kind filled in with it.
     pub correctable: bool,
+    /// A line is of a product tracked by serial number: a correction asks for them again.
+    pub serial_tracked: bool,
     /// Its date is in a closed period: the cancellation goes on `cancel_date` instead.
     pub period_closed: bool,
     pub closed_through: Option<NaiveDate>,
@@ -416,6 +434,7 @@ impl OperationDetailView {
             entry_credits: sum(detail.entry.lines.iter().map(|line| line.credit), base),
             blocked,
             correctable: blocked.is_none() && CorrectionDraft::of(loaded, accounts, "").is_some(),
+            serial_tracked: loaded.serial_tracked,
             period_closed,
             closed_through: loaded.closed_through,
             cancel_date: cancel_on.to_string(),
@@ -436,13 +455,16 @@ pub enum CorrectionDraft {
     Transfer(TransferForm),
     /// An owner contribution or withdrawal.
     Owner(OwnerMovementForm),
+    /// An asset disposal.
+    Disposal(DisposalForm),
 }
 
 impl CorrectionDraft {
     /// The form of `loaded`, dated `date`, read with `accounts` (the currencies of its money);
     /// `None` when its kind has no form here: an opening, an inventory adjustment (the recorded
-    /// lines do not say whether they were shrinkage or a count), a return, a discount, an asset
-    /// disposal, a depreciation or a cancellation.
+    /// lines do not say whether they were shrinkage or a count), a return or a discount (their
+    /// forms read what is still returnable from the source document), a depreciation or a
+    /// cancellation.
     pub fn of(
         loaded: &LoadedOperation,
         accounts: &[MoneyAccountDto],
@@ -477,6 +499,9 @@ impl CorrectionDraft {
                 OwnerMovementForm::from_operation(detail, accounts, date)
                     .map(CorrectionDraft::Owner)
             }
+            OperationKind::AssetDisposal => {
+                DisposalForm::from_operation(detail, date).map(CorrectionDraft::Disposal)
+            }
             _ => None,
         }
     }
@@ -490,6 +515,32 @@ impl CorrectionDraft {
             CorrectionDraft::Settlement(form) => form.date = date.to_owned(),
             CorrectionDraft::Transfer(form) => form.date = date.to_owned(),
             CorrectionDraft::Owner(form) => form.date = date.to_owned(),
+            CorrectionDraft::Disposal(form) => form.date = date.to_owned(),
+        }
+    }
+
+    /// The screen whose form records it.
+    pub fn screen(&self) -> Screen {
+        match self {
+            CorrectionDraft::Document(form) => match form.kind {
+                DocumentKind::Sale => Screen::Sales,
+                DocumentKind::Purchase => Screen::Purchases,
+                DocumentKind::Expense => Screen::Expenses,
+            },
+            CorrectionDraft::Expense(_) => Screen::Expenses,
+            CorrectionDraft::Asset(_) | CorrectionDraft::Disposal(_) => Screen::FixedAssets,
+            CorrectionDraft::Settlement(_)
+            | CorrectionDraft::Transfer(_)
+            | CorrectionDraft::Owner(_) => Screen::Settlements,
+        }
+    }
+
+    /// The document kind of a sale, purchase or expense form.
+    pub fn document_kind(&self) -> Option<DocumentKind> {
+        match self {
+            CorrectionDraft::Document(form) => Some(form.kind),
+            CorrectionDraft::Expense(_) => Some(DocumentKind::Expense),
+            _ => None,
         }
     }
 }
@@ -626,6 +677,19 @@ pub(super) struct OperationsData {
     list_generation: u64,
     /// Counts detail loads: an older one is dropped.
     detail_generation: u64,
+    /// Corrected forms (§7.7) waiting for their screen, oldest first: each is put on its form
+    /// the next time its screen opens, so a cancelled operation never loses its data. Signing
+    /// out drops them.
+    staged: Vec<Staged>,
+}
+
+/// A corrected form waiting for its screen.
+#[derive(Debug)]
+struct Staged {
+    draft: CorrectionDraft,
+    /// It was staged while its screen was on view: it waits until the user opens a screen, so
+    /// it never replaces what is being typed there.
+    waiting: bool,
 }
 
 fn operation_errors(errors: &FormErrors) -> OperationErrors {
@@ -691,6 +755,7 @@ impl Controller {
             let mut inner = self.lock();
             let data = &mut inner.operations;
             *data = OperationsData {
+                staged: Vec::new(),
                 list_generation: data.list_generation + 1,
                 detail_generation: data.detail_generation + 1,
                 ..OperationsData::default()
@@ -720,7 +785,7 @@ impl Controller {
         let Some((client, mode, shell)) = self.signed_in() else {
             return;
         };
-        let (generation, filter, selected) = {
+        let (generation, filter) = {
             let mut inner = self.lock();
             let data = &mut inner.operations;
             data.list_generation += 1;
@@ -730,7 +795,7 @@ impl Controller {
                 data.view = None;
                 data.detail_generation += 1;
             }
-            (data.list_generation, data.filter.clone(), data.selected)
+            (data.list_generation, data.filter.clone())
         };
         let secrets = self.secrets();
         let used_token = client.token();
@@ -783,6 +848,7 @@ impl Controller {
                             );
                             this.render_operations(app);
                         });
+                        let selected = this.lock().operations.selected;
                         if let Some(id) = selected {
                             this.load_operation_detail(id);
                         }
@@ -1188,6 +1254,7 @@ impl Controller {
                 .unwrap_or_default()
                 .into(),
         );
+        operations.set_serial_tracked(view.serial_tracked);
         operations.set_has_detail(true);
     }
 
@@ -1236,7 +1303,7 @@ impl Controller {
         let Some((client, mode, shell)) = self.signed_in() else {
             return;
         };
-        let (id, date, loaded, accounts) = {
+        let (id, date, loaded, accounts, kept_rate) = {
             let mut inner = self.lock();
             let data = &mut inner.operations;
             let Some(view) = data.view.as_ref().filter(|view| view.blocked.is_none()) else {
@@ -1248,6 +1315,7 @@ impl Controller {
                 view.cancel_date.clone()
             };
             let id = view.id;
+            let kept_rate = view.rate.clone().filter(|_| view.period_closed);
             let loaded = match action {
                 Action::Cancel => None,
                 Action::Correct => match data.loaded.take() {
@@ -1260,11 +1328,13 @@ impl Controller {
                 date,
                 loaded,
                 data.accounts.iter().filter_map(copy).collect::<Vec<_>>(),
+                kept_rate,
             )
         };
         operations.set_errors(OperationErrors::default());
         operations.set_result("".into());
         app.set_busy(true);
+        app.set_correcting(action == Action::Correct);
         let secrets = self.secrets();
         let used_token = client.token();
         let this = self.clone();
@@ -1297,6 +1367,7 @@ impl Controller {
                     return;
                 };
                 app.set_busy(false);
+                app.set_correcting(false);
                 let on_screen = this.lock().operations.shown
                     && Screen::from_key(&app.get_current_screen()) == Some(Screen::Operations);
                 match result {
@@ -1310,14 +1381,10 @@ impl Controller {
                     }
                     Ok(Done::Corrected(correction)) => {
                         this.show_operation_warnings(&app, &correction.cancellation);
-                        if on_screen {
-                            this.open_correction(&app, correction.draft);
-                        } else {
-                            this.fail(UiError::Message {
-                                code: "correction_not_opened".to_owned(),
-                                fallback: String::new(),
-                            });
+                        if let Some(rate) = kept_rate {
+                            push_warning(&app, "correction_rate_kept", rate);
                         }
+                        this.open_correction(&app, correction.draft, on_screen);
                     }
                     Err(Err(errors)) => {
                         if on_screen {
@@ -1354,19 +1421,93 @@ impl Controller {
         ));
     }
 
-    /// Opens the screen of `draft` with it on the form.
-    fn open_correction(&self, app: &AppWindow, draft: CorrectionDraft) {
-        match draft {
-            CorrectionDraft::Document(form) => {
-                self.open_corrected_document(app, documents::Draft::Document(form));
-            }
-            CorrectionDraft::Expense(form) => {
-                self.open_corrected_document(app, documents::Draft::Expense(form));
-            }
-            CorrectionDraft::Asset(form) => self.open_corrected_asset(app, form),
-            other => self.open_corrected_settlement(app, other),
+    /// Keeps `draft` for its screen and, while the user is still on the operations screen
+    /// (`on_screen`), opens that screen, where it is put on the form once the screen has loaded.
+    /// Otherwise the user is not taken away from what they are doing: a toast says the form
+    /// opens the next time they go to its screen.
+    fn open_correction(&self, app: &AppWindow, draft: CorrectionDraft, on_screen: bool) {
+        let screen = draft.screen();
+        let on_view = Screen::from_key(&app.get_current_screen()) == Some(screen);
+        self.lock().operations.staged.push(Staged {
+            draft,
+            waiting: !on_screen && on_view,
+        });
+        if on_screen {
+            app.set_current_screen(screen.key().into());
+            self.navigate(screen.key());
+        } else {
+            let title = app
+                .global::<Messages>()
+                .invoke_screen_title(screen.key().into());
+            self.fail(UiError::Message {
+                code: "correction_not_opened".to_owned(),
+                fallback: title.into(),
+            });
         }
     }
+
+    /// A screen is being opened: every corrected form kept for later may now go on its form.
+    pub(super) fn release_corrections(&self) {
+        for staged in &mut self.lock().operations.staged {
+            staged.waiting = false;
+        }
+    }
+
+    /// The oldest corrected form `pick` accepts that is not waiting, if any, without taking it.
+    pub(super) fn staged_correction<T>(
+        &self,
+        pick: impl Fn(&CorrectionDraft) -> Option<T>,
+    ) -> Option<T> {
+        self.lock()
+            .operations
+            .staged
+            .iter()
+            .filter(|staged| !staged.waiting)
+            .find_map(|staged| pick(&staged.draft))
+    }
+
+    /// Takes the oldest corrected form `fits` accepts that is not waiting, to put it on a form.
+    pub(super) fn take_correction(
+        &self,
+        fits: impl Fn(&CorrectionDraft) -> bool,
+    ) -> Option<CorrectionDraft> {
+        let mut inner = self.lock();
+        let staged = &mut inner.operations.staged;
+        let index = staged
+            .iter()
+            .position(|staged| !staged.waiting && fits(&staged.draft))?;
+        Some(staged.remove(index).draft)
+    }
+
+    /// Says which parts of a corrected form (`changed`, `Messages.label-text` keys after
+    /// `changed_`) are no longer offered, so its drop-downs show their first entry instead.
+    pub(super) fn warn_correction_changed(&self, app: &AppWindow, changed: &[&str]) {
+        if changed.is_empty() {
+            return;
+        }
+        let messages = app.global::<Messages>();
+        let mut names: Vec<String> = Vec::new();
+        for key in changed {
+            let name = messages
+                .invoke_label_text(format!("changed_{key}").into())
+                .to_string();
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        push_warning(app, "correction_changed", names.join(", "));
+    }
+}
+
+/// Adds a warning to the ones on screen.
+fn push_warning(app: &AppWindow, code: &str, detail: String) {
+    let mut warnings: Vec<PostedWarning> = app.get_warnings().iter().collect();
+    warnings.push(PostedWarning {
+        code: code.into(),
+        detail: detail.into(),
+        topic: HelpTopic::CancelAndCorrect.key().into(),
+    });
+    app.set_warnings(model(warnings));
 }
 
 #[cfg(test)]

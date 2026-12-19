@@ -30,6 +30,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, StandardListViewItem,
 use uuid::Uuid;
 
 use super::catalogs::copy;
+use super::operations::CorrectionDraft;
 use super::startup::FormErrors;
 use super::{Controller, Screen, UiError, parse_money, resolve_error};
 use crate::help::HelpTopic;
@@ -527,6 +528,17 @@ pub(super) fn tax_choice(treatment: TaxTreatment) -> TaxChoice {
     }
 }
 
+/// A recorded rate (`"17.250000"`, six decimals) as the user types it (`"17.25"`); blank for
+/// none.
+pub(super) fn rate_text(rate: Option<&str>) -> String {
+    let rate = rate.unwrap_or_default();
+    if rate.contains('.') {
+        rate.trim_end_matches('0').trim_end_matches('.').to_owned()
+    } else {
+        rate.to_owned()
+    }
+}
+
 /// `minor` units of `currency` as the user types them, without the sign.
 pub(super) fn amount_text(minor: i64, currency: Currency) -> String {
     format_amount(minor.saturating_abs(), currency)
@@ -581,7 +593,7 @@ impl DocumentForm {
             date: date.to_owned(),
             contact_id: detail.header.contact_id,
             currency: currency.code().to_owned(),
-            rate: detail.header.rate.clone().unwrap_or_default(),
+            rate: rate_text(detail.header.rate.as_deref()),
             memo: detail.header.memo.clone(),
             payment: payment_of(detail, due_date, accounts),
             lines: detail
@@ -841,7 +853,7 @@ impl ExpenseForm {
             date: date.to_owned(),
             contact_id: detail.header.contact_id,
             currency: currency.code().to_owned(),
-            rate: detail.header.rate.clone().unwrap_or_default(),
+            rate: rate_text(detail.header.rate.as_deref()),
             memo: detail.header.memo.clone(),
             payment: payment_of(detail, due_date, accounts),
             lines: detail
@@ -1754,8 +1766,6 @@ pub(super) struct DocumentData {
     /// Drops a suggested rate asked for before the last change of the currency, the date or the
     /// rate, so it never overwrites what the user typed.
     rate: RateGuard,
-    /// A corrected document (§7.7) to put on the form once the screen's catalogs are loaded.
-    pending: Option<Draft>,
 }
 
 /// What the form's drop-downs point at, by id, so it survives a reload or a language change.
@@ -1848,7 +1858,7 @@ pub(super) fn today() -> String {
 
 /// A sale, purchase or expense read from the form, or to put on it.
 #[derive(Debug, Clone)]
-pub(super) enum Draft {
+enum Draft {
     Document(DocumentForm),
     Expense(ExpenseForm),
 }
@@ -1980,9 +1990,18 @@ impl Controller {
                             );
                             documents.set_row_selected(false);
                             this.render_documents(app);
-                            let pending = this.lock().documents.pending.take();
-                            if let Some(draft) = pending {
-                                this.put_document(app, &draft);
+                            let shown = this.lock().documents.shown;
+                            let draft = this.take_correction(|draft| {
+                                shown.is_some() && draft.document_kind() == shown
+                            });
+                            match draft {
+                                Some(CorrectionDraft::Document(form)) => {
+                                    this.put_document(app, &Draft::Document(form));
+                                }
+                                Some(CorrectionDraft::Expense(form)) => {
+                                    this.put_document(app, &Draft::Expense(form));
+                                }
+                                _ => {}
                             }
                         });
                     }
@@ -1992,27 +2011,10 @@ impl Controller {
         );
     }
 
-    /// Opens the screen of `draft`, a corrected document (§7.7), with it on the form: it is put
-    /// there once the screen's catalogs are loaded, replacing what was being typed.
-    pub(super) fn open_corrected_document(&self, app: &AppWindow, draft: Draft) {
-        let kind = match &draft {
-            Draft::Document(form) => form.kind,
-            Draft::Expense(_) => DocumentKind::Expense,
-        };
-        let screen = match kind {
-            DocumentKind::Sale => Screen::Sales,
-            DocumentKind::Purchase => Screen::Purchases,
-            DocumentKind::Expense => Screen::Expenses,
-        };
-        app.set_current_screen(screen.key().into());
-        self.navigate(screen.key());
-        self.lock().documents.pending = Some(draft);
-    }
-
-    /// Puts `draft` on the form of the screen on view, if it is the screen of its kind: the
-    /// drop-downs point at its contact, account, products, categories and VAT by id (one that is
-    /// no longer offered shows the drop-down's first entry), and a later rate suggestion never
-    /// replaces its rate.
+    /// Puts `draft`, a corrected document (§7.7), on the form of the screen on view, if it is
+    /// the screen of its kind: the drop-downs point at its contact, account, products, categories
+    /// and VAT by id (one that is no longer offered shows the drop-down's first entry, and a
+    /// warning names it), and a later rate suggestion never replaces its rate.
     fn put_document(&self, app: &AppWindow, draft: &Draft) {
         let documents = app.global::<Documents>();
         let (date, contact_id, currency, rate, memo, payment) = match draft {
@@ -2033,7 +2035,7 @@ impl Controller {
                 &form.payment,
             ),
         };
-        let (contact_index, account_index, lines) = {
+        let (contact_index, account_index, lines, changed) = {
             let mut inner = self.lock();
             let data = &mut inner.documents;
             let fits = match draft {
@@ -2088,10 +2090,40 @@ impl Controller {
                 } => *money_account_id,
                 PaymentForm::Credit { .. } => None,
             };
+            let gone = |ids: &[Uuid], id: Option<Uuid>| id.is_some_and(|id| !ids.contains(&id));
+            let mut changed = Vec::new();
+            if gone(&data.contact_ids, contact_id) {
+                changed.push("contact");
+            }
+            if gone(&data.account_ids, account) {
+                changed.push("account");
+            }
+            let (products, categories, taxes): (Vec<_>, Vec<_>, Vec<_>) = match draft {
+                Draft::Document(form) => (
+                    form.lines.iter().map(|line| line.product_id).collect(),
+                    Vec::new(),
+                    form.lines.iter().map(|line| line.tax).collect(),
+                ),
+                Draft::Expense(form) => (
+                    Vec::new(),
+                    form.lines.iter().map(|line| line.category_id).collect(),
+                    form.lines.iter().map(|line| line.tax).collect(),
+                ),
+            };
+            if products.iter().any(|id| gone(&data.product_ids, *id)) {
+                changed.push("product");
+            }
+            if categories.iter().any(|id| gone(&data.category_ids, *id)) {
+                changed.push("category");
+            }
+            if taxes.iter().any(|tax| !data.taxes.contains(tax)) {
+                changed.push("tax");
+            }
             (
                 index_of(&data.contact_ids, contact_id, 1),
                 index_of(&data.account_ids, account, 0),
                 lines,
+                changed,
             )
         };
         close_credit(app);
@@ -2121,6 +2153,7 @@ impl Controller {
         }));
         documents.set_errors(DocumentErrors::default());
         self.refresh_preview(app);
+        self.warn_correction_changed(app, &changed);
     }
 
     /// Another screen opened: loads and rate suggestions still running are dropped.

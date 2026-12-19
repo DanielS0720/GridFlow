@@ -1461,8 +1461,8 @@ msgstr "Parte de la mercancía que entró con esta operación ya se vendió o se
 msgid "This kind of operation has no form to correct it here: cancel it, then record it again on its screen."
 msgstr "Este tipo de operación no tiene aquí un formulario para corregirla: cancélala y después regístrala de nuevo en su pantalla."
 
-msgid "The operation was cancelled, but you had left the Operations screen, so its form was not opened. Record the right operation on its screen."
-msgstr "La operación se canceló, pero ya habías salido de la pantalla de Operaciones, así que no se abrió su formulario. Registra la operación correcta en su pantalla."
+msgid "The operation was cancelled. Its corrected form opens the next time you go to {}."
+msgstr "La operación se canceló. Su formulario corregido se abre la próxima vez que entres a {}."
 
 msgid "The end date cannot be before the start date."
 msgstr "La fecha final no puede ser anterior a la inicial."
@@ -1637,3 +1637,36 @@ msgstr "Cancelar operación"
 
 msgid "Correct"
 msgstr "Corregir"
+
+msgid "the contact"
+msgstr "el contacto"
+
+msgid "the money account"
+msgstr "la cuenta de dinero"
+
+msgid "a product"
+msgstr "un producto"
+
+msgid "a category"
+msgstr "una categoría"
+
+msgid "a VAT rate"
+msgstr "una tasa de IVA"
+
+msgid "a document it settled"
+msgstr "un documento que liquidó"
+
+msgid "the asset"
+msgstr "el activo"
+
+msgid "The serial numbers of its units are not kept with the operation: the form asks for them again, so note them down before you go on."
+msgstr "Los números de serie de sus unidades no se guardan con la operación: el formulario los vuelve a pedir, así que anótalos antes de continuar."
+
+msgid "Its period is closed, so the corrected form is dated in the open period but keeps the original exchange rate, {}. Change it on the form if the new date needs another rate."
+msgstr "Su periodo está cerrado, así que el formulario corregido lleva una fecha del periodo abierto pero conserva el tipo de cambio original, {}. Cámbialo en el formulario si la nueva fecha necesita otro."
+
+msgid "The corrected form could not keep {}: no longer offered, so the first choice is shown instead. Check it before you record the form."
+msgstr "El formulario corregido no pudo conservar {}: ya no se ofrece, así que se muestra la primera opción. Revísalo antes de registrar el formulario."
+
+msgid "The corrected form keeps the original exchange rate, {}, although it is dated in the open period. Change it if the new date needs another rate."
+msgstr "El formulario corregido conserva el tipo de cambio original, {}, aunque tiene fecha del periodo abierto. Cámbialo si la nueva fecha necesita otro."

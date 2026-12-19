@@ -107,7 +107,7 @@ export global Messages {
             return @tr("This kind of operation has no form to correct it here: cancel it, then record it again on its screen.");
         }
         if code == "correction_not_opened" {
-            return @tr("The operation was cancelled, but you had left the Operations screen, so its form was not opened. Record the right operation on its screen.");
+            return @tr("The operation was cancelled. Its corrected form opens the next time you go to {}.", fallback);
         }
         if code == "unsupported_document" {
             return @tr("This form cannot record that kind of document.");
@@ -557,6 +557,27 @@ export global Messages {
         if key == "choose_asset" {
             return @tr("Choose an asset");
         }
+        if key == "changed_contact" {
+            return @tr("the contact");
+        }
+        if key == "changed_account" {
+            return @tr("the money account");
+        }
+        if key == "changed_product" {
+            return @tr("a product");
+        }
+        if key == "changed_category" {
+            return @tr("a category");
+        }
+        if key == "changed_tax" {
+            return @tr("a VAT rate");
+        }
+        if key == "changed_item" {
+            return @tr("a document it settled");
+        }
+        if key == "changed_asset" {
+            return @tr("the asset");
+        }
         if key == "any_kind" {
             return @tr("Any kind");
         }
@@ -717,6 +738,12 @@ export global Messages {
         }
         if code == "rate_deviation" {
             return @tr("The exchange rate is more than 10% away from the last one recorded. It was recorded anyway; check that it is right.");
+        }
+        if code == "correction_changed" {
+            return @tr("The corrected form could not keep {}: no longer offered, so the first choice is shown instead. Check it before you record the form.", fallback);
+        }
+        if code == "correction_rate_kept" {
+            return @tr("The corrected form keeps the original exchange rate, {}, although it is dated in the open period. Change it if the new date needs another rate.", fallback);
         }
         return fallback;
     }

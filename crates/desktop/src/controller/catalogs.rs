@@ -914,6 +914,7 @@ impl Controller {
     /// screen its form's lists. Any other screen makes the loads still running stale, so they
     /// neither draw nor show an error.
     pub(super) fn navigate(&self, key: &str) {
+        self.release_corrections();
         self.with_window(|app| {
             let catalogs = app.global::<Catalogs>();
             catalogs.set_form_open(false);

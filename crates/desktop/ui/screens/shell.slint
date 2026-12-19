@@ -28,6 +28,9 @@ export struct PostedWarning {
 // "My account" side panel and the About view.
 export component Shell inherits Rectangle {
     in property <bool> busy;
+    // A correction (§7.7) is between its cancellation and its form: the screens stay closed,
+    // so its form opens on its screen.
+    in property <bool> correcting;
     in property <string> business-name;
     in property <bool> has-logo;
     in property <image> logo;
@@ -186,6 +189,7 @@ export component Shell inherits Rectangle {
                                 primary: key == root.current-screen;
                                 accessible-item-selectable: true;
                                 accessible-item-selected: key == root.current-screen;
+                                enabled: !root.correcting;
                                 clicked => {
                                     root.current-screen = key;
                                     root.navigate(key);
