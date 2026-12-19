@@ -137,7 +137,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T26 | Ajustes de inventario, activos fijos y apertura | [#101](https://github.com/DanielS0720/GridFlow/pull/101) | ✅ |
 | T27 | Operaciones: lista, detalle, cancelar y "Corregir" | [#102](https://github.com/DanielS0720/GridFlow/pull/102) | ✅ |
 | T28 | Tablero: KPIs y Sankey del mes con detalle al pasar el mouse | [#103](https://github.com/DanielS0720/GridFlow/pull/103) | ✅ |
-| T29 | Reportes: ver y descargar | — | ✅ |
+| T29 | Reportes: ver y descargar | [#104](https://github.com/DanielS0720/GridFlow/pull/104) | ✅ |
 | T30 | Configuración I: negocio, marca, logo, moneda, impuestos, régimen y tipo de cambio | — | 📝 |
 | T31 | Configuración II: cierre de periodo, usuarios, contraseña del dueño y el panel "Mi cuenta" (sesiones propias y preferencias de la app, para todos los roles) | — | 📝 |
 | T32 | Respaldo, sesiones y mudanza a un servidor desde la app (Q1, Q2, Q4) | — | 📝 |
