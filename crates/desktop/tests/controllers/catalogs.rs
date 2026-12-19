@@ -80,7 +80,7 @@ async fn product(client: &ApiClient, id: Uuid) -> ProductDto {
         .unwrap()
 }
 
-fn invalid(error: SaveError) -> Vec<(&'static str, String)> {
+fn invalid(error: SaveError) -> Vec<(String, String)> {
     match error {
         SaveError::Invalid(errors) => errors.0.into_iter().collect(),
         SaveError::Failed(other) => panic!("expected form errors, got {other:?}"),
@@ -218,13 +218,13 @@ async fn duplicate_sku_shows_sku_taken() {
     again.sku = "cab-1".into();
     again.name = "Another cable".into();
     let errors = invalid(create_product(client, &again).await.unwrap_err());
-    assert_eq!(errors, vec![("sku", "sku_taken".to_owned())]);
+    assert_eq!(errors, vec![("sku".to_owned(), "sku_taken".to_owned())]);
 
     let mut same_name = cable();
     same_name.sku = "CAB-2".into();
     same_name.name = "usb CABLE".into();
     let errors = invalid(create_product(client, &same_name).await.unwrap_err());
-    assert_eq!(errors, vec![("name", "name_taken".to_owned())]);
+    assert_eq!(errors, vec![("name".to_owned(), "name_taken".to_owned())]);
 
     let empty = ProductForm {
         kind: ProductKind::Service,
@@ -235,9 +235,9 @@ async fn duplicate_sku_shows_sku_taken() {
     assert_eq!(
         errors,
         vec![
-            ("name", "required".to_owned()),
-            ("serial_tracked", "service_no_serial".to_owned()),
-            ("unit", "required".to_owned()),
+            ("name".to_owned(), "required".to_owned()),
+            ("serial_tracked".to_owned(), "service_no_serial".to_owned()),
+            ("unit".to_owned(), "required".to_owned()),
         ]
     );
     assert_eq!(client.products().await.unwrap().products.len(), 1);
@@ -254,7 +254,10 @@ async fn duplicate_sku_shows_sku_taken() {
         .await
         .unwrap_err(),
     );
-    assert_eq!(errors, vec![("currency", "invalid_currency".to_owned())]);
+    assert_eq!(
+        errors,
+        vec![("currency".to_owned(), "invalid_currency".to_owned())]
+    );
 
     books.close().await;
 }

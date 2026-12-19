@@ -7,10 +7,11 @@ import { ModeScreen } from "screens/mode.slint";
 import { SetupScreen, SetupErrors } from "screens/setup.slint";
 import { LoginScreen } from "screens/login.slint";
 import { IncompatibleScreen, UnreachableScreen } from "screens/incompatible.slint";
-import { Shell } from "screens/shell.slint";
+import { Shell, PostedWarning } from "screens/shell.slint";
 import { Catalogs, CatalogErrors } from "screens/catalogs.slint";
+import { Documents, DocumentErrors, DocumentLine } from "screens/documents.slint";
 
-export { Theme, Messages, Help, AboutWindow, SetupErrors, Catalogs, CatalogErrors }
+export { Theme, Messages, Help, AboutWindow, SetupErrors, Catalogs, CatalogErrors, Documents, DocumentErrors, DocumentLine, PostedWarning }
 
 // Which part of the startup flow the window shows.
 export enum StartupScreen {
@@ -93,6 +94,7 @@ export component AppWindow inherits Window {
     in-out property <string> preferences-folder;
     in-out property <string> toast-code;
     in-out property <string> toast-detail;
+    in-out property <[PostedWarning]> warnings;
     callback navigate(string);
     callback switch-language(string);
     callback open-my-account();
@@ -205,6 +207,7 @@ export component AppWindow inherits Window {
         preferences-folder: root.preferences-folder;
         toast-code <=> root.toast-code;
         toast-detail: root.toast-detail;
+        warnings <=> root.warnings;
         navigate(key) => {
             root.navigate(key);
         }

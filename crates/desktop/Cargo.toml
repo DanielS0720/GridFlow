@@ -18,6 +18,7 @@ name = "gridflow"
 path = "src/main.rs"
 
 [dependencies]
+chrono = { workspace = true, features = ["clock"] }
 directories = "6.0"
 gridflow-api = { path = "../api" }
 gridflow-client = { path = "../client" }

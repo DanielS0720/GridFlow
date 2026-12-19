@@ -67,6 +67,21 @@ export global Messages {
         if code == "name_taken" {
             return @tr("That name is already taken.");
         }
+        if code == "insufficient_stock" || code == "insufficient_stock_at_date" {
+            return @tr("There is not enough stock: {}", fallback);
+        }
+        if code == "serial_unavailable_at_date" {
+            return @tr("A serial number was not in stock on that date: {}", fallback);
+        }
+        if code == "serial_unavailable" {
+            return @tr("A serial number is not in stock: it is unknown, already sold or written off.");
+        }
+        if code == "serial_taken" {
+            return @tr("A unit with that serial number is already in stock or sold.");
+        }
+        if code == "period_closed" {
+            return @tr("That date is in a closed period. Use a later date.");
+        }
         if code == "not_found" {
             return @tr("This item no longer exists. Refresh the list.");
         }
@@ -133,6 +148,51 @@ export global Messages {
         }
         if code == "service_no_serial" {
             return @tr("A service has no units, so it cannot be tracked by serial number.");
+        }
+        if code == "invalid_date" {
+            return @tr("Write the date as YYYY-MM-DD, such as 2026-03-10.");
+        }
+        if code == "invalid_quantity" {
+            return @tr("Write the quantity as a number with up to 3 decimals, such as 2 or 1.5.");
+        }
+        if code == "invalid_rate" {
+            return @tr("Write the rate as a number with up to 6 decimals, such as 17.5.");
+        }
+        if code == "memo_too_long" {
+            return @tr("Use at most {} characters.", 500);
+        }
+        if code == "due_before_date" {
+            return @tr("The due date cannot be before the date.");
+        }
+        if code == "no_lines" {
+            return @tr("Add at least one line.");
+        }
+        if code == "too_many_lines" {
+            return @tr("A document takes at most {} lines.", 200);
+        }
+        if code == "whole_quantity" {
+            return @tr("A product tracked by serial number takes whole units.");
+        }
+        if code == "serial_count" {
+            return @tr("Write one serial number per unit.");
+        }
+        if code == "no_serials" {
+            return @tr("This product is not tracked by serial number.");
+        }
+        if code == "serial_repeated" {
+            return @tr("A serial number is repeated.");
+        }
+        if code == "serial_too_long" {
+            return @tr("Each serial number takes at most {} characters.", 64);
+        }
+        if code == "insufficient_stock" || code == "insufficient_stock_at_date" {
+            return @tr("There is not enough stock for this quantity.");
+        }
+        if code == "serial_taken" || code == "serial_unavailable" || code == "serial_unavailable_at_date" {
+            return @tr("Check the serial numbers of this line.");
+        }
+        if code == "period_closed" {
+            return @tr("This date is in a closed period.");
         }
         return @tr("This value is not valid.");
     }
@@ -293,6 +353,24 @@ export global Messages {
         if key == "no" {
             return @tr("No");
         }
+        if key == "choose_product" {
+            return @tr("Choose a product");
+        }
+        if key == "no_contact" {
+            return @tr("No contact");
+        }
+        if key == "exempt" {
+            return @tr("Exempt");
+        }
+        if key == "paid_now" {
+            return @tr("Paid now");
+        }
+        if key == "on_credit" {
+            return @tr("On credit");
+        }
+        if key == "active" {
+            return @tr("Active");
+        }
         if key == "no_category" {
             return @tr("No category");
         }
@@ -308,6 +386,12 @@ export global Messages {
     pure public function warning-text(code: string, fallback: string) -> string {
         if code == "serial_suggested" {
             return @tr("Products whose unit cost is above the serial number threshold should be tracked by serial number. GridFlow suggests it when you record the purchase.");
+        }
+        if code == "negative_balance" {
+            return @tr("The money account {} is now below zero. It was recorded anyway; check the account.", fallback);
+        }
+        if code == "rate_deviation" {
+            return @tr("The exchange rate is more than 10% away from the last one recorded. It was recorded anyway; check that it is right.");
         }
         return fallback;
     }

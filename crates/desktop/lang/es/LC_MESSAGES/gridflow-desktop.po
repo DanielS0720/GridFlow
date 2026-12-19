@@ -668,3 +668,174 @@ msgstr "Este elemento ya no existe. Actualiza la lista."
 
 msgid "{} (inactive)"
 msgstr "{} (inactiva)"
+
+msgid "There is not enough stock: {}"
+msgstr "No hay existencias suficientes: {}"
+
+msgid "A serial number was not in stock on that date: {}"
+msgstr "Un número de serie no estaba en existencia en esa fecha: {}"
+
+msgid "A serial number is not in stock: it is unknown, already sold or written off."
+msgstr "Un número de serie no está en existencia: no se conoce, ya se vendió o se dio de baja."
+
+msgid "A unit with that serial number is already in stock or sold."
+msgstr "Ya hay una pieza con ese número de serie en existencia o vendida."
+
+msgid "That date is in a closed period. Use a later date."
+msgstr "Esa fecha está en un periodo cerrado. Usa una fecha posterior."
+
+msgid "Write the date as YYYY-MM-DD, such as 2026-03-10."
+msgstr "Escribe la fecha como AAAA-MM-DD, por ejemplo 2026-03-10."
+
+msgid "Write the quantity as a number with up to 3 decimals, such as 2 or 1.5."
+msgstr "Escribe la cantidad como un número con hasta 3 decimales, por ejemplo 2 o 1.5."
+
+msgid "Write the rate as a number with up to 6 decimals, such as 17.5."
+msgstr "Escribe el tipo de cambio como un número con hasta 6 decimales, por ejemplo 17.5."
+
+msgid "The due date cannot be before the date."
+msgstr "El vencimiento no puede ser antes de la fecha."
+
+msgid "Add at least one line."
+msgstr "Agrega al menos una línea."
+
+msgid "A document takes at most {} lines."
+msgstr "Un documento admite como máximo {} líneas."
+
+msgid "A product tracked by serial number takes whole units."
+msgstr "Un producto con número de serie solo admite piezas enteras."
+
+msgid "Write one serial number per unit."
+msgstr "Escribe un número de serie por pieza."
+
+msgid "This product is not tracked by serial number."
+msgstr "Este producto no lleva número de serie."
+
+msgid "A serial number is repeated."
+msgstr "Hay un número de serie repetido."
+
+msgid "Each serial number takes at most {} characters."
+msgstr "Cada número de serie admite como máximo {} caracteres."
+
+msgid "There is not enough stock for this quantity."
+msgstr "No hay existencias suficientes para esta cantidad."
+
+msgid "Check the serial numbers of this line."
+msgstr "Revisa los números de serie de esta línea."
+
+msgid "This date is in a closed period."
+msgstr "Esta fecha está en un periodo cerrado."
+
+msgid "Choose a product"
+msgstr "Elige un producto"
+
+msgid "No contact"
+msgstr "Sin contacto"
+
+msgid "Exempt"
+msgstr "Exento"
+
+msgid "Paid now"
+msgstr "De contado"
+
+msgid "On credit"
+msgstr "A crédito"
+
+msgid "The money account {} is now below zero. It was recorded anyway; check the account."
+msgstr "La cuenta de dinero {} quedó por debajo de cero. Se registró de todos modos; revisa la cuenta."
+
+msgid "The exchange rate is more than 10% away from the last one recorded. It was recorded anyway; check that it is right."
+msgstr "El tipo de cambio se aleja más de 10 % del último registrado. Se registró de todos modos; revisa que sea correcto."
+
+msgid "Date"
+msgstr "Fecha"
+
+msgid "Exchange rate to {}"
+msgstr "Tipo de cambio a {}"
+
+msgid "Payment"
+msgstr "Pago"
+
+msgid "Money account"
+msgstr "Cuenta de dinero"
+
+msgid "Amount paid, if the account is in {}"
+msgstr "Monto pagado, si la cuenta está en {}"
+
+msgid "Due date"
+msgstr "Vencimiento"
+
+msgid "Memo"
+msgstr "Concepto"
+
+msgid "Lines"
+msgstr "Líneas"
+
+msgid "Cost of sale: FIFO"
+msgstr "Costo de venta: PEPS"
+
+msgid "VAT"
+msgstr "IVA"
+
+msgid "Product, line {}"
+msgstr "Producto, línea {}"
+
+msgid "Quantity"
+msgstr "Cantidad"
+
+msgid "Quantity, line {}"
+msgstr "Cantidad, línea {}"
+
+msgid "Unit price before VAT"
+msgstr "Precio unitario sin IVA"
+
+msgid "Unit price, line {}"
+msgstr "Precio unitario, línea {}"
+
+msgid "VAT, line {}"
+msgstr "IVA, línea {}"
+
+msgid "Remove"
+msgstr "Quitar"
+
+msgid "Remove line {}"
+msgstr "Quitar línea {}"
+
+msgid "Serial numbers, one per unit, separated by commas"
+msgstr "Números de serie, uno por pieza, separados por comas"
+
+msgid "Serial numbers, line {}"
+msgstr "Números de serie, línea {}"
+
+msgid "Add line"
+msgstr "Agregar línea"
+
+msgid "Subtotal"
+msgstr "Subtotal"
+
+msgid "Total"
+msgstr "Total"
+
+msgid "Clear"
+msgstr "Limpiar"
+
+msgid "Post sale"
+msgstr "Registrar venta"
+
+msgid "Post purchase"
+msgstr "Registrar compra"
+
+msgid "Latest sales"
+msgstr "Últimas ventas"
+
+msgid "Latest purchases"
+msgstr "Últimas compras"
+
+msgid "No sales recorded yet."
+msgstr "Aún no hay ventas registradas."
+
+msgid "No purchases recorded yet."
+msgstr "Aún no hay compras registradas."
+
+msgid "Dismiss warnings"
+msgstr "Cerrar avisos"
