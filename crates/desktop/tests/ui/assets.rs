@@ -139,6 +139,22 @@ fn in_view(app: &AppWindow, label: &str) {
 }
 
 fn signed_in(books: &Books) -> (AppWindow, gridflow_desktop::controller::Controller) {
+    signed_in_with(books, None)
+}
+
+fn signed_in_with(
+    books: &Books,
+    banxico_url: Option<String>,
+) -> (AppWindow, gridflow_desktop::controller::Controller) {
+    let secrets = Arc::new(MemoryStore::new());
+    if banxico_url.is_some() {
+        gridflow_desktop::secrets::SecretStore::set(
+            secrets.as_ref(),
+            gridflow_desktop::secrets::BANXICO_TOKEN_KEY,
+            "stub-token",
+        )
+        .unwrap();
+    }
     let app = AppWindow::new().unwrap();
     app.show().unwrap();
     let prefs = Prefs {
@@ -147,12 +163,13 @@ fn signed_in(books: &Books) -> (AppWindow, gridflow_desktop::controller::Control
         }),
         ..Prefs::default()
     };
-    let controller = gridflow_desktop::controller::Controller::install(
+    let controller = gridflow_desktop::controller::Controller::install_with_banxico_url(
         &app,
         books.bridge.clone(),
         books.paths.clone(),
         prefs,
-        Some(Arc::new(MemoryStore::new())),
+        Some(secrets),
+        banxico_url,
     );
     wait_for(&app, StartupScreen::Login);
     fill(&app, "User name", "daniel");
@@ -188,6 +205,10 @@ fn opening_wizard_keeps_its_actions_in_view_and_posts() {
         in_view(&app, "Add line");
         wizard.invoke_choose_line("money".into(), 0, "account".into(), 1);
         wizard.invoke_edit_line("money".into(), 0, "amount".into(), "15,000.00".into());
+        press(&app, "Clear");
+        in_view(&app, "Clear everything");
+        press(&app, "Keep the opening");
+        assert_eq!(wizard.get_money().row_data(0).unwrap().amount, "15,000.00");
 
         for step in 1..=4 {
             press(&app, "Next");
@@ -215,6 +236,9 @@ fn opening_wizard_keeps_its_actions_in_view_and_posts() {
         wait_until(&app, |app| app.global::<OpeningWizard>().get_exists());
         assert_eq!(wizard.get_errors().form, "opening_exists");
         assert_eq!(wizard.get_errors().form_help, "opening");
+        press(&app, "Clear");
+        press(&app, "Clear everything");
+        assert_eq!(wizard.get_money().row_data(0).unwrap().amount, "");
 
         controller.shutdown();
     });
@@ -246,6 +270,19 @@ fn shrinkage_and_assets_keep_their_post_actions_in_view() {
         });
         assert_eq!(adjustments.get_posted_cost(), "200.00");
         assert_eq!(adjustments.get_lines().row_data(0).unwrap().quantity, "");
+        adjustments.set_kind_index(1);
+        adjustments.invoke_edited("kind".into());
+        adjustments.set_direction_index(1);
+        adjustments.invoke_edited("direction".into());
+        adjustments.invoke_choose_product(0, 1);
+        adjustments.invoke_edit_line(0, "quantity".into(), "1".into());
+        adjustments.invoke_edit_line(0, "value".into(), "250.00".into());
+        press(&app, "Post adjustment");
+        wait_until(&app, |app| {
+            app.global::<Adjustments>().get_recent_rows().row_count() == 2
+        });
+        assert_eq!(adjustments.get_posted_cost(), "");
+        assert_eq!(adjustments.get_posted_value(), "250.00");
 
         press(&app, "Fixed assets");
         wait_until(&app, |app| {
@@ -263,7 +300,7 @@ fn shrinkage_and_assets_keep_their_post_actions_in_view() {
         wait_until(&app, |app| {
             app.global::<FixedAssets>().get_asset_rows().row_count() == 1
         });
-        assert_eq!(assets.get_asset_names().row_count(), 1);
+        assert_eq!(assets.get_asset_names().row_count(), 2);
 
         assets.set_mode_index(1);
         assets.invoke_edited("mode".into());
@@ -272,14 +309,111 @@ fn shrinkage_and_assets_keep_their_post_actions_in_view() {
         assets.set_outcome_index(1);
         assets.invoke_edited("outcome".into());
         assert!(!assets.get_sold());
+        assert_eq!(assets.get_asset_index(), 0);
+        press(&app, "Post disposal");
+        wait_until(&app, |app| {
+            app.global::<FixedAssets>().get_disposal_errors().asset == "required"
+        });
+        assets.set_asset_index(1);
+        assets.invoke_edited("asset".into());
         press(&app, "Post disposal");
         wait_until(&app, |app| app.global::<FixedAssets>().get_has_result());
         assert!(!assets.get_result_gain());
         assert_eq!(assets.get_result_amount(), "300,000.00");
         assert_eq!(assets.get_result_asset(), "Camioneta");
         wait_until(&app, |app| {
-            app.global::<FixedAssets>().get_asset_names().row_count() == 0
+            app.global::<FixedAssets>().get_asset_names().row_count() == 1
         });
+
+        controller.shutdown();
+    });
+}
+
+fn fix_stub(books: &Books) -> String {
+    books.bridge.block_on(async {
+        let router = axum::Router::new().route(
+            "/v1/series/SF43718/datos/{from}/{to}",
+            axum::routing::get(
+                |axum::extract::Path((_, to)): axum::extract::Path<(String, String)>| async move {
+                    let day = chrono::NaiveDate::parse_from_str(&to, "%Y-%m-%d")
+                        .unwrap()
+                        .format("%d/%m/%Y")
+                        .to_string();
+                    axum::Json(serde_json::json!({
+                        "bmx": { "series": [{
+                            "idSerie": "SF43718",
+                            "titulo": "FIX",
+                            "datos": [{ "fecha": day, "dato": "17.1234" }]
+                        }] }
+                    }))
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        format!("http://{address}/v1")
+    })
+}
+
+#[test]
+fn foreign_asset_and_opening_rates_suggest_the_fix() {
+    on_ui_thread(|| {
+        let books = books(false);
+        let url = fix_stub(&books);
+        let (app, controller) = signed_in_with(&books, Some(url));
+
+        press(&app, "Fixed assets");
+        wait_until(&app, |app| {
+            app.global::<FixedAssets>().get_category_names().row_count() == 5
+        });
+        let assets = app.global::<FixedAssets>();
+        assets.set_currency("USD".into());
+        assets.invoke_edited("currency".into());
+        assert!(assets.get_foreign());
+        wait_until(&app, |app| {
+            app.global::<FixedAssets>().get_rate() == "17.123400"
+        });
+        assets.set_rate("18.00".into());
+        assets.invoke_edited("rate".into());
+        assets.set_date("2026-03-10".into());
+        assets.invoke_edited("date".into());
+        assert_eq!(assets.get_rate(), "18.00");
+        assets.set_rate("".into());
+        assets.invoke_edited("rate".into());
+        assets.set_date("2026-03-11".into());
+        assets.invoke_edited("date".into());
+        wait_until(&app, |app| {
+            app.global::<FixedAssets>().get_rate() == "17.123400"
+        });
+
+        press(&app, "Opening balances");
+        wait_until(&app, |app| {
+            app.global::<OpeningWizard>()
+                .get_currency_names()
+                .row_count()
+                == 11
+        });
+        let wizard = app.global::<OpeningWizard>();
+        wizard.invoke_go(2);
+        assert_eq!(wizard.get_items().row_data(0).unwrap().currency, "MXN");
+        wizard.invoke_choose_line("items".into(), 0, "currency".into(), 1);
+        let line = wizard.get_items().row_data(0).unwrap();
+        assert_eq!((line.currency.as_str(), line.foreign), ("USD", true));
+        wait_until(&app, |app| {
+            app.global::<OpeningWizard>()
+                .get_items()
+                .row_data(0)
+                .unwrap()
+                .rate
+                == "17.123400"
+        });
+        wizard.invoke_edit_line("items".into(), 0, "rate".into(), "18.00".into());
+        wizard.set_date("2026-02-28".into());
+        wizard.invoke_edited("date".into());
+        assert_eq!(wizard.get_items().row_data(0).unwrap().rate, "18.00");
 
         controller.shutdown();
     });

@@ -51,7 +51,7 @@ export global Adjustments {
     in-out property <[AdjustmentLine]> lines;
     in-out property <AdjustmentErrors> errors;
     // The last adjustment recorded on this screen: the cost that left the stock and the value
-    // that came in, formatted; empty before the first one.
+    // that came in, formatted; each is empty when there is none (a surplus moves no cost out).
     in-out property <string> posted-cost;
     in-out property <string> posted-value;
     in-out property <[[StandardListViewItem]]> recent-rows;
@@ -172,6 +172,8 @@ export struct OpeningMoneyLine {
     account-index: int,
     amount: string,
     rate: string,
+    // The rate holds the FIX suggested for the opening date, untouched by the user.
+    rate-suggested: bool,
     // The account's currency, and whether it is not the base currency (it then takes a rate).
     currency: string,
     foreign: bool,
@@ -201,11 +203,16 @@ export struct OpeningItemLine {
     kind-index: int,
     // In `OpeningWizard.contact-names`: 0 is "Choose a contact".
     contact-index: int,
+    // In `OpeningWizard.currency-names`: the base currency first.
+    currency-index: int,
+    // The chosen currency's code.
     currency: string,
     // The currency is not the base currency: the line takes a rate.
     foreign: bool,
     amount: string,
     rate: string,
+    // The rate holds the FIX suggested for the opening date, untouched by the user.
+    rate-suggested: bool,
     // The VAT in the amount still pending, in the base currency.
     vat: string,
     due-date: string,
@@ -258,6 +265,8 @@ export global OpeningWizard {
     in-out property <[string]> contact-names;
     in-out property <[string]> item-kind-names;
     in-out property <[string]> category-names;
+    // The currencies an open item can be in: the base currency first.
+    in-out property <[string]> currency-names;
     in-out property <[OpeningMoneyLine]> money;
     in-out property <[OpeningStockLine]> stock;
     in-out property <[OpeningItemLine]> items;
@@ -286,7 +295,8 @@ export global OpeningWizard {
     callback remove-line(string, int);
     // List, line `row`, field, new text.
     callback edit-line(string, int, string, string);
-    // List, line `row`, drop-down (`account`, `product`, `kind`, `contact`, `category`), index.
+    // List, line `row`, drop-down (`account`, `product`, `kind`, `contact`, `currency`,
+    // `category`), index.
     callback choose-line(string, int, string, int);
     callback post();
     callback clear();
@@ -521,8 +531,8 @@ export component AdjustmentScreen inherits VerticalLayout {
     VerticalLayout {
         padding-right: Theme.spacing-l;
         spacing: Theme.spacing-s;
-        if Adjustments.posted-cost != "": Text {
-            text: Adjustments.posted-value == "" ? @tr("Recorded: {} {} left the stock at cost.", Adjustments.posted-cost, Adjustments.base-currency) : @tr("Recorded: {} {} left the stock at cost and {} {} came in.", Adjustments.posted-cost, Adjustments.base-currency, Adjustments.posted-value, Adjustments.base-currency);
+        if Adjustments.posted-cost != "" || Adjustments.posted-value != "": Text {
+            text: Adjustments.posted-cost == "" ? @tr("Recorded: {} {} came into the stock.", Adjustments.posted-value, Adjustments.base-currency) : Adjustments.posted-value == "" ? @tr("Recorded: {} {} left the stock at cost.", Adjustments.posted-cost, Adjustments.base-currency) : @tr("Recorded: {} {} left the stock at cost and {} {} came in.", Adjustments.posted-cost, Adjustments.base-currency, Adjustments.posted-value, Adjustments.base-currency);
             wrap: word-wrap;
         }
         if Adjustments.errors.form != "": FormMessage {
@@ -967,6 +977,9 @@ component OpeningMoneyStep inherits VerticalLayout {
                     OpeningWizard.edit-line("money", row, "rate", text);
                 }
             }
+            if line.foreign: HelpButton {
+                topic: "fix_rate";
+            }
             RemoveButton {
                 line-number: row + 1;
                 enabled: !root.busy;
@@ -1110,19 +1123,19 @@ component OpeningItemsStep inherits VerticalLayout {
                     OpeningWizard.choose-line("items", row, "contact", self.current-index);
                 }
             }
-            LineEdit {
+            ComboBox {
                 horizontal-stretch: 1;
-                text: line.currency;
-                placeholder-text: @tr("Currency");
+                model: OpeningWizard.currency-names;
+                current-index: line.currency-index;
                 accessible-label: @tr("Currency, line {}", row + 1);
-                edited(text) => {
-                    OpeningWizard.edit-line("items", row, "currency", text);
+                selected => {
+                    OpeningWizard.choose-line("items", row, "currency", self.current-index);
                 }
             }
             LineEdit {
                 horizontal-stretch: 2;
                 text: line.amount;
-                placeholder-text: @tr("Amount owed");
+                placeholder-text: @tr("Amount owed in {}", line.currency);
                 accessible-label: @tr("Amount owed, line {}", row + 1);
                 edited(text) => {
                     OpeningWizard.edit-line("items", row, "amount", text);
@@ -1146,6 +1159,9 @@ component OpeningItemsStep inherits VerticalLayout {
                 edited(text) => {
                     OpeningWizard.edit-line("items", row, "rate", text);
                 }
+            }
+            if line.foreign: HelpButton {
+                topic: "fix_rate";
             }
             LineEdit {
                 horizontal-stretch: 2;
@@ -1357,6 +1373,8 @@ export component OpeningScreen inherits VerticalLayout {
     in property <bool> busy;
 
     property <int> last-step: 4;
+    // Clear was pressed: the wizard asks before it empties every step.
+    property <bool> confirming-clear;
 
     spacing: Theme.spacing-m;
 
@@ -1457,6 +1475,32 @@ export component OpeningScreen inherits VerticalLayout {
                 topic: OpeningWizard.errors.form-help;
             }
         }
+        if root.confirming-clear: HorizontalLayout {
+            spacing: Theme.spacing-s;
+            Text {
+                text: @tr("Clear the whole opening? The lines of every step are emptied.");
+                font-weight: 700;
+                wrap: word-wrap;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: @tr("Keep the opening");
+                accessible-label: self.text;
+                clicked => {
+                    root.confirming-clear = false;
+                }
+            }
+            Button {
+                text: @tr("Clear everything");
+                accessible-label: self.text;
+                enabled: !root.busy;
+                clicked => {
+                    root.confirming-clear = false;
+                    OpeningWizard.clear();
+                }
+            }
+        }
         HorizontalLayout {
             spacing: Theme.spacing-s;
             if OpeningWizard.step < root.last-step: Button {
@@ -1475,7 +1519,7 @@ export component OpeningScreen inherits VerticalLayout {
                 accessible-label: self.text;
                 enabled: !root.busy;
                 clicked => {
-                    OpeningWizard.clear();
+                    root.confirming-clear = true;
                 }
             }
             Button {

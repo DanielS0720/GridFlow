@@ -446,6 +446,15 @@ async fn opening_with_all_four_parts() {
                 vat_pending: "80.00".into(),
                 due_date: String::new(),
             },
+            OpeningItemForm {
+                kind: OpenItemKind::Receivable,
+                contact_id: Some(customer),
+                currency: "USD".into(),
+                amount: "100.00".into(),
+                rate: "17.50".into(),
+                vat_pending: "1,750.01".into(),
+                due_date: String::new(),
+            },
         ],
         assets: vec![OpeningAssetForm {
             name: "Camioneta".into(),
@@ -460,6 +469,11 @@ async fn opening_with_all_four_parts() {
     let products = books.products().await;
     let errors = form.to_request(mxn(), &accounts, &products).unwrap_err();
     assert_eq!(errors.get("assets[0].accumulated"), Some("exceeds_cost"));
+    assert_eq!(
+        errors.get("open_items[2].vat_pending"),
+        Some("vat_above_amount")
+    );
+    form.open_items[2].vat_pending = "241.38".into();
     form.assets[0].accumulated = "75,000.00".into();
     form.stock[1].serials.pop();
     let errors = form.to_request(mxn(), &accounts, &products).unwrap_err();
@@ -468,7 +482,11 @@ async fn opening_with_all_four_parts() {
 
     let request = form.to_request(mxn(), &accounts, &products).unwrap();
     assert_eq!(request.money.len(), 2);
-    assert_eq!(request.receivables.len(), 1);
+    assert_eq!(request.receivables.len(), 2);
+    assert_eq!(request.receivables[1].currency, "USD");
+    assert_eq!(request.receivables[1].amount, 10_000);
+    assert_eq!(request.receivables[1].rate.as_deref(), Some("17.50"));
+    assert_eq!(request.receivables[1].vat_pending_base, 24_138);
     assert_eq!(request.payables.len(), 1);
     let serials = request.inventory[1].serials.as_ref().unwrap();
     assert_eq!(serials[0].cost_base + serials[1].cost_base, 300_001);
@@ -480,9 +498,25 @@ async fn opening_with_all_four_parts() {
     assert_eq!(stocked.on_hand.to_string(), "10");
     assert_eq!(stocked.stock_value_base, 250_000);
     assert_eq!(books.product(phone).await.stock_value_base, 300_001);
+    let mut receivables = books
+        .client
+        .open_items(&OpenItemsQuery {
+            kind: OpenItemKind::Receivable,
+            open: true,
+        })
+        .await
+        .unwrap()
+        .open_items
+        .into_iter()
+        .map(|item| (item.currency, item.outstanding, item.outstanding_base))
+        .collect::<Vec<_>>();
+    receivables.sort();
     assert_eq!(
-        books.outstanding(OpenItemKind::Receivable).await,
-        vec![116_000]
+        receivables,
+        vec![
+            ("MXN".to_string(), 116_000, 116_000),
+            ("USD".to_string(), 10_000, 175_000),
+        ]
     );
     assert_eq!(books.outstanding(OpenItemKind::Payable).await, vec![58_000]);
     let assets = books.assets().await;

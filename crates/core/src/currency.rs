@@ -31,6 +31,9 @@ const KNOWN: [Currency; 11] = [
 ];
 
 impl Currency {
+    /// Every currency of the built-in list, in its order.
+    pub const ALL: &'static [Currency] = &KNOWN;
+
     /// Looks up a currency by its ISO 4217 code, ignoring ASCII case.
     pub fn parse(code: &str) -> Result<Currency, CoreError> {
         KNOWN
@@ -73,6 +76,14 @@ mod tests {
     #[test]
     fn parses_codes_case_insensitively() {
         assert_eq!(Currency::parse("mxn").unwrap().code(), "MXN");
+    }
+
+    #[test]
+    fn lists_every_known_currency_once() {
+        assert_eq!(Currency::ALL.len(), 11);
+        for currency in Currency::ALL {
+            assert_eq!(Currency::parse(currency.code()).unwrap(), *currency);
+        }
     }
 
     #[test]

@@ -25,8 +25,8 @@ use gridflow_api::routes::products::ProductDto;
 use gridflow_api::routes::purchases::PostedOperationResponse;
 use gridflow_client::{ApiClient, ClientError};
 use gridflow_core::{
-    AmountError, AssetCategory, Currency, Sign, SystemAccount, format_amount, format_percent_bp,
-    parse_percent_bp,
+    AmountError, AssetCategory, Currency, ExchangeRate, Money, Sign, SystemAccount, convert,
+    format_amount, format_percent_bp, parse_percent_bp,
 };
 use gridflow_store::{OpenItemKind, OperationKind, ProductKind};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, StandardListViewItem};
@@ -35,9 +35,10 @@ use uuid::Uuid;
 use super::catalogs::copy;
 use super::documents::{
     CheckedHeader, HeaderText, MAX_LINES, PaymentForm, PostError, PostedDocument, RECENT_LIMIT,
-    TaxChoice, check_header, check_serials, clean_serials, date_field, description_field, id_at,
-    index_of, is_serial_code, left_behind, line_count, line_key, memo_field, model, operation_rows,
-    parse_quantity, refusal, serial_line, split_serials, today, warning_notes,
+    RateGuard, TaxChoice, check_header, check_serials, clean_serials, date_field,
+    description_field, id_at, index_of, is_serial_code, left_behind, line_count, line_key,
+    memo_field, model, operation_rows, parse_quantity, refusal, serial_line, split_serials,
+    suggest_rate, today, warning_notes,
 };
 use super::settlements::{account_field, rate_field};
 use super::startup::FormErrors;
@@ -931,9 +932,16 @@ impl OpeningForm {
                     Sign::NonNegative,
                 )
             };
-            if let (Some(amount), Some(vat)) = (amount, vat)
-                && currency == Some(base)
-                && vat > amount
+            let value_base = match (currency, amount, &rate) {
+                (Some(currency), Some(amount), None) if currency == base => Some(amount),
+                (Some(currency), Some(amount), Some(rate)) => ExchangeRate::parse(rate)
+                    .ok()
+                    .and_then(|rate| convert(Money::new(amount, currency), rate, base).ok())
+                    .map(|value| value.minor),
+                _ => None,
+            };
+            if let (Some(value_base), Some(vat)) = (value_base, vat)
+                && vat > value_base
             {
                 errors.add(key("vat_pending"), "vat_above_amount");
             }
@@ -1133,10 +1141,13 @@ pub(super) struct AssetData {
     account_ids: Vec<Uuid>,
     /// The ids behind the proceeds drop-down: the active accounts in the base currency.
     proceeds_ids: Vec<Uuid>,
-    /// The ids behind the asset drop-down of a disposal: the active assets.
+    /// The ids behind the asset drop-down of a disposal after its first entry ("Choose an
+    /// asset"): the active assets.
     asset_ids: Vec<Uuid>,
     /// The VAT choices, in order.
     taxes: Vec<TaxChoice>,
+    /// Which exchange rate suggestion may still fill the purchase's rate.
+    rate: RateGuard,
     generation: u64,
 }
 
@@ -1151,7 +1162,21 @@ pub(super) struct OpeningData {
     account_ids: Vec<Uuid>,
     product_ids: Vec<Uuid>,
     contact_ids: Vec<Uuid>,
+    /// Counts the opening dates: a rate suggested for an older date is dropped.
+    rate_epoch: u64,
     generation: u64,
+}
+
+/// The currencies of the open items' drop-down: the base currency first, then the others.
+fn item_currencies(base: Option<Currency>) -> Vec<Currency> {
+    base.into_iter()
+        .chain(
+            Currency::ALL
+                .iter()
+                .copied()
+                .filter(|currency| Some(*currency) != base),
+        )
+        .collect()
 }
 
 fn adjustment_errors(errors: &FormErrors) -> AdjustmentErrors {
@@ -1643,8 +1668,13 @@ impl Controller {
                             this.new_adjustment(&app);
                             this.render_adjustments(&app);
                             let adjustments = app.global::<Adjustments>();
-                            adjustments
-                                .set_posted_cost(format_amount(posted.cost_base, base).into());
+                            adjustments.set_posted_cost(
+                                if posted.cost_base > 0 || posted.value_base == 0 {
+                                    format_amount(posted.cost_base, base).into()
+                                } else {
+                                    SharedString::new()
+                                },
+                            );
                             adjustments.set_posted_value(if posted.value_base > 0 {
                                 format_amount(posted.value_base, base).into()
                             } else {
@@ -1756,15 +1786,21 @@ impl Controller {
     }
 
     pub(super) fn leave_fixed_assets(&self) {
-        self.lock().fixed_assets.generation += 1;
+        let mut inner = self.lock();
+        inner.fixed_assets.generation += 1;
+        inner.fixed_assets.rate.invalidate();
     }
 
     pub(super) fn reset_fixed_assets(&self, app: &AppWindow) {
         {
             let mut inner = self.lock();
-            let generation = inner.fixed_assets.generation + 1;
-            inner.fixed_assets = AssetData {
+            let data = &mut inner.fixed_assets;
+            let generation = data.generation + 1;
+            let mut rate = std::mem::take(&mut data.rate);
+            rate.invalidate();
+            *data = AssetData {
                 generation,
+                rate,
                 ..AssetData::default()
             };
         }
@@ -1789,6 +1825,7 @@ impl Controller {
     /// Puts a new asset purchase on the form: today, in the base currency, on credit, a
     /// computer at its suggested rate, in service today.
     fn new_asset(&self, app: &AppWindow) {
+        self.lock().fixed_assets.rate.invalidate();
         let base = self.base_currency().map(|base| base.code()).unwrap_or("");
         let assets = app.global::<FixedAssets>();
         assets.set_base_currency(base.into());
@@ -1813,7 +1850,7 @@ impl Controller {
         assets.set_errors(AssetErrors::default());
     }
 
-    /// Puts a new disposal on the form: today, sold, no asset chosen yet.
+    /// Puts a new disposal on the form: today, sold, no asset chosen yet ("Choose an asset").
     fn new_disposal(&self, app: &AppWindow) {
         let assets = app.global::<FixedAssets>();
         assets.set_asset_index(0);
@@ -1851,7 +1888,7 @@ impl Controller {
         let contact = id_at(&data.contact_ids, assets.get_contact_index(), 1);
         let account = id_at(&data.account_ids, assets.get_account_index(), 0);
         let proceeds = id_at(&data.proceeds_ids, assets.get_proceeds_index(), 0);
-        let asset = id_at(&data.asset_ids, assets.get_asset_index(), 0);
+        let asset = id_at(&data.asset_ids, assets.get_asset_index(), 1);
         let tax = at(&data.taxes, assets.get_tax_index());
         let disposal_tax = at(&data.taxes, assets.get_disposal_tax_index());
 
@@ -1891,10 +1928,8 @@ impl Controller {
             .filter(|asset| asset.status == gridflow_store::AssetStatus::Active)
             .collect();
         data.asset_ids = disposable.iter().map(|asset| asset.id).collect();
-        let asset_names: Vec<SharedString> = disposable
-            .iter()
-            .map(|asset| asset.name.as_str().into())
-            .collect();
+        let mut asset_names = vec![label("choose_asset")];
+        asset_names.extend(disposable.iter().map(|asset| asset.name.as_str().into()));
         let tax_names: Vec<SharedString> = data
             .taxes
             .iter()
@@ -1929,7 +1964,7 @@ impl Controller {
             index_of(&data.contact_ids, contact, 1),
             index_of(&data.account_ids, account, 0),
             index_of(&data.proceeds_ids, proceeds, 0),
-            index_of(&data.asset_ids, asset, 0),
+            index_of(&data.asset_ids, asset, 1),
             tax.map_or(0, |tax| position(&data.taxes, &tax)),
             disposal_tax.map_or(0, |tax| position(&data.taxes, &tax)),
         );
@@ -2010,6 +2045,64 @@ impl Controller {
             assets.set_disposal_errors(DisposalErrors::default());
         }
         self.refresh_asset(&app);
+        match field {
+            "rate" => self.lock().fixed_assets.rate.typed(),
+            "currency" | "date" => self.ask_for_asset_rate(&app),
+            _ => {}
+        }
+    }
+
+    /// The purchase's currency or date changed: an untouched suggestion for the old ones is
+    /// emptied, and for a foreign currency with no rate typed the FIX of the date is suggested
+    /// (§7.2). It stays editable; an answer that comes back after the user typed a rate, changed
+    /// the currency or date again, or left the screen is dropped.
+    fn ask_for_asset_rate(&self, app: &AppWindow) {
+        let assets = app.global::<FixedAssets>();
+        let (request, shown) = {
+            let mut inner = self.lock();
+            let data = &mut inner.fixed_assets;
+            (data.rate.ask(), data.shown)
+        };
+        if request.clear_suggestion {
+            assets.set_rate("".into());
+        }
+        let Some(currency) = Self::asset_currency(app) else {
+            return;
+        };
+        let date = NaiveDate::parse_from_str(assets.get_date().trim(), "%Y-%m-%d");
+        let (true, Ok(date), true) = (shown, date, Some(currency) != self.base_currency()) else {
+            return;
+        };
+        if !assets.get_rate().trim().is_empty() {
+            return;
+        }
+        let Some((client, _, shell)) = self.signed_in() else {
+            return;
+        };
+        let this = self.clone();
+        self.bridge.spawn_ui(
+            async move { suggest_rate(&client, currency.code(), date).await },
+            move |rate| {
+                let Some(rate) = rate else {
+                    return;
+                };
+                if !this.is_current(shell) {
+                    return;
+                }
+                this.with_window(|app| {
+                    let assets = app.global::<FixedAssets>();
+                    let field = assets.get_rate();
+                    let accepted = {
+                        let mut inner = this.lock();
+                        let data = &mut inner.fixed_assets;
+                        data.shown && data.rate.accept(request.ticket, &field)
+                    };
+                    if accepted {
+                        assets.set_rate(rate.into());
+                    }
+                });
+            },
+        );
     }
 
     fn read_asset(&self, app: &AppWindow) -> Option<AssetForm> {
@@ -2058,7 +2151,7 @@ impl Controller {
             return None;
         }
         Some(DisposalForm {
-            asset_id: id_at(&data.asset_ids, assets.get_asset_index(), 0),
+            asset_id: id_at(&data.asset_ids, assets.get_asset_index(), 1),
             date: assets.get_disposal_date().into(),
             memo: assets.get_disposal_memo().into(),
             sold: assets.get_sold(),
@@ -2203,8 +2296,11 @@ impl Controller {
     pub(super) fn wire_opening(&self, app: &AppWindow) {
         let wizard = app.global::<OpeningWizard>();
         let this = self.clone();
-        wizard.on_edited(move |_| {
+        wizard.on_edited(move |field| {
             this.with_window(|app| app.global::<OpeningWizard>().set_posted(false));
+            if field == "date" {
+                this.opening_date_changed();
+            }
         });
         let this = self.clone();
         wizard.on_go(move |step| this.go_to_opening_step(step));
@@ -2292,15 +2388,19 @@ impl Controller {
     }
 
     pub(super) fn leave_opening(&self) {
-        self.lock().opening.generation += 1;
+        let mut inner = self.lock();
+        inner.opening.generation += 1;
+        inner.opening.rate_epoch += 1;
     }
 
     pub(super) fn reset_opening(&self, app: &AppWindow) {
         {
             let mut inner = self.lock();
-            let generation = inner.opening.generation + 1;
-            inner.opening = OpeningData {
+            let data = &mut inner.opening;
+            let (generation, rate_epoch) = (data.generation + 1, data.rate_epoch + 1);
+            *data = OpeningData {
                 generation,
+                rate_epoch,
                 ..OpeningData::default()
             };
         }
@@ -2311,6 +2411,7 @@ impl Controller {
         wizard.set_contact_names(ModelRc::default());
         wizard.set_item_kind_names(ModelRc::default());
         wizard.set_category_names(ModelRc::default());
+        wizard.set_currency_names(ModelRc::default());
         wizard.set_money(ModelRc::default());
         wizard.set_stock(ModelRc::default());
         wizard.set_items(ModelRc::default());
@@ -2340,7 +2441,8 @@ impl Controller {
     /// first step.
     fn new_opening(&self, app: &AppWindow) {
         let (base, closed_through) = {
-            let inner = self.lock();
+            let mut inner = self.lock();
+            inner.opening.rate_epoch += 1;
             match inner.session.as_ref() {
                 Some(session) => (
                     session.settings.base_currency.code(),
@@ -2349,8 +2451,11 @@ impl Controller {
                 None => ("", None),
             }
         };
-        let date = default_opening_date(closed_through, chrono::Local::now().date_naive())
-            .map(|date| date.to_string())
+        let date = today()
+            .parse()
+            .ok()
+            .and_then(|today| default_opening_date(closed_through, today))
+            .map(|date: NaiveDate| date.to_string())
             .unwrap_or_default();
         let wizard = app.global::<OpeningWizard>();
         wizard.set_base_currency(base.into());
@@ -2434,11 +2539,14 @@ impl Controller {
                 line
             })
             .collect();
+        let currencies = item_currencies(base);
         let items: Vec<OpeningItemLine> = items
             .into_iter()
             .zip(contacts_chosen)
             .map(|(mut line, id)| {
                 line.contact_index = index_of(&data.contact_ids, id, 1);
+                line.currency_index =
+                    Currency::parse(&line.currency).map_or(0, |c| position(&currencies, &c));
                 line
             })
             .collect();
@@ -2457,6 +2565,12 @@ impl Controller {
             AssetCategory::ALL
                 .iter()
                 .map(|category| label(category.key()))
+                .collect(),
+        ));
+        wizard.set_currency_names(model(
+            currencies
+                .iter()
+                .map(|currency| currency.code().into())
                 .collect(),
         ));
         wizard.set_money(model(money));
@@ -2628,7 +2742,10 @@ impl Controller {
                 };
                 match field {
                     "amount" => (line.amount, line.amount_error) = (text, "".into()),
-                    "rate" => (line.rate, line.rate_error) = (text, "".into()),
+                    "rate" => {
+                        (line.rate, line.rate_error) = (text, "".into());
+                        line.rate_suggested = false;
+                    }
                     _ => return,
                 }
                 lines.set_row_data(row, line);
@@ -2652,15 +2769,11 @@ impl Controller {
                     return;
                 };
                 match field {
-                    "currency" => {
-                        let base = self.base_currency();
-                        line.foreign = Currency::parse(&text.trim().to_uppercase())
-                            .ok()
-                            .is_some_and(|currency| Some(currency) != base);
-                        (line.currency, line.currency_error) = (text, "".into());
-                    }
                     "amount" => (line.amount, line.amount_error) = (text, "".into()),
-                    "rate" => (line.rate, line.rate_error) = (text, "".into()),
+                    "rate" => {
+                        (line.rate, line.rate_error) = (text, "".into());
+                        line.rate_suggested = false;
+                    }
                     "vat" => (line.vat, line.vat_error) = (text, "".into()),
                     "due_date" => (line.due_date, line.due_date_error) = (text, "".into()),
                     _ => return,
@@ -2715,7 +2828,12 @@ impl Controller {
                 line.currency = currency.map(|c| c.code()).unwrap_or("").into();
                 line.foreign = currency.is_some() && currency != base;
                 line.account_error = "".into();
+                if line.rate_suggested {
+                    (line.rate, line.rate_suggested) = ("".into(), false);
+                }
+                let foreign = line.foreign.then_some(currency).flatten();
                 lines.set_row_data(row, line);
+                self.ask_for_opening_rates(&app, foreign.into_iter().collect());
             }
             ("stock", "product") => {
                 let lines = wizard.get_stock();
@@ -2751,6 +2869,27 @@ impl Controller {
                 }
                 lines.set_row_data(row, line);
             }
+            ("items", "currency") => {
+                let lines = wizard.get_items();
+                let Some((row, mut line)) = row_at(&lines, row) else {
+                    return;
+                };
+                let Some(currency) = at(&item_currencies(base), index) else {
+                    return;
+                };
+                line.currency_index = index;
+                line.currency = currency.code().into();
+                line.foreign = Some(currency) != base;
+                line.currency_error = "".into();
+                if line.rate_suggested {
+                    (line.rate, line.rate_suggested) = ("".into(), false);
+                }
+                let foreign = line.foreign;
+                lines.set_row_data(row, line);
+                if foreign {
+                    self.ask_for_opening_rates(&app, vec![currency]);
+                }
+            }
             ("assets", "category") => {
                 let lines = wizard.get_assets();
                 let Some((row, mut line)) = row_at(&lines, row) else {
@@ -2764,6 +2903,101 @@ impl Controller {
                 lines.set_row_data(row, line);
             }
             _ => {}
+        }
+    }
+
+    /// The opening date changed: the rates suggested for the old date are emptied and the FIX of
+    /// the new one is asked for every foreign currency on the money and open item lines.
+    fn opening_date_changed(&self) {
+        let Some(app) = self.window.upgrade() else {
+            return;
+        };
+        self.lock().opening.rate_epoch += 1;
+        let wizard = app.global::<OpeningWizard>();
+        let mut currencies = Vec::new();
+        let money = wizard.get_money();
+        for (row, mut line) in money.iter().enumerate() {
+            if line.rate_suggested {
+                (line.rate, line.rate_suggested) = ("".into(), false);
+                money.set_row_data(row, line.clone());
+            }
+            if line.foreign {
+                currencies.extend(Currency::parse(&line.currency).ok());
+            }
+        }
+        let items = wizard.get_items();
+        for (row, mut line) in items.iter().enumerate() {
+            if line.rate_suggested {
+                (line.rate, line.rate_suggested) = ("".into(), false);
+                items.set_row_data(row, line.clone());
+            }
+            if line.foreign {
+                currencies.extend(Currency::parse(&line.currency).ok());
+            }
+        }
+        self.ask_for_opening_rates(&app, currencies);
+    }
+
+    /// Asks the FIX of the opening date for each of `currencies` (§7.2): it fills the empty rate
+    /// of every money and open item line in that currency, and stays editable. An answer for an
+    /// older date, or one that comes back after the user left the screen, is dropped; a rate the
+    /// user typed is never replaced.
+    fn ask_for_opening_rates(&self, app: &AppWindow, mut currencies: Vec<Currency>) {
+        let wizard = app.global::<OpeningWizard>();
+        let Ok(date) = NaiveDate::parse_from_str(wizard.get_date().trim(), "%Y-%m-%d") else {
+            return;
+        };
+        let (epoch, shown) = {
+            let inner = self.lock();
+            (inner.opening.rate_epoch, inner.opening.shown)
+        };
+        let base = self.base_currency();
+        currencies.retain(|currency| Some(*currency) != base);
+        currencies.sort_by_key(|currency| currency.code());
+        currencies.dedup();
+        if !shown {
+            return;
+        }
+        for currency in currencies {
+            let Some((client, _, shell)) = self.signed_in() else {
+                return;
+            };
+            let this = self.clone();
+            self.bridge.spawn_ui(
+                async move { suggest_rate(&client, currency.code(), date).await },
+                move |rate| {
+                    let Some(rate) = rate else {
+                        return;
+                    };
+                    let current = {
+                        let inner = this.lock();
+                        inner.opening.shown && inner.opening.rate_epoch == epoch
+                    };
+                    if !this.is_current(shell) || !current {
+                        return;
+                    }
+                    this.with_window(|app| {
+                        let wizard = app.global::<OpeningWizard>();
+                        let code = currency.code();
+                        let money = wizard.get_money();
+                        for (row, mut line) in money.iter().enumerate() {
+                            if line.foreign && line.currency == code && line.rate.trim().is_empty()
+                            {
+                                (line.rate, line.rate_suggested) = (rate.as_str().into(), true);
+                                money.set_row_data(row, line);
+                            }
+                        }
+                        let items = wizard.get_items();
+                        for (row, mut line) in items.iter().enumerate() {
+                            if line.foreign && line.currency == code && line.rate.trim().is_empty()
+                            {
+                                (line.rate, line.rate_suggested) = (rate.as_str().into(), true);
+                                items.set_row_data(row, line);
+                            }
+                        }
+                    });
+                },
+            );
         }
     }
 

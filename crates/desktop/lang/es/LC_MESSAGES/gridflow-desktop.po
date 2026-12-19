@@ -1161,8 +1161,8 @@ msgstr "La depreciación no puede ser mayor que el costo."
 msgid "Choose an account in the base currency."
 msgstr "Elige una cuenta en la moneda principal."
 
-msgid "The pending VAT cannot be more than the amount."
-msgstr "El IVA pendiente no puede ser mayor que el monto."
+msgid "The pending VAT cannot be more than the amount in the base currency."
+msgstr "El IVA pendiente no puede ser mayor que el monto en la moneda principal."
 
 msgid "Write at least one balance in any step."
 msgstr "Escribe al menos un saldo en algún paso."
@@ -1341,8 +1341,8 @@ msgstr "Contacto, línea {}"
 msgid "Currency, line {}"
 msgstr "Moneda, línea {}"
 
-msgid "Amount owed"
-msgstr "Monto adeudado"
+msgid "Amount owed in {}"
+msgstr "Monto adeudado en {}"
 
 msgid "Amount owed, line {}"
 msgstr "Monto adeudado, línea {}"
@@ -1433,3 +1433,18 @@ msgstr "Siguiente"
 
 msgid "Post opening"
 msgstr "Registrar apertura"
+
+msgid "Recorded: {} {} came into the stock."
+msgstr "Registrado: entraron {} {} al inventario."
+
+msgid "Clear the whole opening? The lines of every step are emptied."
+msgstr "¿Borrar toda la apertura? Se vacían las líneas de todos los pasos."
+
+msgid "Keep the opening"
+msgstr "Conservar la apertura"
+
+msgid "Clear everything"
+msgstr "Borrar todo"
+
+msgid "Choose an asset"
+msgstr "Elige un activo"

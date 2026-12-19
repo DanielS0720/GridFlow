@@ -279,7 +279,7 @@ export global Messages {
             return @tr("Choose an account in the base currency.");
         }
         if code == "vat_above_amount" {
-            return @tr("The pending VAT cannot be more than the amount.");
+            return @tr("The pending VAT cannot be more than the amount in the base currency.");
         }
         if code == "no_balances" {
             return @tr("Write at least one balance in any step.");
@@ -532,6 +532,9 @@ export global Messages {
         }
         if key == "choose_contact" {
             return @tr("Choose a contact");
+        }
+        if key == "choose_asset" {
+            return @tr("Choose an asset");
         }
         return key;
     }
