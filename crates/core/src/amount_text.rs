@@ -38,7 +38,9 @@ fn is_digits(text: &str) -> bool {
 }
 
 /// Whether `text` is a whole number, either plain (`1234`) or with thousands groups (`1,234`):
-/// one to three digits, then groups of exactly three.
+/// one to three digits, then groups of exactly three. With groups the first one cannot start
+/// with `0`: `0,125` is a decimal comma, not a thousands comma, and reading it as 125 would
+/// make it a thousand times too large.
 fn is_whole_number(text: &str, grouped: bool) -> bool {
     if !text.contains(',') {
         return is_digits(text);
@@ -49,13 +51,14 @@ fn is_whole_number(text: &str, grouped: bool) -> bool {
     let mut groups = text.split(',');
     let first_is_valid = groups
         .next()
-        .is_some_and(|first| is_digits(first) && first.len() <= 3);
+        .is_some_and(|first| is_digits(first) && first.len() <= 3 && !first.starts_with('0'));
     first_is_valid && groups.all(|group| group.len() == 3 && is_digits(group))
 }
 
 /// The digits of `text` as a count of `10^-decimals` units, so that `"1,234.5"` with 2 decimals
-/// is `123_450`. `text` has no sign and no currency mark. A fraction longer than `decimals` is
-/// [`AmountError::TooManyDecimals`]; a count that does not fit in a `u64` is
+/// is `123_450`. `text` has no sign and no currency mark. Digits after the first `decimals`
+/// decimals must be zeros (`1.230` is `1.23`); any other digit there is
+/// [`AmountError::TooManyDecimals`], and a count that does not fit in a `u64` is
 /// [`AmountError::TooLarge`].
 fn parse_scaled(text: &str, decimals: u32, grouped: bool) -> Result<u64, AmountError> {
     let (whole, fraction) = match text.split_once('.') {
@@ -66,16 +69,16 @@ fn parse_scaled(text: &str, decimals: u32, grouped: bool) -> Result<u64, AmountE
         return Err(AmountError::InvalidFormat);
     }
     let fraction = fraction.unwrap_or("");
-    let fraction_len = u32::try_from(fraction.len()).map_err(|_| AmountError::TooLarge)?;
-    let padding = decimals
-        .checked_sub(fraction_len)
-        .ok_or(AmountError::TooManyDecimals { max: decimals })?;
-    let zeros = usize::try_from(padding).map_err(|_| AmountError::TooLarge)?;
+    let kept_len = usize::try_from(decimals).map_err(|_| AmountError::TooLarge)?;
+    let (kept, excess) = fraction.split_at(fraction.len().min(kept_len));
+    if excess.bytes().any(|byte| byte != b'0') {
+        return Err(AmountError::TooManyDecimals { max: decimals });
+    }
     let digits = whole
         .bytes()
         .filter(u8::is_ascii_digit)
-        .chain(fraction.bytes())
-        .chain(std::iter::repeat_n(b'0', zeros));
+        .chain(kept.bytes())
+        .chain(std::iter::repeat_n(b'0', kept_len - kept.len()));
     let mut total: u64 = 0;
     for digit in digits {
         total = total
@@ -89,10 +92,12 @@ fn parse_scaled(text: &str, decimals: u32, grouped: bool) -> Result<u64, AmountE
 /// Reads an amount the way people type it into minor units of `currency`.
 ///
 /// Surrounding whitespace is ignored. The text is an optional `-`, an optional `$`, digits with
-/// optional `,` thousands groups (exactly three digits per group after the first), and an
-/// optional `.` with one or more decimals, at most `currency.minor_units()` of them. Anything
-/// else (`1.234,56`, `1,23`, `1 234`, `.5`, `5.`) is [`AmountError::InvalidFormat`], so a typo is
-/// never read as a different amount. A value that is not allowed by `sign` is
+/// optional `,` thousands groups (one to three digits, not starting with `0`, then groups of
+/// exactly three), and an optional `.` with one or more decimals. Only `currency.minor_units()`
+/// decimals can be non-zero: `1.230` is `1.23`, while `1.235` is
+/// [`AmountError::TooManyDecimals`]. Anything else (`1.234,56`, `1,23`, `0,125`, `1 234`, `.5`,
+/// `5.`) is [`AmountError::InvalidFormat`], so a typo is never read as a different amount (and
+/// a decimal comma never as thousands). A value that is not allowed by `sign` is
 /// [`AmountError::Negative`] or [`AmountError::Zero`]; one that does not fit in an `i64` is
 /// [`AmountError::TooLarge`]. `-0` is zero.
 pub fn parse_amount(text: &str, currency: Currency, sign: Sign) -> Result<i64, AmountError> {
@@ -159,14 +164,15 @@ const MAX_PERCENT_BP: u64 = 10_000;
 /// Reads a percentage into basis points: `"16"` is `1600`, `"16.5"` is `1650`.
 ///
 /// Surrounding whitespace is ignored. The text is digits with an optional `.` and one or two
-/// decimals; no `%`, no `$`, no thousands commas. More than two decimals is
-/// [`AmountError::TooManyDecimals`], a negative value is [`AmountError::Negative`] and more than
-/// 100 is [`AmountError::TooLarge`].
+/// decimals, then one optional `%` (spaces before it are fine: `16 %`); no `$`, no thousands
+/// commas. A third decimal that is not zero is [`AmountError::TooManyDecimals`], a negative
+/// value is [`AmountError::Negative`] and more than 100 is [`AmountError::TooLarge`].
 pub fn parse_percent_bp(text: &str) -> Result<u32, AmountError> {
     let text = text.trim();
     if text.is_empty() {
         return Err(AmountError::Empty);
     }
+    let text = text.strip_suffix('%').map_or(text, str::trim_end);
     let (negative, digits) = match text.strip_prefix('-') {
         Some(rest) => (true, rest),
         None => (false, text),
@@ -271,6 +277,13 @@ mod tests {
             "5%",
             "\u{ff15}",
             "1\u{a0}234",
+            "0,125",
+            "00,000",
+            "0,5",
+            "01,000",
+            "0,000",
+            "5\u{200b}0",
+            "\u{200b}5",
         ] {
             assert_eq!(
                 mxn(text, Sign::Any),
@@ -285,7 +298,15 @@ mod tests {
             Err(AmountError::TooManyDecimals { max: 2 })
         );
         assert_eq!(
-            mxn("1.230", Sign::Any),
+            mxn("1.235", Sign::Any),
+            Err(AmountError::TooManyDecimals { max: 2 })
+        );
+        assert_eq!(
+            mxn("0.125", Sign::Any),
+            Err(AmountError::TooManyDecimals { max: 2 })
+        );
+        assert_eq!(
+            mxn("1.2301", Sign::Any),
             Err(AmountError::TooManyDecimals { max: 2 })
         );
         assert_eq!(
@@ -293,6 +314,73 @@ mod tests {
             Err(AmountError::TooManyDecimals { max: 0 })
         );
         assert_eq!(jpy("1.", Sign::Any), Err(AmountError::InvalidFormat));
+    }
+
+    #[test]
+    fn a_decimal_comma_is_never_read_as_thousands() {
+        for text in ["0,125", "00,000", "0,5", "01,000", "0,000", "0,125.50"] {
+            assert_eq!(
+                mxn(text, Sign::Any),
+                Err(AmountError::InvalidFormat),
+                "{text:?}"
+            );
+        }
+        assert_eq!(
+            mxn("0.125", Sign::Any),
+            Err(AmountError::TooManyDecimals { max: 2 })
+        );
+        assert_eq!(mxn("1,000", Sign::Any), Ok(100_000));
+        assert_eq!(mxn("10,000", Sign::Any), Ok(1_000_000));
+        assert_eq!(mxn("100,000.5", Sign::Any), Ok(10_000_050));
+        assert_eq!(mxn("0", Sign::Any), Ok(0));
+        assert_eq!(mxn("0.5", Sign::Any), Ok(50));
+    }
+
+    #[test]
+    fn zeros_beyond_the_currency_decimals_are_accepted() {
+        assert_eq!(jpy("1,500.00", Sign::Positive), Ok(1_500));
+        assert_eq!(jpy("1,500.0", Sign::Positive), Ok(1_500));
+        assert_eq!(jpy("1500.000", Sign::Positive), Ok(1_500));
+        assert_eq!(mxn("1.230", Sign::Positive), Ok(123));
+        assert_eq!(mxn("1.2300", Sign::Positive), Ok(123));
+        assert_eq!(mxn("5.000", Sign::Positive), Ok(500));
+        assert_eq!(mxn("0.000", Sign::Positive), Err(AmountError::Zero));
+        assert_eq!(mxn("0.000", Sign::Any), Ok(0));
+        assert_eq!(mxn("$1,234.500", Sign::Any), Ok(123_450));
+        assert_eq!(mxn("-1.230", Sign::Any), Ok(-123));
+        assert_eq!(
+            mxn("1.235", Sign::Any),
+            Err(AmountError::TooManyDecimals { max: 2 })
+        );
+        assert_eq!(
+            mxn("1.2301", Sign::Any),
+            Err(AmountError::TooManyDecimals { max: 2 })
+        );
+        assert_eq!(
+            jpy("1.5", Sign::Any),
+            Err(AmountError::TooManyDecimals { max: 0 })
+        );
+        assert_eq!(
+            jpy("1.05", Sign::Any),
+            Err(AmountError::TooManyDecimals { max: 0 })
+        );
+        assert_eq!(jpy("1.", Sign::Any), Err(AmountError::InvalidFormat));
+        assert_eq!(mxn("92,233,720,368,547,758.070", Sign::Any), Ok(i64::MAX));
+        assert_eq!(mxn(&format!("1.{}", "0".repeat(500)), Sign::Any), Ok(100));
+    }
+
+    #[test]
+    fn unicode_spaces_only_count_at_the_ends() {
+        assert_eq!(mxn("\u{a0}5\u{a0}", Sign::Positive), Ok(500));
+        assert_eq!(mxn("\u{a0}\u{a0}5", Sign::Positive), Ok(500));
+        assert_eq!(mxn("\u{a0}", Sign::Any), Err(AmountError::Empty));
+        assert_eq!(mxn("5\u{a0}0", Sign::Any), Err(AmountError::InvalidFormat));
+        assert_eq!(
+            mxn("5\u{200b}0", Sign::Any),
+            Err(AmountError::InvalidFormat)
+        );
+        assert_eq!(mxn("\u{200b}5", Sign::Any), Err(AmountError::InvalidFormat));
+        assert_eq!(mxn("5\u{200b}", Sign::Any), Err(AmountError::InvalidFormat));
     }
 
     #[test]
@@ -425,8 +513,22 @@ mod tests {
             parse_percent_bp(&"9".repeat(40)),
             Err(AmountError::TooLarge)
         );
+        assert_eq!(parse_percent_bp("16%"), Ok(1_600));
+        assert_eq!(parse_percent_bp("16 %"), Ok(1_600));
+        assert_eq!(parse_percent_bp(" 16.5% "), Ok(1_650));
+        assert_eq!(parse_percent_bp("16.50"), Ok(1_650));
+        assert_eq!(parse_percent_bp("16.500"), Ok(1_650));
+        assert_eq!(parse_percent_bp("0%"), Ok(0));
+        assert_eq!(parse_percent_bp("100 %"), Ok(10_000));
+        assert_eq!(parse_percent_bp("-5%"), Err(AmountError::Negative));
+        assert_eq!(parse_percent_bp("101%"), Err(AmountError::TooLarge));
+        assert_eq!(
+            parse_percent_bp("16.555%"),
+            Err(AmountError::TooManyDecimals { max: 2 })
+        );
         for text in [
-            "abc", "16%", "1,6", "$16", "1,000", ".5", "5.", "1 6", "16,5",
+            "abc", "1,6", "$16", "1,000", ".5", "5.", "1 6", "16,5", "%16", "16%%", "16% %", "%",
+            " % ", "-%", "% 16", "16 5%", "%16%",
         ] {
             assert_eq!(
                 parse_percent_bp(text),
