@@ -6,8 +6,10 @@ import { Toast } from "../widgets/toast.slint";
 import { DataTable } from "../widgets/data_table.slint";
 import { MoneyField } from "../widgets/money_field.slint";
 import { DateField } from "../widgets/date_field.slint";
+import { HelpButton, HelpPanel } from "../widgets/help_button.slint";
+import { Help } from "../help.slint";
 
-export { DataTable, MoneyField, DateField, Toast }
+export { DataTable, MoneyField, DateField, Toast, HelpButton }
 
 // The signed-in app: the header, the navigation the user's role allows, the screen area, the
 // "My account" side panel and the About view.
@@ -72,6 +74,11 @@ export component Shell inherits Rectangle {
                     text: Messages.role-text(root.role);
                     color: Theme.brand-on-primary;
                     vertical-alignment: center;
+                }
+                HelpButton {
+                    topic: "roles";
+                }
+                Rectangle {
                     horizontal-stretch: 1;
                 }
                 // Each language is named in its own language, so it is not translated.
@@ -116,6 +123,7 @@ export component Shell inherits Rectangle {
                     accessible-label: self.text;
                     enabled: !root.busy;
                     clicked => {
+                        Help.open-topic = "";
                         root.logout();
                     }
                 }
@@ -172,6 +180,8 @@ export component Shell inherits Rectangle {
                     color: Theme.brand-secondary;
                 }
             }
+
+            if Help.open-topic != "": HelpPanel { }
 
             // Task 31 puts the "My account" panel here (own sessions, app preferences).
             if root.my-account-open: my-account-panel := Rectangle {

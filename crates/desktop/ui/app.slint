@@ -1,6 +1,7 @@
 import { Button, VerticalBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Messages } from "messages.slint";
+import { Help } from "help.slint";
 import { AboutWindow } from "screens/about.slint";
 import { ModeScreen } from "screens/mode.slint";
 import { SetupScreen, SetupErrors } from "screens/setup.slint";
@@ -8,7 +9,7 @@ import { LoginScreen } from "screens/login.slint";
 import { IncompatibleScreen, UnreachableScreen } from "screens/incompatible.slint";
 import { Shell } from "screens/shell.slint";
 
-export { Theme, Messages, AboutWindow, SetupErrors }
+export { Theme, Messages, Help, AboutWindow, SetupErrors }
 
 // Which part of the startup flow the window shows.
 export enum StartupScreen {
