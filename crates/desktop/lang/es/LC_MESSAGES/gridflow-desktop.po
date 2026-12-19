@@ -316,3 +316,6 @@ msgstr "Acerca de"
 
 msgid "Close"
 msgstr "Cerrar"
+
+msgid "Server error: {}"
+msgstr "Error del servidor: {}"

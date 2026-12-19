@@ -26,6 +26,10 @@ use crate::{ApiClient, ClientError, On401, transport_error};
 /// How long the whole backup download may take, body included.
 const BACKUP_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// The largest logo the client reads: the API's own limit, so a server (or anything posing as
+/// one) cannot make the app hold more than that in memory.
+const MAX_LOGO_BYTES: usize = gridflow_api::logo::MAX_BYTES;
+
 /// The business logo as the server keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogoFile {
@@ -74,7 +78,7 @@ impl ApiClient {
     /// `GET /business-profile/logo`: the logo, or `None` when none is set.
     pub async fn logo(&self) -> Result<Option<LogoFile>, ClientError> {
         let request = self.request(Method::GET, "business-profile/logo")?;
-        let response = match self.send(request, On401::Unauthenticated).await {
+        let mut response = match self.send(request, On401::Unauthenticated).await {
             Ok(response) => response,
             Err(ClientError::Api { status: 404, .. }) => return Ok(None),
             Err(error) => return Err(error),
@@ -85,7 +89,22 @@ impl ApiClient {
             .and_then(|value| value.to_str().ok())
             .unwrap_or_default()
             .to_owned();
-        let bytes = response.bytes().await.map_err(transport_error)?.to_vec();
+        // The server never stores more than `MAX_BYTES`; a larger answer is not read into memory.
+        let too_large =
+            || ClientError::Decode(format!("the logo is larger than {MAX_LOGO_BYTES} bytes"));
+        if response
+            .content_length()
+            .is_some_and(|length| length > MAX_LOGO_BYTES as u64)
+        {
+            return Err(too_large());
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
+            if bytes.len() + chunk.len() > MAX_LOGO_BYTES {
+                return Err(too_large());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
         Ok(Some(LogoFile { media_type, bytes }))
     }
 

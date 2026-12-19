@@ -276,10 +276,19 @@ fn off_worker<T>(call: impl FnOnce() -> T) -> T {
     }
 }
 
-/// Deletes the session token of `mode` from the secret store, without holding up a Tokio worker.
-/// A store that refuses is logged; the token expires on its own.
-pub fn forget_session(secrets: &dyn SecretStore, mode: &Mode) {
-    forget_token(secrets, &mode.secret_key());
+/// Deletes the session token of `mode` from the secret store when it is still `token`, without
+/// holding up a Tokio worker. A different stored token belongs to a newer sign-in and is kept, so
+/// a late answer to an old call cannot end a new session. A store that refuses is logged; the
+/// token expires on its own.
+pub fn forget_session(secrets: &dyn SecretStore, mode: &Mode, token: &str) {
+    let key = mode.secret_key();
+    let stored = off_worker(|| secrets.get(&key)).unwrap_or_else(|error| {
+        tracing::warn!(%error, "the remembered session could not be read");
+        None
+    });
+    if stored.as_deref() == Some(token) {
+        forget_token(secrets, &key);
+    }
 }
 
 fn forget_token(secrets: &dyn SecretStore, key: &str) {

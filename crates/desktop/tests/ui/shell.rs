@@ -14,7 +14,7 @@ use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use slint::ComponentHandle;
 use tempfile::TempDir;
 
-use super::common::{KeptStore, fill, has, on_ui_thread, press, visible_text, wait_for};
+use super::common::{KeptStore, fill, find, has, on_ui_thread, press, visible_text, wait_for};
 
 const OWNER: (&str, &str) = ("daniel", "correct horse battery");
 const BOOKKEEPER: (&str, &str) = ("maria", "another good password");
@@ -116,6 +116,14 @@ fn sign_out(app: &AppWindow) {
     wait_for(app, StartupScreen::Login);
 }
 
+fn selected(app: &AppWindow, label: &str) -> Option<bool> {
+    find(app, AccessibleRole::Button, label).accessible_item_selected()
+}
+
+fn my_account_expanded(app: &AppWindow) -> Option<bool> {
+    find(app, AccessibleRole::Button, "My account").accessible_expanded()
+}
+
 fn my_account_panels(app: &AppWindow) -> usize {
     ElementHandle::find_by_element_id(app, "Shell::my-account-panel").count()
 }
@@ -130,10 +138,23 @@ fn viewer_sees_no_write_actions() {
         for label in WRITE_SCREENS {
             assert!(has(&app, AccessibleRole::Button, label), "{label}");
         }
+        assert_eq!(selected(&app, "Dashboard"), Some(true));
+        assert_eq!(selected(&app, "Sales"), Some(false));
+        press(&app, "Sales");
+        assert_eq!(app.get_current_screen(), "sales");
+        assert_eq!(selected(&app, "Sales"), Some(true));
+        assert_eq!(selected(&app, "Dashboard"), Some(false));
+        press(&app, "Reports");
+        assert_eq!(selected(&app, "Reports"), Some(true));
+        assert_eq!(selected(&app, "Sales"), Some(false));
+        press(&app, "Reports");
+        assert_eq!(selected(&app, "Reports"), Some(true));
         sign_out(&app);
 
         sign_in(&app, VIEWER);
         assert!(visible_text(&app, "Viewer"));
+        assert_eq!(selected(&app, "Dashboard"), Some(true));
+        assert_eq!(selected(&app, "Reports"), Some(false));
         for label in ["Dashboard", "Operations", "Reports", "Products"] {
             assert!(has(&app, AccessibleRole::Button, label), "{label}");
         }
@@ -155,9 +176,17 @@ fn every_role_has_my_account_entry() {
         for user in [OWNER, BOOKKEEPER, VIEWER] {
             sign_in(&app, user);
             assert!(!app.get_my_account_open());
+            assert_eq!(my_account_expanded(&app), Some(false));
             assert_eq!(my_account_panels(&app), 0);
             press(&app, "My account");
             assert!(app.get_my_account_open());
+            assert_eq!(my_account_expanded(&app), Some(true));
+            assert_eq!(my_account_panels(&app), 1);
+            press(&app, "My account");
+            assert!(!app.get_my_account_open());
+            assert_eq!(my_account_expanded(&app), Some(false));
+            assert_eq!(my_account_panels(&app), 0);
+            press(&app, "My account");
             assert_eq!(my_account_panels(&app), 1);
             sign_out(&app);
             assert!(!app.get_my_account_open());

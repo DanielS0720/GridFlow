@@ -22,7 +22,11 @@ fn spanish_is_selected_at_runtime() {
         );
         assert_eq!(
             messages.invoke_error_text("no_such_code".into(), "Server said no".into()),
-            "Server said no"
+            "Server error: Server said no"
+        );
+        assert_eq!(
+            messages.invoke_error_text("no_such_code".into(), "".into()),
+            "Something went wrong. Try again."
         );
     });
 }

@@ -94,8 +94,11 @@ export component Shell inherits Rectangle {
                 Button {
                     text: @tr("My account");
                     accessible-label: self.text;
-                    checkable: true;
-                    checked: root.my-account-open;
+                    // Not `checkable`: the Button would then flip its own `checked` and drop a
+                    // binding; the panel's state is `my-account-open` alone.
+                    primary: root.my-account-open;
+                    accessible-expandable: true;
+                    accessible-expanded: root.my-account-open;
                     clicked => {
                         root.my-account-open = !root.my-account-open;
                         root.open-my-account();
@@ -144,8 +147,10 @@ export component Shell inherits Rectangle {
                                 text: Messages.screen-title(key);
                                 accessible-label: self.text;
                                 horizontal-stretch: 1;
-                                checkable: true;
-                                checked: key == root.current-screen;
+                                // One-way bindings only: the current screen is `current-screen`.
+                                primary: key == root.current-screen;
+                                accessible-item-selectable: true;
+                                accessible-item-selected: key == root.current-screen;
                                 clicked => {
                                     root.current-screen = key;
                                     root.navigate(key);
@@ -159,11 +164,12 @@ export component Shell inherits Rectangle {
             VerticalBox {
                 alignment: start;
                 horizontal-stretch: 1;
+                // Titles take a brand colour (§8.4).
                 Text {
                     text: Messages.screen-title(root.current-screen);
                     font-size: Theme.font-size-title;
                     font-weight: 700;
-                    color: Theme.text;
+                    color: Theme.brand-secondary;
                 }
             }
 

@@ -1,6 +1,6 @@
 // Texts that Rust shows (errors and warnings) live here so that they are translated like the
 // rest of the UI. `code` is the API error code (or an app code); an unknown code shows
-// `fallback`, which is usually the API's English message.
+// `fallback`, usually the API's English message, inside a translated "Server error: …".
 export global Messages {
     // The password limits of the API, set from Rust (`gridflow_api::auth::password`).
     in property <int> min-password-chars;
@@ -61,7 +61,12 @@ export global Messages {
         if code == "username_taken" {
             return @tr("That user name is already taken.");
         }
-        return fallback;
+        // A code this version does not know: the server's English message, framed so the user
+        // sees in their language where it comes from.
+        if fallback == "" {
+            return @tr("Something went wrong. Try again.");
+        }
+        return @tr("Server error: {}", fallback);
     }
 
     // Errors of a form field, by the code Rust gives (`FormErrors`).

@@ -25,6 +25,7 @@ gridflow-core = { path = "../core" }
 gridflow-store = { path = "../store" }
 image = { workspace = true }
 keyring = "4.2"
+resvg = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }
@@ -33,6 +34,7 @@ tokio = { workspace = true, features = ["macros", "net", "rt", "rt-multi-thread"
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 url = "2"
+usvg = { workspace = true }
 
 [build-dependencies]
 slint-build = "1.19.1"

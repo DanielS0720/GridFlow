@@ -31,9 +31,10 @@ fn screens_by_role() {
     }
 
     let bookkeeper = screens_for(Role::Bookkeeper);
-    assert_eq!(bookkeeper.len(), 14);
+    assert_eq!(bookkeeper.len(), 13);
     assert!(!bookkeeper.contains(&Screen::Settings));
     assert!(!bookkeeper.contains(&Screen::Users));
+    assert!(!bookkeeper.contains(&Screen::Opening));
     assert!(bookkeeper.contains(&Screen::Sales));
 
     let viewer = screens_for(Role::Viewer);
@@ -112,17 +113,32 @@ async fn unauthenticated_becomes_session_ended() {
     let token = session.client.token().unwrap();
     store.set(&mode.secret_key(), &token).unwrap();
 
-    let timeout = resolve_error(&ClientError::Timeout, &store, &mode);
+    let timeout = resolve_error(&ClientError::Timeout, Some(&token), &store, &mode);
     assert!(matches!(timeout, UiError::Message { .. }));
     assert_eq!(store.get(&mode.secret_key()).unwrap(), Some(token.clone()));
 
     let other = ApiClient::new(client.base_url()).unwrap();
-    other.set_token(Some(token));
+    other.set_token(Some(token.clone()));
     other.logout().await.unwrap();
 
     let error = session.client.me().await.unwrap_err();
     assert_eq!(error, ClientError::Unauthenticated);
-    assert_eq!(resolve_error(&error, &store, &mode), UiError::SessionEnded);
+
+    store.set(&mode.secret_key(), "a newer session").unwrap();
+    assert_eq!(
+        resolve_error(&error, Some(&token), &store, &mode),
+        UiError::SessionEnded
+    );
+    assert_eq!(
+        store.get(&mode.secret_key()).unwrap().as_deref(),
+        Some("a newer session")
+    );
+
+    store.set(&mode.secret_key(), &token).unwrap();
+    assert_eq!(
+        resolve_error(&error, Some(&token), &store, &mode),
+        UiError::SessionEnded
+    );
     assert_eq!(store.get(&mode.secret_key()).unwrap(), None);
 
     if let Some(Backend::Local(api)) = backend {

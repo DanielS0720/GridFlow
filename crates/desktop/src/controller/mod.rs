@@ -105,19 +105,19 @@ impl Screen {
                 | Screen::Expenses
                 | Screen::Settlements
                 | Screen::Adjustments
-                | Screen::Opening
         )
     }
 
-    /// A screen of the business's administration: owners only.
+    /// A screen of the business's administration: owners only. The opening is one: the API lets
+    /// only an owner record it.
     fn administers(self) -> bool {
-        matches!(self, Screen::Settings | Screen::Users)
+        matches!(self, Screen::Opening | Screen::Settings | Screen::Users)
     }
 }
 
 /// The screens `role` may open, in menu order (§6): a viewer gets the dashboard, the operations,
-/// the reports and the lists (read-only); a bookkeeper everything but settings and users; an owner
-/// everything. The API stays the authority: hiding a screen is a convenience, not the check.
+/// the reports and the lists (read-only); a bookkeeper everything but the opening, settings and
+/// users; an owner everything. The API stays the authority: hiding a screen is a convenience, not the check.
 pub fn screens_for(role: Role) -> Vec<Screen> {
     Screen::ALL
         .into_iter()
@@ -138,7 +138,8 @@ pub fn can_write(role: Role) -> bool {
     matches!(role, Role::Owner | Role::Bookkeeper)
 }
 
-/// Whether `role` may change the settings, the users and the closed periods.
+/// Whether `role` may record the opening and change the settings, the users and the closed
+/// periods.
 pub fn can_administer(role: Role) -> bool {
     matches!(role, Role::Owner)
 }
@@ -164,12 +165,20 @@ pub fn handle_error(error: &ClientError) -> UiError {
 }
 
 /// [`handle_error`], and when the session ended, its token is deleted from the secret store
-/// (without holding up a Tokio worker). Run it in the background work, never on the UI thread:
-/// the store may block.
-pub fn resolve_error(error: &ClientError, secrets: &dyn SecretStore, mode: &Mode) -> UiError {
+/// (without holding up a Tokio worker), but only while the store still holds `used_token`, the
+/// token the failed call was sent with: a newer sign-in's token is never deleted by a late
+/// answer. Run it in the background work, never on the UI thread: the store may block.
+pub fn resolve_error(
+    error: &ClientError,
+    used_token: Option<&str>,
+    secrets: &dyn SecretStore,
+    mode: &Mode,
+) -> UiError {
     let ui = handle_error(error);
-    if ui == UiError::SessionEnded {
-        startup::forget_session(secrets, mode);
+    if ui == UiError::SessionEnded
+        && let Some(token) = used_token
+    {
+        startup::forget_session(secrets, mode, token);
     }
     ui
 }
@@ -219,17 +228,65 @@ fn text_on(background: Color) -> Color {
 /// The largest side of the logo kept in memory, in pixels; the header shows it at 40 px.
 const LOGO_PIXELS: u32 = 128;
 
-/// A logo decoded off the UI thread: pixels for PNG and JPEG, the file for SVG (Slint renders it).
+/// A logo decoded off the UI thread, ready for the header.
 enum LogoData {
-    Pixels(SharedPixelBuffer<Rgba8Pixel>),
-    Svg(Vec<u8>),
+    /// PNG and JPEG: straight RGBA.
+    Straight(SharedPixelBuffer<Rgba8Pixel>),
+    /// SVG, drawn here by resvg: premultiplied RGBA.
+    Premultiplied(SharedPixelBuffer<Rgba8Pixel>),
+}
+
+impl LogoData {
+    fn into_image(self) -> slint::Image {
+        match self {
+            LogoData::Straight(pixels) => slint::Image::from_rgba8(pixels),
+            LogoData::Premultiplied(pixels) => slint::Image::from_rgba8_premultiplied(pixels),
+        }
+    }
+}
+
+/// Draws an SVG logo so that its longer side is [`LOGO_PIXELS`]. Only `data:` images inside the
+/// SVG are read (the API already sanitised it); nothing is loaded from disk or the network.
+fn render_svg_logo(bytes: &[u8]) -> Option<LogoData> {
+    let options = usvg::Options {
+        resources_dir: None,
+        image_href_resolver: usvg::ImageHrefResolver {
+            resolve_string: Box::new(|_, _| None),
+            ..usvg::ImageHrefResolver::default()
+        },
+        ..usvg::Options::default()
+    };
+    let tree = match usvg::Tree::from_data(bytes, &options) {
+        Ok(tree) => tree,
+        Err(error) => {
+            tracing::warn!(%error, "the SVG logo could not be read");
+            return None;
+        }
+    };
+    let size = tree.size();
+    let scale = LOGO_PIXELS as f32 / size.width().max(size.height());
+    let width = (size.width() * scale)
+        .round()
+        .clamp(1.0, LOGO_PIXELS as f32) as u32;
+    let height = (size.height() * scale)
+        .round()
+        .clamp(1.0, LOGO_PIXELS as f32) as u32;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    Some(LogoData::Premultiplied(
+        SharedPixelBuffer::clone_from_slice(pixmap.data(), width, height),
+    ))
 }
 
 /// Decodes the business logo, refusing images that would take too much memory.
 fn decode_logo(file: LogoFile) -> Option<LogoData> {
     let media_type = file.media_type.split(';').next().unwrap_or_default().trim();
     let format = match media_type {
-        "image/svg+xml" => return Some(LogoData::Svg(file.bytes)),
+        "image/svg+xml" => return render_svg_logo(&file.bytes),
         "image/png" => image::ImageFormat::Png,
         "image/jpeg" => image::ImageFormat::Jpeg,
         other => {
@@ -256,7 +313,7 @@ fn decode_logo(file: LogoFile) -> Option<LogoData> {
         decoded
     };
     let rgba = decoded.to_rgba8();
-    Some(LogoData::Pixels(SharedPixelBuffer::clone_from_slice(
+    Some(LogoData::Straight(SharedPixelBuffer::clone_from_slice(
         rgba.as_raw(),
         rgba.width(),
         rgba.height(),
@@ -701,6 +758,7 @@ impl Controller {
             return;
         };
         let secrets = self.secrets();
+        let used_token = client.token();
         let this = self.clone();
         self.bridge.spawn_ui(
             async move {
@@ -710,7 +768,12 @@ impl Controller {
                         .ok()
                         .flatten()),
                     Ok(None) => Ok(None),
-                    Err(error) => Err(resolve_error(&error, secrets.as_ref(), &mode)),
+                    Err(error) => Err(resolve_error(
+                        &error,
+                        used_token.as_deref(),
+                        secrets.as_ref(),
+                        &mode,
+                    )),
                 }
             },
             move |result| {
@@ -719,14 +782,7 @@ impl Controller {
                 }
                 match result {
                     Ok(logo) => {
-                        let image = logo.and_then(|logo| match logo {
-                            LogoData::Pixels(pixels) => Some(slint::Image::from_rgba8(pixels)),
-                            LogoData::Svg(bytes) => slint::Image::load_from_svg_data(&bytes)
-                                .inspect_err(|error| {
-                                    tracing::warn!(%error, "the SVG logo could not be read");
-                                })
-                                .ok(),
-                        });
+                        let image = logo.map(LogoData::into_image);
                         this.with_window(|app| {
                             app.set_has_logo(image.is_some());
                             app.set_business_logo(image.unwrap_or_default());
@@ -748,19 +804,21 @@ impl Controller {
             return;
         };
         let secrets = self.secrets();
+        let used_token = client.token();
         self.with_window(|app| app.set_busy(true));
         let this = self.clone();
         self.bridge.spawn_ui(
             async move {
-                startup::load_session(&client)
-                    .await
-                    .map_err(|error| resolve_error(&error, secrets.as_ref(), &mode))
+                startup::load_session(&client).await.map_err(|error| {
+                    resolve_error(&error, used_token.as_deref(), secrets.as_ref(), &mode)
+                })
             },
             move |result| {
-                this.with_window(|app| app.set_busy(false));
+                // A stale answer leaves `busy` alone: whatever replaced the session owns it now.
                 if !this.is_current(generation) {
                     return;
                 }
+                this.with_window(|app| app.set_busy(false));
                 match result {
                     Ok(session) => this.with_window(|app| this.show_ready(app, session)),
                     Err(error) => this.fail(error),
@@ -1029,5 +1087,50 @@ fn setup_errors(errors: &FormErrors) -> SetupErrors {
         password_again: get("password_again"),
         form: get("form"),
         form_detail: get("form_detail"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pixels(logo: LogoData) -> SharedPixelBuffer<Rgba8Pixel> {
+        match logo {
+            LogoData::Straight(pixels) | LogoData::Premultiplied(pixels) => pixels,
+        }
+    }
+
+    #[test]
+    fn svg_logo_is_drawn_off_the_ui_thread_at_logo_size() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#C62828"/></svg>"##;
+        let file = LogoFile {
+            media_type: "image/svg+xml".into(),
+            bytes: svg.to_vec(),
+        };
+        let logo = std::thread::spawn(move || decode_logo(file).map(pixels))
+            .join()
+            .unwrap()
+            .unwrap();
+        assert_eq!((logo.width(), logo.height()), (128, 64));
+        let centre = logo.as_slice()[32 * 128 + 64];
+        assert_eq!(
+            (centre.r, centre.g, centre.b, centre.a),
+            (0xC6, 0x28, 0x28, 0xFF)
+        );
+    }
+
+    #[test]
+    fn unreadable_or_unknown_logos_are_skipped() {
+        for (media_type, bytes) in [
+            ("image/svg+xml", b"not svg".to_vec()),
+            ("image/png", b"not png".to_vec()),
+            ("image/gif", b"GIF89a".to_vec()),
+        ] {
+            let file = LogoFile {
+                media_type: media_type.into(),
+                bytes,
+            };
+            assert!(decode_logo(file).is_none(), "{media_type}");
+        }
     }
 }
