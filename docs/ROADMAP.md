@@ -140,7 +140,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T29 | Reportes: ver y descargar | [#104](https://github.com/DanielS0720/GridFlow/pull/104) | ✅ |
 | T30 | Configuración I: negocio, marca, logo, moneda, impuestos, régimen y tipo de cambio | [#105](https://github.com/DanielS0720/GridFlow/pull/105) | ✅ |
 | T31 | Configuración II: cierre de periodo, usuarios, contraseña del dueño y el panel "Mi cuenta" (sesiones propias y preferencias de la app, para todos los roles) | [#106](https://github.com/DanielS0720/GridFlow/pull/106) | ✅ |
-| T32 | Respaldo, sesiones y mudanza a un servidor desde la app (Q1, Q2, Q4) | — | ✅ |
+| T32 | Respaldo, sesiones y mudanza a un servidor desde la app (Q1, Q2, Q4) | [#107](https://github.com/DanielS0720/GridFlow/pull/107) | ✅ |
 | T33 | Medir memoria, tiempo de dibujo y calidad de las curvas (D1-A, D9-B) | — | 📝 |
 | T34 | Escenario completo, tiempos, documentación y hoja de ruta | — | 📝 |
 
