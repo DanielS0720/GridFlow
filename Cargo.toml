@@ -7,6 +7,7 @@ members = [
     "crates/store-postgres",
     "crates/api",
     "crates/client",
+    "crates/desktop",
 ]
 
 [workspace.package]

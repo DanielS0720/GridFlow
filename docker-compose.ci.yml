@@ -22,8 +22,12 @@ services:
     # The first run installs the toolchain that rust-toolchain.toml asks for (stable) into the
     # ci-rustup volume and sqlx-cli into ci-cargo-bin; later runs are offline.
     # `docker compose -f docker-compose.ci.yml down -v` resets the volumes. The build output lives
-    # in ci-target, so the host target/ is untouched.
-    image: rust:1.100.1-bookworm
+    # in ci-target, so the host target/ is untouched. The image adds the desktop app's Linux
+    # packages (scripts/linux-deps.sh) to rust:1.100.1-bookworm; `--build` rebuilds it after the
+    # script changes.
+    build:
+      context: .
+      dockerfile: docker/ci.Dockerfile
     working_dir: /work
     command: ["bash", "-c", "bash scripts/ci.sh && bash scripts/sqlx-check.sh"]
     depends_on:

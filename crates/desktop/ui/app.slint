@@ -1,0 +1,13 @@
+import { Theme } from "theme.slint";
+import { Messages } from "messages.slint";
+import { AboutWindow } from "screens/about.slint";
+
+export { Theme, Messages, AboutWindow }
+
+export component AppWindow inherits Window {
+    title: "GridFlow";
+    min-width: 1280px;
+    min-height: 720px;
+    default-font-family: Theme.font-family;
+    background: Theme.background;
+}

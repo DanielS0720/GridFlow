@@ -618,11 +618,11 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
   - `tests/ui/common.rs`: `init()` (`i_slint_backend_testing::init_integration_test_with_system_time()` once per thread), `run_until(cond: impl Fn() -> bool, timeout: Duration)` (a 10 ms `slint::Timer` polls `cond` and calls `slint::quit_event_loop`; panics on timeout), `button(app, label) -> ElementHandle`, `click(app, label)`, `type_into(app, label, text)`, `text_of(app, label) -> String`.
   - `scripts/linux-deps.sh`: `apt-get install -y --no-install-recommends` of the packages the build needs. Start from Slint's documented list (`pkg-config libfontconfig1-dev libxkbcommon-dev`); build `gridflow-desktop` in a clean `rust:1.100.1-bookworm` container and keep exactly what the build asks for, one comment per package.
 
-- [ ] **Step 1: Write the failing tests:** `tests/ui/about.rs::about_shows_made_with_slint` (testing backend: `AboutWindow` has an element of type `AboutSlint` and the version text equals `env!("CARGO_PKG_VERSION")`); `renderer_choice_rules`; `tests/i18n.rs::po_translates_every_tr_string` (scan `ui/**/*.slint` for `@tr("…")` msgids, including `{}` placeholders and escaped quotes; every msgid has a non-empty `msgstr` in the es `.po` with the same placeholders); `tests/ui/i18n.rs::spanish_is_selected_at_runtime` (testing backend: after `set_language("es")`, `Messages.error-text("network", "")` is the Spanish text; after `set_language("en")`, the English one).
-- [ ] **Step 2:** `cargo test -p gridflow-desktop` → fail. **Step 3:** implement.
-- [ ] **Step 4:** `cargo test -p gridflow-desktop` → pass; `bash scripts/ci.sh lint` → pass; Docker CI → exit 0.
-- [ ] **Step 5: Measure the CI impact.** Record in the PR: the cold and warm `cargo build -p gridflow-desktop` times, the `test-linux` and `lint` job times before (last `develop` run) and after, and the Docker CI warm time. If warm `test-linux` exceeds 12 minutes, stop and report to the owner before merging.
-- [ ] **Step 6:** Commit `feat(desktop): slint app skeleton, about window and linux ci packages`.
+- [x] **Step 1: Write the failing tests:** `tests/ui/about.rs::about_shows_made_with_slint` (testing backend: `AboutWindow` has an element of type `AboutSlint` and the version text equals `env!("CARGO_PKG_VERSION")`); `renderer_choice_rules`; `tests/i18n.rs::po_translates_every_tr_string` (scan `ui/**/*.slint` for `@tr("…")` msgids, including `{}` placeholders and escaped quotes; every msgid has a non-empty `msgstr` in the es `.po` with the same placeholders); `tests/ui/i18n.rs::spanish_is_selected_at_runtime` (testing backend: after `set_language("es")`, `Messages.error-text("network", "")` is the Spanish text; after `set_language("en")`, the English one).
+- [x] **Step 2:** `cargo test -p gridflow-desktop` → fail. **Step 3:** implement.
+- [x] **Step 4:** `cargo test -p gridflow-desktop` → pass; `bash scripts/ci.sh lint` → pass; Docker CI → exit 0.
+- [x] **Step 5: Measure the CI impact.** Record in the PR: the cold and warm `cargo build -p gridflow-desktop` times, the `test-linux` and `lint` job times before (last `develop` run) and after, and the Docker CI warm time. If warm `test-linux` exceeds 12 minutes, stop and report to the owner before merging.
+- [x] **Step 6:** Commit `feat(desktop): slint app skeleton, about window and linux ci packages`.
 
 ---
 
