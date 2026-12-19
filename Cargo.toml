@@ -40,6 +40,7 @@ sqlx = { version = "0.9", default-features = false, features = ["migrate", "macr
 tempfile = "3.27"
 thiserror = "2.0"
 tokio = { version = "1", default-features = false }
+tokio-util = { version = "0.7", default-features = false }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 typst = "0.15"

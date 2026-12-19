@@ -122,6 +122,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(reports_money_balances_at);
     run_check!(reports_movements_truncate);
     run_check!(reports_fixed_assets_at);
+    run_check!(backup_to_copies_or_is_unsupported);
 
     assert!(
         failures.is_empty(),
@@ -7650,4 +7651,41 @@ async fn reports_snapshot_ignores_later_writes<S: Store>(store: &S) {
         ],
         "a new snapshot sees it"
     );
+}
+
+/// The file header every SQLite database starts with.
+const SQLITE_HEADER: &[u8] = b"SQLite format 3\0";
+
+/// `backup_to` either writes a non-empty SQLite database file or, for an engine that cannot copy
+/// itself to a file, fails with `Unsupported("backup")` and writes nothing. It never overwrites an
+/// existing file. Each engine's own tests pin which of the two it does.
+async fn backup_to_copies_or_is_unsupported<S: Store>(store: &S) {
+    init_owner(store).await;
+    let dir = std::env::temp_dir().join(format!("gridflow-contract-backup-{}", Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).expect("create a scratch directory");
+    let target = dir.join("backup.db");
+    let outcome = store.backup_to(&target).await;
+    let written = std::fs::read(&target).ok();
+    let existing = dir.join("existing.db");
+    std::fs::write(&existing, b"keep me").expect("write a file that must survive");
+    let refused = store.backup_to(&existing).await;
+    let kept = std::fs::read(&existing).expect("the existing file is still there");
+    std::fs::remove_dir_all(&dir).ok();
+
+    match outcome {
+        Ok(()) => {
+            let bytes = written.expect("a successful backup writes the target file");
+            assert!(
+                bytes.starts_with(SQLITE_HEADER),
+                "the copy is a SQLite database"
+            );
+            assert!(refused.is_err(), "an existing target is refused");
+        }
+        Err(error) => {
+            assert_eq!(error, StoreError::Unsupported("backup"));
+            assert!(written.is_none(), "an unsupported backup writes nothing");
+            assert_eq!(refused, Err(StoreError::Unsupported("backup")));
+        }
+    }
+    assert_eq!(kept, b"keep me", "an existing target is never overwritten");
 }

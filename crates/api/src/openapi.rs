@@ -46,6 +46,7 @@ use crate::AppState;
         (name = "opening", description = "The opening balance of money, stock, receivables, payables and fixed assets, recorded before any other operation: owners only"),
         (name = "exchange-rates", description = "Exchange rates suggested by Banxico's FIX series, only a suggestion: any signed-in user reads"),
         (name = "reports", description = "Reports computed on request from the ledger, in Spanish or English, with comparatives: any signed-in user reads"),
+        (name = "backup", description = "A full copy of a SQLite database, for owners only"),
     ),
     modifiers(&BearerAuth)
 )]

@@ -9,6 +9,7 @@ mod report;
 mod tx;
 
 use std::fmt::Display;
+use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -89,8 +90,11 @@ impl SqliteStore {
     /// With one connection an open [`StoreTx`] holds the whole database: any other call on the
     /// same store waits until that transaction commits or is dropped.
     pub async fn in_memory() -> Result<SqliteStore, StoreError> {
-        let options = SqliteConnectOptions::from_str("sqlite::memory:")
-            .map_err(backend)?
+        // SQLite's own `:memory:` name, not sqlx's `sqlite::memory:` URL: that one opens with
+        // `SQLITE_OPEN_MEMORY`, which `VACUUM INTO` passes on to its target, so a backup of the
+        // store would be written to memory instead of to the file (see `Store::backup_to`).
+        let options = SqliteConnectOptions::new()
+            .filename(":memory:")
             .foreign_keys(true);
         // The database lives and dies with its only connection, so that connection must never be
         // recycled.
@@ -1444,5 +1448,8 @@ impl Store for SqliteStore {
 
     async fn list_fixed_assets(&self) -> Result<Vec<FixedAsset>, StoreError> {
         assets::list_fixed_assets(&self.pool).await
+    }
+    async fn backup_to(&self, target: &Path) -> Result<(), StoreError> {
+        backup::vacuum_into(&self.pool, target).await
     }
 }

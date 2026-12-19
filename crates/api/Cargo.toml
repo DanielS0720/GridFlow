@@ -19,6 +19,7 @@ async-trait = { workspace = true }
 axum = { workspace = true }
 base64 = { workspace = true }
 chrono = { workspace = true, features = ["clock"] }
+futures = { workspace = true }
 getrandom = { workspace = true }
 gridflow-core = { path = "../core" }
 gridflow-store = { path = "../store" }
@@ -34,8 +35,10 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 serde_urlencoded = { workspace = true }
 sha2 = { workspace = true }
+tempfile = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { workspace = true, features = ["io"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 typst = { workspace = true }
@@ -48,7 +51,6 @@ utoipa-swagger-ui = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
-sqlx = { workspace = true, features = ["postgres"] }
-tempfile = { workspace = true }
+sqlx = { workspace = true, features = ["postgres", "sqlite"] }
 tokio = { workspace = true, features = ["time"] }
 url = "2"

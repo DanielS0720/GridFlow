@@ -7,6 +7,7 @@ use utoipa_axum::routes;
 use crate::AppState;
 
 pub mod auth;
+pub mod backup;
 pub mod business_profile;
 pub mod categories;
 pub mod contacts;
@@ -119,4 +120,5 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(reports::money_accounts_pdf))
         .routes(routes!(reports::fixed_assets_pdf))
         .routes(routes!(reports::package_pdf))
+        .routes(routes!(backup::download_backup))
 }

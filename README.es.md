@@ -68,6 +68,16 @@ Los reportes se calculan desde el libro en cada petición y nunca se guardan en 
 
 **El ISR estimado es solo una estimación** para información del dueño: está claramente etiquetado, nunca se registra en el libro y no es un cálculo de impuestos para declarar. Con estimación, la utilidad neta del reporte resta el estimado, y el ISR registrado en el periodo se muestra aparte como dato informativo, con una nota que explica por qué la utilidad neta del reporte puede diferir de la del libro.
 
+## Respaldos
+
+**SQLite.** Un dueño puede descargar una copia completa de la base de datos cuando quiera: el botón de respaldo de la app de escritorio pregunta dónde guardarla, y la API entrega el mismo archivo en `GET /api/v1/backup` (`?lang=es|en` elige el idioma del nombre del archivo, que por omisión es el idioma de los reportes). La copia se llama `gridflow-respaldo-AAAA-MM-DD.db` / `gridflow-backup-AAAA-MM-DD.db`, es una sola foto consistente aunque otros usuarios sigan registrando operaciones, y GridFlow la abre tal cual: para restaurarla, detén el servidor y apunta `GRIDFLOW_DATABASE_URL` al archivo (o cópialo sobre el anterior). Solo los dueños pueden descargarla (los demás reciben `403 forbidden`), porque contiene todos los registros, incluidos los nombres de usuario y los hashes de las contraseñas: guárdala en un lugar seguro. El servidor la escribe en una carpeta temporal privada, la envía y la borra en seguida; nunca se guarda en caché.
+
+```sh
+curl -fH "Authorization: Bearer $TOKEN" -o gridflow-respaldo.db http://127.0.0.1:8080/api/v1/backup
+```
+
+**PostgreSQL.** Un servidor que guarda sus datos en PostgreSQL responde `409 backup_not_supported`: respáldalo con las herramientas de PostgreSQL, por ejemplo `pg_dump -Fc -d "$GRIDFLOW_DATABASE_URL" -f gridflow.dump`, y restáuralo en una base vacía con `pg_restore -d <url> gridflow.dump`.
+
 ## Olvidé la contraseña del dueño
 
 Si ningún dueño puede iniciar sesión, ejecuta esto en la máquina que guarda la base de datos, con la misma `GRIDFLOW_DATABASE_URL` que usa el servidor (el valor por defecto `sqlite://gridflow.db` es relativo al directorio actual):

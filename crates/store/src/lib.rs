@@ -1,5 +1,6 @@
 #![doc = "GridFlow storage contract: the `Store` trait, its row types and a shared test suite."]
 
+use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -53,6 +54,9 @@ pub enum StoreError {
     Invalid(String),
     #[error("storage backend error: {0}")]
     Backend(String),
+    /// The engine does not offer this feature, named by a stable code such as `"backup"`.
+    #[error("unsupported: {0}")]
+    Unsupported(&'static str),
 }
 
 /// Persistent storage for GridFlow, implemented once per database engine.
@@ -361,6 +365,11 @@ pub trait Store: Send + Sync {
     /// Every fixed asset, disposed and cancelled ones included, by ascending id (the order they
     /// were bought in, as ids are time-ordered).
     async fn list_fixed_assets(&self) -> Result<Vec<FixedAsset>, StoreError>;
+
+    /// Writes a complete copy of the database to `target`, a file that must not exist yet, as
+    /// one consistent snapshot even while other connections write. An engine that cannot copy
+    /// itself to a file fails with [`StoreError::Unsupported`]`("backup")` and writes nothing.
+    async fn backup_to(&self, target: &Path) -> Result<(), StoreError>;
 }
 
 const _: () = {
@@ -584,6 +593,14 @@ mod tests {
         assert_eq!(
             StoreError::Invalid("a journal entry needs at least two lines".to_owned()).to_string(),
             "invalid input: a journal entry needs at least two lines"
+        );
+    }
+
+    #[test]
+    fn unsupported_names_the_feature() {
+        assert_eq!(
+            StoreError::Unsupported("backup").to_string(),
+            "unsupported: backup"
         );
     }
 }

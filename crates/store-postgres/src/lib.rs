@@ -8,6 +8,7 @@ mod report;
 mod tx;
 
 use std::fmt::Display;
+use std::path::Path;
 
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, SubsecRound, Utc};
@@ -1302,5 +1303,9 @@ impl Store for PgStore {
 
     async fn list_fixed_assets(&self) -> Result<Vec<FixedAsset>, StoreError> {
         assets::list_fixed_assets(&self.pool).await
+    }
+    /// PostgreSQL is backed up with its own tools (`pg_dump`), never by the API.
+    async fn backup_to(&self, _target: &Path) -> Result<(), StoreError> {
+        Err(StoreError::Unsupported("backup"))
     }
 }

@@ -67,6 +67,47 @@ fn backups_in(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
+async fn owner_store(store: &SqliteStore, name: &str) {
+    store
+        .initialize(
+            BusinessSettings::new(name.to_owned(), Currency::parse("MXN").unwrap()),
+            NewUser {
+                username: "owner".to_owned(),
+                display_name: "Owner".to_owned(),
+                password_hash: "hash".to_owned(),
+                role: Role::Owner,
+            },
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+}
+
+async fn assert_backup_opens(store: &SqliteStore, dir: &Path, name: &str) {
+    let target = dir.join(format!("{name}-copy.db"));
+    store.backup_to(&target).await.unwrap();
+    let copy = SqliteStore::connect_existing(&url(&target)).await.unwrap();
+    assert_eq!(copy.settings().await.unwrap().business_name, name);
+    assert_eq!(copy.list_users().await.unwrap().len(), 1);
+    drop(copy);
+}
+
+#[tokio::test]
+async fn backup_to_copies_a_file_and_an_in_memory_store() {
+    let dir = scratch_dir();
+    let file = SqliteStore::connect(&url(&dir.join("source.db")))
+        .await
+        .unwrap();
+    owner_store(&file, "File Co").await;
+    assert_backup_opens(&file, &dir, "File Co").await;
+    let memory = SqliteStore::in_memory().await.unwrap();
+    owner_store(&memory, "Memory Co").await;
+    assert_backup_opens(&memory, &dir, "Memory Co").await;
+    drop(file);
+    drop(memory);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[tokio::test]
 async fn file_backed_sqlite_satisfies_contract() {
     let dir = scratch_dir();
