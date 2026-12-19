@@ -10,7 +10,12 @@ import { HelpButton } from "../widgets/help_button.slint";
 export struct DocumentLine {
     // In `Documents.product-names`: 0 is "Choose a product".
     product-index: int,
+    // An expense line: in `Documents.category-names`, where 0 is "Choose a category".
+    category-index: int,
+    // An expense line: what was paid for.
+    description: string,
     quantity: string,
+    // The price of one unit before VAT; on an expense line, the amount before VAT.
     unit-price: string,
     // In `Documents.tax-names`.
     tax-index: int,
@@ -19,6 +24,8 @@ export struct DocumentLine {
     // The product is tracked by serial number: the line asks for them.
     serial-tracked: bool,
     product-error: string,
+    category-error: string,
+    description-error: string,
     quantity-error: string,
     unit-price-error: string,
     serials-error: string,
@@ -40,8 +47,8 @@ export struct DocumentErrors {
     form-detail: string,
 }
 
-// What the sale and purchase screens show, set from Rust (`controller::documents`). The
-// drop-downs are built by Rust, so an index always means what Rust says it means.
+// What the sale, purchase and expense screens show, set from Rust (`controller::documents`).
+// The drop-downs are built by Rust, so an index always means what Rust says it means.
 export global Documents {
     in-out property <string> date;
     in-out property <string> currency;
@@ -59,8 +66,12 @@ export global Documents {
     in-out property <[string]> account-names;
     in-out property <int> account-index;
     in-out property <string> amount;
+    // The currency of the chosen money account when it is not the document's, so the amount
+    // paid has to be typed in it; empty otherwise.
+    in-out property <string> amount-currency;
     in-out property <string> due-date;
     in-out property <[string]> product-names;
+    in-out property <[string]> category-names;
     in-out property <[string]> tax-names;
     in-out property <[DocumentLine]> lines;
     // The live preview, already formatted; a dash while the lines cannot be added up.
@@ -70,17 +81,75 @@ export global Documents {
     in-out property <DocumentErrors> errors;
     // The latest documents of the screen, already formatted and translated.
     in-out property <[[StandardListViewItem]]> recent-rows;
+    // Any change drops the highlighted row of the latest documents.
+    in-out property <int> selection-epoch;
+    // A row of the latest documents is highlighted (Rust keeps which one, by id).
+    in-out property <bool> row-selected;
 
     // A header field changed: `date`, `currency`, `rate`, `contact`, `payment`, …
     callback header-edited(string);
     callback add-line();
     callback remove-line(int);
-    // Line `row`, field `quantity`, `unit_price` or `serials`, new text.
+    // Line `row`, field `quantity`, `unit_price`, `description` or `serials`, new text.
     callback edit-line(int, string, string);
-    // Line `row`, drop-down `product` or `tax`, chosen index.
+    // Line `row`, drop-down `product`, `category` or `tax`, chosen index.
     callback choose-line(int, string, int);
     callback post();
     callback clear();
+    // Row `row` of the latest documents was highlighted (-1: none).
+    callback select-recent(int);
+    // Starts a `return` or a `discount` against the highlighted document.
+    callback start-credit(string);
+}
+
+// A line of a return or a discount, prefilled from a line of the sale or purchase.
+export struct CreditLine {
+    description: string,
+    // A return: what the line holds and what can still come back.
+    sold: string,
+    returnable: string,
+    // A discount: the line's subtotal, formatted.
+    subtotal: string,
+    // The quantity returned or the discount before VAT; blank leaves the line out.
+    amount: string,
+    serials: string,
+    serial-tracked: bool,
+    amount-error: string,
+    serials-error: string,
+}
+
+// The errors of a return or a discount, like `DocumentErrors`; `form-help` is the help topic that
+// explains the form's error (empty for none).
+export struct CreditErrors {
+    date: string,
+    refund-account: string,
+    memo: string,
+    lines: string,
+    form: string,
+    form-detail: string,
+    form-help: string,
+}
+
+// A customer return, a return to a supplier or a discount on the highlighted sale or purchase,
+// set from Rust (`controller::documents`).
+export global Credits {
+    // `return`, `discount`, or empty while no such form is open.
+    in-out property <string> mode;
+    in-out property <string> source-date;
+    in-out property <string> source-contact;
+    in-out property <string> currency;
+    in-out property <string> date;
+    in-out property <string> memo;
+    // "No refund account", then the active money accounts in the document's currency.
+    in-out property <[string]> refund-names;
+    in-out property <int> refund-index;
+    in-out property <[CreditLine]> lines;
+    in-out property <CreditErrors> errors;
+
+    // Line `row`, field `amount` or `serials`, new text.
+    callback edit-line(int, string, string);
+    callback post();
+    callback close();
 }
 
 component FieldError inherits Text {
@@ -143,13 +212,192 @@ component HeaderChoice inherits VerticalLayout {
     }
 }
 
-// A sale or purchase screen (`kind` is `sales` or `purchases`): the form with its live totals,
-// then the latest documents.
+// The form of a return or a discount (`Credits.mode`) against a sale or a purchase.
+component CreditForm inherits VerticalLayout {
+    in property <bool> sale;
+    in property <bool> busy;
+
+    property <bool> returning: Credits.mode == "return";
+
+    spacing: Theme.spacing-s;
+    alignment: start;
+
+    Text {
+        text: root.returning ? (root.sale ? @tr("Customer return") : @tr("Return to the supplier")) : (root.sale ? @tr("Discount on a sale") : @tr("Discount on a purchase"));
+        font-weight: 700;
+        color: Theme.brand-secondary;
+    }
+    Text {
+        text: Credits.source-contact == "" ? @tr("Document of {}, in {}", Credits.source-date, Credits.currency) : @tr("Document of {} with {}, in {}", Credits.source-date, Credits.source-contact, Credits.currency);
+        color: Theme.text-muted;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        spacing: Theme.spacing-m;
+        DateField {
+            label: root.returning ? @tr("Return date") : @tr("Discount date");
+            text <=> Credits.date;
+            error: Credits.errors.date;
+        }
+        VerticalLayout {
+            spacing: Theme.spacing-xs;
+            Text {
+                text: @tr("Refund account, if it is worth more than what is still owed");
+                color: Theme.text-muted;
+                wrap: word-wrap;
+            }
+            ComboBox {
+                model: Credits.refund-names;
+                current-index <=> Credits.refund-index;
+                accessible-label: @tr("Refund account");
+            }
+            if Credits.errors.refund-account != "": FieldError {
+                code: Credits.errors.refund-account;
+            }
+        }
+        HelpButton {
+            topic: root.sale ? "receivables" : "payables";
+        }
+    }
+
+    VerticalLayout {
+        spacing: Theme.spacing-xs;
+        Text {
+            text: @tr("Memo");
+            color: Theme.text-muted;
+        }
+        LineEdit {
+            text <=> Credits.memo;
+            accessible-label: @tr("Memo");
+        }
+        if Credits.errors.memo != "": FieldError {
+            code: Credits.errors.memo;
+        }
+    }
+
+    Text {
+        text: root.returning ? @tr("Write how many units come back; leave a line blank to keep it out.") : @tr("Write the discount before VAT of each line; leave a line blank to keep it out.");
+        color: Theme.text-muted;
+        wrap: word-wrap;
+    }
+    if root.returning && root.sale: HorizontalLayout {
+        spacing: Theme.spacing-s;
+        Text {
+            text: @tr("The goods come back to stock at the cost they left with.");
+            color: Theme.text-muted;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        HelpButton {
+            topic: "fifo";
+        }
+    }
+
+    for line[row] in Credits.lines: VerticalLayout {
+        spacing: Theme.spacing-xs;
+        HorizontalLayout {
+            spacing: Theme.spacing-s;
+            Text {
+                horizontal-stretch: 3;
+                text: line.description;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            Text {
+                horizontal-stretch: 2;
+                text: root.returning ? @tr("{} of {} can come back", line.returnable, line.sold) : @tr("Line subtotal: {}", line.subtotal);
+                color: Theme.text-muted;
+                vertical-alignment: center;
+            }
+            LineEdit {
+                horizontal-stretch: 2;
+                text: line.amount;
+                placeholder-text: root.returning ? @tr("Quantity") : @tr("Discount before VAT");
+                accessible-label: root.returning ? @tr("Quantity returned, line {}", row + 1) : @tr("Discount, line {}", row + 1);
+                edited(text) => {
+                    Credits.edit-line(row, "amount", text);
+                }
+            }
+        }
+        if root.returning && line.serial-tracked: HorizontalLayout {
+            spacing: Theme.spacing-s;
+            LineEdit {
+                horizontal-stretch: 1;
+                text: line.serials;
+                placeholder-text: @tr("Serial numbers, one per unit, separated by commas");
+                accessible-label: @tr("Serial numbers, line {}", row + 1);
+                edited(text) => {
+                    Credits.edit-line(row, "serials", text);
+                }
+            }
+            HelpButton {
+                topic: "specific_identification";
+            }
+        }
+        if line.amount-error != "": FieldError {
+            code: line.amount-error;
+        }
+        if line.serials-error != "": FieldError {
+            code: line.serials-error;
+        }
+    }
+    if Credits.lines.length == 0: Text {
+        text: @tr("Nothing on this document can come back any more.");
+        color: Theme.text-muted;
+        wrap: word-wrap;
+    }
+    if Credits.errors.lines != "": FieldError {
+        code: Credits.errors.lines;
+    }
+
+    if Credits.errors.form != "": HorizontalLayout {
+        spacing: Theme.spacing-s;
+        Text {
+            text: Messages.error-text(Credits.errors.form, Credits.errors.form-detail);
+            color: Theme.cost-or-loss;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        if Credits.errors.form-help != "": HelpButton {
+            topic: Credits.errors.form-help;
+        }
+    }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: Theme.spacing-s;
+        Button {
+            text: @tr("Back to the form");
+            accessible-label: self.text;
+            enabled: !root.busy;
+            clicked => {
+                Credits.close();
+            }
+        }
+        Button {
+            text: root.returning ? @tr("Post return") : @tr("Post discount");
+            accessible-label: self.text;
+            primary: true;
+            enabled: !root.busy;
+            clicked => {
+                Credits.post();
+            }
+        }
+    }
+}
+
+// A sale, purchase or expense screen (`kind` is `sales`, `purchases` or `expenses`): the form
+// with its live totals, then the latest documents. On a sale or a purchase, a highlighted
+// document can take a return or a discount, whose form then takes the place of the document's.
 export component DocumentScreen inherits VerticalLayout {
     in property <string> kind;
     in property <bool> busy;
 
     property <bool> sale: root.kind == "sales";
+    property <bool> expense: root.kind == "expenses";
 
     spacing: Theme.spacing-m;
 
@@ -157,263 +405,336 @@ export component DocumentScreen inherits VerticalLayout {
         vertical-stretch: 1;
         VerticalLayout {
             padding-right: Theme.spacing-l;
-            spacing: Theme.spacing-s;
             alignment: start;
+            if Credits.mode != "": CreditForm {
+                sale: root.sale;
+                busy: root.busy;
+            }
+            if Credits.mode == "": VerticalLayout {
+                spacing: Theme.spacing-s;
+                alignment: start;
 
-            HorizontalLayout {
-                spacing: Theme.spacing-m;
-                DateField {
-                    label: @tr("Date");
-                    text <=> Documents.date;
-                    error: Documents.errors.date;
-                    edited => {
-                        Documents.header-edited("date");
+                HorizontalLayout {
+                    spacing: Theme.spacing-m;
+                    DateField {
+                        label: @tr("Date");
+                        text <=> Documents.date;
+                        error: Documents.errors.date;
+                        edited => {
+                            Documents.header-edited("date");
+                        }
+                    }
+                    HeaderChoice {
+                        label: root.sale ? @tr("Customer") : @tr("Supplier");
+                        field: "contact";
+                        model: Documents.contact-names;
+                        current-index <=> Documents.contact-index;
+                        error: Documents.errors.contact;
+                    }
+                    HeaderField {
+                        label: @tr("Currency");
+                        field: "currency";
+                        text <=> Documents.currency;
+                        error: Documents.errors.currency;
+                    }
+                    if Documents.foreign: HorizontalLayout {
+                        spacing: Theme.spacing-xs;
+                        HeaderField {
+                            label: @tr("Exchange rate to {}", Documents.base-currency);
+                            field: "rate";
+                            text <=> Documents.rate;
+                            error: Documents.errors.rate;
+                        }
+                        HelpButton {
+                            topic: "fix_rate";
+                        }
                     }
                 }
-                HeaderChoice {
-                    label: root.sale ? @tr("Customer") : @tr("Supplier");
-                    field: "contact";
-                    model: Documents.contact-names;
-                    current-index <=> Documents.contact-index;
-                    error: Documents.errors.contact;
-                }
-                HeaderField {
-                    label: @tr("Currency");
-                    field: "currency";
-                    text <=> Documents.currency;
-                    error: Documents.errors.currency;
-                }
-                if Documents.foreign: HorizontalLayout {
-                    spacing: Theme.spacing-xs;
-                    HeaderField {
-                        label: @tr("Exchange rate to {}", Documents.base-currency);
-                        field: "rate";
-                        text <=> Documents.rate;
-                        error: Documents.errors.rate;
+
+                HorizontalLayout {
+                    spacing: Theme.spacing-m;
+                    HeaderChoice {
+                        label: @tr("Payment");
+                        field: "payment";
+                        model: Documents.payment-names;
+                        current-index <=> Documents.payment-index;
+                    }
+                    if Documents.cash: HeaderChoice {
+                        label: @tr("Money account");
+                        field: "account";
+                        model: Documents.account-names;
+                        current-index <=> Documents.account-index;
+                        error: Documents.errors.money-account;
+                    }
+                    if Documents.cash && Documents.amount-currency != "": HeaderField {
+                        label: @tr("Amount paid, in {}", Documents.amount-currency);
+                        field: "amount";
+                        text <=> Documents.amount;
+                        error: Documents.errors.amount;
+                    }
+                    if !Documents.cash: DateField {
+                        label: @tr("Due date");
+                        text <=> Documents.due-date;
+                        error: Documents.errors.due-date;
+                        edited => {
+                            Documents.header-edited("due_date");
+                        }
                     }
                     HelpButton {
-                        topic: "fix_rate";
+                        topic: root.sale ? "receivables" : "payables";
                     }
                 }
-            }
 
-            HorizontalLayout {
-                spacing: Theme.spacing-m;
-                HeaderChoice {
-                    label: @tr("Payment");
-                    field: "payment";
-                    model: Documents.payment-names;
-                    current-index <=> Documents.payment-index;
+                HeaderField {
+                    label: @tr("Memo");
+                    field: "memo";
+                    text <=> Documents.memo;
+                    error: Documents.errors.memo;
                 }
-                if Documents.cash: HeaderChoice {
-                    label: @tr("Money account");
-                    field: "account";
-                    model: Documents.account-names;
-                    current-index <=> Documents.account-index;
-                    error: Documents.errors.money-account;
-                }
-                if Documents.cash && Documents.foreign: HeaderField {
-                    label: @tr("Amount paid, if the account is in {}", Documents.base-currency);
-                    field: "amount";
-                    text <=> Documents.amount;
-                    error: Documents.errors.amount;
-                }
-                if !Documents.cash: DateField {
-                    label: @tr("Due date");
-                    text <=> Documents.due-date;
-                    error: Documents.errors.due-date;
-                    edited => {
-                        Documents.header-edited("due_date");
-                    }
-                }
-                HelpButton {
-                    topic: root.sale ? "receivables" : "payables";
-                }
-            }
 
-            HeaderField {
-                label: @tr("Memo");
-                field: "memo";
-                text <=> Documents.memo;
-                error: Documents.errors.memo;
-            }
-
-            HorizontalLayout {
-                spacing: Theme.spacing-s;
-                Text {
-                    text: @tr("Lines");
-                    font-weight: 700;
-                    color: Theme.brand-secondary;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                }
-                if root.sale: Text {
-                    text: @tr("Cost of sale: FIFO");
-                    color: Theme.text-muted;
-                    vertical-alignment: center;
-                }
-                if root.sale: HelpButton {
-                    topic: "fifo";
-                }
-                Text {
-                    text: @tr("VAT");
-                    color: Theme.text-muted;
-                    vertical-alignment: center;
-                }
-                HelpButton {
-                    topic: "cash_basis_vat";
-                }
-            }
-
-            for line[row] in Documents.lines: VerticalLayout {
-                spacing: Theme.spacing-xs;
                 HorizontalLayout {
                     spacing: Theme.spacing-s;
-                    ComboBox {
-                        horizontal-stretch: 3;
-                        model: Documents.product-names;
-                        current-index: line.product-index;
-                        accessible-label: @tr("Product, line {}", row + 1);
-                        selected => {
-                            Documents.choose-line(row, "product", self.current-index);
-                        }
-                    }
-                    LineEdit {
+                    Text {
+                        text: @tr("Lines");
+                        font-weight: 700;
+                        color: Theme.brand-secondary;
+                        vertical-alignment: center;
                         horizontal-stretch: 1;
-                        text: line.quantity;
-                        placeholder-text: @tr("Quantity");
-                        accessible-label: @tr("Quantity, line {}", row + 1);
-                        edited(text) => {
-                            Documents.edit-line(row, "quantity", text);
-                        }
                     }
-                    LineEdit {
-                        horizontal-stretch: 2;
-                        text: line.unit-price;
-                        placeholder-text: @tr("Unit price before VAT");
-                        accessible-label: @tr("Unit price, line {}", row + 1);
-                        edited(text) => {
-                            Documents.edit-line(row, "unit_price", text);
-                        }
+                    if root.sale: Text {
+                        text: @tr("Cost of sale: FIFO");
+                        color: Theme.text-muted;
+                        vertical-alignment: center;
                     }
-                    ComboBox {
+                    if root.sale: HelpButton {
+                        topic: "fifo";
+                    }
+                    Text {
+                        text: @tr("VAT");
+                        color: Theme.text-muted;
+                        vertical-alignment: center;
+                    }
+                    HelpButton {
+                        topic: "cash_basis_vat";
+                    }
+                }
+                if root.expense: HorizontalLayout {
+                    spacing: Theme.spacing-s;
+                    Text {
+                        text: @tr("Paying ISR? Record it on a category of the Income tax level. It is the tax actually paid, which is not the estimate the reports can show.");
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
                         horizontal-stretch: 1;
-                        model: Documents.tax-names;
-                        current-index: line.tax-index;
-                        accessible-label: @tr("VAT, line {}", row + 1);
-                        selected => {
-                            Documents.choose-line(row, "tax", self.current-index);
+                    }
+                    HelpButton {
+                        topic: "estimated_isr";
+                    }
+                }
+
+                for line[row] in Documents.lines: VerticalLayout {
+                    spacing: Theme.spacing-xs;
+                    if !root.expense: HorizontalLayout {
+                        spacing: Theme.spacing-s;
+                        ComboBox {
+                            horizontal-stretch: 3;
+                            model: Documents.product-names;
+                            current-index: line.product-index;
+                            accessible-label: @tr("Product, line {}", row + 1);
+                            selected => {
+                                Documents.choose-line(row, "product", self.current-index);
+                            }
+                        }
+                        LineEdit {
+                            horizontal-stretch: 1;
+                            text: line.quantity;
+                            placeholder-text: @tr("Quantity");
+                            accessible-label: @tr("Quantity, line {}", row + 1);
+                            edited(text) => {
+                                Documents.edit-line(row, "quantity", text);
+                            }
+                        }
+                        LineEdit {
+                            horizontal-stretch: 2;
+                            text: line.unit-price;
+                            placeholder-text: @tr("Unit price before VAT");
+                            accessible-label: @tr("Unit price, line {}", row + 1);
+                            edited(text) => {
+                                Documents.edit-line(row, "unit_price", text);
+                            }
+                        }
+                        ComboBox {
+                            horizontal-stretch: 1;
+                            model: Documents.tax-names;
+                            current-index: line.tax-index;
+                            accessible-label: @tr("VAT, line {}", row + 1);
+                            selected => {
+                                Documents.choose-line(row, "tax", self.current-index);
+                            }
+                        }
+                        Button {
+                            text: @tr("Remove");
+                            accessible-label: @tr("Remove line {}", row + 1);
+                            enabled: !root.busy;
+                            clicked => {
+                                Documents.remove-line(row);
+                            }
+                        }
+                    }
+                    if root.expense: HorizontalLayout {
+                        spacing: Theme.spacing-s;
+                        ComboBox {
+                            horizontal-stretch: 2;
+                            model: Documents.category-names;
+                            current-index: line.category-index;
+                            accessible-label: @tr("Category, line {}", row + 1);
+                            selected => {
+                                Documents.choose-line(row, "category", self.current-index);
+                            }
+                        }
+                        LineEdit {
+                            horizontal-stretch: 3;
+                            text: line.description;
+                            placeholder-text: @tr("Description");
+                            accessible-label: @tr("Description, line {}", row + 1);
+                            edited(text) => {
+                                Documents.edit-line(row, "description", text);
+                            }
+                        }
+                        LineEdit {
+                            horizontal-stretch: 2;
+                            text: line.unit-price;
+                            placeholder-text: @tr("Amount before VAT");
+                            accessible-label: @tr("Amount, line {}", row + 1);
+                            edited(text) => {
+                                Documents.edit-line(row, "unit_price", text);
+                            }
+                        }
+                        ComboBox {
+                            horizontal-stretch: 1;
+                            model: Documents.tax-names;
+                            current-index: line.tax-index;
+                            accessible-label: @tr("VAT, line {}", row + 1);
+                            selected => {
+                                Documents.choose-line(row, "tax", self.current-index);
+                            }
+                        }
+                        Button {
+                            text: @tr("Remove");
+                            accessible-label: @tr("Remove line {}", row + 1);
+                            enabled: !root.busy;
+                            clicked => {
+                                Documents.remove-line(row);
+                            }
+                        }
+                    }
+                    if line.serial-tracked: HorizontalLayout {
+                        spacing: Theme.spacing-s;
+                        LineEdit {
+                            horizontal-stretch: 1;
+                            text: line.serials;
+                            placeholder-text: @tr("Serial numbers, one per unit, separated by commas");
+                            accessible-label: @tr("Serial numbers, line {}", row + 1);
+                            edited(text) => {
+                                Documents.edit-line(row, "serials", text);
+                            }
+                        }
+                        HelpButton {
+                            topic: "specific_identification";
+                        }
+                    }
+                    if line.product-error != "": FieldError {
+                        code: line.product-error;
+                    }
+                    if line.category-error != "": FieldError {
+                        code: line.category-error;
+                    }
+                    if line.description-error != "": FieldError {
+                        code: line.description-error;
+                    }
+                    if line.quantity-error != "": FieldError {
+                        code: line.quantity-error;
+                    }
+                    if line.unit-price-error != "": FieldError {
+                        code: line.unit-price-error;
+                    }
+                    if line.serials-error != "": FieldError {
+                        code: line.serials-error;
+                    }
+                }
+                if Documents.errors.lines != "": FieldError {
+                    code: Documents.errors.lines;
+                }
+
+                HorizontalLayout {
+                    spacing: Theme.spacing-s;
+                    alignment: start;
+                    Button {
+                        text: @tr("Add line");
+                        accessible-label: self.text;
+                        enabled: !root.busy;
+                        clicked => {
+                            Documents.add-line();
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Theme.spacing-l;
+                    alignment: end;
+                    Text {
+                        text: @tr("Subtotal");
+                        color: Theme.text-muted;
+                    }
+                    Text {
+                        text: Documents.subtotal-text;
+                    }
+                    Text {
+                        text: @tr("VAT");
+                        color: Theme.text-muted;
+                    }
+                    Text {
+                        text: Documents.tax-text;
+                    }
+                    Text {
+                        text: @tr("Total");
+                        color: Theme.text-muted;
+                    }
+                    Text {
+                        text: Documents.total-text;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: Documents.currency;
+                        color: Theme.text-muted;
+                    }
+                }
+
+                if Documents.errors.form != "": Text {
+                    text: Messages.error-text(Documents.errors.form, Documents.errors.form-detail);
+                    color: Theme.cost-or-loss;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Theme.spacing-s;
+                    Button {
+                        text: @tr("Clear");
+                        accessible-label: self.text;
+                        enabled: !root.busy;
+                        clicked => {
+                            Documents.clear();
                         }
                     }
                     Button {
-                        text: @tr("Remove");
-                        accessible-label: @tr("Remove line {}", row + 1);
+                        text: root.sale ? @tr("Post sale") : root.expense ? @tr("Post expense") : @tr("Post purchase");
+                        accessible-label: self.text;
+                        primary: true;
                         enabled: !root.busy;
                         clicked => {
-                            Documents.remove-line(row);
+                            Documents.post();
                         }
-                    }
-                }
-                if line.serial-tracked: HorizontalLayout {
-                    spacing: Theme.spacing-s;
-                    LineEdit {
-                        horizontal-stretch: 1;
-                        text: line.serials;
-                        placeholder-text: @tr("Serial numbers, one per unit, separated by commas");
-                        accessible-label: @tr("Serial numbers, line {}", row + 1);
-                        edited(text) => {
-                            Documents.edit-line(row, "serials", text);
-                        }
-                    }
-                    HelpButton {
-                        topic: "specific_identification";
-                    }
-                }
-                if line.product-error != "": FieldError {
-                    code: line.product-error;
-                }
-                if line.quantity-error != "": FieldError {
-                    code: line.quantity-error;
-                }
-                if line.unit-price-error != "": FieldError {
-                    code: line.unit-price-error;
-                }
-                if line.serials-error != "": FieldError {
-                    code: line.serials-error;
-                }
-            }
-            if Documents.errors.lines != "": FieldError {
-                code: Documents.errors.lines;
-            }
-
-            HorizontalLayout {
-                spacing: Theme.spacing-s;
-                alignment: start;
-                Button {
-                    text: @tr("Add line");
-                    accessible-label: self.text;
-                    enabled: !root.busy;
-                    clicked => {
-                        Documents.add-line();
-                    }
-                }
-            }
-
-            HorizontalLayout {
-                spacing: Theme.spacing-l;
-                alignment: end;
-                Text {
-                    text: @tr("Subtotal");
-                    color: Theme.text-muted;
-                }
-                Text {
-                    text: Documents.subtotal-text;
-                }
-                Text {
-                    text: @tr("VAT");
-                    color: Theme.text-muted;
-                }
-                Text {
-                    text: Documents.tax-text;
-                }
-                Text {
-                    text: @tr("Total");
-                    color: Theme.text-muted;
-                }
-                Text {
-                    text: Documents.total-text;
-                    font-weight: 700;
-                }
-                Text {
-                    text: Documents.currency;
-                    color: Theme.text-muted;
-                }
-            }
-
-            if Documents.errors.form != "": Text {
-                text: Messages.error-text(Documents.errors.form, Documents.errors.form-detail);
-                color: Theme.cost-or-loss;
-                wrap: word-wrap;
-            }
-
-            HorizontalLayout {
-                alignment: end;
-                spacing: Theme.spacing-s;
-                Button {
-                    text: @tr("Clear");
-                    accessible-label: self.text;
-                    enabled: !root.busy;
-                    clicked => {
-                        Documents.clear();
-                    }
-                }
-                Button {
-                    text: root.sale ? @tr("Post sale") : @tr("Post purchase");
-                    accessible-label: self.text;
-                    primary: true;
-                    enabled: !root.busy;
-                    clicked => {
-                        Documents.post();
                     }
                 }
             }
@@ -422,8 +743,8 @@ export component DocumentScreen inherits VerticalLayout {
 
     DataTable {
         height: 180px;
-        label: root.sale ? @tr("Latest sales") : @tr("Latest purchases");
-        empty-text: root.sale ? @tr("No sales recorded yet.") : @tr("No purchases recorded yet.");
+        label: root.sale ? @tr("Latest sales") : root.expense ? @tr("Latest expenses") : @tr("Latest purchases");
+        empty-text: root.sale ? @tr("No sales recorded yet.") : root.expense ? @tr("No expenses recorded yet.") : @tr("No purchases recorded yet.");
         columns: [
             { title: @tr("Date") },
             { title: root.sale ? @tr("Customer") : @tr("Supplier") },
@@ -432,5 +753,33 @@ export component DocumentScreen inherits VerticalLayout {
             { title: @tr("Status") },
         ];
         rows: Documents.recent-rows;
+        reset: Documents.selection-epoch;
+        current-row-changed(row) => {
+            Documents.select-recent(row);
+        }
+    }
+
+    if !root.expense: HorizontalLayout {
+        spacing: Theme.spacing-s;
+        alignment: start;
+        Button {
+            text: root.sale ? @tr("Customer return") : @tr("Return to the supplier");
+            accessible-label: self.text;
+            enabled: !root.busy && Documents.row-selected && Credits.mode == "";
+            clicked => {
+                Documents.start-credit("return");
+            }
+        }
+        Button {
+            text: @tr("Discount");
+            accessible-label: self.text;
+            enabled: !root.busy && Documents.row-selected && Credits.mode == "";
+            clicked => {
+                Documents.start-credit("discount");
+            }
+        }
+        HelpButton {
+            topic: "cancel_and_correct";
+        }
     }
 }

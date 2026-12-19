@@ -1,5 +1,9 @@
+use axum::Router;
+use axum::routing::get;
 use chrono::NaiveDate;
-use gridflow_api::ops::Warning;
+use gridflow_api::ops::{PaymentTerms, Warning};
+use gridflow_api::routes::money_accounts::MoneyAccountDto;
+use gridflow_api::routes::open_items::OpenItemsQuery;
 use gridflow_api::routes::products::ProductDto;
 use gridflow_client::ApiClient;
 use gridflow_core::{Currency, ExchangeRate, Quantity, TaxTreatment};
@@ -8,15 +12,20 @@ use gridflow_desktop::controller::catalogs::{
     create_product,
 };
 use gridflow_desktop::controller::documents::{
-    DocumentForm, DocumentKind, DocumentTotals, LineForm, PaymentForm, PostError, PostedDocument,
-    TaxChoice, WarningNote, operation_rows, post_document, recent_documents, suggest_rate,
+    DiscountForm, DocumentForm, DocumentKind, DocumentTotals, ExpenseForm, ExpenseLineForm,
+    LineForm, PaymentForm, PostError, PostedDocument, RateGuard, ReturnForm, TaxChoice,
+    WarningNote, error_help, expense_categories, operation_rows, post_discount, post_document,
+    post_expense, post_return, prefill_discount, prefill_return, recent_documents, suggest_rate,
     warning_notes,
 };
 use gridflow_desktop::controller::startup::{Backend, FormErrors, SetupForm, connect, setup};
+use gridflow_desktop::embedded::BanxicoConfig;
+use gridflow_desktop::help::HelpTopic;
 use gridflow_desktop::prefs::Mode;
 use gridflow_desktop::secrets::MemoryStore;
-use gridflow_store::{ContactKind, MoneyAccountKind};
+use gridflow_store::{ContactKind, MoneyAccountKind, OpenItemKind};
 use tempfile::TempDir;
+use tokio::net::TcpListener;
 use uuid::Uuid;
 
 const IVA16: TaxChoice = TaxChoice::Rate(1600);
@@ -38,18 +47,32 @@ impl Books {
         self.client.products().await.unwrap().products
     }
 
+    async fn accounts(&self) -> Vec<MoneyAccountDto> {
+        self.client.money_accounts().await.unwrap().money_accounts
+    }
+
     async fn post(&self, form: &DocumentForm) -> Result<PostedDocument, PostError> {
-        post_document(&self.client, form, mxn(), &self.products().await).await
+        let products = self.products().await;
+        let accounts = self.accounts().await;
+        post_document(&self.client, form, mxn(), &products, &accounts).await
+    }
+
+    async fn post_return(&self, form: &ReturnForm) -> Result<PostedDocument, PostError> {
+        post_return(&self.client, form).await
     }
 }
 
 async fn books() -> Books {
+    books_with(None).await
+}
+
+async fn books_with(banxico: Option<BanxicoConfig>) -> Books {
     let dir = TempDir::new().unwrap();
     let mode = Mode::Local {
         database: dir.path().join("books.db"),
     };
     let store = MemoryStore::new();
-    let (backend, client, _) = connect(&mode, &store, None).await;
+    let (backend, client, _) = connect(&mode, &store, banxico).await;
     let form = SetupForm {
         business_name: "Ferretería López".into(),
         base_currency: "MXN".into(),
@@ -127,6 +150,16 @@ fn credit() -> PaymentForm {
     }
 }
 
+fn cash_terms(payment: &PaymentTerms) -> (Uuid, Option<i64>) {
+    match payment {
+        PaymentTerms::Cash {
+            money_account_id,
+            amount,
+        } => (*money_account_id, *amount),
+        PaymentTerms::Credit { .. } => panic!("expected a cash payment"),
+    }
+}
+
 fn invalid(result: Result<PostedDocument, PostError>) -> FormErrors {
     match result {
         Err(PostError::Invalid(errors)) => errors,
@@ -170,7 +203,7 @@ async fn cash_sale_posts_exact_cents() {
         total: 348_000,
     };
     assert_eq!(sale.totals().unwrap(), expected);
-    let request = sale.to_sale(mxn()).unwrap();
+    let request = sale.to_sale(mxn(), &[]).unwrap();
     assert_eq!(request.lines[0].unit_price, 150_000);
     assert_eq!(request.lines[0].quantity, Quantity::from_milli(2_000));
     assert_eq!(request.rate, None);
@@ -226,19 +259,19 @@ async fn usd_purchase_needs_a_rate() {
     );
     purchase.currency = " usd ".into();
 
-    let errors = purchase.to_purchase(mxn()).unwrap_err();
+    let errors = purchase.to_purchase(mxn(), &[]).unwrap_err();
     assert_eq!(errors.get("rate"), Some("required"));
     purchase.rate = "17,50".into();
-    let errors = purchase.to_purchase(mxn()).unwrap_err();
+    let errors = purchase.to_purchase(mxn(), &[]).unwrap_err();
     assert_eq!(errors.get("rate"), Some("invalid_rate"));
     purchase.rate = " 17.5 ".into();
-    let request = purchase.to_purchase(mxn()).unwrap();
+    let request = purchase.to_purchase(mxn(), &[]).unwrap();
     assert_eq!(request.currency, "USD");
     assert_eq!(request.rate.as_deref(), Some("17.5"));
 
     let mut in_base = purchase.clone();
     in_base.currency = "MXN".into();
-    assert_eq!(in_base.to_purchase(mxn()).unwrap().rate, None);
+    assert_eq!(in_base.to_purchase(mxn(), &[]).unwrap().rate, None);
 
     let date = NaiveDate::from_ymd_opt(2026, 3, 10).unwrap();
     assert_eq!(suggest_rate(client, "USD", date).await, None);
@@ -263,7 +296,7 @@ async fn usd_purchase_needs_a_rate() {
     );
     bad.lines[1].product_id = None;
     bad.lines[0].quantity = "0".into();
-    let errors = bad.to_purchase(mxn()).unwrap_err();
+    let errors = bad.to_purchase(mxn(), &[]).unwrap_err();
     assert_eq!(errors.get("lines[2].unit_price"), Some("too_many_decimals"));
     assert_eq!(errors.get("lines[1].product_id"), Some("required"));
     assert_eq!(errors.get("lines[0].quantity"), Some("zero"));
@@ -435,7 +468,7 @@ async fn exempt_line_has_no_tax() {
         total: 29_997,
     };
     assert_eq!(purchase.totals().unwrap(), expected);
-    let request = purchase.to_purchase(mxn()).unwrap();
+    let request = purchase.to_purchase(mxn(), &[]).unwrap();
     assert_eq!(request.lines[0].tax, TaxTreatment::Exempt);
 
     let posted = books.post(&purchase).await.unwrap();
@@ -452,9 +485,447 @@ async fn exempt_line_has_no_tax() {
     zero.lines[0].tax = TaxChoice::Rate(0);
     assert_eq!(zero.totals().unwrap(), expected);
     assert_eq!(
-        zero.to_purchase(mxn()).unwrap().lines[0].tax,
+        zero.to_purchase(mxn(), &[]).unwrap().lines[0].tax,
         TaxTreatment::Rate { basis_points: 0 }
     );
+
+    books.close().await;
+}
+
+async fn category(client: &ApiClient, name: &str) -> Uuid {
+    client
+        .categories()
+        .await
+        .unwrap()
+        .categories
+        .into_iter()
+        .find(|category| category.name == name)
+        .unwrap()
+        .id
+}
+
+fn expense_line(
+    category_id: Uuid,
+    description: &str,
+    subtotal: &str,
+    tax: TaxChoice,
+) -> ExpenseLineForm {
+    ExpenseLineForm {
+        category_id: Some(category_id),
+        description: description.into(),
+        subtotal: subtotal.into(),
+        tax,
+    }
+}
+
+fn expense(payment: PaymentForm, lines: Vec<ExpenseLineForm>) -> ExpenseForm {
+    ExpenseForm {
+        date: "2026-03-10".into(),
+        contact_id: None,
+        currency: "MXN".into(),
+        rate: String::new(),
+        memo: String::new(),
+        payment,
+        lines,
+    }
+}
+
+async fn stock(books: &Books, name: &str, quantity: &str) -> Uuid {
+    let id = product(&books.client, name, false).await;
+    let purchase = document(
+        DocumentKind::Purchase,
+        credit(),
+        vec![line(id, quantity, "1,000.00", IVA16)],
+    );
+    books.post(&purchase).await.unwrap();
+    id
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn expense_on_credit_creates_a_payable() {
+    let books = books().await;
+    let client = &books.client;
+    let categories = client.categories().await.unwrap().categories;
+    let offered: Vec<&str> = expense_categories(&categories)
+        .iter()
+        .map(|category| category.name.as_str())
+        .collect();
+    assert!(offered.contains(&"Renta"));
+    assert!(offered.contains(&"ISR"));
+    assert!(!offered.contains(&"Ventas"));
+    assert!(!offered.contains(&"Intereses ganados"));
+    let rent = category(client, "Renta").await;
+    let isr = category(client, "ISR").await;
+
+    let mut form = expense(
+        credit(),
+        vec![
+            expense_line(rent, " Renta de marzo ", "10,000.00", IVA16),
+            expense_line(isr, "ISR de febrero", "2,500.00", TaxChoice::Exempt),
+        ],
+    );
+    let expected = DocumentTotals {
+        subtotal: 1_250_000,
+        tax: 160_000,
+        total: 1_410_000,
+    };
+    assert_eq!(form.totals().unwrap(), expected);
+    let request = form.to_request(mxn(), &[]).unwrap();
+    assert_eq!(request.lines[0].description, "Renta de marzo");
+    assert_eq!(request.lines[0].subtotal, 1_000_000);
+    assert_eq!(request.lines[1].category_id, isr);
+
+    let mut bad = form.clone();
+    bad.lines[0].category_id = None;
+    bad.lines[1].description = "  ".into();
+    bad.lines[1].subtotal = "0".into();
+    let errors = bad.to_request(mxn(), &[]).unwrap_err();
+    assert_eq!(errors.get("lines[0].category_id"), Some("required"));
+    assert_eq!(errors.get("lines[1].description"), Some("required"));
+    assert_eq!(errors.get("lines[1].subtotal"), Some("zero"));
+
+    form.payment = PaymentForm::Credit {
+        due_date: "2026-04-10".into(),
+    };
+    let posted = post_expense(client, &form, mxn(), &books.accounts().await)
+        .await
+        .unwrap();
+    assert_eq!(posted.totals, expected);
+    let payables = client
+        .open_items(&OpenItemsQuery {
+            kind: OpenItemKind::Payable,
+            open: true,
+        })
+        .await
+        .unwrap()
+        .open_items;
+    assert_eq!(payables.len(), 1);
+    assert_eq!(payables[0].operation_id, posted.operation_id);
+    assert_eq!(payables[0].outstanding, 1_410_000);
+    assert_eq!(
+        payables[0].due_date,
+        Some(NaiveDate::from_ymd_opt(2026, 4, 10).unwrap())
+    );
+    let expenses = recent_documents(client, DocumentKind::Expense)
+        .await
+        .unwrap();
+    assert_eq!(expenses.len(), 1);
+
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn customer_return_prefills_from_the_sale() {
+    let books = books().await;
+    let client = &books.client;
+    let drill = stock(&books, "Taladro", "5").await;
+    let saw = stock(&books, "Sierra", "2").await;
+    let sale = document(
+        DocumentKind::Sale,
+        credit(),
+        vec![
+            line(drill, "3", "1,500.00", IVA16),
+            line(saw, "1", "800.00", IVA16),
+        ],
+    );
+    let sold = books.post(&sale).await.unwrap();
+    let products = books.products().await;
+
+    let mut first = prefill_return(client, sold.operation_id, &products, "2026-03-12")
+        .await
+        .unwrap();
+    assert_eq!(first.source_kind, DocumentKind::Sale);
+    assert_eq!(first.source_operation_id, sold.operation_id);
+    assert_eq!(first.date, "2026-03-12");
+    assert_eq!(first.lines.len(), 2);
+    assert_eq!(first.lines[0].description, "Taladro");
+    assert_eq!(first.lines[0].returnable, Quantity::from_milli(3_000));
+    assert_eq!(first.lines[0].quantity, "3");
+    assert_eq!(first.lines[1].returnable, Quantity::from_milli(1_000));
+    first.lines[0].quantity = "1".into();
+    first.lines[1].quantity = String::new();
+    let request = first.to_customer_return().unwrap();
+    assert_eq!(request.sale_id, sold.operation_id);
+    assert_eq!(request.lines.len(), 1);
+    assert_eq!(
+        request.lines[0].source_line_no,
+        first.lines[0].source_line_no
+    );
+    assert_eq!(request.lines[0].quantity, Quantity::from_milli(1_000));
+    let returned = books.post_return(&first).await.unwrap();
+    assert_eq!(returned.totals.total, 174_000);
+
+    let mut second = prefill_return(client, sold.operation_id, &products, "2026-03-13")
+        .await
+        .unwrap();
+    assert_eq!(second.lines[0].returnable, Quantity::from_milli(2_000));
+    assert_eq!(second.lines[0].quantity, "2");
+    second.lines[0].quantity = "2.5".into();
+    let errors = invalid(books.post_return(&second).await);
+    assert_eq!(errors.get("lines[0].quantity"), Some("exceeds_returnable"));
+    second.lines[0].quantity = "2".into();
+    second.lines[1].quantity = String::new();
+    books.post_return(&second).await.unwrap();
+
+    let third = prefill_return(client, sold.operation_id, &products, "2026-03-14")
+        .await
+        .unwrap();
+    assert_eq!(third.lines.len(), 1);
+    assert_eq!(third.lines[0].description, "Sierra");
+    let mut nothing = third.clone();
+    nothing.lines[0].quantity = " ".into();
+    let errors = nothing.to_customer_return().unwrap_err();
+    assert_eq!(errors.get("lines"), Some("nothing_entered"));
+    let on_hand = books
+        .products()
+        .await
+        .into_iter()
+        .find(|product| product.id == drill)
+        .unwrap()
+        .on_hand;
+    assert_eq!(on_hand, Quantity::from_milli(5_000));
+
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn return_dated_before_the_sale_is_refused() {
+    let books = books().await;
+    let client = &books.client;
+    let drill = stock(&books, "Taladro", "5").await;
+    let sale = document(
+        DocumentKind::Sale,
+        credit(),
+        vec![line(drill, "2", "1,500.00", IVA16)],
+    );
+    let sold = books.post(&sale).await.unwrap();
+    let products = books.products().await;
+    let form = prefill_return(client, sold.operation_id, &products, "2026-03-01")
+        .await
+        .unwrap();
+
+    let errors = invalid(books.post_return(&form).await);
+    assert_eq!(errors.get("date"), Some("before_source_date"));
+    assert_eq!(errors.get("form"), Some("validation_error"));
+    assert_eq!(
+        errors.get("form_detail"),
+        Some("date must not be before the date of the sale")
+    );
+
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn purchase_discount_posts() {
+    let books = books().await;
+    let client = &books.client;
+    let drill = product(client, "Taladro", false).await;
+    let purchase = document(
+        DocumentKind::Purchase,
+        credit(),
+        vec![line(drill, "2", "1,000.00", IVA16)],
+    );
+    let bought = books.post(&purchase).await.unwrap();
+
+    let mut form = prefill_discount(client, bought.operation_id, "2026-03-15")
+        .await
+        .unwrap();
+    assert_eq!(form.source_kind, DocumentKind::Purchase);
+    assert_eq!(form.lines.len(), 1);
+    assert_eq!(form.lines[0].description, "Taladro");
+    assert_eq!(form.lines[0].source_subtotal, 200_000);
+    let errors = form.to_request().unwrap_err();
+    assert_eq!(errors.get("lines"), Some("nothing_entered"));
+    form.lines[0].subtotal = "100.001".into();
+    let errors = form.to_request().unwrap_err();
+    assert_eq!(errors.get("lines[0].subtotal"), Some("too_many_decimals"));
+    form.lines[0].subtotal = "100.00".into();
+    form.memo = "Nota de crédito 17".into();
+    let request = form.to_request().unwrap();
+    assert_eq!(request.lines[0].subtotal, 10_000);
+    assert_eq!(request.memo.as_deref(), Some("Nota de crédito 17"));
+
+    let posted = post_discount(client, &form).await.unwrap();
+    assert_eq!(
+        posted.totals,
+        DocumentTotals {
+            subtotal: 10_000,
+            tax: 1_600,
+            total: 11_600,
+        }
+    );
+    let payables = client
+        .open_items(&OpenItemsQuery {
+            kind: OpenItemKind::Payable,
+            open: true,
+        })
+        .await
+        .unwrap()
+        .open_items;
+    assert_eq!(payables[0].outstanding, 232_000 - 11_600);
+
+    let mut late: DiscountForm = form.clone();
+    late.date = "2026-03-01".into();
+    let errors = match post_discount(client, &late).await {
+        Err(PostError::Invalid(errors)) => errors,
+        other => panic!("expected form errors, got {other:?}"),
+    };
+    assert_eq!(errors.get("date"), Some("before_source_date"));
+
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn layer_consumed_supplier_return_explains_adjustment() {
+    let books = books().await;
+    let client = &books.client;
+    let drill = product(client, "Taladro", false).await;
+    let purchase = document(
+        DocumentKind::Purchase,
+        credit(),
+        vec![line(drill, "5", "1,000.00", IVA16)],
+    );
+    let bought = books.post(&purchase).await.unwrap();
+    let sale = document(
+        DocumentKind::Sale,
+        credit(),
+        vec![line(drill, "5", "1,500.00", IVA16)],
+    );
+    books.post(&sale).await.unwrap();
+    let products = books.products().await;
+
+    let mut form = prefill_return(client, bought.operation_id, &products, "2026-03-12")
+        .await
+        .unwrap();
+    assert_eq!(form.source_kind, DocumentKind::Purchase);
+    assert_eq!(form.lines[0].returnable, Quantity::from_milli(5_000));
+    form.lines[0].quantity = "1".into();
+    assert_eq!(
+        form.to_supplier_return().unwrap().purchase_id,
+        bought.operation_id
+    );
+
+    let errors = invalid(books.post_return(&form).await);
+    assert_eq!(errors.get("form"), Some("layer_consumed"));
+    assert_eq!(errors.get("form_help"), Some("inventory_adjustment"));
+    assert_eq!(
+        error_help("layer_consumed"),
+        Some(HelpTopic::InventoryAdjustment)
+    );
+    assert_eq!(error_help("insufficient_stock"), None);
+
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cash_amount_is_read_in_the_account_currency() {
+    let books = books().await;
+    let client = &books.client;
+    let drill = product(client, "Taladro", false).await;
+    let pesos = account(client, "Caja", "MXN").await;
+    let dollars = account(client, "Caja USD", "USD").await;
+    let euros = account(client, "Caja EUR", "EUR").await;
+    let accounts = books.accounts().await;
+    let mut purchase = document(
+        DocumentKind::Purchase,
+        cash(pesos),
+        vec![line(drill, "2", "100.00", IVA16)],
+    );
+    purchase.currency = "USD".into();
+    purchase.rate = "17.5".into();
+
+    let errors = purchase.to_purchase(mxn(), &accounts).unwrap_err();
+    assert_eq!(errors.get("payment.amount"), Some("required"));
+    let errors = invalid(books.post(&purchase).await);
+    assert_eq!(errors.get("payment.amount"), Some("required"));
+    assert_eq!(errors.get("form"), None);
+
+    purchase.payment = PaymentForm::Cash {
+        money_account_id: Some(pesos),
+        amount: "4,060.00".into(),
+    };
+    let request = purchase.to_purchase(mxn(), &accounts).unwrap();
+    assert_eq!(cash_terms(&request.payment), (pesos, Some(406_000)));
+
+    purchase.payment = PaymentForm::Cash {
+        money_account_id: Some(dollars),
+        amount: "4,060.00".into(),
+    };
+    let request = purchase.to_purchase(mxn(), &accounts).unwrap();
+    assert_eq!(cash_terms(&request.payment), (dollars, None));
+
+    purchase.payment = cash(euros);
+    let errors = purchase.to_purchase(mxn(), &accounts).unwrap_err();
+    assert_eq!(
+        errors.get("payment.money_account_id"),
+        Some("account_currency")
+    );
+
+    purchase.payment = PaymentForm::Cash {
+        money_account_id: Some(pesos),
+        amount: "4,060.00".into(),
+    };
+    books.post(&purchase).await.unwrap();
+    let balance = books
+        .accounts()
+        .await
+        .into_iter()
+        .find(|account| account.id == pesos)
+        .unwrap()
+        .balance;
+    assert_eq!(balance, -406_000);
+
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stale_suggested_rate_never_overwrites_input() {
+    let router = Router::new().route(
+        "/v1/series/SF43718/datos/{from}/{to}",
+        get(|| async {
+            axum::Json(serde_json::json!({
+                "bmx": { "series": [{
+                    "idSerie": "SF43718",
+                    "titulo": "FIX",
+                    "datos": [{ "fecha": "09/03/2026", "dato": "17.1234" }]
+                }] }
+            }))
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, router).await.unwrap();
+    });
+    let books = books_with(Some(BanxicoConfig {
+        url: format!("http://{address}/v1"),
+        token: "stub-token".into(),
+    }))
+    .await;
+    let date = NaiveDate::from_ymd_opt(2026, 3, 10).unwrap();
+    let mut guard = RateGuard::default();
+
+    let typed = guard.ask();
+    assert!(!typed.clear_suggestion);
+    let rate = suggest_rate(&books.client, "USD", date).await.unwrap();
+    assert_eq!(rate, "17.123400");
+    guard.typed();
+    assert!(!guard.accept(typed.ticket, "18.00"));
+    assert!(!guard.accept(typed.ticket, ""));
+
+    let before_change = guard.ask();
+    let after_change = guard.ask();
+    let rate = suggest_rate(&books.client, "USD", date).await.unwrap();
+    assert!(!guard.accept(before_change.ticket, ""));
+    assert!(!guard.accept(after_change.ticket, "18.00"));
+    assert!(guard.accept(after_change.ticket, ""));
+    assert_eq!(rate, "17.123400");
+
+    let next = guard.ask();
+    assert!(next.clear_suggestion);
+    guard.invalidate();
+    assert!(!guard.accept(next.ticket, ""));
+    assert!(!guard.ask().clear_suggestion);
 
     books.close().await;
 }
