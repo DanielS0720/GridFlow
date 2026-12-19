@@ -123,7 +123,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T12 | Cliente de la API: catálogos, operaciones, configuración, usuarios, sesiones y respaldo | [#87](https://github.com/DanielS0720/GridFlow/pull/87) | ✅ |
 | T13 | Cliente de la API: reportes y descargas | [#88](https://github.com/DanielS0720/GridFlow/pull/88) | ✅ |
 | T14 | Montos: de texto a centavos enteros y de vuelta, en `core` (D6-A) | [#89](https://github.com/DanielS0720/GridFlow/pull/89) | ✅ |
-| T15 | Esqueleto de la app: motor de dibujo, fuentes, "Acerca de", traducciones y CI de Linux (D1-A, D4-A) | — | ✅ |
+| T15 | Esqueleto de la app: motor de dibujo, fuentes, "Acerca de", traducciones y CI de Linux (D1-A, D4-A) | [#90](https://github.com/DanielS0720/GridFlow/pull/90) | ✅ |
 | T16 | Carpetas de datos, una sola app abierta y preferencias | — | 📝 |
 | T17 | API incrustada para el modo local | — | 📝 |
 | T18 | Almacén seguro de la sesión; sin almacén, no se guarda (D3-B) | — | 📝 |
