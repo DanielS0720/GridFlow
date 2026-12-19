@@ -139,7 +139,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T28 | Tablero: KPIs y Sankey del mes con detalle al pasar el mouse | — | 📝 |
 | T29 | Reportes: ver y descargar | — | 📝 |
 | T30 | Configuración I: negocio, marca, logo, moneda, impuestos, régimen y tipo de cambio | — | 📝 |
-| T31 | Configuración II: cierre de periodo, usuarios, contraseña del dueño y preferencias de la app | — | 📝 |
+| T31 | Configuración II: cierre de periodo, usuarios, contraseña del dueño y el panel "Mi cuenta" (sesiones propias y preferencias de la app, para todos los roles) | — | 📝 |
 | T32 | Respaldo, sesiones y mudanza a un servidor desde la app (Q1, Q2, Q4) | — | 📝 |
 | T33 | Medir memoria, tiempo de dibujo y calidad de las curvas (D1-A, D9-B) | — | 📝 |
 | T34 | Escenario completo, tiempos, documentación y hoja de ruta | — | 📝 |
