@@ -115,6 +115,37 @@ fn sidecar(path: &Path, suffix: &str) -> PathBuf {
     path.with_file_name(name)
 }
 
+struct RoleGuard {
+    admin_url: String,
+    role: String,
+    database: Option<PgDatabase>,
+}
+
+impl Drop for RoleGuard {
+    fn drop(&mut self) {
+        drop(self.database.take());
+        let admin_url = self.admin_url.clone();
+        let role = self.role.clone();
+        let dropped = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async move {
+                let mut admin = PgConnection::connect(&admin_url).await?;
+                sqlx::raw_sql(AssertSqlSafe(format!("DROP ROLE IF EXISTS {role}")))
+                    .execute(&mut admin)
+                    .await?;
+                admin.close().await
+            })
+        })
+        .join();
+        if !matches!(dropped, Ok(Ok(()))) {
+            eprintln!("could not drop the test role {}", self.role);
+        }
+    }
+}
+
 #[tokio::test]
 async fn migrated_reports_are_identical() {
     let Some(admin_url) = pg_admin_url() else {
@@ -367,6 +398,11 @@ async fn password_never_printed() {
     )
     .await;
     let (database, url) = PgDatabase::create(&admin_url).await;
+    let guard = RoleGuard {
+        admin_url: admin_url.clone(),
+        role: role.clone(),
+        database: Some(database),
+    };
     let name = Url::parse(&url)
         .unwrap()
         .path()
@@ -386,8 +422,7 @@ async fn password_never_printed() {
     assert!(!shown.contains("secret"), "{shown}");
     assert!(!format!("{summary:?}").contains("secret"));
     errors.push(migrate(&path, target.as_str()).await.unwrap_err());
-    drop(database);
-    pg_execute(&admin_url, format!("DROP ROLE {role}")).await;
+    drop(guard);
 
     for error in &errors {
         assert!(!error.to_string().contains("secret"), "{error}");

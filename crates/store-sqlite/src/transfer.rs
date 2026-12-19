@@ -46,6 +46,23 @@ pub async fn column_names(store: &SqliteStore, table: &str) -> Result<Vec<String
     columns_of(&mut conn, table).await
 }
 
+/// The columns of `table` in declaration order, each with its declared type and whether it may
+/// hold NULL (SQLite treats a `PRIMARY KEY` column without `NOT NULL` as nullable, except an
+/// `INTEGER PRIMARY KEY`).
+pub async fn declared_columns(
+    store: &SqliteStore,
+    table: &str,
+) -> Result<Vec<(String, String, bool)>, StoreError> {
+    sqlx::query_as(
+        "SELECT name, type, \"notnull\" = 0 AND NOT (pk = 1 AND upper(type) = 'INTEGER')
+         FROM pragma_table_info(?) ORDER BY cid",
+    )
+    .bind(table)
+    .fetch_all(&store.pool)
+    .await
+    .map_err(backend)
+}
+
 /// The tables `table`'s foreign keys point to, one entry per foreign key.
 pub async fn foreign_key_targets(
     store: &SqliteStore,

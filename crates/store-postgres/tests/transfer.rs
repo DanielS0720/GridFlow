@@ -1,8 +1,13 @@
+use gridflow_core::Currency;
 use gridflow_store::transfer::{SESSIONS_TABLE, TABLES};
+use gridflow_store::{BusinessSettings, NewUser, Role, Store, StoreError};
 use gridflow_store_postgres::PgStore;
 use gridflow_store_postgres::transfer::{
-    TargetState, column_types, foreign_key_targets, probe, table_names,
+    TARGET_NOT_EMPTY, TargetState, column_types, copy_all, foreign_key_targets, probe, read_all,
+    table_names,
 };
+use gridflow_store_sqlite::SqliteStore;
+use gridflow_store_sqlite::transfer::declared_columns;
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use url::Url;
 use uuid::Uuid;
@@ -33,16 +38,41 @@ async fn admin(admin_url: &str, sql: String) {
     admin.close().await.unwrap();
 }
 
+struct Database {
+    admin_url: String,
+    name: String,
+    url: String,
+}
+
+impl Database {
+    async fn create(admin_url: &str) -> Database {
+        let name = format!("gridflow_test_{}", Uuid::now_v7().simple());
+        admin(admin_url, format!("CREATE DATABASE \"{name}\"")).await;
+        let mut url = Url::parse(admin_url).unwrap();
+        url.set_path(&name);
+        Database {
+            admin_url: admin_url.to_owned(),
+            name,
+            url: url.to_string(),
+        }
+    }
+
+    async fn drop(self) {
+        admin(
+            &self.admin_url,
+            format!("DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)", self.name),
+        )
+        .await;
+    }
+}
+
 #[tokio::test]
 async fn tables_follow_foreign_keys() {
     let Some(admin_url) = admin_url() else {
         return;
     };
-    let name = format!("gridflow_test_{}", Uuid::now_v7().simple());
-    admin(&admin_url, format!("CREATE DATABASE \"{name}\"")).await;
-    let mut url = Url::parse(&admin_url).unwrap();
-    url.set_path(&name);
-    let url = url.to_string();
+    let database = Database::create(&admin_url).await;
+    let url = database.url.clone();
 
     assert_eq!(probe(&url).await.unwrap(), TargetState::Fresh);
     let store = PgStore::connect(&url).await.unwrap();
@@ -63,9 +93,96 @@ async fn tables_follow_foreign_keys() {
         }
     }
     drop(store);
-    admin(
-        &admin_url,
-        format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"),
-    )
-    .await;
+    database.drop().await;
+}
+
+fn exact_pair(declared: &str, data_type: &str) -> bool {
+    let targets: &[&str] = match declared {
+        "TEXT" => &["uuid", "timestamp with time zone", "date", "text"],
+        "INTEGER" => &["bigint", "integer", "boolean"],
+        "BLOB" => &["bytea"],
+        _ => &[],
+    };
+    targets.contains(&data_type)
+}
+
+#[tokio::test]
+async fn every_column_type_has_an_exact_pair() {
+    let Some(admin_url) = admin_url() else {
+        return;
+    };
+    let database = Database::create(&admin_url).await;
+    let store = PgStore::connect(&database.url).await.unwrap();
+    let sqlite = SqliteStore::in_memory().await.unwrap();
+    let mut nullable_in_postgres = Vec::new();
+    for table in TABLES {
+        let declared = declared_columns(&sqlite, table).await.unwrap();
+        let mut targets = column_types(&store, table).await.unwrap();
+        let mut sqlite_names: Vec<&str> =
+            declared.iter().map(|(name, _, _)| name.as_str()).collect();
+        sqlite_names.sort_unstable();
+        targets.sort();
+        let pg_names: Vec<&str> = targets.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(sqlite_names, pg_names, "{table}");
+        for (name, declared_type, sqlite_nullable) in &declared {
+            let (_, data_type) = targets.iter().find(|(column, _)| column == name).unwrap();
+            assert!(
+                exact_pair(&declared_type.to_uppercase(), data_type),
+                "{table}.{name}: SQLite {declared_type} has no exact pair in PostgreSQL {data_type}"
+            );
+            if *sqlite_nullable {
+                nullable_in_postgres.push(format!("{table}.{name}"));
+            }
+        }
+    }
+    let mut conn = PgConnection::connect(&database.url).await.unwrap();
+    for column in &nullable_in_postgres {
+        let (table, name) = column.split_once('.').unwrap();
+        let nullable: bool = sqlx::query_scalar(
+            "SELECT is_nullable::text = 'YES' FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2",
+        )
+        .bind(table)
+        .bind(name)
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+        assert!(
+            nullable,
+            "{column} may be NULL in SQLite but not in PostgreSQL"
+        );
+    }
+    conn.close().await.unwrap();
+    drop(store);
+    database.drop().await;
+}
+
+#[tokio::test]
+async fn copy_refuses_a_target_that_is_no_longer_empty() {
+    let Some(admin_url) = admin_url() else {
+        return;
+    };
+    let database = Database::create(&admin_url).await;
+    let store = PgStore::connect(&database.url).await.unwrap();
+    let rows = read_all(&store).await.unwrap();
+    store
+        .initialize(
+            BusinessSettings::new("Acme".to_owned(), Currency::parse("MXN").unwrap()),
+            NewUser {
+                username: "daniel".to_owned(),
+                display_name: "Daniel".to_owned(),
+                password_hash: "not a real hash".to_owned(),
+                role: Role::Owner,
+            },
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+
+    let outcome = copy_all(&store, &rows, &|_, _| {}).await;
+
+    assert_eq!(outcome, Err(StoreError::Conflict(TARGET_NOT_EMPTY)));
+    assert_eq!(probe(&database.url).await.unwrap(), TargetState::NotEmpty);
+    drop(store);
+    database.drop().await;
 }

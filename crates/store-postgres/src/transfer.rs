@@ -13,6 +13,10 @@ use uuid::Uuid;
 
 use crate::{PgStore, backend};
 
+/// The [`StoreError::Conflict`] code of [`copy_all`] when the target is no longer empty once its
+/// tables are locked.
+pub const TARGET_NOT_EMPTY: &str = "target_not_empty";
+
 /// The most bind parameters one `INSERT` carries; PostgreSQL's limit is 65 535.
 const MAX_BIND_PARAMETERS: usize = 60_000;
 
@@ -250,6 +254,11 @@ pub(crate) fn convert(
 /// cannot be stored exactly fails the whole copy with [`StoreError::Invalid`]. `progress` is
 /// called after each table with its name and row count.
 ///
+/// The copy first locks every GridFlow table against writes for the rest of the transaction and
+/// checks, under that lock, that the target holds no row (see [`probe`]): a writer that got in
+/// after an earlier check makes the copy fail with [`StoreError::Conflict`]`(`[`TARGET_NOT_EMPTY`]`)`
+/// before anything is inserted.
+///
 /// The schema must have no sequence: every GridFlow id is a UUID, and a sequence would have to
 /// be moved past the copied values, which this copy does not do. One is refused as
 /// [`StoreError::Invalid`] before anything is committed.
@@ -259,6 +268,22 @@ pub async fn copy_all(
     progress: &(dyn Fn(&'static str, usize) + Send + Sync),
 ) -> Result<(), StoreError> {
     let mut tx = store.pool.begin().await.map_err(backend)?;
+    let locked = TABLES
+        .iter()
+        .copied()
+        .chain([SESSIONS_TABLE])
+        .map(quoted)
+        .collect::<Vec<_>>()
+        .join(", ");
+    sqlx::query(AssertSqlSafe(format!(
+        "LOCK TABLE {locked} IN EXCLUSIVE MODE"
+    )))
+    .execute(&mut *tx)
+    .await
+    .map_err(backend)?;
+    if probe_on(&mut tx).await? != TargetState::EmptyGridFlow {
+        return Err(StoreError::Conflict(TARGET_NOT_EMPTY));
+    }
     for table in tables {
         copy_table(&mut tx, table).await?;
         progress(table.table, table.rows.len());

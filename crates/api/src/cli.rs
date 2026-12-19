@@ -150,6 +150,12 @@ where
     }
 }
 
+/// The value that follows an option, unless it is missing or is itself an option (as in
+/// `--sqlite --postgres URL`, where `--postgres` is not a file name).
+fn option_value(value: Option<String>) -> Option<String> {
+    value.filter(|value| !value.starts_with("--"))
+}
+
 fn parse_migrate(
     mut args: impl Iterator<Item = String>,
     env: impl Fn(&str) -> Option<String>,
@@ -160,13 +166,13 @@ fn parse_migrate(
         match arg.as_str() {
             "--help" | "-h" => return Ok(Command::Help),
             "--sqlite" => {
-                let value = args.next().ok_or(UsageError::MissingSqlite)?;
+                let value = option_value(args.next()).ok_or(UsageError::MissingSqlite)?;
                 if sqlite.replace(PathBuf::from(value)).is_some() {
                     return Err(UsageError::RepeatedOption);
                 }
             }
             "--postgres" => {
-                let value = args.next().ok_or(UsageError::MissingTarget)?;
+                let value = option_value(args.next()).ok_or(UsageError::MissingTarget)?;
                 if postgres.replace(value).is_some() {
                     return Err(UsageError::RepeatedOption);
                 }
@@ -428,7 +434,22 @@ mod tests {
                 postgres: None,
             })
         );
-        let cases: [(&[&str], Option<&str>, UsageError); 9] = [
+        let cases: [(&[&str], Option<&str>, UsageError); 11] = [
+            (
+                &[
+                    "migrate-to-postgres",
+                    "--sqlite",
+                    "--postgres",
+                    "postgres://h/d",
+                ],
+                None,
+                UsageError::MissingSqlite,
+            ),
+            (
+                &["migrate-to-postgres", "--postgres", "--sqlite", "a.db"],
+                Some("postgres://h/d"),
+                UsageError::MissingTarget,
+            ),
             (
                 &["migrate-to-postgres"],
                 Some("postgres://h/d"),

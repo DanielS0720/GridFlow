@@ -212,12 +212,21 @@ struct Secrets(Vec<String>);
 impl Secrets {
     fn of(url: &str) -> Secrets {
         let mut secrets = Vec::new();
-        if let Some((_, rest)) = url.split_once("://")
-            && let Some(at) = rest.rfind('@')
-            && let Some((_, password)) = rest[..at].split_once(':')
-        {
-            secrets.push(password.to_owned());
-            secrets.push(percent_decode(password));
+        if let Some((_, rest)) = url.split_once("://") {
+            // The userinfo ends at the last `@` of the authority, which ends at the first `/`,
+            // `?` or `#`. A password with an unencoded `/`, `?` or `#` cuts the authority short,
+            // so the last `@` before any `?` is taken as a second guess: hiding too much is
+            // harmless, hiding too little is not.
+            let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+            let before_query = &rest[..rest.find('?').unwrap_or(rest.len())];
+            for part in [authority, before_query] {
+                if let Some(at) = part.rfind('@')
+                    && let Some((_, password)) = part[..at].split_once(':')
+                {
+                    secrets.push(password.to_owned());
+                    secrets.push(percent_decode(password));
+                }
+            }
         }
         if let Some((_, query)) = url.split_once('?') {
             for pair in query.split('&') {
@@ -333,10 +342,6 @@ pub async fn sqlite_to_postgres(
         return Err(MigrateError::TargetNotEmpty);
     }
     let target = PgStore::connect(pg_url).await.map_err(target_err)?;
-    // Someone could have written between the probe and the schema creation.
-    if pg_transfer::probe(pg_url).await.map_err(target_err)? != TargetState::EmptyGridFlow {
-        return Err(MigrateError::TargetNotEmpty);
-    }
     same_tables(&source, &target, &secrets).await?;
 
     progress(MigrateProgress::BackingUp);
@@ -367,14 +372,14 @@ pub async fn sqlite_to_postgres(
         .await
         .map_err(|error| match error {
             StoreError::Invalid(message) => MigrateError::Inexact(secrets.hide(message)),
+            StoreError::Conflict(pg_transfer::TARGET_NOT_EMPTY) => MigrateError::TargetNotEmpty,
             other => target_err(other),
         })?;
 
     progress(MigrateProgress::Verifying);
-    let copied = pg_transfer::read_all(&target).await.map_err(target_err)?;
-    compare_rows(&rows, &copied)?;
-    let years = fiscal_years(&source, &rows).await.map_err(source_err)?;
-    compare_reports(source, target, &years, &secrets).await?;
+    let years = verify(&source, target, &rows, &secrets)
+        .await
+        .map_err(after_commit)?;
     progress(MigrateProgress::Done);
 
     Ok(MigrationSummary {
@@ -389,6 +394,40 @@ pub async fn sqlite_to_postgres(
         sessions_skipped,
         years_checked: years,
     })
+}
+
+/// Reads the committed copy back and compares it, rows and reports, with the source. Returns
+/// the fiscal years whose reports were compared.
+async fn verify(
+    source: &SqliteStore,
+    target: PgStore,
+    rows: &[TableRows],
+    secrets: &Secrets,
+) -> Result<Vec<i32>, MigrateError> {
+    let copied = pg_transfer::read_all(&target)
+        .await
+        .map_err(|error| MigrateError::Target(secrets.hide(error)))?;
+    compare_rows(rows, &copied)?;
+    let years = fiscal_years(source, rows)
+        .await
+        .map_err(|error| MigrateError::Source(secrets.hide(error)))?;
+    compare_reports(source.clone(), target, &years, secrets).await?;
+    Ok(years)
+}
+
+/// What to add to an error raised once the rows are committed to PostgreSQL.
+const AFTER_COMMIT: &str = "; the rows were already committed to PostgreSQL: empty that \
+                            database before trying again. The SQLite file is unchanged and is \
+                            still the one to use";
+
+/// A failure after the commit leaves the rows in PostgreSQL, and its message must say so.
+/// [`MigrateError::Mismatch`] already does.
+fn after_commit(error: MigrateError) -> MigrateError {
+    match error {
+        MigrateError::Source(message) => MigrateError::Source(format!("{message}{AFTER_COMMIT}")),
+        MigrateError::Target(message) => MigrateError::Target(format!("{message}{AFTER_COMMIT}")),
+        other => other,
+    }
 }
 
 fn backup_path(path: &Path) -> Result<PathBuf, MigrateError> {
@@ -608,6 +647,30 @@ mod tests {
         );
         let secrets = Secrets::of("postgres://user@host/db");
         assert_eq!(secrets.hide("user@host"), "user@host");
+        let secrets = Secrets::of("postgres://user:pa%40ss@host/db?application_name=a@b");
+        assert_eq!(secrets.hide("pa%40ss and pa@ss"), "*** and ***");
+        let secrets = Secrets::of("postgres://user:pa%2Fs@host/db?options=x@y&sslmode=disable");
+        assert_eq!(secrets.hide("pa%2Fs pa/s"), "*** ***");
+        let secrets = Secrets::of("postgres://user:pa/ss@host/db?x=@");
+        assert_eq!(secrets.hide("pa/ss"), "***");
+    }
+
+    #[test]
+    fn errors_after_the_commit_say_the_rows_stay() {
+        for error in [
+            after_commit(MigrateError::Source("disk".to_owned())),
+            after_commit(MigrateError::Target("gone".to_owned())),
+            MigrateError::Mismatch("vat 2027".to_owned()),
+        ] {
+            let message = error.to_string();
+            assert!(message.contains("committed to PostgreSQL"), "{message}");
+            assert!(message.contains("empty that database"), "{message}");
+            assert!(message.contains("still the one to use"), "{message}");
+        }
+        assert_eq!(
+            after_commit(MigrateError::TargetNotEmpty),
+            MigrateError::TargetNotEmpty
+        );
     }
 
     #[test]
