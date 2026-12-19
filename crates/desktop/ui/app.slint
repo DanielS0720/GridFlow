@@ -1,8 +1,26 @@
+import { Button, VerticalBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Messages } from "messages.slint";
 import { AboutWindow } from "screens/about.slint";
+import { ModeScreen } from "screens/mode.slint";
+import { SetupScreen, SetupErrors } from "screens/setup.slint";
+import { LoginScreen } from "screens/login.slint";
+import { IncompatibleScreen, UnreachableScreen } from "screens/incompatible.slint";
 
-export { Theme, Messages, AboutWindow }
+export { Theme, Messages, AboutWindow, SetupErrors }
+
+// Which part of the startup flow the window shows.
+export enum StartupScreen {
+    starting,
+    mode,
+    unreachable,
+    incompatible,
+    setup,
+    login,
+    ready,
+    // The app cannot run (the data folder is in use or cannot be used): a message and Close.
+    fatal,
+}
 
 export component AppWindow inherits Window {
     title: "GridFlow";
@@ -10,4 +28,184 @@ export component AppWindow inherits Window {
     min-height: 720px;
     default-font-family: Theme.font-family;
     background: Theme.background;
+
+    in-out property <StartupScreen> screen: StartupScreen.starting;
+    // A request is running: buttons are disabled.
+    in-out property <bool> busy;
+
+    // Mode picker.
+    in-out property <string> default-database;
+    in-out property <string> other-database;
+    in-out property <string> server-url;
+    in-out property <string> mode-error-code;
+    in-out property <string> mode-error-detail;
+    callback choose-local();
+    callback open-database();
+    callback choose-remote();
+
+    // Unreachable and incompatible.
+    in-out property <string> unreachable-code;
+    in-out property <bool> incompatible-update-app;
+    in-out property <string> server-version;
+    in-out property <string> app-version;
+    callback retry();
+    callback change-mode();
+
+    // First run.
+    in-out property <SetupErrors> setup-errors;
+    in-out property <string> setup-business-name;
+    in-out property <string> setup-base-currency: "MXN";
+    in-out property <int> setup-locale-index;
+    in-out property <string> setup-username;
+    in-out property <string> setup-display-name;
+    in-out property <string> setup-password;
+    in-out property <string> setup-password-again;
+    callback submit-setup();
+
+    // Login.
+    in-out property <string> login-notice;
+    in-out property <string> login-error-code;
+    in-out property <string> login-error-detail;
+    in-out property <string> login-username;
+    in-out property <string> login-password;
+    callback submit-login();
+
+    // Signed in.
+    in-out property <string> business-name;
+    in-out property <string> user-name;
+    callback logout();
+
+    // Cannot run.
+    in-out property <string> fatal-code;
+    in-out property <string> fatal-detail;
+    callback quit();
+
+    if root.screen == StartupScreen.starting: VerticalBox {
+        alignment: center;
+        Text {
+            text: @tr("Opening GridFlow…");
+            horizontal-alignment: center;
+            color: Theme.text-muted;
+        }
+    }
+
+    if root.screen == StartupScreen.mode: ModeScreen {
+        busy: root.busy;
+        default-database: root.default-database;
+        other-database <=> root.other-database;
+        server-url <=> root.server-url;
+        error-code: root.mode-error-code;
+        error-detail: root.mode-error-detail;
+        choose-local => {
+            root.choose-local();
+        }
+        open-database => {
+            root.open-database();
+        }
+        choose-remote => {
+            root.choose-remote();
+        }
+    }
+
+    if root.screen == StartupScreen.unreachable: UnreachableScreen {
+        busy: root.busy;
+        error-code: root.unreachable-code;
+        retry => {
+            root.retry();
+        }
+        change-mode => {
+            root.change-mode();
+        }
+    }
+
+    if root.screen == StartupScreen.incompatible: IncompatibleScreen {
+        busy: root.busy;
+        update-app: root.incompatible-update-app;
+        server-version: root.server-version;
+        app-version: root.app-version;
+        retry => {
+            root.retry();
+        }
+        change-mode => {
+            root.change-mode();
+        }
+    }
+
+    if root.screen == StartupScreen.setup: SetupScreen {
+        busy: root.busy;
+        errors: root.setup-errors;
+        business-name <=> root.setup-business-name;
+        base-currency <=> root.setup-base-currency;
+        locale-index <=> root.setup-locale-index;
+        username <=> root.setup-username;
+        display-name <=> root.setup-display-name;
+        password <=> root.setup-password;
+        password-again <=> root.setup-password-again;
+        submit => {
+            root.submit-setup();
+        }
+    }
+
+    if root.screen == StartupScreen.login: LoginScreen {
+        busy: root.busy;
+        notice: root.login-notice;
+        error-code: root.login-error-code;
+        error-detail: root.login-error-detail;
+        username <=> root.login-username;
+        password <=> root.login-password;
+        submit => {
+            root.submit-login();
+        }
+        change-mode => {
+            root.change-mode();
+        }
+    }
+
+    // A minimal signed-in view until the shell (Task 20) replaces it.
+    if root.screen == StartupScreen.ready: VerticalBox {
+        alignment: start;
+        HorizontalLayout {
+            spacing: Theme.spacing-m;
+            Text {
+                text: root.business-name;
+                font-size: Theme.font-size-title;
+                font-weight: 700;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.user-name;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: @tr("Sign out");
+                accessible-label: self.text;
+                enabled: !root.busy;
+                clicked => {
+                    root.logout();
+                }
+            }
+        }
+    }
+
+    if root.screen == StartupScreen.fatal: VerticalBox {
+        alignment: start;
+        Text {
+            text: Messages.error-text(root.fatal-code, root.fatal-detail);
+            color: Theme.cost-or-loss;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button {
+                text: @tr("Close GridFlow");
+                accessible-label: self.text;
+                clicked => {
+                    root.quit();
+                }
+            }
+        }
+    }
 }

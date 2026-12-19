@@ -2,6 +2,10 @@
 // rest of the UI. `code` is the API error code (or an app code); an unknown code shows
 // `fallback`, which is usually the API's English message.
 export global Messages {
+    // The password limits of the API, set from Rust (`gridflow_api::auth::password`).
+    in property <int> min-password-chars;
+    in property <int> max-password-chars;
+
     pure public function error-text(code: string, fallback: string) -> string {
         if code == "network" {
             return @tr("Cannot reach the server. Check your internet connection.");
@@ -21,7 +25,74 @@ export global Messages {
         if code == "file" {
             return @tr("The file could not be read or written.");
         }
+        if code == "invalid_credentials" {
+            return @tr("Wrong user name or password.");
+        }
+        if code == "insecure_url" {
+            return @tr("A server on another computer must use https://.");
+        }
+        if code == "invalid_url" {
+            return @tr("That is not a valid server address.");
+        }
+        if code == "decode" {
+            return @tr("That address does not answer like a GridFlow server.");
+        }
+        if code == "local_database" {
+            return @tr("The database file could not be opened or created.");
+        }
+        if code == "local_server" {
+            return @tr("GridFlow could not start its local server.");
+        }
+        if code == "paths" {
+            return @tr("GridFlow cannot use its data folder: {}", fallback);
+        }
+        if code == "runtime" {
+            return @tr("GridFlow could not start its background tasks. Close other programs and open GridFlow again.");
+        }
+        if code == "validation_error" {
+            return @tr("The server did not accept the data: {}", fallback);
+        }
+        if code == "already_running" {
+            return @tr("GridFlow is already open with this data folder.");
+        }
+        if code == "already_initialized" {
+            return @tr("This business is already set up. Sign in instead.");
+        }
+        if code == "username_taken" {
+            return @tr("That user name is already taken.");
+        }
         return fallback;
+    }
+
+    // Errors of a form field, by the code Rust gives (`FormErrors`).
+    pure public function field-error(code: string) -> string {
+        if code == "required" {
+            return @tr("This field is required.");
+        }
+        if code == "too_short" {
+            return @tr("Use at least {} characters.", min-password-chars);
+        }
+        if code == "too_long" {
+            return @tr("Use at most {} characters.", max-password-chars);
+        }
+        if code == "mismatch" {
+            return @tr("The passwords do not match.");
+        }
+        return @tr("This value is not valid.");
+    }
+
+    // The notice above the login form (`LoginNotice::code`).
+    pure public function notice-text(code: string) -> string {
+        if code == "no_secure_store" {
+            return @tr("This computer has no secure place to keep your session, so you will sign in every time you open GridFlow.");
+        }
+        if code == "session_ended" {
+            return @tr("Your session has ended. Sign in again.");
+        }
+        if code == "password_changed" {
+            return @tr("Your password was changed. Sign in with the new one.");
+        }
+        return "";
     }
 
     pure public function warning-text(code: string, fallback: string) -> string {

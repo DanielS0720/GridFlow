@@ -702,9 +702,9 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
   - `SetupForm { business_name, base_currency, locale, username, display_name, password, password_again }` (strings from the UI); `FormErrors(BTreeMap<&'static str, String>)` keyed by field name with an error code the UI translates.
   - Screens: mode picker (local: default DB or "abrir otra base"; remote: URL), setup, login (shows `LoginNotice`), incompatible ("actualiza la app" / "actualiza el servidor", with both versions). The chosen mode is saved to `Prefs` only after the first successful health check.
 
-- [ ] **Step 1: Write the failing tests:** controllers `first_local_start_needs_setup`; `setup_then_login_then_ready`; `remembered_token_skips_login` (`MemoryStore` holds a valid token → `Ready`); `revoked_token_goes_to_login_with_session_ended`; `incompatible_remote_server` (an axum stub whose `/api/v1/health` reports `9.0.0` → `Incompatible(UpdateApp)`); `unreachable_remote_server` (→ `Unreachable { "network" }` within 6 s); `setup_form_errors` (password mismatch, short password, empty business name → field codes, no request sent); UI (testing backend, embedded API in a temp dir) `ui/startup.rs::local_first_run_setup_login_logout` (choose local, fill setup, land on the shell with the business name visible, log out → login screen).
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(desktop): startup flow with mode picker, setup and login`.
+- [x] **Step 1: Write the failing tests:** controllers `first_local_start_needs_setup`; `setup_then_login_then_ready`; `remembered_token_skips_login` (`MemoryStore` holds a valid token → `Ready`); `revoked_token_goes_to_login_with_session_ended`; `incompatible_remote_server` (an axum stub whose `/api/v1/health` reports `9.0.0` → `Incompatible(UpdateApp)`); `unreachable_remote_server` (→ `Unreachable { "network" }` within 6 s); `setup_form_errors` (password mismatch, short password, empty business name → field codes, no request sent); UI (testing backend, embedded API in a temp dir) `ui/startup.rs::local_first_run_setup_login_logout` (choose local, fill setup, land on the shell with the business name visible, log out → login screen).
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(desktop): startup flow with mode picker, setup and login`.
 
 ---
 

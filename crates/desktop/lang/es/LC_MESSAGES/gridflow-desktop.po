@@ -48,3 +48,178 @@ msgstr ""
 "Slint, usado bajo la Slint Royalty-free Desktop, Mobile, and Web "
 "Applications License 2.0, y usa la fuente Inter bajo la SIL Open Font "
 "License 1.1."
+
+msgid "Wrong user name or password."
+msgstr "Usuario o contraseña incorrectos."
+
+msgid "A server on another computer must use https://."
+msgstr "Un servidor en otra computadora debe usar https://."
+
+msgid "That is not a valid server address."
+msgstr "Esa no es una dirección de servidor válida."
+
+msgid "That address does not answer like a GridFlow server."
+msgstr "Esa dirección no responde como un servidor de GridFlow."
+
+msgid "The database file could not be opened or created."
+msgstr "No se pudo abrir ni crear el archivo de la base de datos."
+
+msgid "GridFlow could not start its local server."
+msgstr "GridFlow no pudo iniciar su servidor local."
+
+msgid "GridFlow is already open with this data folder."
+msgstr "GridFlow ya está abierto con esta carpeta de datos."
+
+msgid "This business is already set up. Sign in instead."
+msgstr "Este negocio ya está configurado. Mejor inicia sesión."
+
+msgid "That user name is already taken."
+msgstr "Ese nombre de usuario ya está en uso."
+
+msgid "This field is required."
+msgstr "Este campo es obligatorio."
+
+msgid "Use at least {} characters."
+msgstr "Usa al menos {} caracteres."
+
+msgid "Use at most {} characters."
+msgstr "Usa como máximo {} caracteres."
+
+msgid "The passwords do not match."
+msgstr "Las contraseñas no coinciden."
+
+msgid "This value is not valid."
+msgstr "Este valor no es válido."
+
+msgid ""
+"This computer has no secure place to keep your session, so you will sign in "
+"every time you open GridFlow."
+msgstr ""
+"Esta computadora no tiene un lugar seguro para guardar tu sesión, así que "
+"iniciarás sesión cada vez que abras GridFlow."
+
+msgid "Your password was changed. Sign in with the new one."
+msgstr "Tu contraseña cambió. Inicia sesión con la nueva."
+
+msgid "Opening GridFlow…"
+msgstr "Abriendo GridFlow…"
+
+msgid "Sign out"
+msgstr "Cerrar sesión"
+
+msgid "Close GridFlow"
+msgstr "Cerrar GridFlow"
+
+msgid "Update the app"
+msgstr "Actualiza la app"
+
+msgid "Update the server"
+msgstr "Actualiza el servidor"
+
+msgid ""
+"This data needs a newer version of GridFlow. Install the latest version of "
+"the app."
+msgstr ""
+"Estos datos necesitan una versión más reciente de GridFlow. Instala la "
+"versión más reciente de la app."
+
+msgid ""
+"The server runs an older version of GridFlow than this app. Ask whoever runs "
+"the server to update it."
+msgstr ""
+"El servidor tiene una versión de GridFlow más antigua que esta app. Pide a "
+"quien administra el servidor que lo actualice."
+
+msgid "Server version: {}"
+msgstr "Versión del servidor: {}"
+
+msgid "App version: {}"
+msgstr "Versión de la app: {}"
+
+msgid "Try again"
+msgstr "Intentar de nuevo"
+
+msgid "Change mode"
+msgstr "Cambiar de modo"
+
+msgid "GridFlow cannot open your books"
+msgstr "GridFlow no puede abrir tus libros"
+
+msgid "Something went wrong. Try again."
+msgstr "Algo salió mal. Inténtalo de nuevo."
+
+msgid "Sign in to GridFlow"
+msgstr "Inicia sesión en GridFlow"
+
+msgid "User name"
+msgstr "Usuario"
+
+msgid "Password"
+msgstr "Contraseña"
+
+msgid "Sign in"
+msgstr "Iniciar sesión"
+
+msgid "Where are your books?"
+msgstr "¿Dónde están tus libros?"
+
+msgid "On this computer"
+msgstr "En esta computadora"
+
+msgid "Use this computer"
+msgstr "Usar esta computadora"
+
+msgid "Path of another database file"
+msgstr "Ruta de otro archivo de base de datos"
+
+msgid "Other database file"
+msgstr "Otro archivo de base de datos"
+
+msgid "Open another database"
+msgstr "Abrir otra base"
+
+msgid "On a server"
+msgstr "En un servidor"
+
+msgid "Server address"
+msgstr "Dirección del servidor"
+
+msgid "Connect"
+msgstr "Conectar"
+
+msgid "Set up your business"
+msgstr "Configura tu negocio"
+
+msgid "Business name"
+msgstr "Nombre del negocio"
+
+msgid "Currency of the books (ISO code, such as MXN)"
+msgstr "Moneda de los libros (código ISO, como MXN)"
+
+msgid "Language of the starting categories"
+msgstr "Idioma de las categorías iniciales"
+
+msgid "Your user name"
+msgstr "Tu nombre de usuario"
+
+msgid "Your name"
+msgstr "Tu nombre"
+
+msgid "Password again"
+msgstr "Repite la contraseña"
+
+msgid "Create business"
+msgstr "Crear negocio"
+
+msgid "GridFlow cannot use its data folder: {}"
+msgstr "GridFlow no puede usar su carpeta de datos: {}"
+
+msgid ""
+"GridFlow could not start its background tasks. Close other programs and open "
+"GridFlow again."
+msgstr ""
+"GridFlow no pudo iniciar sus tareas en segundo plano. Cierra otros programas "
+"y abre GridFlow de nuevo."
+
+msgid "The server did not accept the data: {}"
+msgstr "El servidor no aceptó los datos: {}"

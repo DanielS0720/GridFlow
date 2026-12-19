@@ -1,0 +1,103 @@
+import { Button, VerticalBox } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+
+// The app and the server (or the local database) cannot work together: say which to update.
+export component IncompatibleScreen inherits VerticalBox {
+    in property <bool> busy;
+    in property <bool> update-app;
+    in property <string> server-version;
+    in property <string> app-version;
+
+    callback retry();
+    callback change-mode();
+
+    alignment: start;
+    spacing: Theme.spacing-m;
+
+    Text {
+        text: root.update-app ? @tr("Update the app") : @tr("Update the server");
+        font-size: Theme.font-size-title;
+        font-weight: 700;
+        color: Theme.text;
+    }
+    Text {
+        text: root.update-app
+            ? @tr("This data needs a newer version of GridFlow. Install the latest version of the app.")
+            : @tr("The server runs an older version of GridFlow than this app. Ask whoever runs the server to update it.");
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+    if root.server-version != "": Text {
+        text: @tr("Server version: {}", root.server-version);
+        color: Theme.text-muted;
+    }
+    Text {
+        text: @tr("App version: {}", root.app-version);
+        color: Theme.text-muted;
+    }
+    HorizontalLayout {
+        alignment: start;
+        spacing: Theme.spacing-s;
+        Button {
+            text: @tr("Try again");
+            accessible-label: self.text;
+            enabled: !root.busy;
+            clicked => {
+                root.retry();
+            }
+        }
+        Button {
+            text: @tr("Change mode");
+            accessible-label: self.text;
+            enabled: !root.busy;
+            clicked => {
+                root.change-mode();
+            }
+        }
+    }
+}
+
+// The API could not be reached or started.
+export component UnreachableScreen inherits VerticalBox {
+    in property <bool> busy;
+    in property <string> error-code;
+
+    callback retry();
+    callback change-mode();
+
+    alignment: start;
+    spacing: Theme.spacing-m;
+
+    Text {
+        text: @tr("GridFlow cannot open your books");
+        font-size: Theme.font-size-title;
+        font-weight: 700;
+        color: Theme.text;
+    }
+    Text {
+        text: Messages.error-text(root.error-code, @tr("Something went wrong. Try again."));
+        color: Theme.cost-or-loss;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: start;
+        spacing: Theme.spacing-s;
+        Button {
+            text: @tr("Try again");
+            accessible-label: self.text;
+            enabled: !root.busy;
+            clicked => {
+                root.retry();
+            }
+        }
+        Button {
+            text: @tr("Change mode");
+            accessible-label: self.text;
+            enabled: !root.busy;
+            clicked => {
+                root.change-mode();
+            }
+        }
+    }
+}
