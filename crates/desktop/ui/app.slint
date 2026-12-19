@@ -8,8 +8,9 @@ import { SetupScreen, SetupErrors } from "screens/setup.slint";
 import { LoginScreen } from "screens/login.slint";
 import { IncompatibleScreen, UnreachableScreen } from "screens/incompatible.slint";
 import { Shell } from "screens/shell.slint";
+import { Catalogs, CatalogErrors } from "screens/catalogs.slint";
 
-export { Theme, Messages, Help, AboutWindow, SetupErrors }
+export { Theme, Messages, Help, AboutWindow, SetupErrors, Catalogs, CatalogErrors }
 
 // Which part of the startup flow the window shows.
 export enum StartupScreen {
@@ -193,6 +194,7 @@ export component AppWindow inherits Window {
         logo: root.business-logo;
         user-name: root.user-name;
         role: root.user-role;
+        can-write: root.can-write;
         language: root.language;
         screens: root.screens;
         current-screen <=> root.current-screen;

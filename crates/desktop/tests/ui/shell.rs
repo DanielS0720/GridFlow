@@ -8,13 +8,15 @@ use gridflow_desktop::controller::startup::{Backend, SetupForm, connect, setup};
 use gridflow_desktop::paths::AppPaths;
 use gridflow_desktop::prefs::{Mode, Prefs};
 use gridflow_desktop::secrets::{MemoryStore, SecretStore};
-use gridflow_desktop::{AppWindow, Help, StartupScreen};
+use gridflow_desktop::{AppWindow, Catalogs, Help, StartupScreen};
 use gridflow_store::Role;
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 use tempfile::TempDir;
 
-use super::common::{KeptStore, fill, find, has, on_ui_thread, press, visible_text, wait_for};
+use super::common::{
+    KeptStore, WAIT, fill, find, has, on_ui_thread, press, run_until, visible_text, wait_for,
+};
 
 const OWNER: (&str, &str) = ("daniel", "correct horse battery");
 const BOOKKEEPER: (&str, &str) = ("maria", "another good password");
@@ -269,6 +271,68 @@ fn expired_session_returns_to_login() {
         assert_eq!(store.get(&key).unwrap(), None);
         assert!(!visible_text(&app, "Ferretería López"));
         assert_eq!(app.global::<Help>().get_open_topic(), "");
+
+        controller.shutdown();
+    });
+}
+
+#[test]
+fn viewer_has_no_catalog_write_actions() {
+    on_ui_thread(|| {
+        let books = books();
+        let (app, controller) = open(&books, Arc::new(MemoryStore::new()));
+
+        sign_in(&app, OWNER);
+        press(&app, "Products");
+        assert_eq!(app.get_current_screen(), "products");
+        assert!(has(&app, AccessibleRole::Button, "New product"));
+        assert!(has(&app, AccessibleRole::Button, "Edit"));
+        press(&app, "Contacts");
+        assert!(has(&app, AccessibleRole::Button, "New contact"));
+        assert!(!has(&app, AccessibleRole::Button, "New product"));
+        sign_out(&app);
+
+        sign_in(&app, VIEWER);
+        press(&app, "Products");
+        assert_eq!(app.get_current_screen(), "products");
+        assert!(has(&app, AccessibleRole::Button, "Serial numbers"));
+        assert!(!has(&app, AccessibleRole::Button, "New product"));
+        assert!(!has(&app, AccessibleRole::Button, "Edit"));
+        press(&app, "Money accounts");
+        assert!(!has(&app, AccessibleRole::Button, "New money account"));
+
+        controller.shutdown();
+    });
+}
+
+#[test]
+fn owner_adds_a_product_once_from_the_catalog_screen() {
+    on_ui_thread(|| {
+        let books = books();
+        let (app, controller) = open(&books, Arc::new(MemoryStore::new()));
+        sign_in(&app, OWNER);
+        press(&app, "Products");
+        press(&app, "New product");
+        fill(&app, "Name", "USB cable");
+        fill(&app, "Unit of measure", "pza");
+        press(&app, "Save");
+        press(&app, "Save");
+        let weak = app.as_weak();
+        run_until(
+            move || {
+                weak.upgrade().is_some_and(|app| {
+                    !app.get_busy() && app.global::<Catalogs>().get_active_rows().row_count() == 1
+                })
+            },
+            WAIT,
+        );
+        let catalogs = app.global::<Catalogs>();
+        assert!(!catalogs.get_form_open());
+        assert_eq!(catalogs.get_errors().name, "");
+        let client = controller.client().unwrap();
+        let products = books.bridge.block_on(client.products()).unwrap().products;
+        assert_eq!(products.len(), 1);
+        assert_eq!(products[0].name, "USB cable");
 
         controller.shutdown();
     });

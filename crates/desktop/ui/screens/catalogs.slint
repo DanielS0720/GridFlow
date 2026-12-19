@@ -1,0 +1,470 @@
+import { Button, CheckBox, ComboBox, LineEdit } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+import { DataTable } from "../widgets/data_table.slint";
+import { HelpButton } from "../widgets/help_button.slint";
+
+// The errors of the catalog form: `Messages.field-error` codes, empty for none. `form` and
+// `form-detail` are a `Messages.error-text` code and its fallback.
+export struct CatalogErrors {
+    name: string,
+    sku: string,
+    unit: string,
+    serial-tracked: string,
+    tax-id: string,
+    currency: string,
+    form: string,
+    form-detail: string,
+}
+
+// What the catalog screens show, set from Rust (`controller::catalogs`). One catalog is shown at
+// a time: the one of the shell's current screen.
+export global Catalogs {
+    // The rows are already formatted and translated by Rust.
+    in-out property <[[StandardListViewItem]]> active-rows;
+    in-out property <[[StandardListViewItem]]> inactive-rows;
+    in-out property <bool> show-inactive;
+
+    // The add or edit form.
+    in-out property <bool> form-open;
+    // Editing an item (some fields can no longer change) rather than adding one.
+    in-out property <bool> editing;
+    in-out property <string> name;
+    in-out property <string> sku;
+    in-out property <string> unit;
+    in-out property <string> tax-id;
+    in-out property <string> currency;
+    // The kind, level or account type, in the order of `Catalogs.kinds`.
+    in-out property <int> kind-index;
+    // The revenue category of a product: 0 is none, then `category-names` in order.
+    in-out property <int> category-index;
+    in-out property <[string]> category-names;
+    in-out property <bool> serial-tracked;
+    in-out property <bool> active: true;
+    in-out property <CatalogErrors> errors;
+
+    // The serial numbers of one product.
+    in-out property <bool> serials-open;
+    in-out property <string> serials-product;
+    in-out property <[[StandardListViewItem]]> serial-rows;
+
+    callback new-item();
+    callback edit-item(inactive: bool, row: int);
+    callback save();
+    callback show-serials(inactive: bool, row: int);
+
+    // The kinds a new item can take, by catalog (`Screen::key`).
+    pure public function kinds(catalog: string) -> [string] {
+        if catalog == "products" {
+            return [@tr("Resale"), @tr("Raw material"), @tr("Finished good"), @tr("Service")];
+        }
+        if catalog == "categories" {
+            return [
+                @tr("Revenue"),
+                @tr("Cost of sales"),
+                @tr("Operating expenses"),
+                @tr("Other income"),
+                @tr("Other expenses"),
+                @tr("Income tax"),
+            ];
+        }
+        if catalog == "contacts" {
+            return [@tr("Customer"), @tr("Supplier"), @tr("Customer and supplier")];
+        }
+        return [@tr("Cash"), @tr("Bank"), @tr("Card"), @tr("Other")];
+    }
+}
+
+// A labelled text field with its error.
+component TextField inherits VerticalLayout {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <string> error;
+    in-out property <string> text;
+
+    spacing: Theme.spacing-xs;
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+    }
+    LineEdit {
+        text <=> root.text;
+        enabled: root.enabled;
+        accessible-label: root.label;
+    }
+    if root.error != "": Text {
+        text: Messages.field-error(root.error);
+        color: Theme.cost-or-loss;
+        font-size: Theme.font-size-small;
+        wrap: word-wrap;
+    }
+}
+
+// A labelled drop-down.
+component Choice inherits VerticalLayout {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <[string]> model;
+    in-out property <int> current-index;
+
+    spacing: Theme.spacing-xs;
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+    }
+    ComboBox {
+        model: root.model;
+        current-index <=> root.current-index;
+        enabled: root.enabled;
+        accessible-label: root.label;
+    }
+}
+
+// The add or edit form of the shown catalog.
+component CatalogForm inherits Rectangle {
+    in property <string> catalog;
+    in property <bool> busy;
+
+    background: Theme.surface;
+    border-color: Theme.border;
+    border-width: 1px;
+    border-radius: 6px;
+
+    VerticalLayout {
+        padding: Theme.spacing-m;
+        spacing: Theme.spacing-s;
+
+        Text {
+            text: Catalogs.editing ? @tr("Edit") : root.catalog == "products" ? @tr("New product") : root.catalog == "categories" ? @tr("New category") : root.catalog == "contacts" ? @tr("New contact") : @tr("New money account");
+            font-weight: 700;
+            color: Theme.brand-secondary;
+        }
+
+        TextField {
+            label: @tr("Name");
+            text <=> Catalogs.name;
+            error: Catalogs.errors.name;
+        }
+
+        if root.catalog == "products": VerticalLayout {
+            spacing: Theme.spacing-s;
+            HorizontalLayout {
+                spacing: Theme.spacing-m;
+                TextField {
+                    label: @tr("SKU");
+                    text <=> Catalogs.sku;
+                    error: Catalogs.errors.sku;
+                }
+                TextField {
+                    label: @tr("Unit of measure");
+                    enabled: !Catalogs.editing;
+                    text <=> Catalogs.unit;
+                    error: Catalogs.errors.unit;
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.spacing-m;
+                Choice {
+                    label: @tr("Kind");
+                    enabled: !Catalogs.editing;
+                    model: Catalogs.kinds(root.catalog);
+                    current-index <=> Catalogs.kind-index;
+                }
+                Choice {
+                    label: @tr("Revenue category");
+                    model: Catalogs.category-names;
+                    current-index <=> Catalogs.category-index;
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.spacing-s;
+                alignment: start;
+                CheckBox {
+                    text: @tr("Track each unit by serial number");
+                    accessible-label: self.text;
+                    enabled: !Catalogs.editing;
+                    checked <=> Catalogs.serial-tracked;
+                }
+                HelpButton {
+                    topic: "specific_identification";
+                }
+            }
+            if Catalogs.errors.serial-tracked != "": Text {
+                text: Messages.field-error(Catalogs.errors.serial-tracked);
+                color: Theme.cost-or-loss;
+                font-size: Theme.font-size-small;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: Theme.spacing-s;
+                Text {
+                    text: Messages.warning-text("serial_suggested", "");
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                HelpButton {
+                    topic: "serial_threshold";
+                }
+            }
+        }
+
+        if root.catalog == "categories": Choice {
+            label: @tr("Income statement level");
+            enabled: !Catalogs.editing;
+            model: Catalogs.kinds(root.catalog);
+            current-index <=> Catalogs.kind-index;
+        }
+
+        if root.catalog == "contacts": HorizontalLayout {
+            spacing: Theme.spacing-m;
+            Choice {
+                label: @tr("Kind");
+                enabled: !Catalogs.editing;
+                model: Catalogs.kinds(root.catalog);
+                current-index <=> Catalogs.kind-index;
+            }
+            TextField {
+                label: @tr("Tax ID (RFC)");
+                text <=> Catalogs.tax-id;
+                error: Catalogs.errors.tax-id;
+            }
+        }
+
+        if root.catalog == "money_accounts": HorizontalLayout {
+            spacing: Theme.spacing-m;
+            Choice {
+                label: @tr("Kind");
+                enabled: !Catalogs.editing;
+                model: Catalogs.kinds(root.catalog);
+                current-index <=> Catalogs.kind-index;
+            }
+            TextField {
+                label: @tr("Currency");
+                enabled: !Catalogs.editing;
+                text <=> Catalogs.currency;
+                error: Catalogs.errors.currency;
+            }
+        }
+
+        if Catalogs.editing: CheckBox {
+            text: @tr("Active");
+            accessible-label: self.text;
+            checked <=> Catalogs.active;
+        }
+
+        if Catalogs.errors.form != "": Text {
+            text: Messages.error-text(Catalogs.errors.form, Catalogs.errors.form-detail);
+            color: Theme.cost-or-loss;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            spacing: Theme.spacing-s;
+            Button {
+                text: @tr("Cancel");
+                accessible-label: self.text;
+                clicked => {
+                    Catalogs.form-open = false;
+                }
+            }
+            Button {
+                text: @tr("Save");
+                accessible-label: self.text;
+                primary: true;
+                enabled: !root.busy;
+                clicked => {
+                    Catalogs.save();
+                }
+            }
+        }
+    }
+}
+
+// A catalog screen: products, categories, contacts or money accounts (`catalog` is the
+// `Screen::key`). Viewers see the lists only; the server checks every change again.
+export component CatalogScreen inherits VerticalLayout {
+    in property <string> catalog;
+    in property <bool> can-write;
+    in property <bool> busy;
+
+    property <int> active-row: -1;
+    property <int> inactive-row: -1;
+
+    pure function columns() -> [TableColumn] {
+        if root.catalog == "products" {
+            return [
+                { title: @tr("SKU") },
+                { title: @tr("Name") },
+                { title: @tr("Kind") },
+                { title: @tr("On hand") },
+                { title: @tr("Serial numbers") },
+            ];
+        }
+        if root.catalog == "categories" {
+            return [{ title: @tr("Name") }, { title: @tr("Income statement level") }];
+        }
+        if root.catalog == "contacts" {
+            return [{ title: @tr("Name") }, { title: @tr("Kind") }, { title: @tr("Tax ID (RFC)") }];
+        }
+        return [
+            { title: @tr("Name") },
+            { title: @tr("Kind") },
+            { title: @tr("Currency") },
+            { title: @tr("Balance") },
+            { title: @tr("Balance in base currency") },
+        ];
+    }
+
+    pure function new-label() -> string {
+        if root.catalog == "products" {
+            return @tr("New product");
+        }
+        if root.catalog == "categories" {
+            return @tr("New category");
+        }
+        if root.catalog == "contacts" {
+            return @tr("New contact");
+        }
+        return @tr("New money account");
+    }
+
+    spacing: Theme.spacing-m;
+
+    HorizontalLayout {
+        spacing: Theme.spacing-s;
+        alignment: start;
+        if root.can-write: Button {
+            text: root.new-label();
+            accessible-label: self.text;
+            enabled: !root.busy;
+            clicked => {
+                Catalogs.new-item();
+            }
+        }
+        CheckBox {
+            text: @tr("Show inactive");
+            accessible-label: self.text;
+            checked <=> Catalogs.show-inactive;
+        }
+        if root.catalog == "products": HelpButton {
+            topic: "fifo";
+        }
+        if root.catalog == "money_accounts": HelpButton {
+            topic: "exchange_difference";
+        }
+    }
+
+    if Catalogs.form-open && root.can-write: CatalogForm {
+        catalog: root.catalog;
+        busy: root.busy;
+    }
+
+    DataTable {
+        vertical-stretch: 1;
+        label: Messages.screen-title(root.catalog);
+        empty-text: @tr("Nothing here yet.");
+        columns: root.columns();
+        rows: Catalogs.active-rows;
+        current-row-changed(row) => {
+            root.active-row = row;
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.spacing-s;
+        alignment: start;
+        if root.can-write: Button {
+            text: @tr("Edit");
+            accessible-label: self.text;
+            enabled: !root.busy && root.active-row >= 0;
+            clicked => {
+                Catalogs.edit-item(false, root.active-row);
+            }
+        }
+        if root.catalog == "products": Button {
+            text: @tr("Serial numbers");
+            accessible-label: self.text;
+            enabled: !root.busy && root.active-row >= 0;
+            clicked => {
+                Catalogs.show-serials(false, root.active-row);
+            }
+        }
+    }
+
+    if Catalogs.show-inactive: VerticalLayout {
+        vertical-stretch: 1;
+        spacing: Theme.spacing-s;
+        Text {
+            text: @tr("Inactive");
+            font-weight: 700;
+            color: Theme.text-muted;
+        }
+        DataTable {
+            vertical-stretch: 1;
+            label: @tr("Inactive");
+            empty-text: @tr("There are no inactive items.");
+            columns: root.columns();
+            rows: Catalogs.inactive-rows;
+            current-row-changed(row) => {
+                root.inactive-row = row;
+            }
+        }
+        if root.can-write: HorizontalLayout {
+            alignment: start;
+            Button {
+                text: @tr("Edit inactive");
+                accessible-label: self.text;
+                enabled: !root.busy && root.inactive-row >= 0;
+                clicked => {
+                    Catalogs.edit-item(true, root.inactive-row);
+                }
+            }
+        }
+    }
+
+    if Catalogs.serials-open: Rectangle {
+        background: Theme.surface;
+        border-color: Theme.border;
+        border-width: 1px;
+        border-radius: 6px;
+        VerticalLayout {
+            padding: Theme.spacing-m;
+            spacing: Theme.spacing-s;
+            HorizontalLayout {
+                spacing: Theme.spacing-s;
+                Text {
+                    text: @tr("Serial numbers: {}", Catalogs.serials-product);
+                    font-weight: 700;
+                    color: Theme.brand-secondary;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                HelpButton {
+                    topic: "specific_identification";
+                }
+            }
+            DataTable {
+                height: 200px;
+                label: @tr("Serial numbers");
+                empty-text: @tr("This product has no units by serial number.");
+                columns: [{ title: @tr("Serial number") }, { title: @tr("Cost") }, { title: @tr("Status") }];
+                rows: Catalogs.serial-rows;
+            }
+            HorizontalLayout {
+                alignment: end;
+                Button {
+                    text: @tr("Close serial numbers");
+                    accessible-label: self.text;
+                    clicked => {
+                        Catalogs.serials-open = false;
+                    }
+                }
+            }
+        }
+    }
+}

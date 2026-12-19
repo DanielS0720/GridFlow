@@ -118,11 +118,11 @@ impl fmt::Debug for SetupForm {
 pub struct FormErrors(pub BTreeMap<&'static str, String>);
 
 impl FormErrors {
-    fn add(&mut self, field: &'static str, code: &str) {
+    pub(crate) fn add(&mut self, field: &'static str, code: &str) {
         self.0.entry(field).or_insert_with(|| code.to_owned());
     }
 
-    fn from_client(error: &ClientError) -> FormErrors {
+    pub(crate) fn from_client(error: &ClientError) -> FormErrors {
         let mut errors = FormErrors::default();
         errors.add("form", error.code());
         errors.add("form_detail", &message_of(error));

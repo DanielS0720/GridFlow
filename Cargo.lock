@@ -2319,6 +2319,7 @@ name = "gridflow-desktop"
 version = "0.2.0"
 dependencies = [
  "axum",
+ "chrono",
  "directories",
  "gridflow-api",
  "gridflow-client",
@@ -2340,6 +2341,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "usvg 0.47.0",
+ "uuid",
 ]
 
 [[package]]
