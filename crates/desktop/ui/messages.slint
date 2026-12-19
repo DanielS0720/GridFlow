@@ -67,6 +67,9 @@ export global Messages {
         if code == "name_taken" {
             return @tr("That name is already taken.");
         }
+        if code == "not_found" {
+            return @tr("This item no longer exists. Refresh the list.");
+        }
         // A code this version does not know: the server's English message, framed so the user
         // sees in their language where it comes from.
         if fallback == "" {
@@ -294,6 +297,11 @@ export global Messages {
             return @tr("No category");
         }
         return key;
+    }
+
+    // A name in a list of choices, for an item that is no longer active.
+    pure public function inactive-name(name: string) -> string {
+        return @tr("{} (inactive)", name);
     }
 
     // A warning of a posted operation, by its code; an unknown code shows `fallback`.

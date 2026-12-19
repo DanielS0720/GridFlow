@@ -762,6 +762,7 @@ Each screen task: a controller with plain Rust view data and form types, its `.s
 **Interfaces:**
 - Consumes: Task 12 catalog methods.
 - Produces: `ProductForm { sku, name, kind, unit, serial_tracked, revenue_category_id, cost_category_id }` → `to_create(&self) -> Result<CreateProductRequest, FormErrors>` and `to_update(&self, current: &ProductDto) -> Result<UpdateProductRequest, FormErrors>` (only changed fields); `CategoryForm`, `ContactForm`, `MoneyAccountForm` likewise; `ProductRow { id, sku, name, kind_label_key, on_hand, serial_tracked, active }`; `list_serials(client, product_id) -> Vec<SerialRow>`. The serial-threshold suggestion (`serial_suggested` warning) shows with `HelpTopic::SerialThreshold`. Money accounts list shows `balance` and `balance_base`.
+- As built: `ProductForm` has no `cost_category_id` (dropped per pre-flight ruling F24: the API has no such field) and every form carries `active` (edit only); the signature is `list_serials(client: &ApiClient, product_id: Uuid, base: Currency) -> Result<Vec<SerialRow>, ClientError>` (the base currency formats the cost; errors go through `handle_error`).
 
 - [x] **Step 1: Write the failing tests:** `create_and_edit_each_catalog`; `duplicate_sku_shows_sku_taken` (case-insensitive, `FormErrors["sku"] = "sku_taken"`); `update_sends_only_changed_fields`; `inactive_items_are_listed_apart`.
 - [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.

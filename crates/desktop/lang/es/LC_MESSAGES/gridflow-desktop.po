@@ -662,3 +662,9 @@ msgstr "Estado"
 
 msgid "Close serial numbers"
 msgstr "Cerrar números de serie"
+
+msgid "This item no longer exists. Refresh the list."
+msgstr "Este elemento ya no existe. Actualiza la lista."
+
+msgid "{} (inactive)"
+msgstr "{} (inactiva)"

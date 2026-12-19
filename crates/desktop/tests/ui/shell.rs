@@ -2,14 +2,18 @@ use std::sync::Arc;
 
 use gridflow_api::routes::users::CreateUserRequest;
 use gridflow_client::ApiClient;
+use gridflow_core::CategoryLevel;
 use gridflow_desktop::bridge::Bridge;
 use gridflow_desktop::controller::Controller;
+use gridflow_desktop::controller::catalogs::{
+    Catalog, CategoryForm, ProductForm, create_category, create_product, kind_keys, update_category,
+};
 use gridflow_desktop::controller::startup::{Backend, SetupForm, connect, setup};
 use gridflow_desktop::paths::AppPaths;
 use gridflow_desktop::prefs::{Mode, Prefs};
 use gridflow_desktop::secrets::{MemoryStore, SecretStore};
-use gridflow_desktop::{AppWindow, Catalogs, Help, StartupScreen};
-use gridflow_store::Role;
+use gridflow_desktop::{AppWindow, Catalogs, Help, Messages, StartupScreen};
+use gridflow_store::{ProductKind, Role};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use slint::{ComponentHandle, Model};
 use tempfile::TempDir;
@@ -333,6 +337,195 @@ fn owner_adds_a_product_once_from_the_catalog_screen() {
         let products = books.bridge.block_on(client.products()).unwrap().products;
         assert_eq!(products.len(), 1);
         assert_eq!(products[0].name, "USB cable");
+
+        controller.shutdown();
+    });
+}
+
+fn wait_until(app: &AppWindow, test: impl Fn(&AppWindow) -> bool + 'static) {
+    let weak = app.as_weak();
+    run_until(move || weak.upgrade().is_some_and(|app| test(&app)), WAIT);
+}
+
+fn wait_rows(app: &AppWindow, rows: usize) {
+    wait_until(app, move |app| {
+        !app.get_busy() && app.global::<Catalogs>().get_active_rows().row_count() == rows
+    });
+}
+
+fn add_product(books: &Books, controller: &Controller, name: &str, category: Option<uuid::Uuid>) {
+    let client = controller.client().unwrap();
+    let form = ProductForm {
+        name: name.into(),
+        unit: "pza".into(),
+        revenue_category_id: category,
+        ..ProductForm::default()
+    };
+    books
+        .bridge
+        .block_on(create_product(&client, &form))
+        .unwrap();
+}
+
+#[test]
+fn stale_selection_is_never_edited() {
+    on_ui_thread(|| {
+        let books = books();
+        let (app, controller) = open(&books, Arc::new(MemoryStore::new()));
+        sign_in(&app, OWNER);
+        add_product(&books, &controller, "USB cable", None);
+        add_product(&books, &controller, "HDMI cable", None);
+        press(&app, "Products");
+        wait_rows(&app, 2);
+        let catalogs = app.global::<Catalogs>();
+
+        catalogs.invoke_select(false, 1);
+        assert!(catalogs.get_active_selected());
+        press(&app, "Contacts");
+        press(&app, "Products");
+        wait_rows(&app, 2);
+        assert!(!catalogs.get_active_selected());
+        catalogs.invoke_edit_item(false);
+        assert!(!catalogs.get_form_open());
+
+        catalogs.invoke_select(false, 1);
+        let epoch = catalogs.get_selection_epoch();
+        press(&app, "Refresh");
+        wait_until(&app, move |app| {
+            !app.get_busy() && app.global::<Catalogs>().get_selection_epoch() != epoch
+        });
+        assert!(!catalogs.get_active_selected());
+        catalogs.invoke_edit_item(false);
+        assert!(!catalogs.get_form_open());
+
+        catalogs.invoke_select(false, 0);
+        catalogs.invoke_edit_item(false);
+        assert!(catalogs.get_form_open());
+        assert_eq!(catalogs.get_name(), "USB cable");
+
+        controller.shutdown();
+    });
+}
+
+#[test]
+fn kind_drop_down_follows_the_rust_order() {
+    on_ui_thread(|| {
+        let books = books();
+        let (app, controller) = open(&books, Arc::new(MemoryStore::new()));
+        sign_in(&app, OWNER);
+        let catalogs = app.global::<Catalogs>();
+        let messages = app.global::<Messages>();
+        for (label, catalog) in [
+            ("Products", Catalog::Products),
+            ("Categories", Catalog::Categories),
+            ("Contacts", Catalog::Contacts),
+            ("Money accounts", Catalog::MoneyAccounts),
+        ] {
+            press(&app, label);
+            let shown: Vec<String> = catalogs
+                .get_kind_names()
+                .iter()
+                .map(|name| name.to_string())
+                .collect();
+            let expected: Vec<String> = kind_keys(catalog)
+                .into_iter()
+                .map(|key| messages.invoke_label_text(key.into()).to_string())
+                .collect();
+            assert_eq!(shown, expected, "{label}");
+        }
+
+        press(&app, "Products");
+        assert_eq!(
+            catalogs
+                .get_kind_names()
+                .iter()
+                .map(|name| name.to_string())
+                .collect::<Vec<_>>(),
+            ["Resale", "Raw material", "Finished good", "Service"]
+        );
+        wait_rows(&app, 0);
+        press(&app, "New product");
+        fill(&app, "Name", "Installation");
+        fill(&app, "Unit of measure", "hr");
+        catalogs.set_kind_index(3);
+        press(&app, "Save");
+        wait_rows(&app, 1);
+        let client = controller.client().unwrap();
+        let products = books.bridge.block_on(client.products()).unwrap().products;
+        assert_eq!(products[0].kind, ProductKind::Service);
+
+        controller.shutdown();
+    });
+}
+
+#[test]
+fn inactive_revenue_category_is_shown_and_can_be_cleared() {
+    on_ui_thread(|| {
+        let books = books();
+        let (app, controller) = open(&books, Arc::new(MemoryStore::new()));
+        sign_in(&app, OWNER);
+        let client = controller.client().unwrap();
+        let category = books
+            .bridge
+            .block_on(create_category(
+                &client,
+                &CategoryForm {
+                    name: "Ventas web".into(),
+                    level: CategoryLevel::Revenue,
+                    active: true,
+                },
+            ))
+            .unwrap();
+        add_product(&books, &controller, "USB cable", Some(category));
+        let current = books
+            .bridge
+            .block_on(client.categories())
+            .unwrap()
+            .categories
+            .into_iter()
+            .find(|c| c.id == category)
+            .unwrap();
+        let mut off = CategoryForm::from_dto(&current);
+        off.active = false;
+        books
+            .bridge
+            .block_on(update_category(&client, &current, &off))
+            .unwrap();
+
+        press(&app, "Products");
+        wait_rows(&app, 1);
+        let catalogs = app.global::<Catalogs>();
+        catalogs.invoke_select(false, 0);
+        catalogs.invoke_edit_item(false);
+        let names: Vec<String> = catalogs
+            .get_category_names()
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
+        assert_eq!(
+            names.last().map(String::as_str),
+            Some("Ventas web (inactive)")
+        );
+        assert_eq!(
+            usize::try_from(catalogs.get_category_index()).unwrap(),
+            names.len() - 1
+        );
+
+        press(&app, "Refresh");
+        wait_until(&app, |app| !app.get_busy());
+        wait_rows(&app, 1);
+        assert_eq!(
+            usize::try_from(catalogs.get_category_index()).unwrap(),
+            names.len() - 1
+        );
+
+        catalogs.set_category_index(0);
+        press(&app, "Save");
+        wait_until(&app, |app| {
+            !app.get_busy() && !app.global::<Catalogs>().get_form_open()
+        });
+        let products = books.bridge.block_on(client.products()).unwrap().products;
+        assert_eq!(products[0].revenue_category_id, None);
 
         controller.shutdown();
     });

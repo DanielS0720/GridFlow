@@ -11,7 +11,7 @@ use gridflow_api::routes::products::{
     CreateProductRequest, ProductDto, SerialsQuery, UpdateProductRequest,
 };
 use gridflow_client::{ApiClient, ClientError};
-use gridflow_core::{CategoryLevel, Currency, format_amount};
+use gridflow_core::{CategoryLevel, Currency, Quantity, format_amount};
 use gridflow_store::{ContactKind, MoneyAccountKind, ProductKind};
 use slint::{ComponentHandle, ModelRc, SharedString, StandardListViewItem, VecModel};
 use uuid::Uuid;
@@ -556,10 +556,35 @@ pub struct ProductRow {
     pub name: String,
     /// `Messages.label-text` key: `resale`, `raw_material`, `finished_good` or `service`.
     pub kind_label_key: &'static str,
-    /// The stock now, such as `12.5`.
+    /// The stock now, such as `1,234.5`.
     pub on_hand: String,
     pub serial_tracked: bool,
     pub active: bool,
+}
+
+/// Writes `quantity` like an amount: thousands grouped with ",", up to 3 decimals and no
+/// trailing zeros (`1234.5` is `1,234.5`).
+pub fn format_quantity(quantity: Quantity) -> String {
+    let text = quantity.to_string();
+    let (sign, unsigned) = match text.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", text.as_str()),
+    };
+    let (whole, fraction) = match unsigned.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (unsigned, None),
+    };
+    let mut grouped = String::new();
+    for (index, digit) in whole.chars().enumerate() {
+        if index > 0 && (whole.len() - index) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    match fraction {
+        Some(fraction) => format!("{sign}{grouped}.{fraction}"),
+        None => format!("{sign}{grouped}"),
+    }
 }
 
 /// The products for the list.
@@ -572,7 +597,7 @@ pub fn product_rows(products: &[ProductDto]) -> Listed<ProductRow> {
             sku: product.sku.clone().unwrap_or_default(),
             name: product.name.clone(),
             kind_label_key: product.kind.key(),
-            on_hand: product.on_hand.to_string(),
+            on_hand: format_quantity(product.on_hand),
             serial_tracked: product.serial_tracked,
             active: product.active,
         },
@@ -709,8 +734,14 @@ pub(super) struct CatalogData {
     /// The ids behind the rows of the active and the inactive list, in order.
     active_ids: Vec<Uuid>,
     inactive_ids: Vec<Uuid>,
-    /// The revenue categories offered in the product form, after "No category".
-    revenue_ids: Vec<Uuid>,
+    /// The item selected in each list. Cleared whenever the rows are rebuilt, so an action never
+    /// lands on a row the user did not pick.
+    selected_active: Option<Uuid>,
+    selected_inactive: Option<Uuid>,
+    /// The categories the product form offers after "No category", in order.
+    form_categories: Vec<Uuid>,
+    /// The units shown in the serial numbers panel.
+    serials: Vec<SerialRow>,
     /// The item being edited; `None` while adding one.
     editing: Option<Uuid>,
     /// Counts loads; a load whose number is no longer current is dropped.
@@ -739,6 +770,21 @@ async fn load(client: &ApiClient, catalog: Catalog) -> Result<Loaded, ClientErro
     })
 }
 
+/// The `Messages.label-text` keys of the kinds a new item can take, in the order the form's
+/// drop-down shows them. The drop-down is built from this list, so the index it gives back always
+/// means the same kind here.
+pub fn kind_keys(catalog: Catalog) -> Vec<&'static str> {
+    match catalog {
+        Catalog::Products => ProductKind::ALL.iter().map(ProductKind::key).collect(),
+        Catalog::Categories => CategoryLevel::ALL.iter().map(CategoryLevel::key).collect(),
+        Catalog::Contacts => ContactKind::ALL.iter().map(ContactKind::key).collect(),
+        Catalog::MoneyAccounts => MoneyAccountKind::ALL
+            .iter()
+            .map(MoneyAccountKind::key)
+            .collect(),
+    }
+}
+
 /// What the form holds, read from the window.
 enum Submitted {
     Product(ProductForm),
@@ -753,6 +799,20 @@ enum Current {
     Category(CategoryDto),
     Contact(ContactDto),
     MoneyAccount(MoneyAccountDto),
+}
+
+/// The form on screen, as [`Controller::read_form`] finds it.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "read once per click on Save and moved straight into the request: boxing buys nothing"
+)]
+enum FormRead {
+    /// Ready to send; `None` adds a new item.
+    Ready(Submitted, Option<Current>),
+    /// The item being edited is no longer in the list.
+    Gone,
+    /// No catalog is on screen.
+    NoCatalog,
 }
 
 async fn submit(
@@ -840,14 +900,17 @@ impl Controller {
         let this = self.clone();
         catalogs.on_new_item(move || this.new_catalog_item());
         let this = self.clone();
-        catalogs.on_edit_item(move |inactive, row| this.edit_catalog_item(inactive, row));
+        catalogs.on_select(move |inactive, row| this.select_catalog_row(inactive, row));
+        let this = self.clone();
+        catalogs.on_edit_item(move |inactive| this.edit_catalog_item(inactive));
         let this = self.clone();
         catalogs.on_save(move || this.save_catalog_item());
         let this = self.clone();
-        catalogs.on_show_serials(move |inactive, row| this.show_serials(inactive, row));
+        catalogs.on_show_serials(move |inactive| this.show_serials(inactive));
     }
 
-    /// The shell opened the screen `key`: a catalog screen loads its list.
+    /// The shell opened the screen `key`: a catalog screen loads its list. Any other screen
+    /// makes the loads still running stale, so they neither draw nor show an error.
     pub(super) fn navigate(&self, key: &str) {
         self.with_window(|app| {
             let catalogs = app.global::<Catalogs>();
@@ -855,6 +918,9 @@ impl Controller {
             catalogs.set_serials_open(false);
             catalogs.set_errors(CatalogErrors::default());
         });
+        if Screen::from_key(key).and_then(Catalog::of).is_none() {
+            self.lock().catalogs.generation += 1;
+        }
         self.open_catalog(key);
     }
 
@@ -882,7 +948,7 @@ impl Controller {
             (data.generation, switching)
         };
         if switching {
-            self.with_window(clear_rows);
+            self.with_window(|app| self.render_catalog(app));
         }
         let secrets = self.secrets();
         let used_token = client.token();
@@ -920,7 +986,9 @@ impl Controller {
         );
     }
 
-    /// Puts the loaded catalog on screen, translated into the current language.
+    /// Puts the loaded catalog on screen, translated into the current language: the lists (with
+    /// no row selected), the kinds of the form, its categories (the chosen one kept by id) and
+    /// the serial numbers panel.
     pub(super) fn render_catalog(&self, app: &AppWindow) {
         let base = self
             .lock()
@@ -930,6 +998,8 @@ impl Controller {
         let messages = app.global::<Messages>();
         let label = |key: &str| messages.invoke_label_text(key.into());
         let yes_no = |value: bool| label(if value { "yes" } else { "no" });
+        let catalogs = app.global::<Catalogs>();
+        let chosen_category = self.chosen_category(app);
         let mut inner = self.lock();
         let data = &mut inner.catalogs;
         let Some(catalog) = data.shown else {
@@ -985,22 +1055,32 @@ impl Controller {
         };
         data.active_ids = ids.active;
         data.inactive_ids = ids.inactive;
-        let revenue: Vec<&CategoryDto> = data
-            .categories
-            .iter()
-            .filter(|category| category.active && category.level == CategoryLevel::Revenue)
-            .collect();
-        data.revenue_ids = revenue.iter().map(|category| category.id).collect();
-        let mut names: Vec<SharedString> = vec![label("no_category")];
-        names.extend(revenue.iter().map(|category| category.name.as_str().into()));
+        data.selected_active = None;
+        data.selected_inactive = None;
+        let kinds: Vec<SharedString> = kind_keys(catalog).into_iter().map(label).collect();
+        let (names, index) = form_categories(data, chosen_category, &messages);
+        let serials = serial_cells(&data.serials, &messages);
         drop(inner);
-        let catalogs = app.global::<Catalogs>();
         catalogs.set_active_rows(table(rows.active));
         catalogs.set_inactive_rows(table(rows.inactive));
+        catalogs.set_kind_names(model(kinds));
         catalogs.set_category_names(model(names));
+        catalogs.set_category_index(index);
+        catalogs.set_serial_rows(table(serials));
+        clear_selection(&catalogs);
     }
 
-    /// Empties the catalog screens: after a sign-out, or before another catalog loads.
+    /// The category chosen in the product form, by id.
+    fn chosen_category(&self, app: &AppWindow) -> Option<Uuid> {
+        let index = app.global::<Catalogs>().get_category_index();
+        let inner = self.lock();
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| index.checked_sub(1))
+            .and_then(|index| inner.catalogs.form_categories.get(index).copied())
+    }
+
+    /// Empties the catalog screens: after a sign-out.
     pub(super) fn reset_catalogs(&self, app: &AppWindow) {
         {
             let mut inner = self.lock();
@@ -1010,12 +1090,68 @@ impl Controller {
                 ..CatalogData::default()
             };
         }
-        clear_rows(app);
         let catalogs = app.global::<Catalogs>();
+        catalogs.set_active_rows(ModelRc::default());
+        catalogs.set_inactive_rows(ModelRc::default());
+        catalogs.set_serial_rows(ModelRc::default());
+        catalogs.set_category_names(ModelRc::default());
+        catalogs.set_kind_names(ModelRc::default());
         catalogs.set_form_open(false);
         catalogs.set_serials_open(false);
         catalogs.set_show_inactive(false);
         catalogs.set_errors(CatalogErrors::default());
+        clear_selection(&catalogs);
+    }
+
+    /// The user picked row `row` of a list (`-1`: none).
+    fn select_catalog_row(&self, inactive: bool, row: i32) {
+        let selected = {
+            let mut inner = self.lock();
+            let data = &mut inner.catalogs;
+            let ids = if inactive {
+                &data.inactive_ids
+            } else {
+                &data.active_ids
+            };
+            let id = usize::try_from(row)
+                .ok()
+                .and_then(|row| ids.get(row).copied());
+            if inactive {
+                data.selected_inactive = id;
+            } else {
+                data.selected_active = id;
+            }
+            id.is_some()
+        };
+        self.with_window(|app| {
+            let catalogs = app.global::<Catalogs>();
+            if inactive {
+                catalogs.set_inactive_selected(selected);
+            } else {
+                catalogs.set_active_selected(selected);
+            }
+        });
+    }
+
+    fn selected(&self, inactive: bool) -> Option<Uuid> {
+        let inner = self.lock();
+        if inactive {
+            inner.catalogs.selected_inactive
+        } else {
+            inner.catalogs.selected_active
+        }
+    }
+
+    /// Fills the product form's category list, keeping `keep` (an id) chosen.
+    fn show_form_categories(&self, app: &AppWindow, keep: Option<Uuid>) {
+        let messages = app.global::<Messages>();
+        let (names, index) = {
+            let mut inner = self.lock();
+            form_categories(&mut inner.catalogs, keep, &messages)
+        };
+        let catalogs = app.global::<Catalogs>();
+        catalogs.set_category_names(model(names));
+        catalogs.set_category_index(index);
     }
 
     fn new_catalog_item(&self) {
@@ -1034,6 +1170,7 @@ impl Controller {
                 .map(|session| session.settings.base_currency.code())
                 .unwrap_or_default()
         };
+        self.show_form_categories(&app, None);
         let catalogs = app.global::<Catalogs>();
         catalogs.set_editing(false);
         catalogs.set_name("".into());
@@ -1042,7 +1179,6 @@ impl Controller {
         catalogs.set_tax_id("".into());
         catalogs.set_currency(base.into());
         catalogs.set_kind_index(0);
-        catalogs.set_category_index(0);
         catalogs.set_serial_tracked(false);
         catalogs.set_active(true);
         catalogs.set_errors(CatalogErrors::default());
@@ -1050,31 +1186,21 @@ impl Controller {
         catalogs.set_form_open(true);
     }
 
-    fn row_id(&self, inactive: bool, row: i32) -> Option<Uuid> {
-        let inner = self.lock();
-        let ids = if inactive {
-            &inner.catalogs.inactive_ids
-        } else {
-            &inner.catalogs.active_ids
-        };
-        usize::try_from(row)
-            .ok()
-            .and_then(|row| ids.get(row).copied())
-    }
-
-    fn edit_catalog_item(&self, inactive: bool, row: i32) {
+    /// Opens the form on the item selected in a list.
+    fn edit_catalog_item(&self, inactive: bool) {
         let Some(app) = self.window.upgrade() else {
             return;
         };
         if app.get_busy() || !app.get_can_write() {
             return;
         }
-        let Some(id) = self.row_id(inactive, row) else {
+        let Some(id) = self.selected(inactive) else {
             return;
         };
         let catalogs = app.global::<Catalogs>();
         let mut inner = self.lock();
         let data = &mut inner.catalogs;
+        let mut category = None;
         let (name, active) = match data.shown {
             Some(Catalog::Products) => {
                 let Some(product) = data.products.iter().find(|p| p.id == id) else {
@@ -1085,12 +1211,7 @@ impl Controller {
                 catalogs.set_unit(form.unit.as_str().into());
                 catalogs.set_kind_index(kind_index(ProductKind::ALL, &form.kind));
                 catalogs.set_serial_tracked(form.serial_tracked);
-                let category = form
-                    .revenue_category_id
-                    .and_then(|id| data.revenue_ids.iter().position(|c| *c == id))
-                    .and_then(|index| i32::try_from(index + 1).ok())
-                    .unwrap_or(0);
-                catalogs.set_category_index(category);
+                category = form.revenue_category_id;
                 (form.name, form.active)
             }
             Some(Catalog::Categories) => {
@@ -1123,6 +1244,7 @@ impl Controller {
         };
         data.editing = Some(id);
         drop(inner);
+        self.show_form_categories(&app, category);
         catalogs.set_name(name.into());
         catalogs.set_active(active);
         catalogs.set_editing(true);
@@ -1132,30 +1254,20 @@ impl Controller {
     }
 
     /// The form on screen and the item it edits, if any.
-    fn read_form(&self, app: &AppWindow) -> Option<(Submitted, Option<Current>)> {
+    fn read_form(&self, app: &AppWindow) -> FormRead {
         let catalogs = app.global::<Catalogs>();
         let name: String = catalogs.get_name().into();
         let active = catalogs.get_active();
         let kind = catalogs.get_kind_index();
+        let category = self.chosen_category(app);
         let inner = self.lock();
         let data = &inner.catalogs;
         let editing = data.editing;
-        let current = |found: Option<Current>| match editing {
-            Some(_) => found.map(Some),
-            None => Some(None),
+        let Some(shown) = data.shown else {
+            return FormRead::NoCatalog;
         };
-        Some(match data.shown? {
+        let (form, found) = match shown {
             Catalog::Products => {
-                let product = editing.and_then(|id| data.products.iter().find(|p| p.id == id));
-                let index = usize::try_from(catalogs.get_category_index()).unwrap_or(0);
-                let category = match index.checked_sub(1) {
-                    Some(index) => data.revenue_ids.get(index).copied(),
-                    // An inactive category is not offered, so the list shows "No category":
-                    // saving keeps it rather than clearing it unasked.
-                    None => product
-                        .and_then(|product| product.revenue_category_id)
-                        .filter(|id| !data.revenue_ids.contains(id)),
-                };
                 let form = ProductForm {
                     sku: catalogs.get_sku().into(),
                     name,
@@ -1165,8 +1277,11 @@ impl Controller {
                     revenue_category_id: category,
                     active,
                 };
-                let found = product.and_then(copy).map(Current::Product);
-                (Submitted::Product(form), current(found)?)
+                let found = editing
+                    .and_then(|id| data.products.iter().find(|p| p.id == id))
+                    .and_then(copy)
+                    .map(Current::Product);
+                (Submitted::Product(form), found)
             }
             Catalog::Categories => {
                 let form = CategoryForm {
@@ -1178,7 +1293,7 @@ impl Controller {
                     .and_then(|id| data.categories.iter().find(|c| c.id == id))
                     .and_then(copy)
                     .map(Current::Category);
-                (Submitted::Category(form), current(found)?)
+                (Submitted::Category(form), found)
             }
             Catalog::Contacts => {
                 let form = ContactForm {
@@ -1191,7 +1306,7 @@ impl Controller {
                     .and_then(|id| data.contacts.iter().find(|c| c.id == id))
                     .and_then(copy)
                     .map(Current::Contact);
-                (Submitted::Contact(form), current(found)?)
+                (Submitted::Contact(form), found)
             }
             Catalog::MoneyAccounts => {
                 let form = MoneyAccountForm {
@@ -1204,9 +1319,13 @@ impl Controller {
                     .and_then(|id| data.money_accounts.iter().find(|a| a.id == id))
                     .and_then(copy)
                     .map(Current::MoneyAccount);
-                (Submitted::MoneyAccount(form), current(found)?)
+                (Submitted::MoneyAccount(form), found)
             }
-        })
+        };
+        match (editing, found) {
+            (Some(_), None) => FormRead::Gone,
+            (_, found) => FormRead::Ready(form, found),
+        }
     }
 
     /// Sends the form. `busy` is set before anything is sent and checked first, so a second
@@ -1221,10 +1340,18 @@ impl Controller {
         let Some((client, mode, shell)) = self.signed_in() else {
             return;
         };
-        let Some((form, current)) = self.read_form(&app) else {
-            return;
-        };
         let catalogs = app.global::<Catalogs>();
+        let (form, current) = match self.read_form(&app) {
+            FormRead::Ready(form, current) => (form, current),
+            FormRead::Gone => {
+                catalogs.set_errors(CatalogErrors {
+                    form: "not_found".into(),
+                    ..CatalogErrors::default()
+                });
+                return;
+            }
+            FormRead::NoCatalog => return,
+        };
         catalogs.set_errors(CatalogErrors::default());
         app.set_busy(true);
         let secrets = self.secrets();
@@ -1273,8 +1400,9 @@ impl Controller {
         Some(app.get_current_screen().into())
     }
 
-    fn show_serials(&self, inactive: bool, row: i32) {
-        let Some(id) = self.row_id(inactive, row) else {
+    /// Opens the serial numbers panel for the product selected in a list.
+    fn show_serials(&self, inactive: bool) {
+        let Some(id) = self.selected(inactive) else {
             return;
         };
         let Some((client, mode, shell)) = self.signed_in() else {
@@ -1305,31 +1433,74 @@ impl Controller {
                     return;
                 }
                 match result {
-                    Ok(units) => {
-                        this.with_window(|app| {
-                            let messages = app.global::<Messages>();
-                            let rows = units
-                                .iter()
-                                .map(|unit| {
-                                    vec![
-                                        unit.serial.as_str().into(),
-                                        unit.cost.as_str().into(),
-                                        messages.invoke_label_text(unit.status_key.into()),
-                                    ]
-                                })
-                                .collect();
-                            let catalogs = app.global::<Catalogs>();
-                            catalogs.set_serial_rows(table(rows));
-                            catalogs.set_serials_product(name.into());
-                            catalogs.set_form_open(false);
-                            catalogs.set_serials_open(true);
-                        });
-                    }
+                    Ok(units) => this.with_window(|app| {
+                        let messages = app.global::<Messages>();
+                        let rows = serial_cells(&units, &messages);
+                        this.lock().catalogs.serials = units;
+                        let catalogs = app.global::<Catalogs>();
+                        catalogs.set_serial_rows(table(rows));
+                        catalogs.set_serials_product(name.into());
+                        catalogs.set_form_open(false);
+                        catalogs.set_serials_open(true);
+                    }),
                     Err(error) => this.fail(error),
                 }
             },
         );
     }
+}
+
+/// The categories the product form offers, after "No category": the active revenue ones, and
+/// `keep` when it is not one of them (a category that was deactivated), marked "(inactive)" so
+/// the user sees it and can still clear it. Gives the names and the index of `keep`.
+fn form_categories(
+    data: &mut CatalogData,
+    keep: Option<Uuid>,
+    messages: &Messages<'_>,
+) -> (Vec<SharedString>, i32) {
+    let revenue: Vec<&CategoryDto> = data
+        .categories
+        .iter()
+        .filter(|category| category.active && category.level == CategoryLevel::Revenue)
+        .collect();
+    let mut ids: Vec<Uuid> = revenue.iter().map(|category| category.id).collect();
+    let mut names: Vec<SharedString> = vec![messages.invoke_label_text("no_category".into())];
+    names.extend(revenue.iter().map(|category| category.name.as_str().into()));
+    if let Some(keep) = keep.filter(|id| !ids.contains(id)) {
+        let name = data
+            .categories
+            .iter()
+            .find(|category| category.id == keep)
+            .map_or_else(|| keep.to_string(), |category| category.name.clone());
+        ids.push(keep);
+        names.push(messages.invoke_inactive_name(name.into()));
+    }
+    let index = keep
+        .and_then(|keep| ids.iter().position(|id| *id == keep))
+        .and_then(|index| i32::try_from(index + 1).ok())
+        .unwrap_or(0);
+    data.form_categories = ids;
+    (names, index)
+}
+
+fn serial_cells(units: &[SerialRow], messages: &Messages<'_>) -> Vec<Vec<SharedString>> {
+    units
+        .iter()
+        .map(|unit| {
+            vec![
+                unit.serial.as_str().into(),
+                unit.cost.as_str().into(),
+                messages.invoke_label_text(unit.status_key.into()),
+            ]
+        })
+        .collect()
+}
+
+/// Clears the highlighted row of both lists and the actions that act on it.
+fn clear_selection(catalogs: &Catalogs<'_>) {
+    catalogs.set_selection_epoch(catalogs.get_selection_epoch().wrapping_add(1));
+    catalogs.set_active_selected(false);
+    catalogs.set_inactive_selected(false);
 }
 
 fn split_rows<R>(
@@ -1347,11 +1518,4 @@ fn split_rows<R>(
             inactive: listed.inactive.iter().map(&cells).collect(),
         },
     )
-}
-
-fn clear_rows(app: &AppWindow) {
-    let catalogs = app.global::<Catalogs>();
-    catalogs.set_active_rows(ModelRc::default());
-    catalogs.set_inactive_rows(ModelRc::default());
-    catalogs.set_serial_rows(ModelRc::default());
 }

@@ -10,10 +10,17 @@ export component DataTable inherits VerticalLayout {
     in property <[TableColumn]> columns;
     in property <[[StandardListViewItem]]> rows;
     out property <int> current-row: table.current-row;
+    // Any change drops the highlighted row (and reports -1 through `current-row-changed`).
+    in property <int> reset;
 
     callback current-row-changed(int);
 
     spacing: Theme.spacing-s;
+
+    changed reset => {
+        table.current-row = -1;
+        root.current-row-changed(-1);
+    }
 
     table := StandardTableView {
         columns: root.columns;

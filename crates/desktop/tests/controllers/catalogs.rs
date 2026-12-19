@@ -7,8 +7,8 @@ use gridflow_core::{CategoryLevel, Currency, Quantity};
 use gridflow_desktop::controller::catalogs::{
     CategoryForm, ContactForm, MoneyAccountForm, ProductForm, SaveError, category_rows,
     contact_rows, create_category, create_contact, create_money_account, create_product,
-    list_serials, money_account_rows, product_rows, update_category, update_contact,
-    update_money_account, update_product,
+    format_quantity, list_serials, money_account_rows, product_rows, update_category,
+    update_contact, update_money_account, update_product,
 };
 use gridflow_desktop::controller::startup::{Backend, SetupForm, connect, setup};
 use gridflow_desktop::prefs::Mode;
@@ -368,4 +368,29 @@ async fn inactive_items_are_listed_apart() {
     assert_eq!(rows.active.len(), categories.len() - 1);
 
     books.close().await;
+}
+
+#[test]
+fn on_hand_is_grouped_like_amounts() {
+    assert_eq!(format_quantity(Quantity::ZERO), "0");
+    assert_eq!(format_quantity(Quantity::from_milli(999_000)), "999");
+    assert_eq!(format_quantity(Quantity::from_milli(1_234_500)), "1,234.5");
+    assert_eq!(
+        format_quantity(Quantity::from_milli(12_345_678_125)),
+        "12,345,678.125"
+    );
+    assert_eq!(format_quantity(Quantity::from_milli(-1_000_000)), "-1,000");
+    let product = ProductDto {
+        id: Uuid::now_v7(),
+        sku: None,
+        name: "Cable".into(),
+        kind: ProductKind::Resale,
+        serial_tracked: false,
+        unit: "m".into(),
+        revenue_category_id: None,
+        active: true,
+        on_hand: Quantity::from_milli(1_500_250),
+        stock_value_base: 0,
+    };
+    assert_eq!(product_rows(&[product]).active[0].on_hand, "1,500.25");
 }
