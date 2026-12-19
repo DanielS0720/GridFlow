@@ -322,9 +322,9 @@ async fn setup_form_errors() {
     assert_eq!(
         errors.0.into_iter().collect::<Vec<_>>(),
         vec![
-            ("business_name", "required".to_owned()),
-            ("password", "too_short".to_owned()),
-            ("password_again", "mismatch".to_owned()),
+            ("business_name".to_owned(), "required".to_owned()),
+            ("password".to_owned(), "too_short".to_owned()),
+            ("password_again".to_owned(), "mismatch".to_owned()),
         ]
     );
     let long = SetupForm {

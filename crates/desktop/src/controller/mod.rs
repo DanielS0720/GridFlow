@@ -2,6 +2,7 @@
 //! run the work on the [`Bridge`] and put the result back on screen.
 
 pub mod catalogs;
+pub mod documents;
 pub mod startup;
 
 use std::io::Cursor;
@@ -342,6 +343,8 @@ struct Inner {
     shell_generation: u64,
     /// What the catalog screens loaded.
     catalogs: catalogs::CatalogData,
+    /// What the sale and purchase screens loaded.
+    documents: documents::DocumentData,
 }
 
 /// The startup flow on screen: mode picker, version check, first-run setup, login and logout.
@@ -395,6 +398,7 @@ impl Controller {
                 closing: false,
                 shell_generation: 0,
                 catalogs: catalogs::CatalogData::default(),
+                documents: documents::DocumentData::default(),
             })),
         };
         controller.wire(app);
@@ -429,6 +433,7 @@ impl Controller {
         let this = self.clone();
         app.on_navigate(move |key| this.navigate(&key));
         self.wire_catalogs(app);
+        self.wire_documents(app);
         app.on_quit(|| {
             let _ = slint::quit_event_loop();
         });
@@ -720,7 +725,9 @@ impl Controller {
             app.set_business_logo(slint::Image::default());
         }
         app.set_screen(StartupScreen::Ready);
-        self.open_catalog(&app.get_current_screen());
+        let current = app.get_current_screen();
+        self.open_catalog(&current);
+        self.open_documents(&current);
     }
 
     /// Puts the shell back as it is before anyone signs in.
@@ -740,6 +747,7 @@ impl Controller {
         app.set_toast_code("".into());
         app.set_toast_detail("".into());
         self.reset_catalogs(app);
+        self.reset_documents(app);
         apply_brand(app, None);
     }
 
@@ -873,6 +881,7 @@ impl Controller {
         self.with_window(|app| {
             app.set_language(code.into());
             self.render_catalog(app);
+            self.render_documents(app);
         });
         let mut inner = self.lock();
         if inner.prefs.language.as_deref() == Some(code) {

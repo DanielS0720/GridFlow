@@ -16,6 +16,7 @@ use gridflow_store::{ContactKind, MoneyAccountKind, ProductKind};
 use slint::{ComponentHandle, ModelRc, SharedString, StandardListViewItem, VecModel};
 use uuid::Uuid;
 
+use super::documents::DocumentKind;
 use super::startup::FormErrors;
 use super::{Controller, Screen, UiError, resolve_error};
 use crate::{AppWindow, CatalogErrors, Catalogs, Messages};
@@ -841,7 +842,7 @@ async fn submit(
 }
 
 /// A copy of a DTO: the API types do not derive `Clone`.
-fn copy<T: serde::Serialize + serde::de::DeserializeOwned>(value: &T) -> Option<T> {
+pub(super) fn copy<T: serde::Serialize + serde::de::DeserializeOwned>(value: &T) -> Option<T> {
     serde_json::to_value(value)
         .and_then(serde_json::from_value)
         .ok()
@@ -909,8 +910,9 @@ impl Controller {
         catalogs.on_show_serials(move |inactive| this.show_serials(inactive));
     }
 
-    /// The shell opened the screen `key`: a catalog screen loads its list. Any other screen
-    /// makes the loads still running stale, so they neither draw nor show an error.
+    /// The shell opened the screen `key`: a catalog screen loads its list, a sale or purchase
+    /// screen its form's lists. Any other screen makes the loads still running stale, so they
+    /// neither draw nor show an error.
     pub(super) fn navigate(&self, key: &str) {
         self.with_window(|app| {
             let catalogs = app.global::<Catalogs>();
@@ -918,10 +920,15 @@ impl Controller {
             catalogs.set_serials_open(false);
             catalogs.set_errors(CatalogErrors::default());
         });
-        if Screen::from_key(key).and_then(Catalog::of).is_none() {
+        let screen = Screen::from_key(key);
+        if screen.and_then(Catalog::of).is_none() {
             self.lock().catalogs.generation += 1;
         }
+        if screen.and_then(DocumentKind::of).is_none() {
+            self.leave_documents();
+        }
         self.open_catalog(key);
+        self.open_documents(key);
     }
 
     /// Loads the catalog of the screen `key`, if it shows one; while it loads, the previous

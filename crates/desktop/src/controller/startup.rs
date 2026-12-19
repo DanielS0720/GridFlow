@@ -110,16 +110,36 @@ impl fmt::Debug for SetupForm {
     }
 }
 
-/// Errors of a form, keyed by field name (`business_name`, `password`, …), each with a code the
-/// UI translates (`required`, `too_short`, `too_long`, `mismatch`, `invalid`). An error from the
-/// server is under `form`, with the server's English message under `form_detail` as the fallback
-/// text for a code the UI does not know.
+/// Errors of a form, keyed by field name (`business_name`, `password`, …, and for a line of a
+/// document `lines[2].unit_price`), each with a code the UI translates (`required`, `too_short`,
+/// `too_long`, `mismatch`, `invalid`). An error from the server is under `form`, with the
+/// server's English message under `form_detail` as the fallback text for a code the UI does not
+/// know. The first error of a field is kept.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FormErrors(pub BTreeMap<&'static str, String>);
+pub struct FormErrors(pub BTreeMap<String, String>);
 
 impl FormErrors {
-    pub(crate) fn add(&mut self, field: &'static str, code: &str) {
-        self.0.entry(field).or_insert_with(|| code.to_owned());
+    pub(crate) fn add(&mut self, field: impl Into<String>, code: &str) {
+        self.0
+            .entry(field.into())
+            .or_insert_with(|| code.to_owned());
+    }
+
+    /// The error code of `field`, if it has one.
+    pub fn get(&self, field: &str) -> Option<&str> {
+        self.0.get(field).map(String::as_str)
+    }
+
+    /// Whether there is no error at all.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Adds the errors of `other` to fields that have none yet.
+    pub(crate) fn merge(&mut self, other: FormErrors) {
+        for (field, code) in other.0 {
+            self.0.entry(field).or_insert(code);
+        }
     }
 
     pub(crate) fn from_client(error: &ClientError) -> FormErrors {
