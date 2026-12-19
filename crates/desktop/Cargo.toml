@@ -26,6 +26,7 @@ serde_json = { workspace = true }
 slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
+tracing = { workspace = true }
 url = "2"
 
 [build-dependencies]

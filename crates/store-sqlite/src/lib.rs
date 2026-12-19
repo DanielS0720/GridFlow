@@ -101,21 +101,28 @@ impl SqliteStore {
     }
 
     async fn open(options: SqliteConnectOptions, create: bool) -> Result<SqliteStore, StoreError> {
-        let options = file_options(options, Access::Write { create });
         let filename = options.get_filename().to_owned();
-        if !create && !filename.is_file() {
+        if filename.is_file() {
+            // Before any write pragma: switching a rollback-mode file to WAL already rewrites
+            // its header, and a refused file must stay byte for byte as it was.
+            refuse_newer_schema(options.clone()).await?;
+        } else if !create {
             return Err(StoreError::NotFound);
         }
         let pool = SqlitePoolOptions::new()
-            .connect_with(options)
+            .connect_with(file_options(options, Access::Write { create }))
             .await
             .map_err(backend)?;
-        if let Err(error) = refuse_newer_schema(&pool).await {
+        let prepared = async {
+            backup::backup_before_migrating(&pool, &filename).await?;
+            migrate(&pool).await
+        }
+        .await;
+        if let Err(error) = prepared {
             pool.close().await;
             return Err(error);
         }
-        backup::backup_before_migrating(&pool, &filename).await?;
-        SqliteStore::migrated(pool).await
+        Ok(SqliteStore { pool })
     }
 
     /// A private in-memory database on a single connection, for tests.
@@ -142,11 +149,7 @@ impl SqliteStore {
     }
 
     async fn migrated(pool: SqlitePool) -> Result<SqliteStore, StoreError> {
-        MIGRATOR
-            .run(&pool)
-            .await
-            .map_err(|error| StoreError::Backend(error.to_string()))?;
-        keys::backfill_product_keys(&pool).await?;
+        migrate(&pool).await?;
         Ok(SqliteStore { pool })
     }
 
@@ -183,11 +186,30 @@ fn file_options(options: SqliteConnectOptions, access: Access) -> SqliteConnectO
     }
 }
 
-/// Fails with [`StoreError::Conflict`]`("database_too_new")` when the database has a migration
-/// applied that is newer than [`LATEST_SCHEMA_VERSION`]: a newer GridFlow wrote it, and this
-/// build must neither migrate nor back it up. Reads only.
-async fn refuse_newer_schema(pool: &SqlitePool) -> Result<(), StoreError> {
-    match backup::highest_applied_version(pool).await? {
+/// Applies the embedded migrations, then fills in product keys older rows lack.
+async fn migrate(pool: &SqlitePool) -> Result<(), StoreError> {
+    MIGRATOR
+        .run(pool)
+        .await
+        .map_err(|error| StoreError::Backend(error.to_string()))?;
+    keys::backfill_product_keys(pool).await
+}
+
+/// Fails with [`StoreError::Conflict`]`("database_too_new")` when the existing database file
+/// behind `options` has a migration applied that is newer than [`LATEST_SCHEMA_VERSION`]: a newer
+/// GridFlow wrote it, and this build must neither migrate nor back it up.
+///
+/// Reads through its own read-only connection with no journal-mode pragma, closed before this
+/// returns, so the file and its directory are left exactly as they were.
+async fn refuse_newer_schema(options: SqliteConnectOptions) -> Result<(), StoreError> {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(file_options(options, Access::ReadOnly))
+        .await
+        .map_err(backend)?;
+    let highest = backup::highest_applied_version(&pool).await;
+    pool.close().await;
+    match highest? {
         Some(version) if version > LATEST_SCHEMA_VERSION => {
             Err(StoreError::Conflict("database_too_new"))
         }

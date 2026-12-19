@@ -108,10 +108,13 @@ impl EmbeddedApi {
                 return Err(EmbedError::Bind(error.to_string()));
             }
         };
-        let fx = banxico.and_then(|config| {
-            BanxicoFix::new(config.url, &config.token)
-                .ok()
-                .map(|source| Arc::new(source) as Arc<dyn FxSource>)
+        let fx = banxico.and_then(|config| match BanxicoFix::new(config.url, &config.token) {
+            Ok(source) => Some(Arc::new(source) as Arc<dyn FxSource>),
+            Err(error) => {
+                // The error names the problem, never the token.
+                tracing::warn!(%error, "the Banxico token is unusable: exchange-rate suggestions are off");
+                None
+            }
         });
         let state = AppState {
             store: store.clone(),
@@ -148,7 +151,9 @@ impl EmbeddedApi {
 
     /// Stops accepting connections, lets in-flight requests finish and closes the database, so
     /// the port and the file are released. Waits at most 5 s; past that the server is aborted
-    /// and the result is [`EmbedError::Stopped`].
+    /// and the result is [`EmbedError::Stopped`]. After such a timeout the database was not
+    /// closed cleanly: its connections close in the background, so the file may still be in use
+    /// for a moment and renaming or deleting it can fail until they have.
     pub async fn stop(mut self) -> Result<(), EmbedError> {
         if let Some(shutdown) = self.shutdown.take() {
             let _ = shutdown.send(());

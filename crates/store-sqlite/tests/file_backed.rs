@@ -1941,3 +1941,37 @@ async fn a_database_from_a_newer_gridflow_is_refused_untouched() {
     assert!(backups_in(&dir).is_empty());
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[tokio::test]
+async fn a_rollback_mode_database_from_a_newer_gridflow_is_refused_untouched() {
+    let dir = scratch_dir();
+    let path = dir.join("books.db");
+    newer_database(&path).await;
+    let options = SqliteConnectOptions::new()
+        .filename(&path)
+        .journal_mode(SqliteJournalMode::Delete);
+    SqliteConnection::connect_with(&options)
+        .await
+        .unwrap()
+        .close()
+        .await
+        .unwrap();
+    let before = std::fs::read(&path).unwrap();
+    assert_eq!(&before[18..20], &[1, 1]);
+
+    assert_eq!(
+        SqliteStore::open_file(&path).await.err(),
+        Some(StoreError::Conflict("database_too_new"))
+    );
+    assert_eq!(
+        SqliteStore::connect(&url(&path)).await.err(),
+        Some(StoreError::Conflict("database_too_new"))
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    let names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, vec!["books.db".to_owned()]);
+    std::fs::remove_dir_all(&dir).ok();
+}
