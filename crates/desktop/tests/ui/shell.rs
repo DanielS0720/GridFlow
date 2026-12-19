@@ -8,7 +8,7 @@ use gridflow_desktop::controller::startup::{Backend, SetupForm, connect, setup};
 use gridflow_desktop::paths::AppPaths;
 use gridflow_desktop::prefs::{Mode, Prefs};
 use gridflow_desktop::secrets::{MemoryStore, SecretStore};
-use gridflow_desktop::{AppWindow, StartupScreen};
+use gridflow_desktop::{AppWindow, Help, StartupScreen};
 use gridflow_store::Role;
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use slint::ComponentHandle;
@@ -256,6 +256,8 @@ fn expired_session_returns_to_login() {
         let client = controller.client().unwrap();
         let token = client.token().unwrap();
         assert_eq!(store.get(&key).unwrap(), Some(token.clone()));
+        press(&app, "Help: Roles");
+        assert_eq!(app.global::<Help>().get_open_topic(), "roles");
 
         let other = ApiClient::new(client.base_url()).unwrap();
         other.set_token(Some(token));
@@ -266,6 +268,7 @@ fn expired_session_returns_to_login() {
         assert!(visible_text(&app, "Your session has ended. Sign in again."));
         assert_eq!(store.get(&key).unwrap(), None);
         assert!(!visible_text(&app, "Ferretería López"));
+        assert_eq!(app.global::<Help>().get_open_topic(), "");
 
         controller.shutdown();
     });

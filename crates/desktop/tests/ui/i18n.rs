@@ -1,7 +1,8 @@
 use gridflow_desktop::help::HelpTopic;
 use gridflow_desktop::{AppWindow, Help, Messages, StartupScreen, set_language};
-use i_slint_backend_testing::AccessibleRole;
-use slint::ComponentHandle;
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use slint::platform::{Key, WindowEvent};
+use slint::{ComponentHandle, SharedString};
 
 use super::common::{find, has, on_ui_thread, press};
 
@@ -68,6 +69,7 @@ fn every_help_topic_has_both_languages() {
         }
         assert!(problems.is_empty(), "{}", problems.join("\n"));
         assert!(help.invoke_title("no_such_topic".into()).is_empty());
+        assert!(help.invoke_body("no_such_topic".into()).is_empty());
     });
 }
 
@@ -89,10 +91,7 @@ fn estimated_isr_help_says_it_is_not_the_tax_owed() {
 fn help_button_opens_and_closes_the_side_panel() {
     on_ui_thread(|| {
         set_language("en");
-        let app = AppWindow::new().expect("the app window opens");
-        app.set_user_name("Daniel".into());
-        app.set_user_role("owner".into());
-        app.set_screen(StartupScreen::Ready);
+        let app = shell();
         let button = find(&app, AccessibleRole::Button, "Help: Roles");
         assert_eq!(button.accessible_expanded(), Some(false));
         assert!(!has(&app, AccessibleRole::Button, "Close help"));
@@ -107,4 +106,63 @@ fn help_button_opens_and_closes_the_side_panel() {
         assert_eq!(app.global::<Help>().get_open_topic(), "");
         assert!(!has(&app, AccessibleRole::Button, "Close help"));
     });
+}
+
+#[test]
+fn pressing_the_same_help_button_again_closes_the_panel() {
+    on_ui_thread(|| {
+        set_language("en");
+        let app = shell();
+        press(&app, "Help: Roles");
+        assert!(has(&app, AccessibleRole::Button, "Close help"));
+        press(&app, "Help: Roles");
+        assert_eq!(app.global::<Help>().get_open_topic(), "");
+        assert!(!has(&app, AccessibleRole::Button, "Close help"));
+    });
+}
+
+#[test]
+fn help_and_my_account_panels_open_together() {
+    on_ui_thread(|| {
+        set_language("en");
+        let app = shell();
+        press(&app, "Help: Roles");
+        press(&app, "My account");
+        assert!(app.get_my_account_open());
+        assert_eq!(
+            ElementHandle::find_by_element_id(&app, "Shell::my-account-panel").count(),
+            1
+        );
+        assert!(has(&app, AccessibleRole::Button, "Close help"));
+    });
+}
+
+#[test]
+fn escape_closes_the_panel_and_focus_returns_to_the_button() {
+    on_ui_thread(|| {
+        set_language("en");
+        let app = shell();
+        press(&app, "Help: Roles");
+        assert!(has(&app, AccessibleRole::Button, "Close help"));
+        key(&app, Key::Escape.into());
+        assert_eq!(app.global::<Help>().get_open_topic(), "");
+        assert!(!has(&app, AccessibleRole::Button, "Close help"));
+        key(&app, " ".into());
+        assert_eq!(app.global::<Help>().get_open_topic(), "roles");
+    });
+}
+
+fn shell() -> AppWindow {
+    let app = AppWindow::new().expect("the app window opens");
+    app.set_user_name("Daniel".into());
+    app.set_user_role("owner".into());
+    app.set_screen(StartupScreen::Ready);
+    app
+}
+
+fn key(app: &AppWindow, text: SharedString) {
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
 }
