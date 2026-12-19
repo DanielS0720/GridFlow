@@ -25,7 +25,7 @@ const MAX_ADDRESS_CHARS: usize = 500;
 const LOGO_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'";
 
 /// The business identity as the API shows it.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct BusinessProfileDto {
     /// The business name from the settings (`PATCH /settings` changes it).
     #[schema(example = "Acme Supplies")]
@@ -52,26 +52,26 @@ pub struct BusinessProfileDto {
 }
 
 /// The whole business profile. Text fields left out or blank are cleared.
-#[derive(Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateBusinessProfileRequest {
     /// At most 200 characters after trimming.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legal_name: Option<String>,
     /// At most 200 characters after trimming.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tax_id: Option<String>,
     /// At most 500 characters after trimming.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
     /// At most 200 characters after trimming.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phone: Option<String>,
     /// At most 200 characters after trimming.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
     /// At most 200 characters after trimming.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub website: Option<String>,
     /// `#RRGGBB` (either case; stored in upper case).
     #[schema(example = "#1F2937")]

@@ -2,12 +2,12 @@
 
 use gridflow_core::{Currency, ExchangeRate};
 use gridflow_store::MoneyAccount;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 /// Something worth a look that did not stop the operation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Warning {
     /// `serial_suggested`: the product's unit cost is above the serial-number threshold of the
     /// settings, so tracking it by serial number is suggested (`product_id` is set).

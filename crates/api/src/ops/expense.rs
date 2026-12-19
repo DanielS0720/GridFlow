@@ -6,7 +6,7 @@ use std::sync::Arc;
 use chrono::NaiveDate;
 use gridflow_core::{AccountRef, EntryBuilder, Money, SystemAccount, TaxTreatment};
 use gridflow_store::{Category, OpenItem, OpenItemKind, OperationKind, OperationLine, Store};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -20,12 +20,13 @@ use crate::ops::{LineMoney, PaymentTerms, Posted, PostingContext, referenced};
 use crate::validate;
 
 /// An expense: what the business spent on services, taxes, fees and the like.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExpenseRequest {
     /// After the last closed period and not before the opening balance.
     pub date: NaiveDate,
     /// The supplier: an active contact.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub contact_id: Option<Uuid>,
     /// The ISO 4217 code of the document currency of every amount below.
     #[schema(example = "MXN")]
@@ -33,8 +34,10 @@ pub struct ExpenseRequest {
     /// The exchange rate to the base currency, a decimal string with up to 6 decimals. Required
     /// for a foreign currency, refused for the base currency.
     #[schema(example = "17.500000")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rate: Option<String>,
     /// Up to 500 characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub memo: Option<String>,
     pub payment: PaymentTerms,
     /// 1 to 200 lines.
@@ -42,7 +45,7 @@ pub struct ExpenseRequest {
 }
 
 /// One cost, posted to the account of its category's level.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExpenseLine {
     /// An active category of an expense level: `cost_of_sales`, `operating_expenses`,

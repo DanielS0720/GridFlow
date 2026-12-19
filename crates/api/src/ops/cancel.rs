@@ -32,7 +32,7 @@ use gridflow_store::{
     AssetStatus, CostTarget, Direction, InventoryLayer, MoneyMovement, OpenItem, Operation,
     OperationKind, OperationStatus, SerialItem, SerialStatus, Store,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -42,7 +42,7 @@ use crate::ops::{Posted, PostingContext};
 use crate::validate;
 
 /// A cancellation of an operation.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CancelRequest {
     /// The date the reversal posts on when the operation's own date is in a closed period: after
@@ -50,6 +50,7 @@ pub struct CancelRequest {
     /// still open the reversal posts on that date and this one is not used.
     pub date: NaiveDate,
     /// Up to 500 characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub memo: Option<String>,
 }
 

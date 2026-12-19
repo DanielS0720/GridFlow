@@ -8,7 +8,7 @@ use gridflow_core::{AccountRef, EntryBuilder, Money, Quantity, SystemAccount, Ta
 use gridflow_store::{
     OpenItem, OpenItemKind, OperationKind, OperationLine, Product, SerialStatus, Store,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -22,12 +22,13 @@ use crate::ops::stock::{StockOut, read_units};
 use crate::ops::{LineMoney, PaymentTerms, Posted, PostingContext, referenced};
 
 /// A sale of goods or services.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SaleRequest {
     /// After the last closed period and not before the opening balance.
     pub date: NaiveDate,
     /// The customer: an active contact.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub contact_id: Option<Uuid>,
     /// The ISO 4217 code of the document currency of every amount below.
     #[schema(example = "MXN")]
@@ -35,8 +36,10 @@ pub struct SaleRequest {
     /// The exchange rate to the base currency, a decimal string with up to 6 decimals. Required
     /// for a foreign currency, refused for the base currency.
     #[schema(example = "17.500000")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rate: Option<String>,
     /// Up to 500 characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub memo: Option<String>,
     pub payment: PaymentTerms,
     /// 1 to 200 lines.
@@ -44,7 +47,7 @@ pub struct SaleRequest {
 }
 
 /// One product or service sold.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SaleLine {
     /// An active product or service.
@@ -60,6 +63,7 @@ pub struct SaleLine {
     pub tax: TaxTreatment,
     /// For a serial-tracked product, exactly `quantity` distinct serial numbers (trimmed, 1 to
     /// 64 characters) of units that are in stock. Refused for other products.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub serials: Option<Vec<String>>,
 }
 

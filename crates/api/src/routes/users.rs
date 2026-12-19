@@ -1,5 +1,7 @@
 //! `/api/v1/users`: user management, for owners only.
 
+use std::fmt;
+
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -11,19 +13,19 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::auth::extract::OwnerOnly;
 use crate::auth::password::{hash_password_blocking, validate_password};
-use crate::dto::UserDto;
+use crate::dto::{REDACTED, UserDto};
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::{ApiJson, ApiPath};
 use crate::validate;
 
 /// Every user of the business.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct UsersResponse {
     pub users: Vec<UserDto>,
 }
 
 /// What it takes to add a user.
-#[derive(Deserialize, ToSchema)]
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct CreateUserRequest {
     /// The login name: 3 to 32 characters of `a-z`, `0-9`, `.`, `_` and `-`, compared without
     /// regard to case or surrounding spaces.
@@ -46,30 +48,44 @@ pub struct CreateUserRequest {
     pub role: Role,
 }
 
+/// Shows the password as `<redacted>`, so a request can be logged safely.
+impl fmt::Debug for CreateUserRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CreateUserRequest")
+            .field("username", &self.username)
+            .field("display_name", &self.display_name)
+            .field("password", &REDACTED)
+            .field("role", &self.role)
+            .finish()
+    }
+}
+
 /// The created user.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct CreateUserResponse {
     pub user: UserDto,
 }
 
 /// What to change about a user. Fields left out stay as they are.
-#[derive(Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct UpdateUserRequest {
     /// The new role: `owner`, `bookkeeper` or `viewer`.
     #[schema(value_type = Option<String>, example = "viewer")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<Role>,
     /// `false` deactivates the user, `true` reactivates them.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub active: Option<bool>,
 }
 
 /// The user after the change.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct UpdateUserResponse {
     pub user: UserDto,
 }
 
 /// The new password of a user.
-#[derive(Deserialize, ToSchema)]
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetPasswordRequest {
     /// The new password, 10 to 128 characters.
@@ -81,6 +97,15 @@ pub struct SetPasswordRequest {
         example = "a brand new password"
     )]
     pub password: String,
+}
+
+/// Shows the password as `<redacted>`, so a request can be logged safely.
+impl fmt::Debug for SetPasswordRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SetPasswordRequest")
+            .field("password", &REDACTED)
+            .finish()
+    }
 }
 
 /// Lists every user, inactive ones included, oldest first.
@@ -217,4 +242,31 @@ pub async fn set_password(
     let password_hash = hash_password_blocking(request.password).await?;
     state.store.set_password(id, &password_hash, false).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_hides_the_passwords() {
+        let create = CreateUserRequest {
+            username: "maria".into(),
+            display_name: "Maria Lopez".into(),
+            password: "another good password".into(),
+            role: Role::Bookkeeper,
+        };
+        let shown = format!("{create:?}");
+        assert!(!shown.contains("another good password"), "{shown}");
+        assert!(
+            shown.contains("maria") && shown.contains(REDACTED),
+            "{shown}"
+        );
+        let set = SetPasswordRequest {
+            password: "a brand new password".into(),
+        };
+        let shown = format!("{set:?}");
+        assert!(!shown.contains("a brand new password"), "{shown}");
+        assert!(shown.contains(REDACTED), "{shown}");
+    }
 }

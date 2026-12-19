@@ -19,7 +19,7 @@ use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::validate;
 
 /// A product as the API shows it.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ProductDto {
     pub id: Uuid,
     /// The stock-keeping unit, or `null`.
@@ -76,7 +76,7 @@ async fn stock_by_product(state: &AppState) -> Result<HashMap<Uuid, StockRow>, A
 }
 
 /// One unit of a serial-tracked product.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SerialDto {
     pub id: Uuid,
     /// The serial number, exactly as it was recorded.
@@ -103,41 +103,43 @@ impl From<SerialItem> for SerialDto {
 }
 
 /// The units of one product.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SerialsResponse {
     pub serials: Vec<SerialDto>,
 }
 
 /// Narrows the serials of a product.
-#[derive(Debug, Deserialize, IntoParams)]
+#[derive(Debug, Clone, Serialize, Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct SerialsQuery {
     /// Only the units with this status: `in_stock`, `sold`, `returned`, `written_off` or
     /// `cancelled`. Leave it out for every unit.
     #[param(value_type = Option<String>, example = "in_stock")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<SerialStatus>,
 }
 
 /// Every product.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ProductsResponse {
     pub products: Vec<ProductDto>,
 }
 
 /// One product.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ProductResponse {
     pub product: ProductDto,
 }
 
 /// What it takes to add a product.
-#[derive(Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateProductRequest {
     /// The SKU, 1 to 64 characters after trimming. Unique, whatever the upper/lower case: `abc-1`
     /// and `ABC-1` are the same SKU. Leave it out or `null` for none.
     #[schema(example = "CAB-USB-1M")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub sku: Option<String>,
     /// The name, 1 to 200 characters after trimming. Unique, whatever the upper/lower case:
     /// `USB cable` and `usb CABLE` are the same name. Accents count, so `cafe` and `café` differ.
@@ -154,27 +156,38 @@ pub struct CreateProductRequest {
     #[schema(example = "pza")]
     pub unit: String,
     /// The category its sales are filed under: an active category of level `revenue`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub revenue_category_id: Option<Uuid>,
 }
 
 /// What to change about a product. Fields left out stay as they are; the kind, serial tracking
 /// and unit cannot change.
-#[derive(Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateProductRequest {
     /// The new name, 1 to 200 characters after trimming. Unique, whatever the upper/lower case.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The new SKU, 1 to 64 characters after trimming. Unique, whatever the upper/lower case.
     /// `null` removes it; leaving the field out keeps it.
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[schema(value_type = Option<String>)]
     pub sku: Option<Option<String>>,
     /// The new revenue category: an active category of level `revenue`. `null` removes it;
     /// leaving the field out keeps it.
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[schema(value_type = Option<Uuid>)]
     pub revenue_category_id: Option<Option<Uuid>>,
     /// `false` deactivates the product, `true` reactivates it.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub active: Option<bool>,
 }
 

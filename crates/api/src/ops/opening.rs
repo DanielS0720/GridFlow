@@ -26,7 +26,7 @@ use gridflow_store::{
     OpenItemKind, OperationKind, OperationLine, Product, ProductKind, SerialItem, SerialMovement,
     SerialStatus, Store,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -42,13 +42,14 @@ use crate::validate;
 pub const MAX_ENTRIES: usize = 5_000;
 
 /// What a business already has and owes on the day it starts using GridFlow.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OpeningRequest {
     /// The day the balances are taken: after the last closed period. Every later operation must
     /// be dated on or after it.
     pub date: NaiveDate,
     /// Up to 500 characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub memo: Option<String>,
     /// Money account balances. Each list may be empty or left out, but not all of them.
     #[serde(default)]
@@ -68,7 +69,7 @@ pub struct OpeningRequest {
 }
 
 /// The balance of one money account.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OpeningMoney {
     /// An active money account.
@@ -80,11 +81,12 @@ pub struct OpeningMoney {
     /// up to 6 decimals. Required when the account is in a foreign currency, refused when it is in
     /// the base currency.
     #[schema(example = "17.500000")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rate: Option<String>,
 }
 
 /// Goods of one product in stock.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OpeningStock {
     /// An active product that is not a service.
@@ -98,11 +100,12 @@ pub struct OpeningStock {
     #[schema(example = 250_000)]
     pub cost_base: i64,
     /// Required for a serial-tracked product, refused for others: one new serial number per unit.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub serials: Option<Vec<OpeningSerial>>,
 }
 
 /// One unit of a serial-tracked product in stock.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OpeningSerial {
     /// Trimmed, 1 to 64 characters, not yet used for the product and not repeated.
@@ -114,7 +117,7 @@ pub struct OpeningSerial {
 }
 
 /// One receivable or payable still open.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OpeningOpenItem {
     /// The customer or supplier: an active contact.
@@ -129,6 +132,7 @@ pub struct OpeningOpenItem {
     /// decimals. Required for a foreign currency, refused for the base currency. The open item is
     /// carried at `amount` converted with it.
     #[schema(example = "17.500000")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rate: Option<String>,
     /// The VAT in the amount still pending collection or payment, in minor units of the base
     /// currency: from zero to the amount's base-currency value.
@@ -136,11 +140,12 @@ pub struct OpeningOpenItem {
     pub vat_pending_base: i64,
     /// When it falls due: any date, also before the opening date for a balance already overdue,
     /// so that its aging is right.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub due_date: Option<NaiveDate>,
 }
 
 /// One fixed asset already in use.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OpeningAsset {
     /// 1 to 200 characters after trimming.
@@ -155,6 +160,7 @@ pub struct OpeningAsset {
     /// The straight-line annual depreciation rate in basis points, from 1 to 10000 (100 %).
     /// Defaults to the category's LISR art. 34 rate, as for an asset purchase.
     #[schema(example = 2500)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub annual_rate_bp: Option<u32>,
     /// When it started being used: on or before the opening date.
     pub in_service_date: NaiveDate,

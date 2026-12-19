@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use chrono::NaiveDate;
 use gridflow_core::AssetCategory;
 use gridflow_store::{AssetStatus, FixedAsset};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -21,7 +21,7 @@ use crate::routes::purchases::PostedOperationResponse;
 
 /// A fixed asset with its cost, accumulated depreciation and book value, all in minor units of
 /// the base currency.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct FixedAssetDto {
     pub id: Uuid,
     pub name: String,
@@ -68,13 +68,13 @@ impl From<FixedAsset> for FixedAssetDto {
 }
 
 /// Every fixed asset.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct FixedAssetsResponse {
     pub fixed_assets: Vec<FixedAssetDto>,
 }
 
 /// A recorded disposal and the depreciation it posted first.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct DisposalResponse {
     /// The `asset_disposal` operation.
     pub operation: OperationDetailDto,

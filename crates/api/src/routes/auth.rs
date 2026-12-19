@@ -1,5 +1,7 @@
 //! `/api/v1/auth/*`: login, logout, the current user and the user's sessions.
 
+use std::fmt;
+
 use axum::Json;
 use axum::extract::State;
 use axum::http::header::{CACHE_CONTROL, USER_AGENT};
@@ -16,7 +18,7 @@ use crate::auth::SESSION_TTL;
 use crate::auth::extract::AuthUser;
 use crate::auth::password::{MAX_PASSWORD_CHARS, dummy_verify_blocking, verify_password_blocking};
 use crate::auth::token::new_token;
-use crate::dto::UserDto;
+use crate::dto::{REDACTED, UserDto};
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::{ApiJson, ApiPath};
 use crate::validate::MAX_USERNAME_CHARS;
@@ -25,7 +27,7 @@ use crate::validate::MAX_USERNAME_CHARS;
 const MAX_USER_AGENT_CHARS: usize = 512;
 
 /// Login credentials.
-#[derive(Deserialize, ToSchema)]
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct LoginRequest {
     /// The login name, compared without regard to case or surrounding spaces.
     #[schema(example = "daniel")]
@@ -34,8 +36,18 @@ pub struct LoginRequest {
     pub password: String,
 }
 
+/// Shows the password as `<redacted>`, so a request can be logged safely.
+impl fmt::Debug for LoginRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LoginRequest")
+            .field("username", &self.username)
+            .field("password", &REDACTED)
+            .finish()
+    }
+}
+
 /// A new session.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, Deserialize, ToSchema)]
 pub struct LoginResponse {
     /// The bearer token to send as `Authorization: Bearer <token>`. It is shown only here and
     /// cannot be recovered afterwards.
@@ -45,14 +57,25 @@ pub struct LoginResponse {
     pub user: UserDto,
 }
 
+/// Shows the token as `<redacted>`, so a response can be logged safely.
+impl fmt::Debug for LoginResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LoginResponse")
+            .field("token", &REDACTED)
+            .field("expires_at", &self.expires_at)
+            .field("user", &self.user)
+            .finish()
+    }
+}
+
 /// The user a token belongs to.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct MeResponse {
     pub user: UserDto,
 }
 
 /// One login session of the caller.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SessionDto {
     pub id: Uuid,
     pub created_at: DateTime<Utc>,
@@ -66,7 +89,7 @@ pub struct SessionDto {
 }
 
 /// The caller's active sessions.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SessionsResponse {
     pub sessions: Vec<SessionDto>,
 }
@@ -263,6 +286,35 @@ mod tests {
             headers.insert(USER_AGENT, HeaderValue::from_bytes(value).unwrap());
         }
         headers
+    }
+
+    #[test]
+    fn debug_hides_the_password_and_the_token() {
+        let request = LoginRequest {
+            username: "daniel".into(),
+            password: "correct horse battery".into(),
+        };
+        let shown = format!("{request:?}");
+        assert!(!shown.contains("correct horse battery"), "{shown}");
+        assert!(
+            shown.contains("daniel") && shown.contains(REDACTED),
+            "{shown}"
+        );
+        let response = LoginResponse {
+            token: "secret-bearer-token".into(),
+            expires_at: DateTime::<Utc>::MIN_UTC,
+            user: UserDto {
+                id: Uuid::nil(),
+                username: "daniel".into(),
+                display_name: "Daniel Suarez".into(),
+                role: gridflow_store::Role::Owner,
+                active: true,
+                created_at: DateTime::<Utc>::MIN_UTC,
+            },
+        };
+        let shown = format!("{response:?}");
+        assert!(!shown.contains("secret-bearer-token"), "{shown}");
+        assert!(shown.contains(REDACTED), "{shown}");
     }
 
     #[test]

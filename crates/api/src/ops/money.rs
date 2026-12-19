@@ -14,7 +14,7 @@ use gridflow_core::{
     AccountRef, Currency, EntryBuilder, ExchangeRate, Money, SystemAccount, convert,
 };
 use gridflow_store::{MoneyAccount, MoneyMovement, OperationKind, Store};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -25,7 +25,7 @@ use crate::ops::{Posted, PostingContext, Warning, parse_rate, referenced};
 use crate::validate;
 
 /// Money moved from one money account to another.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TransferRequest {
     /// After the last closed period and not before the opening balance.
@@ -41,6 +41,7 @@ pub struct TransferRequest {
     /// when the two accounts are in different currencies, refused when they share one (then the
     /// amount received is `amount_sent`).
     #[schema(example = 1_750_000)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub amount_received: Option<i64>,
     /// The exchange rate of `from_account_id`'s currency to the base currency, a decimal string
     /// with up to 6 decimals. Required only when both accounts are in foreign currencies, where
@@ -48,13 +49,15 @@ pub struct TransferRequest {
     /// account is in the base currency: the base value is then `amount_sent` (sending account in
     /// the base currency) or `amount_received` (receiving account in the base currency).
     #[schema(example = "17.500000")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rate: Option<String>,
     /// Up to 500 characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub memo: Option<String>,
 }
 
 /// Money the owner puts into a money account or takes out of it.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OwnerMovementRequest {
     /// After the last closed period and not before the opening balance.
@@ -68,8 +71,10 @@ pub struct OwnerMovementRequest {
     /// with up to 6 decimals. Required when the account is in a foreign currency, refused when it
     /// is in the base currency.
     #[schema(example = "17.500000")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rate: Option<String>,
     /// Up to 500 characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub memo: Option<String>,
 }
 

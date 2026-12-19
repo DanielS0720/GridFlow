@@ -14,7 +14,7 @@ use crate::error::{ApiError, ErrorBody};
 use crate::extract::ApiQuery;
 
 /// A receivable or payable.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct OpenItemDto {
     pub id: Uuid,
     /// The operation that created it.
@@ -57,13 +57,13 @@ impl From<OpenItem> for OpenItemDto {
 }
 
 /// A list of open items.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct OpenItemsResponse {
     pub open_items: Vec<OpenItemDto>,
 }
 
 /// Which open items to list.
-#[derive(Debug, Deserialize, IntoParams)]
+#[derive(Debug, Clone, Serialize, Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct OpenItemsQuery {

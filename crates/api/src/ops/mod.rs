@@ -23,7 +23,7 @@ use gridflow_store::{
     BusinessSettings, MoneyMovement, Operation, OperationDetail, OperationKind, OperationLine,
     OperationStatus, Store, StoreTx,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -49,16 +49,20 @@ pub mod warning;
 pub use warning::Warning;
 
 /// How a document is settled: left owing, or paid at once from a money account.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PaymentTerms {
     /// Left owing as an open item, optionally with a due date on or after the document date.
-    Credit { due_date: Option<NaiveDate> },
+    Credit {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        due_date: Option<NaiveDate>,
+    },
     /// Paid in full from `money_account_id`, an account in the document currency or the base
     /// currency. `amount` is in the account's currency: it defaults to the document total when
     /// the account is in the document currency and is required otherwise.
     Cash {
         money_account_id: Uuid,
+        #[serde(skip_serializing_if = "Option::is_none")]
         amount: Option<i64>,
     },
 }

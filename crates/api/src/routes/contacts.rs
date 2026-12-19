@@ -16,7 +16,7 @@ use crate::extract::{ApiJson, ApiPath};
 use crate::validate;
 
 /// A contact as the API shows it.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ContactDto {
     pub id: Uuid,
     #[schema(example = "Ferreteria Lopez")]
@@ -44,19 +44,19 @@ impl From<Contact> for ContactDto {
 }
 
 /// Every contact.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ContactsResponse {
     pub contacts: Vec<ContactDto>,
 }
 
 /// One contact.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ContactResponse {
     pub contact: ContactDto,
 }
 
 /// What it takes to add a contact.
-#[derive(Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateContactRequest {
     /// The name, 1 to 200 characters after trimming. Names need not be unique.
@@ -67,21 +67,28 @@ pub struct CreateContactRequest {
     pub kind: ContactKind,
     /// The tax id, at most 20 characters after trimming. Blank or `null` means none.
     #[schema(example = "XAXX010101000")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tax_id: Option<String>,
 }
 
 /// What to change about a contact. Fields left out stay as they are; the kind cannot change.
-#[derive(Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateContactRequest {
     /// The new name, 1 to 200 characters after trimming.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The new tax id, at most 20 characters after trimming. `null` or blank removes it; leaving
     /// the field out keeps it.
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[schema(value_type = Option<String>)]
     pub tax_id: Option<Option<String>>,
     /// `false` deactivates the contact, `true` reactivates it.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub active: Option<bool>,
 }
 

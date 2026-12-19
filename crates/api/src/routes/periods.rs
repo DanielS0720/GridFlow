@@ -14,7 +14,7 @@ use crate::extract::ApiJson;
 use crate::ops::close::close_period as close;
 
 /// The period to close.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ClosePeriodRequest {
     /// The last day of the last month to close: a month end that is not after today (the
@@ -24,7 +24,7 @@ pub struct ClosePeriodRequest {
 }
 
 /// What a period close did.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ClosePeriodResponse {
     /// The new last day of the closed periods: the request's `through`.
     pub closed_through: NaiveDate,

@@ -18,7 +18,7 @@ use crate::extract::{ApiJson, ApiPath};
 use crate::validate;
 
 /// A money account as the API shows it.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct MoneyAccountDto {
     pub id: Uuid,
     #[schema(example = "Caja chica")]
@@ -28,6 +28,7 @@ pub struct MoneyAccountDto {
     pub kind: MoneyAccountKind,
     /// The ISO 4217 code of the account's currency.
     #[schema(value_type = String, example = "MXN")]
+    #[serde(deserialize_with = "crate::dto::currency")]
     pub currency: Currency,
     /// Inactive accounts stay on past records but cannot be chosen for new ones.
     pub active: bool,
@@ -64,19 +65,19 @@ async fn balances(state: &AppState) -> Result<HashMap<Uuid, (i64, i64)>, ApiErro
 }
 
 /// Every money account.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct MoneyAccountsResponse {
     pub money_accounts: Vec<MoneyAccountDto>,
 }
 
 /// One money account.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct MoneyAccountResponse {
     pub money_account: MoneyAccountDto,
 }
 
 /// What it takes to add a money account.
-#[derive(Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateMoneyAccountRequest {
     /// The name, 1 to 200 characters after trimming. Unique.
@@ -92,12 +93,14 @@ pub struct CreateMoneyAccountRequest {
 
 /// What to change about a money account. Fields left out stay as they are; the kind and the
 /// currency cannot change.
-#[derive(Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateMoneyAccountRequest {
     /// The new name, 1 to 200 characters after trimming.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// `false` deactivates the account, `true` reactivates it.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub active: Option<bool>,
 }
 

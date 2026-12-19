@@ -8,7 +8,7 @@ use gridflow_core::{AccountRef, EntryBuilder, Money, Quantity, SystemAccount, Ta
 use gridflow_store::{
     OpenItem, OpenItemKind, OperationKind, OperationLine, Product, ProductKind, Store,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -22,12 +22,13 @@ use crate::ops::stock::{add_stock, any_live, read_units};
 use crate::ops::{LineMoney, PaymentTerms, Posted, PostingContext, Warning, referenced};
 
 /// A purchase of goods for stock.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PurchaseRequest {
     /// After the last closed period and not before the opening balance.
     pub date: NaiveDate,
     /// The supplier: an active contact.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub contact_id: Option<Uuid>,
     /// The ISO 4217 code of the document currency of every amount below.
     #[schema(example = "MXN")]
@@ -35,8 +36,10 @@ pub struct PurchaseRequest {
     /// The exchange rate to the base currency, a decimal string with up to 6 decimals. Required
     /// for a foreign currency, refused for the base currency.
     #[schema(example = "17.500000")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rate: Option<String>,
     /// Up to 500 characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub memo: Option<String>,
     pub payment: PaymentTerms,
     /// 1 to 200 lines.
@@ -44,7 +47,7 @@ pub struct PurchaseRequest {
 }
 
 /// One product bought.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PurchaseLine {
     /// An active product that is not a service.
@@ -60,6 +63,7 @@ pub struct PurchaseLine {
     pub tax: TaxTreatment,
     /// For a serial-tracked product, exactly `quantity` new serial numbers (trimmed, 1 to 64
     /// characters, no repeats). Refused for other products.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub serials: Option<Vec<String>>,
 }
 
