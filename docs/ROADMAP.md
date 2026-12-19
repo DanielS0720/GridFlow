@@ -121,7 +121,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T10 | Herramienta de mudanza de SQLite a PostgreSQL, con punto de paro si la copia no es exacta (Q2) | [#85](https://github.com/DanielS0720/GridFlow/pull/85) | ✅ |
 | T11 | Cliente de la API: errores, regla de la URL, versiones e inicio de sesión | [#86](https://github.com/DanielS0720/GridFlow/pull/86) | ✅ |
 | T12 | Cliente de la API: catálogos, operaciones, configuración, usuarios, sesiones y respaldo | [#87](https://github.com/DanielS0720/GridFlow/pull/87) | ✅ |
-| T13 | Cliente de la API: reportes y descargas | — | ✅ |
+| T13 | Cliente de la API: reportes y descargas | [#88](https://github.com/DanielS0720/GridFlow/pull/88) | ✅ |
 | T14 | Montos: de texto a centavos enteros y de vuelta, en `core` (D6-A) | — | 📝 |
 | T15 | Esqueleto de la app: motor de dibujo, fuentes, "Acerca de", traducciones y CI de Linux (D1-A, D4-A) | — | 📝 |
 | T16 | Carpetas de datos, una sola app abierta y preferencias | — | 📝 |
