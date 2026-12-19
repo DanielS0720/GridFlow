@@ -1116,7 +1116,9 @@ name = "gridflow-client"
 version = "0.2.0"
 dependencies = [
  "axum",
+ "futures",
  "gridflow-api",
+ "image",
  "reqwest",
  "serde",
  "serde_json",

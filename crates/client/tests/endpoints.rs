@@ -1,0 +1,462 @@
+mod common;
+
+use std::io::Cursor;
+
+use axum::Router;
+use axum::body::{Body, Bytes};
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use axum::routing::get;
+use common::{OWNER_PASSWORD, OWNER_USERNAME, TestServer, setup_request, spawn_api};
+use gridflow_api::clock::{Clock, SystemClock};
+use gridflow_client::{ApiClient, ClientError};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use url::Url;
+use uuid::Uuid;
+
+const STAFF_PASSWORD: &str = "a good staff password";
+
+fn req<T: DeserializeOwned>(value: Value) -> T {
+    serde_json::from_value(value).unwrap()
+}
+
+fn text<T: serde::Serialize>(value: &T) -> Value {
+    serde_json::to_value(value).unwrap()
+}
+
+async fn owner(server: &TestServer) -> ApiClient {
+    let client = ApiClient::new(server.url.clone()).unwrap();
+    client.setup(&setup_request()).await.unwrap();
+    client.login(OWNER_USERNAME, OWNER_PASSWORD).await.unwrap();
+    client
+}
+
+async fn staff(
+    server: &TestServer,
+    owner: &ApiClient,
+    username: &str,
+    role: &str,
+) -> (Uuid, ApiClient) {
+    let created = owner
+        .create_user(&req(json!({
+            "username": username,
+            "display_name": "Maria Lopez",
+            "password": STAFF_PASSWORD,
+            "role": role,
+        })))
+        .await
+        .unwrap();
+    let client = ApiClient::new(server.url.clone()).unwrap();
+    client.login(username, STAFF_PASSWORD).await.unwrap();
+    (created.user.id, client)
+}
+
+async fn product(client: &ApiClient, name: &str) -> Uuid {
+    client
+        .create_product(&req(
+            json!({ "name": name, "kind": "resale", "unit": "pza" }),
+        ))
+        .await
+        .unwrap()
+        .product
+        .id
+}
+
+async fn account(client: &ApiClient, name: &str) -> Uuid {
+    client
+        .create_money_account(&req(
+            json!({ "name": name, "kind": "bank", "currency": "MXN" }),
+        ))
+        .await
+        .unwrap()
+        .money_account
+        .id
+}
+
+async fn buy(client: &ApiClient, product_id: Uuid, date: &str) -> Uuid {
+    client
+        .purchase(&req(json!({
+            "date": date,
+            "currency": "MXN",
+            "payment": { "type": "credit" },
+            "lines": [{ "product_id": product_id, "quantity": "2", "unit_price": 50000, "tax": "exempt" }],
+        })))
+        .await
+        .unwrap()
+        .operation
+        .header
+        .id
+}
+
+fn forbidden(error: ClientError) {
+    match error {
+        ClientError::Api { status, code, .. } => {
+            assert_eq!(status, 403);
+            assert_eq!(code, "forbidden");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+fn png() -> Vec<u8> {
+    let image = image::RgbaImage::from_pixel(2, 2, image::Rgba([21, 101, 192, 255]));
+    let mut bytes = Cursor::new(Vec::new());
+    image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    bytes.into_inner()
+}
+
+fn part_files(dir: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".part"))
+        .collect()
+}
+
+#[tokio::test]
+async fn catalog_round_trip() {
+    let server = spawn_api().await;
+    let client = owner(&server).await;
+
+    let category = client
+        .create_category(&req(json!({ "name": "Mostrador", "level": "revenue" })))
+        .await
+        .unwrap()
+        .category;
+    let renamed = client
+        .update_category(category.id, &req(json!({ "name": "Mostrador norte" })))
+        .await
+        .unwrap()
+        .category;
+    assert_eq!(renamed.name, "Mostrador norte");
+    let categories = client.categories().await.unwrap().categories;
+    assert!(
+        categories
+            .iter()
+            .any(|c| c.id == category.id && c.name == "Mostrador norte")
+    );
+
+    let contact = client
+        .create_contact(&req(json!({ "name": "Cliente", "kind": "customer" })))
+        .await
+        .unwrap()
+        .contact;
+    client
+        .update_contact(contact.id, &req(json!({ "tax_id": "XAXX010101000" })))
+        .await
+        .unwrap();
+    let contacts = client.contacts().await.unwrap().contacts;
+    let found = contacts.iter().find(|c| c.id == contact.id).unwrap();
+    assert_eq!(found.tax_id.as_deref(), Some("XAXX010101000"));
+
+    let account_id = account(&client, "Banco").await;
+    client
+        .update_money_account(account_id, &req(json!({ "name": "Banco principal" })))
+        .await
+        .unwrap();
+    let accounts = client.money_accounts().await.unwrap().money_accounts;
+    assert!(
+        accounts
+            .iter()
+            .any(|a| a.id == account_id && a.name == "Banco principal")
+    );
+
+    let product_id = product(&client, "Cable").await;
+    client
+        .update_product(product_id, &req(json!({ "sku": "CAB-1" })))
+        .await
+        .unwrap();
+    let products = client.products().await.unwrap().products;
+    let found = products.iter().find(|p| p.id == product_id).unwrap();
+    assert_eq!(found.sku.as_deref(), Some("CAB-1"));
+    let serials = client
+        .serials(product_id, &req(json!({})))
+        .await
+        .unwrap()
+        .serials;
+    assert!(serials.is_empty());
+}
+
+#[tokio::test]
+async fn credit_sale_then_collection() {
+    let server = spawn_api().await;
+    let client = owner(&server).await;
+    let cable = product(&client, "Cable").await;
+    let bank = account(&client, "Banco").await;
+    buy(&client, cable, "2026-12-01").await;
+
+    let sale = client
+        .sale(&req(json!({
+            "date": "2026-12-02",
+            "currency": "MXN",
+            "payment": { "type": "credit" },
+            "lines": [{ "product_id": cable, "quantity": "1", "unit_price": 100000, "tax": "exempt" }],
+        })))
+        .await
+        .unwrap();
+    let sale_id = sale.operation.header.id;
+    let query = req(json!({ "kind": "receivable", "open": true }));
+    let open = client.open_items(&query).await.unwrap().open_items;
+    let item = open
+        .iter()
+        .find(|item| item.operation_id == sale_id)
+        .unwrap();
+    assert_eq!(item.outstanding, 100000);
+
+    let collection = client
+        .collection(&req(json!({
+            "date": "2026-12-03",
+            "money_account_id": bank,
+            "amount": 100000,
+            "allocations": [{ "open_item_id": item.id, "amount": 100000 }],
+        })))
+        .await
+        .unwrap();
+    assert_eq!(text(&collection.operation.header.kind), json!("collection"));
+    let open = client.open_items(&query).await.unwrap().open_items;
+    assert!(open.iter().all(|item| item.operation_id != sale_id));
+    let detail = client.operation(sale_id).await.unwrap();
+    assert_eq!(detail.operation.header.id, sale_id);
+}
+
+#[tokio::test]
+async fn cancel_and_list_operations_pages() {
+    let server = spawn_api().await;
+    let client = owner(&server).await;
+    let cable = product(&client, "Cable").await;
+    let mut purchases = Vec::new();
+    for day in 1..=4 {
+        purchases.push(buy(&client, cable, &format!("2026-12-0{day}")).await);
+    }
+    let cancelled = client
+        .cancel_operation(purchases[3], &req(json!({ "date": "2026-12-05" })))
+        .await
+        .unwrap();
+    assert_eq!(cancelled.operation.header.cancels_id, Some(purchases[3]));
+    let original = client.operation(purchases[3]).await.unwrap();
+    assert_eq!(text(&original.operation.header.status), json!("cancelled"));
+
+    let all: Vec<Uuid> = client
+        .operations(&req(json!({})))
+        .await
+        .unwrap()
+        .operations
+        .iter()
+        .map(|operation| operation.id)
+        .collect();
+    assert_eq!(all.len(), 5);
+
+    let mut walked = Vec::new();
+    let mut sizes = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let query = req(json!({ "limit": 2, "cursor": cursor }));
+        let page = client.operations(&query).await.unwrap();
+        sizes.push(page.operations.len());
+        walked.extend(page.operations.iter().map(|operation| operation.id));
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    assert_eq!(sizes, [2, 2, 1]);
+    assert_eq!(walked, all);
+}
+
+#[tokio::test]
+async fn settings_and_logo() {
+    let server = spawn_api().await;
+    let client = owner(&server).await;
+    let updated = client
+        .update_settings(&req(json!({ "vat_rates_bp": [800, 1600, 0] })))
+        .await
+        .unwrap();
+    assert_eq!(updated.vat_rates_bp, [800, 1600, 0]);
+    assert_eq!(
+        client.settings().await.unwrap().vat_rates_bp,
+        [800, 1600, 0]
+    );
+    let profile = client.business_profile().await.unwrap();
+    assert!(!profile.has_logo);
+
+    assert_eq!(client.logo().await.unwrap(), None);
+    let bytes = png();
+    client.put_logo("image/png", bytes.clone()).await.unwrap();
+    let logo = client.logo().await.unwrap().unwrap();
+    assert_eq!(logo.media_type, "image/png");
+    assert_eq!(logo.bytes, bytes);
+    assert!(client.business_profile().await.unwrap().has_logo);
+    client.delete_logo().await.unwrap();
+    assert_eq!(client.logo().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn users_and_password_reset() {
+    let server = spawn_api().await;
+    let client = owner(&server).await;
+    let (maria, bookkeeper) = staff(&server, &client, "maria", "bookkeeper").await;
+    let users = client.users().await.unwrap().users;
+    assert!(users.iter().any(|user| user.id == maria));
+    let updated = client
+        .update_user(maria, &req(json!({ "role": "viewer" })))
+        .await
+        .unwrap();
+    assert_eq!(text(&updated.user.role), json!("viewer"));
+
+    client
+        .set_password(maria, &req(json!({ "password": "a brand new password" })))
+        .await
+        .unwrap();
+    assert!(matches!(
+        bookkeeper.me().await.unwrap_err(),
+        ClientError::Unauthenticated
+    ));
+    let again = ApiClient::new(server.url.clone()).unwrap();
+    again.login("maria", "a brand new password").await.unwrap();
+}
+
+#[tokio::test]
+async fn owner_lists_and_closes_any_session() {
+    let server = spawn_api().await;
+    let client = owner(&server).await;
+    let (maria, bookkeeper) = staff(&server, &client, "maria", "bookkeeper").await;
+    let sessions = client.all_sessions().await.unwrap().sessions;
+    assert_eq!(sessions.len(), 2);
+    let theirs = sessions
+        .iter()
+        .find(|session| session.user_id == maria)
+        .unwrap();
+    assert!(sessions.iter().any(|session| session.current));
+
+    client.revoke_any_session(theirs.id).await.unwrap();
+    assert!(matches!(
+        bookkeeper.me().await.unwrap_err(),
+        ClientError::Unauthenticated
+    ));
+    assert_eq!(client.all_sessions().await.unwrap().sessions.len(), 1);
+}
+
+#[tokio::test]
+async fn bookkeeper_gets_forbidden_on_owner_tools() {
+    let server = spawn_api().await;
+    let client = owner(&server).await;
+    let (_, bookkeeper) = staff(&server, &client, "maria", "bookkeeper").await;
+    let own = client.sessions().await.unwrap().sessions[0].id;
+
+    forbidden(bookkeeper.all_sessions().await.unwrap_err());
+    forbidden(bookkeeper.revoke_any_session(own).await.unwrap_err());
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("copy.db");
+    forbidden(bookkeeper.backup(None, &dest).await.unwrap_err());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn backup_streams_to_a_file() {
+    let server = spawn_api().await;
+    let client = owner(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("copy.db");
+    let saved = client.backup(None, &dest).await.unwrap();
+    let today = SystemClock.today().format("%Y-%m-%d");
+    assert_eq!(saved.file_name, format!("gridflow-respaldo-{today}.db"));
+    let bytes = std::fs::read(&dest).unwrap();
+    assert_eq!(saved.bytes, bytes.len() as u64);
+    assert!(bytes.starts_with(b"SQLite format 3\0"));
+    assert!(part_files(dir.path()).is_empty());
+
+    let english = client
+        .backup(Some(gridflow_api::reports::i18n::Lang::En), &dest)
+        .await
+        .unwrap();
+    assert_eq!(english.file_name, format!("gridflow-backup-{today}.db"));
+    assert!(part_files(dir.path()).is_empty());
+}
+
+#[tokio::test]
+async fn conflict_codes_reach_the_caller() {
+    let server = spawn_api().await;
+    let client = owner(&server).await;
+    let cable = product(&client, "Cable").await;
+    let error = client
+        .sale(&req(json!({
+            "date": "2026-12-02",
+            "currency": "MXN",
+            "payment": { "type": "credit" },
+            "lines": [{ "product_id": cable, "quantity": "1", "unit_price": 100000, "tax": "exempt" }],
+        })))
+        .await
+        .unwrap_err();
+    match error {
+        ClientError::Api { status, code, .. } => {
+            assert_eq!(status, 409);
+            assert_eq!(code, "insufficient_stock");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+async fn fake_backup(app: Router) -> ApiClient {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = ApiClient::new(Url::parse(&format!("http://{address}/")).unwrap()).unwrap();
+    client.set_token(Some("token".into()));
+    client
+}
+
+#[tokio::test]
+async fn an_interrupted_backup_leaves_no_file() {
+    let app = Router::new().route(
+        "/api/v1/backup",
+        get(|| async {
+            let chunks: Vec<Result<Bytes, std::io::Error>> = vec![
+                Ok(Bytes::from_static(b"SQLite format 3\0")),
+                Err(std::io::Error::other("disk gone")),
+            ];
+            (
+                [("content-disposition", "attachment; filename=\"x.db\"")],
+                Body::from_stream(futures::stream::iter(chunks)),
+            )
+        }),
+    );
+    let client = fake_backup(app).await;
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("copy.db");
+    std::fs::write(&dest, b"previous").unwrap();
+    let error = client.backup(None, &dest).await.unwrap_err();
+    assert!(
+        matches!(error, ClientError::Network(_) | ClientError::Decode(_)),
+        "{error:?}"
+    );
+    assert!(part_files(dir.path()).is_empty());
+    assert_eq!(std::fs::read(&dest).unwrap(), b"previous");
+}
+
+#[tokio::test]
+async fn backup_not_supported_writes_no_file() {
+    let app = Router::new().route(
+        "/api/v1/backup",
+        get(|| async {
+            (
+                StatusCode::CONFLICT,
+                [("content-type", "application/json")],
+                r#"{"code":"backup_not_supported","message":"use pg_dump"}"#,
+            )
+                .into_response()
+        }),
+    );
+    let client = fake_backup(app).await;
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("copy.db");
+    match client.backup(None, &dest).await.unwrap_err() {
+        ClientError::Api { status, code, .. } => {
+            assert_eq!(status, 409);
+            assert_eq!(code, "backup_not_supported");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}

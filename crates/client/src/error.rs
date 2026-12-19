@@ -34,12 +34,15 @@ pub enum ClientError {
     /// The answer is not a GridFlow API answer, such as a web page.
     #[error("the answer could not be read: {0}")]
     Decode(String),
+    /// A file on this computer could not be written, such as a backup being saved.
+    #[error("the file could not be written: {0}")]
+    File(String),
 }
 
 impl ClientError {
     /// A stable machine-readable code: the server's own code for [`ClientError::Api`], otherwise
-    /// `unauthenticated`, `server_busy`, `timeout`, `network`, `insecure_url`, `invalid_url` or
-    /// `decode`.
+    /// `unauthenticated`, `server_busy`, `timeout`, `network`, `insecure_url`, `invalid_url`,
+    /// `decode` or `file`.
     pub fn code(&self) -> &str {
         match self {
             ClientError::Api { code, .. } => code,
@@ -50,6 +53,7 @@ impl ClientError {
             ClientError::InsecureUrl => "insecure_url",
             ClientError::InvalidUrl(_) => "invalid_url",
             ClientError::Decode(_) => "decode",
+            ClientError::File(_) => "file",
         }
     }
 }
@@ -79,5 +83,6 @@ mod tests {
         assert_eq!(ClientError::InsecureUrl.code(), "insecure_url");
         assert_eq!(ClientError::InvalidUrl(String::new()).code(), "invalid_url");
         assert_eq!(ClientError::Decode(String::new()).code(), "decode");
+        assert_eq!(ClientError::File(String::new()).code(), "file");
     }
 }
