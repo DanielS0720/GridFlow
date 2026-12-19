@@ -1617,11 +1617,11 @@ fn show_close_month(app: &AppWindow) {
     let form = ClosePeriodForm {
         through: screen.get_close_month().into(),
     };
-    let month = form
-        .month()
-        .and_then(|month| i32::try_from(month).ok())
-        .unwrap_or(0);
-    screen.set_close_month_number(month);
+    let through = form.to_request().ok().map(|request| request.through);
+    let number = |value: Option<u32>| value.and_then(|v| i32::try_from(v).ok()).unwrap_or(0);
+    screen.set_close_month_number(number(through.map(|day| day.month())));
+    screen.set_close_through_day(number(through.map(|day| day.day())));
+    screen.set_close_through_year(through.map(|day| day.year()).unwrap_or(0));
 }
 
 fn clear_close(app: &AppWindow) {

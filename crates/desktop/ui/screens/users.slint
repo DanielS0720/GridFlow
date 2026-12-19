@@ -49,6 +49,11 @@ export global Users {
     in-out property <bool> reset-confirming;
     in-out property <UserErrors> reset-errors;
 
+    // A change to the signed-in owner's own row waits for a confirmation, because it signs
+    // them out: `own-change` is `role` or `off`.
+    in-out property <bool> own-confirming;
+    in-out property <string> own-change;
+
     callback create();
     callback change-role(int, int);
     callback set-active(int, bool);
@@ -56,6 +61,8 @@ export global Users {
     callback ask-reset();
     callback confirm-reset();
     callback cancel-reset();
+    callback confirm-own-change();
+    callback cancel-own-change();
 }
 
 component FieldError inherits Text {
@@ -173,6 +180,33 @@ export component UsersScreen inherits VerticalLayout {
                     enabled: !root.busy;
                     clicked => {
                         Users.choose-reset(index);
+                    }
+                }
+            }
+
+            if Users.own-confirming: HorizontalLayout {
+                spacing: Theme.spacing-s;
+                Text {
+                    text: Users.own-change == "off" ? @tr("Turn yourself off? GridFlow signs you out at once, and only another owner can turn you on again.") : @tr("Change your own role? GridFlow signs you out at once; if you stop being an owner, only another owner can make you one again.");
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+                Button {
+                    text: @tr("Yes, change it and sign out");
+                    accessible-label: self.text;
+                    primary: true;
+                    enabled: !root.busy;
+                    clicked => {
+                        Users.confirm-own-change();
+                    }
+                }
+                Button {
+                    text: @tr("Keep it");
+                    accessible-label: self.text;
+                    clicked => {
+                        Users.cancel-own-change();
                     }
                 }
             }

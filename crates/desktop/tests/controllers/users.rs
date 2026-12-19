@@ -6,7 +6,8 @@ use gridflow_desktop::controller::startup::{
     Backend, LoginNotice, Session, SetupForm, StartupState, connect, login, setup,
 };
 use gridflow_desktop::controller::users::{
-    PasswordResetForm, UserForm, change_role, create_user, load_users, reset_password, set_active,
+    PasswordResetForm, UserForm, UserUpdate, change_role, create_user, load_users, reset_password,
+    set_active, update_user,
 };
 use gridflow_desktop::controller::{UiError, handle_error};
 use gridflow_desktop::prefs::Mode;
@@ -253,6 +254,91 @@ async fn resetting_own_password_returns_to_login() {
     books
         .sign_in("daniel", "my own new password", &secrets)
         .await;
+
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn owner_changing_own_row_is_signed_out() {
+    let books = books().await;
+    let client = &books.owner.client;
+    let me = books.owner.user.id;
+    let ana = create_user(client, &user_form("ana", Role::Owner))
+        .await
+        .unwrap();
+    let secrets = MemoryStore::new();
+    let other = books
+        .sign_in("ana", "another good password", &secrets)
+        .await;
+    let key = books.mode.secret_key();
+
+    let unchanged = update_user(
+        client,
+        me,
+        ana.id,
+        UserUpdate::Role(Role::Viewer),
+        &secrets,
+        &books.mode,
+    )
+    .await
+    .unwrap();
+    assert!(unchanged.is_none());
+    update_user(
+        client,
+        me,
+        ana.id,
+        UserUpdate::Role(Role::Owner),
+        &secrets,
+        &books.mode,
+    )
+    .await
+    .unwrap();
+
+    let used = client.token().unwrap();
+    secrets.set(&key, &used).unwrap();
+    let state = update_user(
+        client,
+        me,
+        me,
+        UserUpdate::Role(Role::Bookkeeper),
+        &secrets,
+        &books.mode,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        state,
+        Some(StartupState::Login {
+            notice: Some(LoginNotice::AccessChanged)
+        })
+    ));
+    assert_eq!(secrets.get(&key).unwrap(), None);
+    assert_eq!(client.token(), None);
+    let old = ApiClient::new(client.base_url()).unwrap();
+    old.set_token(Some(used));
+    assert!(matches!(old.me().await, Err(ClientError::Unauthenticated)));
+    let ana_session = books
+        .sign_in("ana", "another good password", &secrets)
+        .await;
+    let users = load_users(&ana_session.client).await.unwrap();
+    assert_eq!(users[0].role, Role::Bookkeeper);
+    drop(other);
+
+    let again = books
+        .sign_in("ana", "another good password", &secrets)
+        .await;
+    let refused = update_user(
+        &again.client,
+        ana.id,
+        ana.id,
+        UserUpdate::Active(false),
+        &secrets,
+        &books.mode,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.code(), "last_owner");
+    assert!(again.client.me().await.is_ok());
 
     books.close().await;
 }

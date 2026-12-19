@@ -1021,6 +1021,10 @@ impl Controller {
 
     /// Shows the UI in `code` (`es` or `en`) at once and remembers the choice.
     fn switch_language(&self, code: &str) {
+        // While busy (a change of mode saving the preferences), nothing else saves them.
+        if self.window.upgrade().is_none_or(|app| app.get_busy()) {
+            return;
+        }
         let code = if code == "en" { "en" } else { "es" };
         crate::set_language(code);
         self.with_window(|app| {

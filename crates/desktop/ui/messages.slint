@@ -381,6 +381,9 @@ export global Messages {
         if code == "password_changed" {
             return @tr("Your password was changed. Sign in with the new one.");
         }
+        if code == "access_changed" {
+            return @tr("You changed your own role or turned yourself off, so your session ended. Sign in again if your access allows it.");
+        }
         return "";
     }
 

@@ -51,6 +51,11 @@ export component MyAccountPanel inherits Rectangle {
     in property <string> language;
     callback switch-language(string);
 
+    // A selection in the list drops its binding: a switch from the header moves it again.
+    changed language => {
+        language-choice.current-index = root.language == "en" ? 1 : 0;
+    }
+
     width: 320px;
     background: Theme.surface;
     border-color: Theme.border;
@@ -161,7 +166,7 @@ export component MyAccountPanel inherits Rectangle {
                 color: Theme.text-muted;
             }
             // Each language is named in its own language, so they are not translated.
-            ComboBox {
+            language-choice := ComboBox {
                 model: ["Español", "English"];
                 current-index: root.language == "en" ? 1 : 0;
                 enabled: !root.busy;
@@ -173,6 +178,7 @@ export component MyAccountPanel inherits Rectangle {
             CheckBox {
                 text: @tr("Graphics compatibility mode");
                 checked: MyAccount.software-renderer;
+                enabled: !root.busy;
                 accessible-label: self.text;
                 toggled => {
                     MyAccount.set-software-renderer(self.checked);

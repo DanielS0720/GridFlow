@@ -2115,8 +2115,8 @@ msgstr "Mes a cerrar (AAAA-MM)"
 msgid "Type the month's name to confirm"
 msgstr "Escribe el nombre del mes para confirmar"
 
-msgid "Type {} to confirm"
-msgstr "Escribe {} para confirmar"
+msgid "Type {0} to close through {1}"
+msgstr "Escribe {0} para cerrar hasta el {1}"
 
 msgid "Close period"
 msgstr "Cerrar periodo"
@@ -2198,3 +2198,70 @@ msgstr "La contraseña se puso."
 
 msgid "Add user"
 msgstr "Agregar usuario"
+
+msgctxt "date"
+msgid "January"
+msgstr "enero"
+
+msgctxt "date"
+msgid "February"
+msgstr "febrero"
+
+msgctxt "date"
+msgid "March"
+msgstr "marzo"
+
+msgctxt "date"
+msgid "April"
+msgstr "abril"
+
+msgctxt "date"
+msgid "May"
+msgstr "mayo"
+
+msgctxt "date"
+msgid "June"
+msgstr "junio"
+
+msgctxt "date"
+msgid "July"
+msgstr "julio"
+
+msgctxt "date"
+msgid "August"
+msgstr "agosto"
+
+msgctxt "date"
+msgid "September"
+msgstr "septiembre"
+
+msgctxt "date"
+msgid "October"
+msgstr "octubre"
+
+msgctxt "date"
+msgid "November"
+msgstr "noviembre"
+
+msgctxt "date"
+msgid "December"
+msgstr "diciembre"
+
+msgctxt "long date"
+msgid "{0} {1}, {2}"
+msgstr "{1} de {0} de {2}"
+
+msgid "Turn yourself off? GridFlow signs you out at once, and only another owner can turn you on again."
+msgstr "¿Desactivarte? GridFlow cierra tu sesión de inmediato, y solo otro dueño puede volver a activarte."
+
+msgid "Change your own role? GridFlow signs you out at once; if you stop being an owner, only another owner can make you one again."
+msgstr "¿Cambiar tu propio rol? GridFlow cierra tu sesión de inmediato; si dejas de ser dueño, solo otro dueño puede volver a hacerte dueño."
+
+msgid "Yes, change it and sign out"
+msgstr "Sí, cambiarlo y cerrar sesión"
+
+msgid "Keep it"
+msgstr "Dejarlo así"
+
+msgid "You changed your own role or turned yourself off, so your session ended. Sign in again if your access allows it."
+msgstr "Cambiaste tu propio rol o te desactivaste, así que tu sesión terminó. Vuelve a iniciar sesión si tu acceso lo permite."

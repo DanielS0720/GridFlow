@@ -360,6 +360,10 @@ impl Controller {
 
     /// Saves the graphics compatibility mode; it takes effect at the next start (D1).
     fn set_software_renderer(&self, on: bool) {
+        // While busy (a change of mode saving the preferences), nothing else saves them.
+        if self.window.upgrade().is_none_or(|app| app.get_busy()) {
+            return;
+        }
         let mut inner = self.lock();
         if inner.prefs.software_renderer == on {
             return;

@@ -47,6 +47,8 @@ pub enum LoginNotice {
     SessionEnded,
     /// The password was changed: sign in with the new one.
     PasswordChanged,
+    /// The user's own role or active flag was changed, which ended their sessions.
+    AccessChanged,
 }
 
 impl LoginNotice {
@@ -56,6 +58,7 @@ impl LoginNotice {
             LoginNotice::NoSecureStore => "no_secure_store",
             LoginNotice::SessionEnded => "session_ended",
             LoginNotice::PasswordChanged => "password_changed",
+            LoginNotice::AccessChanged => "access_changed",
         }
     }
 }

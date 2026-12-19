@@ -176,6 +176,43 @@ pub async fn set_active(
     client.update_user(id, &request).await.map(|r| r.user)
 }
 
+/// A change to one user's role or active flag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserUpdate {
+    Role(Role),
+    Active(bool),
+}
+
+/// Sends `update` for the user `id` through `client`, signed in as the user `me`. The API ends
+/// every session of the changed user. When it is `me`, the session in use ended too: its token
+/// is forgotten, here and in the secret store, and the result is the login screen with
+/// [`LoginNotice::AccessChanged`]; otherwise `None`. A change that would leave no active owner is
+/// refused with `last_owner` and changes nothing.
+pub async fn update_user(
+    client: &ApiClient,
+    me: Uuid,
+    id: Uuid,
+    update: UserUpdate,
+    secrets: &dyn SecretStore,
+    mode: &Mode,
+) -> Result<Option<StartupState>, ClientError> {
+    let used_token = client.token();
+    match update {
+        UserUpdate::Role(role) => change_role(client, id, role).await?,
+        UserUpdate::Active(active) => set_active(client, id, active).await?,
+    };
+    if id != me {
+        return Ok(None);
+    }
+    client.set_token(None);
+    Ok(Some(back_to_login(
+        secrets,
+        mode,
+        used_token.as_deref(),
+        LoginNotice::AccessChanged,
+    )))
+}
+
 /// Sets the new password of `form` (§18 item 3) through `client`, signed in as the user `me`.
 /// Every session of that user ends. When it is `me`, the session in use ended too: its token is
 /// forgotten, here and in the secret store, and the result is the login screen with
@@ -212,6 +249,10 @@ pub(super) struct UsersData {
     generation: u64,
     /// The users on screen, in the order of the rows.
     users: Vec<Known>,
+    /// The user whose new password is being typed.
+    reset_user: Option<Uuid>,
+    /// A change to one's own row, waiting for the owner to confirm it.
+    pending_own: Option<UserUpdate>,
 }
 
 /// What the screen keeps of a user on screen.
@@ -256,10 +297,10 @@ enum Change {
     Failed(UiError),
 }
 
-/// What a password reset ended with.
+/// What a password reset or a change to one user ended with.
 enum Reset {
     Done,
-    /// One's own password: the session ended and its stored token is gone.
+    /// One's own password, role or active flag: the session ended and its stored token is gone.
     SignedOut,
 }
 
@@ -280,6 +321,10 @@ impl Controller {
         screen.on_confirm_reset(move || this.confirm_reset());
         let this = self.clone();
         screen.on_cancel_reset(move || this.with_window(clear_reset));
+        let this = self.clone();
+        screen.on_confirm_own_change(move || this.confirm_own_change());
+        let this = self.clone();
+        screen.on_cancel_own_change(move || this.cancel_own_change());
     }
 
     /// The shell opened the screen `key`: the users are read again (an owner only).
@@ -293,9 +338,19 @@ impl Controller {
         }
     }
 
-    /// Another screen opened: an answer still running is dropped.
+    /// Another screen opened: an answer still running is dropped, and the typed passwords and a
+    /// pending change leave the screen.
     pub(super) fn leave_users(&self) {
-        self.lock().users.generation += 1;
+        {
+            let mut inner = self.lock();
+            inner.users.generation += 1;
+            inner.users.pending_own = None;
+        }
+        self.with_window(|app| {
+            clear_reset(app);
+            clear_new_passwords(app);
+            clear_own_change(app);
+        });
     }
 
     /// Empties the screen: after a sign-out.
@@ -304,8 +359,11 @@ impl Controller {
             let mut inner = self.lock();
             inner.users.generation += 1;
             inner.users.users.clear();
+            inner.users.reset_user = None;
+            inner.users.pending_own = None;
         }
         let screen = app.global::<Users>();
+        clear_own_change(app);
         screen.set_rows(ModelRc::default());
         screen.set_loaded(false);
         screen.set_status("".into());
@@ -449,14 +507,18 @@ impl Controller {
                     Err(Change::Invalid(errors)) => this.with_window(|app| {
                         app.global::<Users>().set_errors(user_errors(&errors));
                     }),
-                    Err(Change::Failed(error)) => this.fail(error),
+                    Err(Change::Failed(error)) => {
+                        this.with_window(clear_new_passwords);
+                        this.fail(error);
+                    }
                 }
             },
         );
     }
 
     /// Changes the role or the active flag of the user in row `row`. The list is read again
-    /// either way, so a refused change (`last_owner`) shows what the API holds.
+    /// either way, so a refused change (`last_owner`) shows what the API holds. A change to one's
+    /// own row waits for a confirmation: it signs the owner out.
     fn change_user(&self, row: i32, change: UserChange) {
         let Some(app) = self.window.upgrade() else {
             return;
@@ -468,16 +530,64 @@ impl Controller {
             self.load_users_screen(None);
             return;
         };
+        let update = match change {
+            UserChange::Role(index) => match role_at(index) {
+                Some(role) if role != user.role => UserUpdate::Role(role),
+                _ => return,
+            },
+            UserChange::Active(active) if active != user.active => UserUpdate::Active(active),
+            UserChange::Active(_) => return,
+        };
+        let me = self.lock().session.as_ref().map(|session| session.user.id);
+        if Some(user.id) == me {
+            self.lock().users.pending_own = Some(update);
+            let screen = app.global::<Users>();
+            screen.set_status("".into());
+            screen.set_own_change(
+                match update {
+                    UserUpdate::Active(false) => "off",
+                    _ => "role",
+                }
+                .into(),
+            );
+            screen.set_own_confirming(true);
+            self.load_users_screen(None);
+            return;
+        }
+        self.send_user_update(user.id, update);
+    }
+
+    /// Sends the change to one's own row that the owner confirmed.
+    fn confirm_own_change(&self) {
+        let Some(app) = self.window.upgrade() else {
+            return;
+        };
+        if !self.may_act(&app) {
+            return;
+        }
+        let pending = self.lock().users.pending_own.take();
+        let me = self.lock().session.as_ref().map(|session| session.user.id);
+        clear_own_change(&app);
+        if let (Some(update), Some(me)) = (pending, me) {
+            self.send_user_update(me, update);
+        }
+    }
+
+    fn cancel_own_change(&self) {
+        self.lock().users.pending_own = None;
+        self.with_window(clear_own_change);
+        self.load_users_screen(None);
+    }
+
+    fn send_user_update(&self, id: Uuid, update: UserUpdate) {
+        let Some(app) = self.window.upgrade() else {
+            return;
+        };
         let Some((client, mode, shell)) = self.signed_in() else {
             return;
         };
-        let wanted = match change {
-            UserChange::Role(index) => match role_at(index) {
-                Some(role) if role != user.role => Wanted::Role(role),
-                _ => return,
-            },
-            UserChange::Active(active) if active != user.active => Wanted::Active(active),
-            UserChange::Active(_) => return,
+        let Some(me) = self.lock().session.as_ref().map(|session| session.user.id) else {
+            return;
         };
         app.global::<Users>().set_status("".into());
         app.set_busy(true);
@@ -487,13 +597,16 @@ impl Controller {
         let this = self.clone();
         self.bridge.spawn_ui(
             async move {
-                let result = match wanted {
-                    Wanted::Role(role) => change_role(&client, user.id, role).await,
-                    Wanted::Active(active) => set_active(&client, user.id, active).await,
-                };
-                result.map(|_| ()).map_err(|error| {
-                    resolve_error(&error, used_token.as_deref(), secrets.as_ref(), &mode)
-                })
+                match update_user(&client, me, id, update, secrets.as_ref(), &mode).await {
+                    Ok(None) => Ok(Reset::Done),
+                    Ok(Some(_)) => Ok(Reset::SignedOut),
+                    Err(error) => Err(resolve_error(
+                        &error,
+                        used_token.as_deref(),
+                        secrets.as_ref(),
+                        &mode,
+                    )),
+                }
             },
             move |result| {
                 if !this.is_current(shell) {
@@ -502,8 +615,11 @@ impl Controller {
                 this.with_window(|app| app.set_busy(false));
                 let current = this.lock().users.generation == generation;
                 match result {
-                    Ok(()) if current => this.load_users_screen(Some("changed")),
-                    Ok(()) => {}
+                    Ok(Reset::SignedOut) => this.signed_out(StartupState::Login {
+                        notice: Some(LoginNotice::AccessChanged),
+                    }),
+                    Ok(Reset::Done) if current => this.load_users_screen(Some("changed")),
+                    Ok(Reset::Done) => {}
                     Err(UiError::SessionEnded) => this.end_session(),
                     Err(error) => {
                         if current {
@@ -525,6 +641,7 @@ impl Controller {
             return;
         };
         let me = self.lock().session.as_ref().map(|session| session.user.id);
+        self.lock().users.reset_user = Some(user.id);
         self.with_window(|app| {
             clear_reset(app);
             let screen = app.global::<Users>();
@@ -558,11 +675,12 @@ impl Controller {
 
     fn reset_form(&self, app: &AppWindow) -> Option<PasswordResetForm> {
         let screen = app.global::<Users>();
-        let user = usize::try_from(screen.get_reset_row())
-            .ok()
-            .and_then(|i| self.lock().users.users.get(i).cloned())?;
+        if screen.get_reset_row() < 0 {
+            return None;
+        }
+        let user_id = self.lock().users.reset_user?;
         Some(PasswordResetForm {
-            user_id: user.id,
+            user_id,
             password: screen.get_reset_password().into(),
             password_again: screen.get_reset_password_again().into(),
         })
@@ -625,7 +743,10 @@ impl Controller {
                     }),
                     Err(Change::Failed(error)) => {
                         this.with_window(|app| {
-                            app.global::<Users>().set_reset_confirming(false);
+                            let screen = app.global::<Users>();
+                            screen.set_reset_confirming(false);
+                            screen.set_reset_password("".into());
+                            screen.set_reset_password_again("".into());
                         });
                         this.fail(error);
                     }
@@ -643,11 +764,17 @@ enum UserChange {
     Active(bool),
 }
 
-/// A change to send.
-#[derive(Debug, Clone, Copy)]
-enum Wanted {
-    Role(Role),
-    Active(bool),
+/// Both typed passwords of the new-user form leave the screen.
+fn clear_new_passwords(app: &AppWindow) {
+    let screen = app.global::<Users>();
+    screen.set_new_password("".into());
+    screen.set_new_password_again("".into());
+}
+
+fn clear_own_change(app: &AppWindow) {
+    let screen = app.global::<Users>();
+    screen.set_own_confirming(false);
+    screen.set_own_change("".into());
 }
 
 fn clear_new_user(app: &AppWindow) {

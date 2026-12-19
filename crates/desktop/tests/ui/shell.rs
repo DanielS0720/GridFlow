@@ -12,7 +12,9 @@ use gridflow_desktop::controller::startup::{Backend, SetupForm, connect, setup};
 use gridflow_desktop::paths::AppPaths;
 use gridflow_desktop::prefs::{Mode, Prefs};
 use gridflow_desktop::secrets::{MemoryStore, SecretStore};
-use gridflow_desktop::{AppWindow, Catalogs, Help, Messages, MyAccount, StartupScreen, Users};
+use gridflow_desktop::{
+    AppWindow, Catalogs, Help, Messages, MyAccount, Settings, StartupScreen, Users,
+};
 use gridflow_store::{ProductKind, Role};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use slint::{ComponentHandle, Model};
@@ -553,6 +555,14 @@ fn users_footer_and_my_account_panel_fit_the_smallest_window() {
         app.window()
             .set_size(slint::LogicalSize::new(1280.0, 720.0));
         let key = books.mode().secret_key();
+        let settings = app.global::<Settings>();
+        assert_eq!(settings.invoke_long_date(31, 3, 2026), "March 31, 2026");
+        gridflow_desktop::set_language("es");
+        assert_eq!(
+            settings.invoke_long_date(31, 3, 2026),
+            "31 de marzo de 2026"
+        );
+        gridflow_desktop::set_language("en");
 
         sign_in(&app, BOOKKEEPER);
         press(&app, "My account");
@@ -582,6 +592,19 @@ fn users_footer_and_my_account_panel_fit_the_smallest_window() {
         wait_until(&app, |app| app.global::<Users>().get_loaded());
         in_view(&app, "Add user");
         assert_eq!(app.global::<Users>().get_rows().row_count(), 3);
+        find(&app, AccessibleRole::Checkbox, "Daniel Suárez is active")
+            .invoke_accessible_default_action();
+        assert!(app.global::<Users>().get_own_confirming());
+        press(&app, "Keep it");
+        wait_until(&app, |app| {
+            !app.global::<Users>().get_own_confirming()
+                && app
+                    .global::<Users>()
+                    .get_rows()
+                    .row_data(0)
+                    .is_some_and(|row| row.active)
+        });
+        assert_eq!(app.get_screen(), StartupScreen::Ready);
         press(&app, "My account");
         wait_until(&app, |app| app.global::<MyAccount>().get_loaded());
         assert!(app.global::<MyAccount>().get_show_users_link());
