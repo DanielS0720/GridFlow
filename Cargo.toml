@@ -6,6 +6,7 @@ members = [
     "crates/store-sqlite",
     "crates/store-postgres",
     "crates/api",
+    "crates/client",
 ]
 
 [workspace.package]

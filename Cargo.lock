@@ -1112,6 +1112,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "gridflow-client"
+version = "0.2.0"
+dependencies = [
+ "axum",
+ "gridflow-api",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "gridflow-core"
 version = "0.2.0"
 dependencies = [
@@ -2763,6 +2779,7 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
