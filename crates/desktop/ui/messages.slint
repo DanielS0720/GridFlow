@@ -136,7 +136,10 @@ export global Messages {
             return @tr("Banxico could not be reached or gave an answer GridFlow cannot read. Check the token and your internet connection.");
         }
         if code == "restart_failed" {
-            return @tr("GridFlow could not restart its local server with the new token, so it is running with the previous setting. Try again.");
+            return @tr("GridFlow could not restart its local server with the new setting, so it is still running with the previous one. The change is saved and takes effect the next time GridFlow starts, or when you save it again.");
+        }
+        if code == "profile_not_saved" {
+            return @tr("The settings were saved, but the business details were not: {}", fallback);
         }
         if code == "secret_store" {
             return @tr("The token could not be kept in this computer's secure store, so nothing changed.");
@@ -309,6 +312,9 @@ export global Messages {
         }
         if code == "percent_range" {
             return @tr("Write a rate from 0 to 100.");
+        }
+        if code == "decimal_comma" {
+            return @tr("Write decimals with a point, such as 10.5, and separate the rates with a comma and a space.");
         }
         if code == "rate_repeated" {
             return @tr("A rate is repeated.");

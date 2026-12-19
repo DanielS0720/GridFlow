@@ -219,6 +219,10 @@ impl TaxesForm {
             errors.add("vat_rates", "required");
         }
         for text in &self.vat_rates {
+            if text.contains(',') {
+                errors.add("vat_rates", "decimal_comma");
+                continue;
+            }
             match percent(text) {
                 Ok(bp) if rates.contains(&bp) => errors.add("vat_rates", "rate_repeated"),
                 Ok(bp) => rates.push(bp),
@@ -232,13 +236,29 @@ impl TaxesForm {
         }
     }
 
-    /// The rates of one text field, separated by commas (`"16, 8, 0"`).
+    /// The rates of one text field, separated by commas (`"16, 8, 0"`). A comma between two
+    /// digits (`"10,5"`, `"16,8"`) does not separate: it may be a decimal comma, so the entry
+    /// keeps it and [`TaxesForm::to_bp`] refuses it (`decimal_comma`) instead of reading two
+    /// rates.
     pub fn from_text(text: &str) -> TaxesForm {
-        let vat_rates = if text.trim().is_empty() {
-            Vec::new()
-        } else {
-            text.split(',').map(|rate| rate.trim().to_owned()).collect()
-        };
+        if text.trim().is_empty() {
+            return TaxesForm::default();
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let mut vat_rates = Vec::new();
+        let mut current = String::new();
+        for (index, ch) in chars.iter().enumerate() {
+            let between_digits = index > 0
+                && chars[index - 1].is_ascii_digit()
+                && chars.get(index + 1).is_some_and(char::is_ascii_digit);
+            if *ch == ',' && !between_digits {
+                vat_rates.push(current.trim().to_owned());
+                current.clear();
+            } else {
+                current.push(*ch);
+            }
+        }
+        vat_rates.push(current.trim().to_owned());
         TaxesForm { vat_rates }
     }
 }
@@ -398,6 +418,12 @@ pub enum SaveError {
     Invalid(FormErrors),
     /// Any other failure; show it through [`super::handle_error`].
     Failed(ClientError),
+    /// The settings were saved (`settings` is what the API holds now), but the business profile
+    /// was not: `error` says why.
+    Partial {
+        settings: Box<SettingsDto>,
+        error: ClientError,
+    },
 }
 
 impl From<ClientError> for SaveError {
@@ -410,22 +436,39 @@ impl From<ClientError> for SaveError {
     }
 }
 
-/// Sends `changes` (settings first: the API checks the regime against the base currency there)
-/// and reads both back.
+/// Sends `changes`: the settings first (the API checks the regime against the base currency
+/// there), then the profile. Gives what the API holds now: the settings, and the profile when it
+/// was sent (`None`: unchanged, apart from the business name, which comes from the settings).
+/// When the settings went through but the profile did not, the error is [`SaveError::Partial`]
+/// with the saved settings, so they are not lost on screen.
 pub async fn save_changes(
     client: &ApiClient,
     changes: Changes,
-) -> Result<(SettingsDto, BusinessProfileDto), SaveError> {
-    if let Some(request) = &changes.settings {
-        client.update_settings(request).await?;
-    }
-    if let Some(request) = &changes.profile {
-        client.update_business_profile(request).await?;
-    }
-    Ok(tokio::try_join!(
-        client.settings(),
-        client.business_profile()
-    )?)
+) -> Result<(SettingsDto, Option<BusinessProfileDto>), SaveError> {
+    let saved = match &changes.settings {
+        Some(request) => Some(client.update_settings(request).await?),
+        None => None,
+    };
+    let profile = match &changes.profile {
+        Some(request) => match client.update_business_profile(request).await {
+            Ok(profile) => Some(profile),
+            Err(error) => {
+                return Err(match saved {
+                    Some(settings) => SaveError::Partial {
+                        settings: Box::new(settings),
+                        error,
+                    },
+                    None => error.into(),
+                });
+            }
+        },
+        None => None,
+    };
+    let settings = match saved {
+        Some(settings) => settings,
+        None => client.settings().await?,
+    };
+    Ok((settings, profile))
 }
 
 /// Checks `form`, then sends what changed against `settings` and `profile`.
@@ -434,7 +477,7 @@ pub async fn save_settings(
     form: &SettingsForm,
     settings: &SettingsDto,
     profile: &BusinessProfileDto,
-) -> Result<(SettingsDto, BusinessProfileDto), SaveError> {
+) -> Result<(SettingsDto, Option<BusinessProfileDto>), SaveError> {
     let changes = changes(form, settings, profile).map_err(SaveError::Invalid)?;
     save_changes(client, changes).await
 }
@@ -712,7 +755,6 @@ fn read_form(app: &AppWindow) -> SettingsForm {
 fn fill_form(app: &AppWindow, form: &SettingsForm, base: Currency) {
     let screen = app.global::<Settings>();
     let business = &form.business;
-    screen.set_business_name(business.business_name.as_str().into());
     screen.set_legal_name(business.legal_name.as_str().into());
     screen.set_tax_id(business.tax_id.as_str().into());
     screen.set_address(business.address.as_str().into());
@@ -722,6 +764,14 @@ fn fill_form(app: &AppWindow, form: &SettingsForm, base: Currency) {
     screen.set_brand_primary(business.brand_primary.as_str().into());
     screen.set_brand_secondary(business.brand_secondary.as_str().into());
     screen.set_brand_accent(business.brand_accent.as_str().into());
+    fill_settings_part(app, form, base);
+}
+
+/// Puts on screen the part of `form` that `PATCH /settings` saves (the business name and
+/// everything but the profile); the profile fields keep what was typed.
+fn fill_settings_part(app: &AppWindow, form: &SettingsForm, base: Currency) {
+    let screen = app.global::<Settings>();
+    screen.set_business_name(form.business.business_name.as_str().into());
     screen.set_base_currency(base.code().into());
     screen.set_minor_units(i32::try_from(base.minor_units()).unwrap_or(2));
     screen.set_serial_threshold(form.general.serial_threshold.as_str().into());
@@ -747,6 +797,27 @@ fn fill_form(app: &AppWindow, form: &SettingsForm, base: Currency) {
         .unwrap_or(IsrBasis::ALL.len() - 1);
     screen.set_basis_index(i32::try_from(basis).unwrap_or(0));
     screen.set_errors(SettingsErrors::default());
+}
+
+/// What a save on screen ended with, besides success.
+enum Saving {
+    Invalid(FormErrors),
+    Failed(UiError),
+    Partial(SettingsDto, UiError),
+}
+
+/// Keeps what the API holds now in `session`; without a new profile, the session's keeps its
+/// fields and takes the new business name.
+fn keep_saved(
+    session: &mut super::startup::Session,
+    settings: SettingsDto,
+    profile: Option<BusinessProfileDto>,
+) {
+    match profile {
+        Some(profile) => session.profile = profile,
+        None => session.profile.business_name = settings.business_name.clone(),
+    }
+    session.settings = settings;
 }
 
 impl Controller {
@@ -870,7 +941,7 @@ impl Controller {
                             screen.set_token_saved(token_saved);
                             screen.set_session_only(session_only);
                         });
-                        this.show_saved(settings, profile);
+                        this.show_saved(settings, Some(profile));
                         if !local {
                             this.probe();
                         }
@@ -881,22 +952,51 @@ impl Controller {
         );
     }
 
-    /// Keeps what the API holds in the session, puts it on screen and paints the header with it.
-    fn show_saved(&self, settings: SettingsDto, profile: BusinessProfileDto) {
-        let form = SettingsForm::of(&settings, &profile);
-        let base = settings.base_currency;
+    /// Keeps what the API holds in the session (`profile`: `None` keeps the session's, with the
+    /// new business name), puts it on screen and paints the header with it.
+    fn show_saved(&self, settings: SettingsDto, profile: Option<BusinessProfileDto>) {
         let Some(app) = self.window.upgrade() else {
             return;
         };
-        super::apply_brand(&app, Some(&profile));
-        app.set_business_name(settings.business_name.as_str().into());
-        if let Some(session) = self.lock().session.as_mut() {
-            session.settings = settings;
-            session.profile = profile;
-        }
+        let form = {
+            let mut inner = self.lock();
+            let Some(session) = inner.session.as_mut() else {
+                return;
+            };
+            keep_saved(session, settings, profile);
+            super::apply_brand(&app, Some(&session.profile));
+            SettingsForm::of(&session.settings, &session.profile)
+        };
+        let Some(base) = self.base_currency() else {
+            return;
+        };
+        app.set_business_name(form.business.business_name.as_str().into());
         fill_form(&app, &form, base);
         app.global::<Settings>().set_loaded(true);
         preview_brand(&app);
+        show_regime(&app);
+    }
+
+    /// The settings were saved but the profile was not: the session, the header and the
+    /// settings part of the screen take the saved settings; the profile fields keep what was
+    /// typed, so a second save sends only the profile.
+    fn show_partial(&self, settings: SettingsDto) {
+        let Some(app) = self.window.upgrade() else {
+            return;
+        };
+        let form = {
+            let mut inner = self.lock();
+            let Some(session) = inner.session.as_mut() else {
+                return;
+            };
+            keep_saved(session, settings, None);
+            SettingsForm::of(&session.settings, &session.profile)
+        };
+        let Some(base) = self.base_currency() else {
+            return;
+        };
+        app.set_business_name(form.business.business_name.as_str().into());
+        fill_settings_part(&app, &form, base);
         show_regime(&app);
     }
 
@@ -943,13 +1043,17 @@ impl Controller {
             async move {
                 match save_changes(&client, changes).await {
                     Ok(saved) => Ok(saved),
-                    Err(SaveError::Invalid(errors)) => Err(Err(errors)),
-                    Err(SaveError::Failed(error)) => Err(Ok(resolve_error(
+                    Err(SaveError::Invalid(errors)) => Err(Saving::Invalid(errors)),
+                    Err(SaveError::Failed(error)) => Err(Saving::Failed(resolve_error(
                         &error,
                         used_token.as_deref(),
                         secrets.as_ref(),
                         &mode,
                     ))),
+                    Err(SaveError::Partial { settings, error }) => Err(Saving::Partial(
+                        *settings,
+                        resolve_error(&error, used_token.as_deref(), secrets.as_ref(), &mode),
+                    )),
                 }
             },
             move |result| {
@@ -966,19 +1070,55 @@ impl Controller {
                                 app.global::<Settings>().set_status("saved".into());
                             });
                         } else if let Some(session) = this.lock().session.as_mut() {
-                            session.settings = settings;
-                            session.profile = profile;
+                            keep_saved(session, settings, profile);
                         }
                     }
-                    Err(Err(errors)) if current => this.with_window(|app| {
+                    Err(Saving::Invalid(errors)) if current => this.with_window(|app| {
                         app.global::<Settings>()
                             .set_errors(settings_errors(&errors));
                     }),
-                    Err(Err(errors)) => this.fail(UiError::Message {
+                    Err(Saving::Invalid(errors)) => this.fail(UiError::Message {
                         code: errors.get("form").unwrap_or_default().to_owned(),
                         fallback: errors.get("form_detail").unwrap_or_default().to_owned(),
                     }),
-                    Err(Ok(error)) => this.fail(error),
+                    Err(Saving::Failed(error)) => this.fail(error),
+                    Err(Saving::Partial(settings, error)) => {
+                        let UiError::Message { fallback, .. } = error else {
+                            if let Some(session) = this.lock().session.as_mut() {
+                                keep_saved(session, settings, None);
+                            }
+                            this.end_session();
+                            return;
+                        };
+                        if current {
+                            this.show_partial(settings);
+                            this.with_window(|app| {
+                                let screen = app.global::<Settings>();
+                                screen.set_errors(SettingsErrors {
+                                    form: "profile_not_saved".into(),
+                                    form_detail: fallback.into(),
+                                    ..SettingsErrors::default()
+                                });
+                            });
+                        } else {
+                            if let Some(session) = this.lock().session.as_mut() {
+                                keep_saved(session, settings, None);
+                            }
+                            this.with_window(|app| {
+                                let name = this
+                                    .lock()
+                                    .session
+                                    .as_ref()
+                                    .map(|s| s.settings.business_name.clone())
+                                    .unwrap_or_default();
+                                app.set_business_name(name.into());
+                            });
+                            this.fail(UiError::Message {
+                                code: "profile_not_saved".into(),
+                                fallback,
+                            });
+                        }
+                    }
                 }
             },
         );
@@ -990,7 +1130,7 @@ impl Controller {
         let Some(app) = self.window.upgrade() else {
             return;
         };
-        if app.get_busy() || self.lock().settings.restarting {
+        if app.get_busy() || !app.get_can_administer() || self.lock().settings.restarting {
             return;
         }
         let Some((client, mode, shell)) = self.signed_in() else {
@@ -1037,7 +1177,7 @@ impl Controller {
         let Some(app) = self.window.upgrade() else {
             return;
         };
-        if app.get_busy() || self.lock().settings.restarting {
+        if app.get_busy() || !app.get_can_administer() || self.lock().settings.restarting {
             return;
         }
         let Some((client, mode, shell)) = self.signed_in() else {
@@ -1129,7 +1269,7 @@ impl Controller {
             async move {
                 let mut backend = backend;
                 let saved = apply_banxico_token(
-                    secrets,
+                    secrets.clone(),
                     &token,
                     banxico_url,
                     &mut backend,
@@ -1137,10 +1277,11 @@ impl Controller {
                     &client,
                 )
                 .await;
+                let running = backend.is_some();
                 worker.store_backend(generation, backend, client).await;
-                saved
+                (saved, running, token_in_store(secrets).await)
             },
-            move |saved| {
+            move |(saved, running, stored)| {
                 this.lock().settings.restarting = false;
                 this.with_window(|app| {
                     app.set_restarting(false);
@@ -1149,13 +1290,20 @@ impl Controller {
                 if !this.is_current(shell) {
                     return;
                 }
-                match saved {
-                    Ok(saved) => this.with_window(|app| {
-                        let screen = app.global::<Settings>();
-                        screen.set_token_saved(saved.enabled);
+                if !running {
+                    this.server_lost();
+                    return;
+                }
+                this.with_window(|app| {
+                    let screen = app.global::<Settings>();
+                    screen.set_token_saved(stored);
+                    if let Ok(saved) = &saved {
                         screen.set_session_only(saved.session_only);
                         screen.set_status(if saved.enabled { "token" } else { "no_token" }.into());
-                    }),
+                    }
+                });
+                match saved {
+                    Ok(_) => this.probe(),
                     Err(error) => this.fail(error),
                 }
             },
@@ -1163,6 +1311,30 @@ impl Controller {
         let mut inner = self.lock();
         inner.connecting.retain(|running| !running.is_finished());
         inner.connecting.push(handle);
+    }
+
+    /// The embedded API could not start again: the session cannot go on. The shell closes and
+    /// the startup screen offers Retry (which starts the server again from the saved setting) or
+    /// another mode.
+    fn server_lost(&self) {
+        let mode = {
+            let mut inner = self.lock();
+            inner.shell_generation += 1;
+            inner.session = None;
+            inner.client = None;
+            inner.mode.clone()
+        };
+        self.with_window(|app| {
+            app.set_busy(false);
+            self.clear_shell(app);
+        });
+        if mode.is_some() {
+            self.show(super::startup::StartupState::Unreachable {
+                message_code: "local_server".to_owned(),
+            });
+        } else {
+            self.show_mode_picker();
+        }
     }
 
     /// Asks the exchange-rate source for today's USD rate and shows the answer.
@@ -1218,6 +1390,21 @@ impl Controller {
             },
         );
     }
+}
+
+/// Whether the secret store holds a Banxico token, read off the async workers.
+async fn token_in_store(secrets: Arc<dyn SecretStore>) -> bool {
+    tokio::task::spawn_blocking(move || secrets.get(BANXICO_TOKEN_KEY))
+        .await
+        .ok()
+        .and_then(|read| {
+            read.map_err(|error| {
+                tracing::warn!(%error, "the Banxico token could not be read");
+            })
+            .ok()
+        })
+        .flatten()
+        .is_some_and(|token| !token.trim().is_empty())
 }
 
 fn clear_probe(app: &AppWindow) {

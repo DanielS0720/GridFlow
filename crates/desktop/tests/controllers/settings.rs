@@ -68,7 +68,11 @@ async fn form_of(client: &ApiClient) -> SettingsForm {
 async fn save(client: &ApiClient, form: &SettingsForm) -> Result<SettingsForm, SaveError> {
     let settings = client.settings().await.unwrap();
     let profile = client.business_profile().await.unwrap();
-    let (settings, profile) = save_settings(client, form, &settings, &profile).await?;
+    let (settings, saved) = save_settings(client, form, &settings, &profile).await?;
+    let profile = match saved {
+        Some(profile) => profile,
+        None => client.business_profile().await.unwrap(),
+    };
     Ok(SettingsForm::of(&settings, &profile))
 }
 
@@ -290,6 +294,24 @@ async fn vat_rates_from_percent_text() {
         TaxesForm::from_text(" 16, 8 %, 0 ").vat_rates,
         vec!["16", "8 %", "0"]
     );
+    let comma = TaxesForm::from_text("16, 10,5, 0");
+    assert_eq!(comma.vat_rates, vec!["16", "10,5", "0"]);
+    assert_eq!(
+        comma.to_bp().unwrap_err().get("vat_rates"),
+        Some("decimal_comma")
+    );
+    assert_eq!(TaxesForm::from_text("16,8,0").vat_rates, vec!["16,8,0"]);
+    assert_eq!(
+        TaxesForm::from_text("16,8")
+            .to_bp()
+            .unwrap_err()
+            .get("vat_rates"),
+        Some("decimal_comma")
+    );
+    assert_eq!(
+        TaxesForm::from_text("16 ,8").to_bp().unwrap(),
+        vec![1600, 800]
+    );
 
     let mut form = form_of(client).await;
     assert_eq!(form.taxes.vat_rates, vec!["16", "8", "0"]);
@@ -433,6 +455,38 @@ async fn banxico_token_restarts_the_embedded_api() {
         ),
         "local_server"
     );
+
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn profile_failure_keeps_the_saved_settings() {
+    let books = books("MXN").await;
+    let client = &books.client;
+    let mut form = form_of(client).await;
+    form.taxes = TaxesForm::from_text("16, 9, 0");
+    form.business.business_name = "López".into();
+    form.business.legal_name = "x".repeat(300);
+    let Err(SaveError::Partial { settings, error }) = save(client, &form).await else {
+        panic!("the settings are saved, the profile is not");
+    };
+    assert_eq!(settings.vat_rates_bp, vec![1600, 900, 0]);
+    assert_eq!(settings.business_name, "López");
+    assert_eq!(error.code(), "validation_error");
+    assert_eq!(
+        client.settings().await.unwrap().vat_rates_bp,
+        vec![1600, 900, 0]
+    );
+    let profile = client.business_profile().await.unwrap();
+    assert_eq!(profile.legal_name, None);
+    assert_eq!(profile.business_name, "López");
+
+    let found = changes(&form, &settings, &profile).unwrap();
+    assert!(found.settings.is_none());
+    assert!(found.profile.is_some());
+    form.business.legal_name = "López S.A.".into();
+    let saved = save(client, &form).await.unwrap();
+    assert_eq!(saved.business.legal_name, "López S.A.");
 
     books.close().await;
 }

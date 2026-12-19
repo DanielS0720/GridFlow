@@ -118,6 +118,22 @@ fn owner_saves_brand_logo_and_banxico_token() {
         press(&app, "Save changes");
         assert_eq!(settings.get_status(), "unchanged");
 
+        let long = "x".repeat(300);
+        fill(&app, "Legal name", &long);
+        fill(&app, "VAT rates (%)", "16, 9, 0");
+        press(&app, "Save changes");
+        wait_until(&app, |app| {
+            !app.get_busy() && !app.global::<Settings>().get_errors().form.is_empty()
+        });
+        assert_eq!(settings.get_errors().form, "profile_not_saved");
+        assert!(settings.get_errors().form_detail.contains("legal_name"));
+        assert_eq!(settings.get_vat_rates(), "16, 9, 0");
+        assert_eq!(settings.get_legal_name(), long.as_str());
+        fill(&app, "Legal name", "Ferretería López S.A.");
+        press(&app, "Save changes");
+        wait_until(&app, |app| app.global::<Settings>().get_status() == "saved");
+        assert_eq!(settings.get_errors().form, "");
+
         settings.set_regime_index(4);
         settings.invoke_regime_changed();
         assert!(settings.get_takes_rate() && settings.get_takes_basis());
@@ -159,7 +175,6 @@ fn owner_saves_brand_logo_and_banxico_token() {
             Some(true)
         );
 
-        press(&app, "Test");
         wait_until(&app, |app| {
             app.global::<Settings>().get_probe_status() == "ok"
         });

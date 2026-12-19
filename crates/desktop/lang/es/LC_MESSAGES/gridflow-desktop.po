@@ -1830,8 +1830,8 @@ msgstr "La fecha debe caer dentro del periodo."
 msgid "A rate is repeated."
 msgstr "Una tasa está repetida."
 
-msgid "A token is saved: suggestions are on."
-msgstr "Hay una clave guardada: las sugerencias están activas."
+msgid "A token is saved."
+msgstr "Hay una clave guardada."
 
 msgid "Accent colour"
 msgstr "Color de acento"
@@ -1884,8 +1884,8 @@ msgstr "El ejercicio fiscal empieza en"
 msgid "General regime (companies)"
 msgstr "Régimen general (personas morales)"
 
-msgid "GridFlow could not restart its local server with the new token, so it is running with the previous setting. Try again."
-msgstr "GridFlow no pudo reiniciar su servidor local con la nueva clave, así que sigue con la configuración anterior. Intenta de nuevo."
+msgid "GridFlow could not restart its local server with the new setting, so it is still running with the previous one. The change is saved and takes effect the next time GridFlow starts, or when you save it again."
+msgstr "GridFlow no pudo reiniciar su servidor local con la nueva configuración, así que sigue con la anterior. El cambio quedó guardado y se aplica la próxima vez que abras GridFlow, o cuando lo guardes de nuevo."
 
 msgid "GridFlow suggests the FIX rate of Banxico for USD. Get a free token from Banxico's SIE API and paste it here."
 msgstr "GridFlow sugiere el tipo de cambio FIX de Banxico para el dólar. Obtén una clave gratuita en la API del SIE de Banxico y pégala aquí."
@@ -1956,8 +1956,8 @@ msgstr "Título de pantalla"
 msgid "Secondary colour"
 msgstr "Color secundario"
 
-msgid "Separate the rates with commas. The first one is the default for new lines; \"Exempt\" is always offered."
-msgstr "Separa las tasas con comas. La primera es la predeterminada en las líneas nuevas; \"Exento\" siempre se ofrece."
+msgid "Separate the rates with a comma and a space, such as 16, 8, 0, and write decimals with a point, such as 10.5. The first one is the default for new lines; \"Exempt\" is always offered."
+msgstr "Separa las tasas con una coma y un espacio, por ejemplo 16, 8, 0, y escribe los decimales con punto, por ejemplo 10.5. La primera es la predeterminada en las líneas nuevas; \"Exento\" siempre se ofrece."
 
 msgid "Suggest serial numbers above this unit cost"
 msgstr "Sugerir número de serie arriba de este costo unitario"
@@ -1989,11 +1989,11 @@ msgstr "Se guardó la configuración."
 msgid "The token could not be kept in this computer's secure store, so nothing changed."
 msgstr "No se pudo guardar la clave en el almacén seguro de esta computadora, así que nada cambió."
 
-msgid "The token was removed: suggestions are off."
-msgstr "Se quitó la clave: las sugerencias están desactivadas."
+msgid "The token was removed."
+msgstr "Se quitó la clave."
 
-msgid "The token was saved: suggestions are on."
-msgstr "Se guardó la clave: las sugerencias están activas."
+msgid "The token was saved."
+msgstr "Se guardó la clave."
 
 msgid "This computer has no secure store: the token lasts for this session only."
 msgstr "Esta computadora no tiene almacén seguro: la clave solo dura esta sesión."
@@ -2015,3 +2015,9 @@ msgstr "Escribe una tasa de 0 a 100."
 
 msgid "Write each colour as #RRGGBB. The header, the titles and the accents use them; the colours that carry meaning (profit, cost) never change."
 msgstr "Escribe cada color como #RRGGBB. Se usan en el encabezado, los títulos y los acentos; los colores con significado (utilidad, costo) nunca cambian."
+
+msgid "The settings were saved, but the business details were not: {}"
+msgstr "Se guardó la configuración, pero no los datos del negocio: {}"
+
+msgid "Write decimals with a point, such as 10.5, and separate the rates with a comma and a space."
+msgstr "Escribe los decimales con punto, por ejemplo 10.5, y separa las tasas con una coma y un espacio."

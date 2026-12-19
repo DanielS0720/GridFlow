@@ -444,7 +444,7 @@ export component SettingsScreen inherits VerticalLayout {
                         error: Settings.errors.vat-rates;
                     }
                     Hint {
-                        text: @tr("Separate the rates with commas. The first one is the default for new lines; \"Exempt\" is always offered.");
+                        text: @tr("Separate the rates with a comma and a space, such as 16, 8, 0, and write decimals with a point, such as 10.5. The first one is the default for new lines; \"Exempt\" is always offered.");
                     }
                 }
                 Choice {
@@ -513,7 +513,7 @@ export component SettingsScreen inherits VerticalLayout {
                     text: @tr("GridFlow suggests the FIX rate of Banxico for USD. Get a free token from Banxico's SIE API and paste it here.");
                 }
                 Text {
-                    text: Settings.token-saved ? @tr("A token is saved: suggestions are on.") : @tr("No token is saved: suggestions are off and rates are typed by hand.");
+                    text: Settings.token-saved ? @tr("A token is saved.") : @tr("No token is saved: suggestions are off and rates are typed by hand.");
                     color: Theme.text;
                     wrap: word-wrap;
                 }
@@ -602,7 +602,7 @@ export component SettingsScreen inherits VerticalLayout {
         spacing: Theme.spacing-s;
         vertical-stretch: 0;
         Text {
-            text: root.restarting ? @tr("Restarting the local server…") : Settings.status == "saved" ? @tr("The settings were saved.") : Settings.status == "unchanged" ? @tr("Nothing changed.") : Settings.status == "logo" ? @tr("The logo was updated.") : Settings.status == "token" ? @tr("The token was saved: suggestions are on.") : Settings.status == "no_token" ? @tr("The token was removed: suggestions are off.") : "";
+            text: root.restarting ? @tr("Restarting the local server…") : Settings.status == "saved" ? @tr("The settings were saved.") : Settings.status == "unchanged" ? @tr("Nothing changed.") : Settings.status == "logo" ? @tr("The logo was updated.") : Settings.status == "token" ? @tr("The token was saved.") : Settings.status == "no_token" ? @tr("The token was removed.") : "";
             color: Theme.text-muted;
             vertical-alignment: center;
             overflow: elide;
