@@ -114,7 +114,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T3 | Sankey: agrupar las categorías pequeñas en "Otros" (D7-C) | [#78](https://github.com/DanielS0720/GridFlow/pull/78) | ✅ |
 | T4 | Sankey: margen exterior y etiquetas que no se encimen, calculados en `core` (I3) | [#79](https://github.com/DanielS0720/GridFlow/pull/79) | ✅ |
 | T5 | `/docs` funciona sin internet, con Swagger UI incluido (D8-B) | [#80](https://github.com/DanielS0720/GridFlow/pull/80) | ✅ |
-| T6 | Tasas de IVA de la instalación como campo de la configuración | — | ✅ |
+| T6 | Tasas de IVA de la instalación como campo de la configuración | [#81](https://github.com/DanielS0720/GridFlow/pull/81) | ✅ |
 | T7 | Los tipos de la API se pueden escribir y leer en ambos sentidos (D2-B) | — | 📝 |
 | T8 | Respaldo de la base SQLite que descarga el dueño (Q1) | — | 📝 |
 | T9 | El dueño ve y cierra las sesiones de todos los usuarios (Q4) | — | 📝 |
