@@ -17,7 +17,7 @@ export global Messages {
             return @tr("The server took too long to answer. Try again.");
         }
         if code == "server_busy" {
-            return @tr("The server is busy. Try again in a moment.");
+            return @tr("The server is busy generating other reports; try again in a few seconds.");
         }
         if code == "unauthenticated" {
             return @tr("Your session has ended. Sign in again.");
@@ -307,6 +307,18 @@ export global Messages {
         }
         if code == "too_many_entries" {
             return @tr("A step takes at most {} lines.", 5000);
+        }
+        if code == "invalid_number" {
+            return @tr("Write a whole number.");
+        }
+        if code == "out_of_range" {
+            return @tr("This value is out of range.");
+        }
+        if code == "period_too_long" {
+            return @tr("A custom period can be at most five years long.");
+        }
+        if code == "as_of_outside" {
+            return @tr("The date must fall within the period.");
         }
         return @tr("This value is not valid.");
     }

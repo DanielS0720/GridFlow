@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use gridflow_desktop::bridge::Bridge;
 use gridflow_desktop::controller::Controller;
+use gridflow_desktop::files::FakePicker;
 use gridflow_desktop::paths::AppPaths;
 use gridflow_desktop::prefs::{Mode, Prefs};
 use gridflow_desktop::secrets::MemoryStore;
@@ -58,6 +59,35 @@ fn local_first_run_setup_login_logout() {
         press(&app, "Sign in");
         wait_for(&app, StartupScreen::Ready);
         assert!(visible_text(&app, "Ferretería López"));
+
+        controller.shutdown();
+    });
+}
+
+#[test]
+fn browse_opens_the_picked_database() {
+    on_ui_thread(|| {
+        let dir = TempDir::new().unwrap();
+        let paths = AppPaths::at(dir.path());
+        let picked = dir.path().join("Libros José.db");
+        let app = AppWindow::new().unwrap();
+        let controller = Controller::install(
+            &app,
+            Arc::new(Bridge::new().unwrap()),
+            paths.clone(),
+            Prefs::default(),
+            Some(Arc::new(MemoryStore::new())),
+        );
+        controller.set_file_picker(Arc::new(FakePicker::new(None, Some(picked.clone()))));
+
+        wait_for(&app, StartupScreen::Mode);
+        press(&app, "Browse for a database file");
+        wait_for(&app, StartupScreen::Setup);
+        assert_eq!(app.get_other_database(), picked.display().to_string());
+        assert_eq!(
+            Prefs::load(&paths).mode,
+            Some(Mode::Local { database: picked })
+        );
 
         controller.shutdown();
     });

@@ -1,0 +1,510 @@
+import { Button, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+import { DateField } from "../widgets/date_field.slint";
+import { HelpButton } from "../widgets/help_button.slint";
+import { SankeyView, BandItem, NodeItem, LabelItem, MemberRow } from "../widgets/sankey.slint";
+
+// A change of a key figure against another period, printed by Rust.
+export struct ReportChange {
+    // `▲`, `▼`, `–` or empty.
+    arrow: string,
+    // `+12.5%`, `0.0%` or `—`.
+    change: string,
+    // `good` (green), `bad` (red) or `flat`.
+    tone: string,
+    // What it is compared with, such as "vs. previous period".
+    against: string,
+}
+
+// A key figure of a report, printed by Rust.
+export struct ReportKpi {
+    label: string,
+    amount: string,
+    negative: bool,
+    // Such as "Margin 25.0%"; empty for none.
+    margin: string,
+    changes: [ReportChange],
+}
+
+export struct ReportColumn {
+    title: string,
+    // Amounts are right-aligned.
+    right: bool,
+}
+
+export struct ReportRow {
+    // `section`, `line`, `subtotal`, `total`, `estimate`, `informative` or `item`.
+    kind: string,
+    cells: [string],
+}
+
+export struct ReportTable {
+    title: string,
+    columns: [ReportColumn],
+    rows: [ReportRow],
+}
+
+// `Messages.field-error` codes of the period form; empty for none.
+export struct ReportErrors {
+    year: string,
+    month: string,
+    quarter: string,
+    from: string,
+    to: string,
+    as-of: string,
+    // A problem that belongs to no field (`Messages.error-text` code and detail).
+    form: string,
+    form-detail: string,
+}
+
+// What the report screen shows, set from Rust (`controller::reports`).
+export global Reports {
+    // The report: an index of `Report::ALL`.
+    in-out property <int> report-index;
+    // The report is at a date (inventory, receivables, payables, money accounts, fixed assets):
+    // it takes "As of".
+    in-out property <bool> point-in-time;
+    // The help topic of the report; empty for none.
+    in-out property <string> topic;
+
+    // 0 month, 1 quarter, 2 year, 3 custom.
+    in-out property <int> period-index;
+    in-out property <string> year;
+    // 0 is January.
+    in-out property <int> month-index;
+    // 0 is the first fiscal quarter.
+    in-out property <int> quarter-index;
+    in-out property <string> from;
+    in-out property <string> to;
+    in-out property <string> as-of;
+    // 0 previous and last year, 1 previous period, 2 last year, 3 none.
+    in-out property <int> compare-index;
+    // 0 the app's language, 1 Spanish, 2 English.
+    in-out property <int> language-index;
+    in-out property <ReportErrors> errors;
+
+    // A report is being read; a file is being prepared.
+    in-out property <bool> loading;
+    in-out property <bool> downloading;
+    // The path of the file just saved; empty for none.
+    in-out property <string> saved-path;
+
+    in-out property <bool> loaded;
+    in-out property <string> title;
+    in-out property <string> period;
+    in-out property <[ReportKpi]> kpis;
+    in-out property <[ReportTable]> tables;
+    in-out property <[string]> notes;
+
+    // The income statement's Sankey.
+    in-out property <bool> has-sankey;
+    // Why there is no diagram: `no_data`, `unavailable`, `too_small`; empty when there is one.
+    in-out property <string> sankey-message;
+    in-out property <float> scene-width;
+    in-out property <float> scene-height;
+    in-out property <float> label-height;
+    in-out property <[BandItem]> bands;
+    in-out property <[NodeItem]> nodes;
+    in-out property <[LabelItem]> labels;
+    in-out property <bool> tooltip-visible;
+    in-out property <string> tooltip-title;
+    in-out property <string> tooltip-amount;
+    in-out property <string> tooltip-share;
+    in-out property <[MemberRow]> tooltip-members;
+    in-out property <length> tooltip-x;
+    in-out property <length> tooltip-y;
+
+    callback report-changed();
+    callback show();
+    callback download-pdf();
+    callback download-package();
+    callback download-png();
+    callback hover(length, length);
+    callback resized(length, length);
+}
+
+component FieldError inherits Text {
+    in property <string> code;
+    text: Messages.field-error(root.code);
+    color: Theme.cost-or-loss;
+    font-size: Theme.font-size-small;
+    wrap: word-wrap;
+}
+
+component Choice inherits VerticalLayout {
+    in property <string> label;
+    in property <[string]> model;
+    in property <bool> enabled: true;
+    in-out property <int> current-index;
+    callback selected();
+
+    spacing: Theme.spacing-xs;
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+    }
+    ComboBox {
+        model: root.model;
+        enabled: root.enabled;
+        current-index <=> root.current-index;
+        accessible-label: root.label;
+        selected => {
+            root.selected();
+        }
+    }
+}
+
+component KpiBox inherits Rectangle {
+    in property <ReportKpi> kpi;
+
+    background: Theme.surface;
+    border-color: Theme.border;
+    border-width: 1px;
+    border-radius: 6px;
+    horizontal-stretch: 1;
+
+    VerticalLayout {
+        padding: Theme.spacing-m;
+        spacing: Theme.spacing-xs;
+        Text {
+            text: root.kpi.label;
+            color: Theme.text-muted;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.kpi.amount;
+            font-size: 22px;
+            font-weight: 700;
+            color: root.kpi.negative ? Theme.cost-or-loss : Theme.text;
+        }
+        if root.kpi.margin != "": Text {
+            text: root.kpi.margin;
+            color: Theme.text-muted;
+        }
+        for change in root.kpi.changes: Text {
+            text: change.arrow == "" ? change.change + " " + change.against : change.arrow + " " + change.change + " " + change.against;
+            color: change.tone == "good" ? Theme.profit : change.tone == "bad" ? Theme.cost-or-loss : Theme.text-muted;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// A report table: the first column takes the room the amount columns leave.
+component TableBox inherits Rectangle {
+    in property <ReportTable> table;
+    // The width the table may take, from the scroll view: the columns are sized from it, not
+    // from their own text, so that every row lines up.
+    in property <length> available;
+
+    property <length> unit: (root.available - 2 * Theme.spacing-xs) / (root.table.columns.length + 2);
+
+    accessible-role: AccessibleRole.table;
+    accessible-label: root.table.title;
+
+    VerticalLayout {
+        Text {
+            text: root.table.title;
+            font-weight: 700;
+            color: Theme.brand-secondary;
+        }
+        Rectangle {
+            height: Theme.spacing-xs;
+        }
+        Rectangle {
+            background: Theme.surface;
+            HorizontalLayout {
+                padding: Theme.spacing-xs;
+                for column[i] in root.table.columns: Text {
+                    width: i == 0 ? 3 * root.unit - Theme.spacing-xs : root.unit;
+                    text: column.title;
+                    font-weight: 600;
+                    font-size: Theme.font-size-small;
+                    color: Theme.text-muted;
+                    horizontal-alignment: column.right ? right : left;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        for row in root.table.rows: Rectangle {
+            background: row.kind == "subtotal" || row.kind == "total" ? Theme.surface : transparent;
+            HorizontalLayout {
+                padding: Theme.spacing-xs;
+                for cell[i] in row.cells: Text {
+                    width: i == 0 ? 3 * root.unit - Theme.spacing-xs : root.unit;
+                    text: (i == 0 && row.kind == "line") ? "    " + cell : cell;
+                    font-weight: row.kind == "section" || row.kind == "subtotal" || row.kind == "total" ? 700 : 400;
+                    font-italic: row.kind == "estimate" || row.kind == "informative";
+                    color: row.kind == "informative" ? Theme.text-muted : Theme.text;
+                    horizontal-alignment: (i < root.table.columns.length && root.table.columns[i].right) ? right : left;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
+
+// The reports (§8.3): the period form and the downloads stay on top; the report scrolls below.
+export component ReportScreen inherits VerticalLayout {
+    in property <bool> busy;
+
+    property <bool> working: root.busy || Reports.loading || Reports.downloading;
+
+    spacing: Theme.spacing-s;
+
+    HorizontalLayout {
+        spacing: Theme.spacing-m;
+        vertical-stretch: 0;
+        HorizontalLayout {
+            spacing: Theme.spacing-xs;
+            Choice {
+                label: @tr("Report");
+                model: [@tr("Income statement"), @tr("Expenses"), @tr("Sales"), @tr("VAT"), @tr("Inventory"), @tr("Receivables"), @tr("Payables"), @tr("Money accounts"), @tr("Fixed assets")];
+                current-index <=> Reports.report-index;
+                enabled: !root.working;
+                selected => {
+                    Reports.report-changed();
+                }
+            }
+            if Reports.topic != "": VerticalLayout {
+                alignment: end;
+                HelpButton {
+                    topic: Reports.topic;
+                }
+            }
+        }
+        Choice {
+            label: @tr("Period");
+            model: [@tr("Month"), @tr("Quarter"), @tr("Year"), @tr("Custom")];
+            current-index <=> Reports.period-index;
+        }
+        if Reports.period-index != 3: VerticalLayout {
+            spacing: Theme.spacing-xs;
+            Text {
+                text: @tr("Year");
+                color: Theme.text-muted;
+            }
+            LineEdit {
+                width: 90px;
+                text <=> Reports.year;
+                accessible-label: @tr("Year");
+                accepted => {
+                    Reports.show();
+                }
+            }
+            if Reports.errors.year != "": FieldError {
+                code: Reports.errors.year;
+            }
+        }
+        if Reports.period-index == 0: VerticalLayout {
+            Choice {
+                label: @tr("Month");
+                model: [@tr("January"), @tr("February"), @tr("March"), @tr("April"), @tr("May"), @tr("June"), @tr("July"), @tr("August"), @tr("September"), @tr("October"), @tr("November"), @tr("December")];
+                current-index <=> Reports.month-index;
+            }
+            if Reports.errors.month != "": FieldError {
+                code: Reports.errors.month;
+            }
+        }
+        if Reports.period-index == 1: VerticalLayout {
+            Choice {
+                label: @tr("Quarter");
+                model: ["1", "2", "3", "4"];
+                current-index <=> Reports.quarter-index;
+            }
+            if Reports.errors.quarter != "": FieldError {
+                code: Reports.errors.quarter;
+            }
+        }
+        if Reports.period-index == 3: DateField {
+            label: @tr("From");
+            text <=> Reports.from;
+            error: Reports.errors.from;
+        }
+        if Reports.period-index == 3: DateField {
+            label: @tr("To");
+            text <=> Reports.to;
+            error: Reports.errors.to;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.spacing-m;
+        vertical-stretch: 0;
+        HorizontalLayout {
+            spacing: Theme.spacing-xs;
+            Choice {
+                label: @tr("Compare with");
+                model: [@tr("Previous period and last year"), @tr("Previous period"), @tr("Same period last year"), @tr("No comparison")];
+                current-index <=> Reports.compare-index;
+            }
+            VerticalLayout {
+                alignment: end;
+                HelpButton {
+                    topic: "comparatives";
+                }
+            }
+        }
+        Choice {
+            label: @tr("Report language");
+            // Each language is named in its own language, so they are not translated.
+            model: [@tr("Same as the app"), "Español", "English"];
+            current-index <=> Reports.language-index;
+        }
+        if Reports.point-in-time: DateField {
+            label: @tr("As of (optional)");
+            text <=> Reports.as-of;
+            error: Reports.errors.as-of;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.spacing-s;
+        vertical-stretch: 0;
+        Button {
+            text: @tr("Show report");
+            accessible-label: self.text;
+            primary: true;
+            enabled: !root.working;
+            clicked => {
+                Reports.show();
+            }
+        }
+        Button {
+            text: @tr("Download PDF");
+            accessible-label: self.text;
+            enabled: !root.working;
+            clicked => {
+                Reports.download-pdf();
+            }
+        }
+        Button {
+            text: @tr("Download all reports (PDF)");
+            accessible-label: self.text;
+            enabled: !root.working;
+            clicked => {
+                Reports.download-package();
+            }
+        }
+        if Reports.report-index == 0: Button {
+            text: @tr("Download diagram (PNG)");
+            accessible-label: self.text;
+            enabled: !root.working;
+            clicked => {
+                Reports.download-png();
+            }
+        }
+        Text {
+            text: Reports.downloading ? @tr("Preparing the file…") : Reports.loading ? @tr("Reading the report…") : Reports.saved-path != "" ? @tr("Saved to {}", Reports.saved-path) : "";
+            color: Theme.text-muted;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+    }
+    if Reports.errors.form != "": Text {
+        text: Messages.error-text(Reports.errors.form, Reports.errors.form-detail);
+        color: Theme.cost-or-loss;
+        wrap: word-wrap;
+        vertical-stretch: 0;
+    }
+
+    scroll := ScrollView {
+        vertical-stretch: 1;
+        // The report takes the width of the scroll view: the diagram and the tables are sized
+        // from it, not from their content.
+        VerticalLayout {
+            width: scroll.visible-width;
+            padding-right: Theme.spacing-l;
+            spacing: Theme.spacing-m;
+            alignment: start;
+
+            if Reports.loaded: HorizontalLayout {
+                spacing: Theme.spacing-s;
+                Text {
+                    text: Reports.title;
+                    font-size: Theme.font-size-title;
+                    font-weight: 700;
+                    color: Theme.brand-secondary;
+                }
+                Text {
+                    text: Reports.period;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+            }
+
+            if Reports.kpis.length > 0: HorizontalLayout {
+                spacing: Theme.spacing-m;
+                for kpi in Reports.kpis: KpiBox {
+                    kpi: kpi;
+                }
+            }
+
+            if Reports.has-sankey: Rectangle {
+                height: 420px;
+                border-color: Theme.border;
+                border-width: 1px;
+                border-radius: 6px;
+
+                SankeyView {
+                    x: 1px;
+                    y: 1px;
+                    width: parent.width - 2px;
+                    height: parent.height - 2px;
+                    scene-width: Reports.scene-width;
+                    scene-height: Reports.scene-height;
+                    label-height: Reports.label-height;
+                    bands: Reports.bands;
+                    nodes: Reports.nodes;
+                    labels: Reports.labels;
+                    tooltip-visible: Reports.tooltip-visible;
+                    tooltip-title: Reports.tooltip-title;
+                    tooltip-amount: Reports.tooltip-amount;
+                    tooltip-share: Reports.tooltip-share;
+                    tooltip-members: Reports.tooltip-members;
+                    tooltip-x: Reports.tooltip-x;
+                    tooltip-y: Reports.tooltip-y;
+                    hover(x, y) => {
+                        Reports.hover(x, y);
+                    }
+                    resized(width, height) => {
+                        Reports.resized(width, height);
+                    }
+                }
+
+                if Reports.sankey-message != "": Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: Reports.sankey-message == "no_data" ? @tr("No data for this period") : Reports.sankey-message == "unavailable" ? @tr("The flow diagram is not available for this period because a total is negative.") : @tr("The flow diagram does not fit this window; make the window larger.");
+                    color: Theme.text-muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+
+            for table in Reports.tables: TableBox {
+                table: table;
+                available: scroll.visible-width - Theme.spacing-l;
+            }
+
+            for note in Reports.notes: Text {
+                text: note;
+                color: Theme.text-muted;
+                font-size: Theme.font-size-small;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

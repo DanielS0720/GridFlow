@@ -15,8 +15,8 @@ msgstr "No se puede conectar con el servidor. Revisa tu conexión a internet."
 msgid "The server took too long to answer. Try again."
 msgstr "El servidor tardó demasiado en responder. Inténtalo de nuevo."
 
-msgid "The server is busy. Try again in a moment."
-msgstr "El servidor está ocupado. Inténtalo de nuevo en un momento."
+msgid "The server is busy generating other reports; try again in a few seconds."
+msgstr "El servidor está ocupado generando otros reportes; intenta de nuevo en unos segundos."
 
 msgid "Your session has ended. Sign in again."
 msgstr "Tu sesión terminó. Inicia sesión de nuevo."
@@ -1697,3 +1697,129 @@ msgstr "El diagrama de flujo no está disponible para este mes porque algún tot
 
 msgid "The flow diagram does not fit this window; make the window larger."
 msgstr "El diagrama de flujo no cabe en esta ventana; hazla más grande."
+
+msgid "Report"
+msgstr "Reporte"
+
+msgid "Income statement"
+msgstr "Estado de resultados"
+
+msgid "Period"
+msgstr "Periodo"
+
+msgid "Month"
+msgstr "Mes"
+
+msgid "Quarter"
+msgstr "Trimestre"
+
+msgid "Year"
+msgstr "Año"
+
+msgid "Custom"
+msgstr "Personalizado"
+
+msgid "January"
+msgstr "Enero"
+
+msgid "February"
+msgstr "Febrero"
+
+msgid "March"
+msgstr "Marzo"
+
+msgid "April"
+msgstr "Abril"
+
+msgid "May"
+msgstr "Mayo"
+
+msgid "June"
+msgstr "Junio"
+
+msgid "July"
+msgstr "Julio"
+
+msgid "August"
+msgstr "Agosto"
+
+msgid "September"
+msgstr "Septiembre"
+
+msgid "October"
+msgstr "Octubre"
+
+msgid "November"
+msgstr "Noviembre"
+
+msgid "December"
+msgstr "Diciembre"
+
+msgid "Compare with"
+msgstr "Comparar con"
+
+msgid "Previous period and last year"
+msgstr "Periodo anterior y año anterior"
+
+msgid "Previous period"
+msgstr "Periodo anterior"
+
+msgid "Same period last year"
+msgstr "Mismo periodo del año anterior"
+
+msgid "No comparison"
+msgstr "Sin comparación"
+
+msgid "Report language"
+msgstr "Idioma del reporte"
+
+msgid "Same as the app"
+msgstr "El mismo de la app"
+
+msgid "As of (optional)"
+msgstr "Fecha de corte (opcional)"
+
+msgid "Show report"
+msgstr "Ver reporte"
+
+msgid "Download PDF"
+msgstr "Descargar PDF"
+
+msgid "Download all reports (PDF)"
+msgstr "Descargar todos los reportes (PDF)"
+
+msgid "Download diagram (PNG)"
+msgstr "Descargar diagrama (PNG)"
+
+msgid "Preparing the file…"
+msgstr "Preparando el archivo…"
+
+msgid "Reading the report…"
+msgstr "Leyendo el reporte…"
+
+msgid "Saved to {}"
+msgstr "Guardado en {}"
+
+msgid "No data for this period"
+msgstr "Aún no hay datos en este periodo"
+
+msgid "The flow diagram is not available for this period because a total is negative."
+msgstr "El diagrama de flujo no está disponible para este periodo porque algún total es negativo."
+
+msgid "Browse…"
+msgstr "Buscar…"
+
+msgid "Browse for a database file"
+msgstr "Buscar un archivo de base de datos"
+
+msgid "Write a whole number."
+msgstr "Escribe un número entero."
+
+msgid "This value is out of range."
+msgstr "Este valor está fuera de rango."
+
+msgid "A custom period can be at most five years long."
+msgstr "Un periodo personalizado puede durar como máximo cinco años."
+
+msgid "The date must fall within the period."
+msgstr "La fecha debe caer dentro del periodo."

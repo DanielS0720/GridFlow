@@ -56,31 +56,25 @@ pub struct DashboardView {
 }
 
 impl DashboardView {
-    /// Why the Sankey area shows a message instead of a diagram: `unavailable` (a section total
-    /// is negative), `no_data` (nothing was recorded in the month), or `None`.
+    /// Why the Sankey area shows a message instead of a diagram; see [`sankey_message`].
     pub fn sankey_message(&self) -> Option<&'static str> {
-        let report = &self.scene_report;
-        if report
-            .notes
-            .iter()
-            .any(|key| key == Note::SankeyUnavailable.key())
-        {
-            Some("unavailable")
-        } else if report.sankey.nodes.is_empty() {
-            Some("no_data")
-        } else {
-            None
-        }
+        sankey_message(&self.scene_report)
     }
 }
 
-/// Which way a KPI is better. Revenue and the profits are better higher; a cost or expense
-/// figure would be better lower; anything else is neither.
-pub fn better(key: &str) -> Better {
-    match key {
-        "revenue" | "gross_profit" | "operating_profit" | "net_profit" => Better::Higher,
-        "cost_of_sales" | "operating_expenses" | "other_expenses" | "income_tax" => Better::Lower,
-        _ => Better::Neither,
+/// Why a report's Sankey area shows a message instead of a diagram: `unavailable` (a section
+/// total is negative), `no_data` (nothing was recorded in the period), or `None`.
+pub fn sankey_message(report: &IncomeStatementReport) -> Option<&'static str> {
+    if report
+        .notes
+        .iter()
+        .any(|key| key == Note::SankeyUnavailable.key())
+    {
+        Some("unavailable")
+    } else if report.sankey.nodes.is_empty() {
+        Some("no_data")
+    } else {
+        None
     }
 }
 
@@ -93,7 +87,8 @@ fn topic(key: &str) -> Option<HelpTopic> {
     }
 }
 
-/// The KPI cards of `report`, compared with its previous period.
+/// The KPI cards of `report`, compared with its previous period. Every KPI is revenue or a
+/// profit, so a rise is better (green), as in the API's `kpi_cards`.
 pub fn kpi_views(report: &IncomeStatementReport) -> Vec<KpiView> {
     let currency = gridflow_core::Currency::parse(&report.currency).ok();
     report
@@ -103,7 +98,7 @@ pub fn kpi_views(report: &IncomeStatementReport) -> Vec<KpiView> {
             let change = kpi
                 .previous
                 .as_ref()
-                .map(|change| kpi_change(change, String::new(), better(&kpi.key)));
+                .map(|change| kpi_change(change, String::new(), Better::Higher));
             KpiView {
                 key: kpi.key.clone(),
                 label: kpi.label.clone(),
@@ -174,12 +169,64 @@ fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(items))
 }
 
-fn today_date() -> NaiveDate {
+/// The bands, nodes and labels of `scene` as the Slint models of `SankeyView`.
+pub(super) fn scene_items(
+    scene: &SankeyScene,
+) -> (ModelRc<BandItem>, ModelRc<NodeItem>, ModelRc<LabelItem>) {
+    let bands = scene
+        .bands
+        .iter()
+        .map(|band| BandItem {
+            path: band.path.as_str().into(),
+            color: band.color,
+            opacity: band.opacity,
+        })
+        .collect();
+    let nodes = scene
+        .nodes
+        .iter()
+        .map(|node| NodeItem {
+            x: node.x,
+            y: node.y,
+            w: node.w,
+            h: node.h,
+            color: node.color,
+        })
+        .collect();
+    let labels = scene
+        .labels
+        .iter()
+        .map(|label| LabelItem {
+            x: label.x,
+            y: label.y,
+            end_anchor: label.end_anchor,
+            name: label.name.as_str().into(),
+            amount: label.amount.as_str().into(),
+            visible: label.visible,
+        })
+        .collect();
+    (model(bands), model(nodes), model(labels))
+}
+
+/// The members of an "Otros" node in the hover text.
+pub(super) fn tooltip_members(members: Vec<(String, String)>) -> ModelRc<MemberRow> {
+    model(
+        members
+            .into_iter()
+            .map(|(name, amount)| MemberRow {
+                name: name.into(),
+                amount: amount.into(),
+            })
+            .collect(),
+    )
+}
+
+pub(super) fn today_date() -> NaiveDate {
     chrono::Local::now().date_naive()
 }
 
 /// The language of the UI as a report language.
-fn ui_lang(app: &AppWindow) -> Lang {
+pub(super) fn ui_lang(app: &AppWindow) -> Lang {
     if app.get_language() == "es" {
         Lang::Es
     } else {
@@ -188,7 +235,7 @@ fn ui_lang(app: &AppWindow) -> Lang {
 }
 
 /// Whole pixels of a widget side; nothing for a side that has no room yet.
-fn whole_px(length: f32) -> u32 {
+pub(super) fn whole_px(length: f32) -> u32 {
     if length.is_finite() && length >= 1.0 {
         length.min(u32::MAX as f32) as u32
     } else {
@@ -395,45 +442,15 @@ impl Controller {
             dashboard.set_labels(ModelRc::default());
             return;
         };
-        let bands: Vec<BandItem> = scene
-            .bands
-            .iter()
-            .map(|band| BandItem {
-                path: band.path.as_str().into(),
-                color: band.color,
-                opacity: band.opacity,
-            })
-            .collect();
-        let nodes: Vec<NodeItem> = scene
-            .nodes
-            .iter()
-            .map(|node| NodeItem {
-                x: node.x,
-                y: node.y,
-                w: node.w,
-                h: node.h,
-                color: node.color,
-            })
-            .collect();
-        let labels: Vec<LabelItem> = scene
-            .labels
-            .iter()
-            .map(|label| LabelItem {
-                x: label.x,
-                y: label.y,
-                end_anchor: label.end_anchor,
-                name: label.name.as_str().into(),
-                amount: label.amount.as_str().into(),
-                visible: label.visible,
-            })
-            .collect();
-        let (width, height) = (scene.width, scene.height);
+        let (bands, nodes, labels) = scene_items(scene);
+        let (width, height, label_height) = (scene.width, scene.height, scene.label_height);
         drop(inner);
         dashboard.set_scene_width(width);
         dashboard.set_scene_height(height);
-        dashboard.set_bands(model(bands));
-        dashboard.set_nodes(model(nodes));
-        dashboard.set_labels(model(labels));
+        dashboard.set_label_height(label_height);
+        dashboard.set_bands(bands);
+        dashboard.set_nodes(nodes);
+        dashboard.set_labels(labels);
     }
 
     /// The pointer moved over the Sankey: shows what lies under it, or nothing.
@@ -453,16 +470,7 @@ impl Controller {
             dashboard.set_tooltip_title(tooltip.title.into());
             dashboard.set_tooltip_amount(tooltip.amount.into());
             dashboard.set_tooltip_share(tooltip.share_of_revenue.unwrap_or_default().into());
-            dashboard.set_tooltip_members(model(
-                tooltip
-                    .members
-                    .into_iter()
-                    .map(|(name, amount)| MemberRow {
-                        name: name.into(),
-                        amount: amount.into(),
-                    })
-                    .collect(),
-            ));
+            dashboard.set_tooltip_members(tooltip_members(tooltip.members));
             dashboard.set_tooltip_x(x);
             dashboard.set_tooltip_y(y);
             dashboard.set_tooltip_visible(true);

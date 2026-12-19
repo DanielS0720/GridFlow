@@ -7,6 +7,7 @@ mod ui {
     mod dashboard;
     mod i18n;
     mod operations;
+    mod reports;
     mod sale;
     mod settlements;
     mod shell;

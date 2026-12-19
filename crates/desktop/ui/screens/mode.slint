@@ -14,6 +14,7 @@ export component ModeScreen inherits VerticalBox {
 
     callback choose-local();
     callback open-database();
+    callback browse-database();
     callback choose-remote();
 
     alignment: start;
@@ -56,6 +57,14 @@ export component ModeScreen inherits VerticalBox {
             enabled: !root.busy;
             accepted => {
                 root.open-database();
+            }
+        }
+        Button {
+            text: @tr("Browse…");
+            accessible-label: @tr("Browse for a database file");
+            enabled: !root.busy;
+            clicked => {
+                root.browse-database();
             }
         }
         Button {

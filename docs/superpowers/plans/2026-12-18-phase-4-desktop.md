@@ -881,9 +881,9 @@ Each screen task: a controller with plain Rust view data and form types, its `.s
   - `PeriodForm { kind: PeriodKind, year, month, quarter, from, to, compare: Compare, lang: Option<Lang>, as_of }` → `to_query(&self) -> Result<ReportQuery, FormErrors>` (the same rules as the API, so errors show before the request).
   - `ReportView` per report (tables of rows with formatted amounts; comparatives with change and trend; the API's notes as translated text; every category listed, also those grouped in the Sankey, D7).
   - `download(client, picker, file: ReportFile, query) -> Result<Option<PathBuf>, UiError>` and `download_sankey_png(..)`: writes the bytes to the picked path (`None` when cancelled); `server_busy` shows the retry message (agent decision 2).
-- [ ] **Step 1: Write the failing tests:** `period_form_rules` (quarter 5, month without year, custom over 5 years → field errors; no request sent); `each_report_view_builds` (the nine reports for a seeded month); `pdf_saved_where_the_user_chose` (`FakePicker` → the file starts with `%PDF`); `cancelled_save_writes_nothing`; `busy_server_shows_retry`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(desktop): report screens with pdf and png download`.
+- [x] **Step 1: Write the failing tests:** `period_form_rules` (quarter 5, month without year, custom over 5 years → field errors; no request sent); `each_report_view_builds` (the nine reports for a seeded month); `pdf_saved_where_the_user_chose` (`FakePicker` → the file starts with `%PDF`); `cancelled_save_writes_nothing`; `busy_server_shows_retry`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(desktop): report screens with pdf and png download`.
 
 ---
 

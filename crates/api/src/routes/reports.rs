@@ -56,6 +56,7 @@ pub mod bundle;
 mod pdfs;
 
 use pdfs::PdfPage;
+pub use pdfs::{asset_category_label, operation_kind_label};
 
 /// The dates a report covers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -384,7 +385,8 @@ pub fn kind_key(kind: SankeyNodeKind) -> &'static str {
     }
 }
 
-fn change(current: i64, other: i64) -> ChangeDto {
+/// How `current` compares with `other`, the same figure of another period.
+pub fn change(current: i64, other: i64) -> ChangeDto {
     ChangeDto {
         amount: other,
         change_bp: change_bp(current, other),
@@ -833,7 +835,7 @@ fn signed_percent(bp: i64) -> String {
 }
 
 /// A change as a table cell: the signed percentage, or "—" without a comparable amount.
-fn change_cell(change: &ChangeDto) -> String {
+pub fn change_cell(change: &ChangeDto) -> String {
     change
         .change_bp
         .map_or_else(|| "—".to_owned(), signed_percent)
@@ -869,7 +871,7 @@ pub fn kpi_change(change: &ChangeDto, against: String, better: Better) -> KpiCha
 }
 
 /// The changes of a KPI against the comparison periods that were asked for.
-fn kpi_changes(
+pub fn kpi_changes(
     lang: Lang,
     previous: Option<&ChangeDto>,
     last_year: Option<&ChangeDto>,
@@ -893,8 +895,8 @@ fn kpi_changes(
     changes
 }
 
-/// The KPI cards of the income statement.
-fn kpi_cards(report: &IncomeStatementReport, currency: Currency) -> Vec<KpiCard> {
+/// The KPI cards of the income statement, as its PDF and the app's report screen print them.
+pub fn kpi_cards(report: &IncomeStatementReport, currency: Currency) -> Vec<KpiCard> {
     let lang = report.lang;
     report
         .kpis
@@ -1007,8 +1009,8 @@ impl StatementTable<'_> {
     }
 }
 
-/// The income statement table of the PDF.
-fn statement_table(report: &IncomeStatementReport, currency: Currency) -> MoneyTable {
+/// The income statement table of the PDF, which the app's report screen shows too.
+pub fn statement_table(report: &IncomeStatementReport, currency: Currency) -> MoneyTable {
     let lang = report.lang;
     let mut header = vec![
         text(lang, Label::ColumnItem).to_owned(),
@@ -1134,7 +1136,7 @@ fn note_mark(note: Note, shows_recorded_tax: bool) -> Option<&'static str> {
 }
 
 /// The note texts of the income statement PDF, with their marks (see [`note_mark`]).
-fn pdf_notes(report: &IncomeStatementReport, notes: &[Note]) -> Vec<String> {
+pub fn pdf_notes(report: &IncomeStatementReport, notes: &[Note]) -> Vec<String> {
     let shows = shows_recorded_tax(report);
     notes
         .iter()

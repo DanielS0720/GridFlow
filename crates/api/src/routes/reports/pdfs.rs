@@ -173,7 +173,8 @@ fn currency(code: &str) -> Result<Currency, ApiError> {
     Currency::parse(code).map_err(|error| ApiError::Backend(format!("currency {code}: {error}")))
 }
 
-fn asset_category_label(category: AssetCategory) -> Label {
+/// The printed name of an asset category.
+pub fn asset_category_label(category: AssetCategory) -> Label {
     match category {
         AssetCategory::Computer => Label::AssetComputer,
         AssetCategory::Furniture => Label::AssetFurniture,
@@ -183,7 +184,8 @@ fn asset_category_label(category: AssetCategory) -> Label {
     }
 }
 
-fn operation_kind_label(kind: OperationKind) -> Label {
+/// The printed name of an operation kind.
+pub fn operation_kind_label(kind: OperationKind) -> Label {
     match kind {
         OperationKind::Opening => Label::OpOpening,
         OperationKind::Purchase => Label::OpPurchase,

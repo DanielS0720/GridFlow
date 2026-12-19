@@ -36,6 +36,7 @@ export global Dashboard {
 
     in-out property <float> scene-width;
     in-out property <float> scene-height;
+    in-out property <float> label-height: 28;
     in-out property <[BandItem]> bands;
     in-out property <[NodeItem]> nodes;
     in-out property <[LabelItem]> labels;
@@ -171,6 +172,7 @@ export component DashboardScreen inherits VerticalLayout {
             height: parent.height - 2px;
             scene-width: Dashboard.scene-width;
             scene-height: Dashboard.scene-height;
+            label-height: Dashboard.label-height;
             bands: Dashboard.bands;
             nodes: Dashboard.nodes;
             labels: Dashboard.labels;
