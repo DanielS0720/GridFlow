@@ -13,6 +13,7 @@ use uuid::Uuid;
 pub mod contract;
 mod model;
 mod report;
+pub mod transfer;
 mod tx;
 
 pub use model::{

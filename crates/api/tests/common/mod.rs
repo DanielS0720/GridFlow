@@ -3,8 +3,10 @@
     reason = "each test binary uses a different part of this module"
 )]
 
+pub mod scenario;
+
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
@@ -46,6 +48,10 @@ pub struct TestApp {
 impl TestApp {
     pub fn url(&self, path: &str) -> String {
         format!("{}{path}", self.base_url)
+    }
+
+    pub fn sqlite_path(&self) -> PathBuf {
+        PathBuf::from(self.database_url.strip_prefix("sqlite://").unwrap())
     }
 
     pub fn store(&self) -> &Arc<dyn Store> {
@@ -140,13 +146,13 @@ fn remove_dir_when_released(path: &Path) {
     }
 }
 
-struct PgDatabase {
+pub struct PgDatabase {
     admin_url: String,
     name: String,
 }
 
 impl PgDatabase {
-    async fn create(admin_url: &str) -> (PgDatabase, String) {
+    pub async fn create(admin_url: &str) -> (PgDatabase, String) {
         let name = format!("gridflow_test_{}", Uuid::now_v7().simple());
         let mut admin = PgConnection::connect(admin_url)
             .await
@@ -306,6 +312,33 @@ async fn spawn_postgres_app(
         Some(database),
         fx,
         clock,
+        RenderLimiter::default(),
+    )
+    .await
+}
+
+pub fn pg_admin_url() -> Option<String> {
+    match std::env::var(PG_URL_VAR) {
+        Ok(admin_url) => Some(admin_url),
+        Err(_) => {
+            assert!(
+                std::env::var(REQUIRE_PG_VAR).as_deref() != Ok("1"),
+                "{REQUIRE_PG_VAR}=1 needs {PG_URL_VAR}"
+            );
+            println!("skipping PostgreSQL: {PG_URL_VAR} not set");
+            None
+        }
+    }
+}
+
+pub async fn spawn_postgres_app_on(database: PgDatabase, url: String, today: NaiveDate) -> TestApp {
+    start(
+        "postgres",
+        Target::Postgres(url),
+        None,
+        Some(database),
+        None,
+        Arc::new(FixedClock(today)),
         RenderLimiter::default(),
     )
     .await

@@ -23,7 +23,7 @@ flowchart LR
 | 1 | **Fundaciones** | Dinero, monedas, tipo de cambio, IVA, libro de partida doble, almacenamiento SQLite + PostgreSQL, API con configuración inicial, login y usuarios, CI | [phase-1-foundations](superpowers/plans/2026-12-16-phase-1-foundations.md) | ✅ 13/13 tareas |
 | 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | [phase-2-buy-sell](superpowers/plans/2026-12-17-phase-2-buy-sell.md) | ✅ 23/23 tareas |
 | 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA, régimen fiscal con ISR estimado, y los pendientes de la Fase 2 (fechas de salidas de inventario, avisos, series reutilizables, paginación) | [phase-3-reports](superpowers/plans/2026-12-17-phase-3-reports.md) | ✅ 25/25 tareas |
-| 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés, respaldo, sesiones de todos los usuarios para el dueño, mudanza de SQLite a PostgreSQL, y los pendientes de la Fase 3 (reportes sin caché, límite de renders, etiquetas del Sankey, `/docs` sin internet) | [phase-4-desktop](superpowers/plans/2026-12-18-phase-4-desktop.md) | 🔄 9/34 tareas |
+| 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés, respaldo, sesiones de todos los usuarios para el dueño, mudanza de SQLite a PostgreSQL, y los pendientes de la Fase 3 (reportes sin caché, límite de renders, etiquetas del Sankey, `/docs` sin internet) | [phase-4-desktop](superpowers/plans/2026-12-18-phase-4-desktop.md) | 🔄 10/34 tareas |
 | 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida | — | 📝 |
 | 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue, README | — | 📝 |
 
@@ -118,7 +118,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T7 | Los tipos de la API se pueden escribir y leer en ambos sentidos (D2-B) | [#82](https://github.com/DanielS0720/GridFlow/pull/82) | ✅ |
 | T8 | Respaldo de la base SQLite que descarga el dueño (Q1) | [#83](https://github.com/DanielS0720/GridFlow/pull/83) | ✅ |
 | T9 | El dueño ve y cierra las sesiones de todos los usuarios (Q4) | [#84](https://github.com/DanielS0720/GridFlow/pull/84) | ✅ |
-| T10 | Herramienta de mudanza de SQLite a PostgreSQL, con punto de paro si la copia no es exacta (Q2) | — | 📝 |
+| T10 | Herramienta de mudanza de SQLite a PostgreSQL, con punto de paro si la copia no es exacta (Q2) | — | ✅ |
 | T11 | Cliente de la API: errores, regla de la URL, versiones e inicio de sesión | — | 📝 |
 | T12 | Cliente de la API: catálogos, operaciones, configuración, usuarios, sesiones y respaldo | — | 📝 |
 | T13 | Cliente de la API: reportes y descargas | — | 📝 |

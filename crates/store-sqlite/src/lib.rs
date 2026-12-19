@@ -6,6 +6,7 @@ mod inventory;
 mod keys;
 mod operations;
 mod report;
+pub mod transfer;
 mod tx;
 
 use std::fmt::Display;
@@ -38,10 +39,14 @@ use crate::tx::SqliteTx;
 
 static MIGRATOR: Migrator = sqlx::migrate!();
 
+/// The version of the newest embedded migration: the schema version a database has once this
+/// build has opened it.
+pub const LATEST_SCHEMA_VERSION: i64 = 11;
+
 /// Timestamps are stored as fixed-width UTC text, so text order is chronological order and SQL
 /// can compare them directly.
-const TIMESTAMP_FORMAT: &str = "%Y-%m-%dT%H:%M:%S%.6fZ";
-const DATE_FORMAT: &str = "%Y-%m-%d";
+const TIMESTAMP_FORMAT: &str = gridflow_store::transfer::TIMESTAMP_TEXT_FORMAT;
+const DATE_FORMAT: &str = gridflow_store::transfer::DATE_TEXT_FORMAT;
 /// The fixed width only holds for four-digit years.
 const MAX_YEAR: i32 = 9999;
 
@@ -64,6 +69,26 @@ impl SqliteStore {
     /// such as a password reset, that must act on an existing database only.
     pub async fn connect_existing(url: &str) -> Result<SqliteStore, StoreError> {
         SqliteStore::open(url, false).await
+    }
+
+    /// Opens the existing database file at `path` read-only, with foreign keys on: no migration
+    /// runs, no backup is made and nothing can be written. A file that does not exist is
+    /// [`StoreError::NotFound`]. For tools that must read a database exactly as it is, such as
+    /// the move to PostgreSQL.
+    pub async fn open_read_only(path: &Path) -> Result<SqliteStore, StoreError> {
+        if !path.is_file() {
+            return Err(StoreError::NotFound);
+        }
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .read_only(true)
+            .foreign_keys(true)
+            .busy_timeout(Duration::from_secs(5));
+        let pool = SqlitePoolOptions::new()
+            .connect_with(options)
+            .await
+            .map_err(backend)?;
+        Ok(SqliteStore { pool })
     }
 
     async fn open(url: &str, create: bool) -> Result<SqliteStore, StoreError> {

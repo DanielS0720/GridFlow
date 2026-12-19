@@ -78,6 +78,26 @@ curl -fH "Authorization: Bearer $TOKEN" -o gridflow-respaldo.db http://127.0.0.1
 
 **PostgreSQL.** Un servidor que guarda sus datos en PostgreSQL responde `409 backup_not_supported`: respáldalo con las herramientas de PostgreSQL, por ejemplo `pg_dump -Fc -d "$GRIDFLOW_DATABASE_URL" -f gridflow.dump`, y restáuralo en una base vacía con `pg_restore -d <url> gridflow.dump`.
 
+## Pasar de local a un servidor
+
+Un negocio que empezó en un archivo SQLite (la app de escritorio, o la API con la `GRIDFLOW_DATABASE_URL` por defecto) puede pasarse a un servidor PostgreSQL con un comando, ejecutado en la máquina que tiene el archivo:
+
+```sh
+GRIDFLOW_TARGET_DATABASE_URL=postgres://gridflow:secreto@db.ejemplo/gridflow \
+  gridflow-api migrate-to-postgres --sqlite gridflow.db
+```
+
+(`cargo run -p gridflow-api -- migrate-to-postgres ...` desde el código fuente.) `--postgres <URL>` también indica el destino, pero la variable de entorno mantiene la contraseña fuera de la lista de procesos y del historial de la terminal. Lo que hace:
+
+- El archivo SQLite solo se lee, nunca se modifica, así que sigue siendo el que vale si algo sale mal. Detén antes el servidor o cierra la app, para que no se registre nada en el archivo después de la copia. Debe estar en el esquema de esta versión: si el comando dice que está desactualizado, ábrelo una vez con esta versión de GridFlow (la app o `gridflow-api`), que lo actualiza después de respaldarlo, y vuelve a ejecutar el comando.
+- El destino debe ser una base de datos nueva y vacía o una de GridFlow vacía; una base con cualquier dato se rechaza antes de escribir nada en ella. El comando crea ahí el esquema de GridFlow.
+- Primero se escribe un respaldo del archivo SQLite junto a él: `gridflow.db.backup-before-postgres-<AAAAMMDDTHHMMSSZ>.db`.
+- Todos los registros se copian en una sola transacción de PostgreSQL, sin ninguna conversión que pueda cambiar un valor (los montos siguen siendo enteros exactos). Un valor que no se puede guardar exactamente detiene la copia y no se guarda nada.
+- Después la copia se vuelve a leer y se compara fila por fila, y se comparan entre las dos bases los nueve reportes JSON de cada ejercicio con asientos. El resumen muestra las filas copiadas por tabla.
+- Las sesiones no se copian: cada usuario vuelve a iniciar sesión, con la misma contraseña.
+
+Luego apunta la `GRIDFLOW_DATABASE_URL` del servidor a la base PostgreSQL. Las contraseñas de las URL nunca se muestran.
+
 ## Olvidé la contraseña del dueño
 
 Si ningún dueño puede iniciar sesión, ejecuta esto en la máquina que guarda la base de datos, con la misma `GRIDFLOW_DATABASE_URL` que usa el servidor (el valor por defecto `sqlite://gridflow.db` es relativo al directorio actual):

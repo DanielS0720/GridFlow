@@ -29,6 +29,11 @@ async fn main() -> ExitCode {
         Ok(Command::ResetOwner { username }) => {
             finish(cli::run_reset_owner(&username).await.map(Some))
         }
+        Ok(Command::MigrateToPostgres { sqlite, postgres }) => finish(
+            cli::run_migrate_to_postgres(&sqlite, postgres.as_deref())
+                .await
+                .map(Some),
+        ),
         Ok(Command::Help) => {
             println!("{}", cli::USAGE);
             ExitCode::SUCCESS

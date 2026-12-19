@@ -5,6 +5,7 @@ mod inventory;
 mod keys;
 mod operations;
 mod report;
+pub mod transfer;
 mod tx;
 
 use std::fmt::Display;
