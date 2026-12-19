@@ -118,7 +118,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T7 | Los tipos de la API se pueden escribir y leer en ambos sentidos (D2-B) | [#82](https://github.com/DanielS0720/GridFlow/pull/82) | ✅ |
 | T8 | Respaldo de la base SQLite que descarga el dueño (Q1) | [#83](https://github.com/DanielS0720/GridFlow/pull/83) | ✅ |
 | T9 | El dueño ve y cierra las sesiones de todos los usuarios (Q4) | [#84](https://github.com/DanielS0720/GridFlow/pull/84) | ✅ |
-| T10 | Herramienta de mudanza de SQLite a PostgreSQL, con punto de paro si la copia no es exacta (Q2) | — | ✅ |
+| T10 | Herramienta de mudanza de SQLite a PostgreSQL, con punto de paro si la copia no es exacta (Q2) | [#85](https://github.com/DanielS0720/GridFlow/pull/85) | ✅ |
 | T11 | Cliente de la API: errores, regla de la URL, versiones e inicio de sesión | — | 📝 |
 | T12 | Cliente de la API: catálogos, operaciones, configuración, usuarios, sesiones y respaldo | — | 📝 |
 | T13 | Cliente de la API: reportes y descargas | — | 📝 |
