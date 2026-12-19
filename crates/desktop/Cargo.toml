@@ -46,7 +46,9 @@ slint-build = "1.19.1"
 [dev-dependencies]
 axum = { workspace = true }
 chrono = { workspace = true }
+gridflow-store-postgres = { path = "../store-postgres" }
+gridflow-store-sqlite = { path = "../store-sqlite" }
 i-slint-backend-testing = "=1.19.1"
 reqwest = { workspace = true }
-sqlx = { workspace = true, features = ["sqlite"] }
+sqlx = { workspace = true, features = ["postgres", "sqlite"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

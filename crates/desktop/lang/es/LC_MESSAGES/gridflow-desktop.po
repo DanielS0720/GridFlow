@@ -2265,3 +2265,162 @@ msgstr "Dejarlo así"
 
 msgid "You changed your own role or turned yourself off, so your session ended. Sign in again if your access allows it."
 msgstr "Cambiaste tu propio rol o te desactivaste, así que tu sesión terminó. Vuelve a iniciar sesión si tu acceso lo permite."
+
+msgid "The file could not be saved: {}"
+msgstr "No se pudo guardar el archivo: {}"
+
+msgid "This server keeps its data in PostgreSQL; back it up with `pg_dump` (see the README)"
+msgstr "Este servidor guarda los datos en PostgreSQL; respáldalo con `pg_dump` (ver README)"
+
+msgid "Tick “I understand” to move the business."
+msgstr "Marca «Entiendo» para mudar el negocio."
+
+msgid "The PostgreSQL database is not empty, so nothing was written to it. Use a new database or an empty GridFlow one."
+msgstr "La base de datos PostgreSQL no está vacía, así que no se escribió nada en ella. Usa una base nueva o una de GridFlow vacía."
+
+msgid "The local database is not at the version this GridFlow expects, so nothing was copied: {}"
+msgstr "La base local no está en la versión que espera este GridFlow, así que no se copió nada: {}"
+
+msgid "That is not a PostgreSQL address. Write it as postgres://user:password@host/database."
+msgstr "Esa no es una dirección de PostgreSQL. Escríbela como postgres://usuario:contraseña@servidor/base."
+
+msgid "The data cannot be copied exactly, so nothing was copied: {}"
+msgstr "Los datos no se pueden copiar exactamente, así que no se copió nada: {}"
+
+msgid "The copy in PostgreSQL does not match the local file ({}). The rows stay in PostgreSQL: empty that database before trying again. The local file is unchanged and is still the one in use."
+msgstr "La copia en PostgreSQL no coincide con el archivo local ({}). Las filas se quedan en PostgreSQL: vacía esa base antes de volver a intentarlo. El archivo local no cambió y sigue siendo el que se usa."
+
+msgid "The local database file does not exist."
+msgstr "El archivo de la base local no existe."
+
+msgid "The local database has no business set up yet, so there is nothing to move."
+msgstr "La base local aún no tiene un negocio configurado, así que no hay nada que mudar."
+
+msgid "That server has no business set up. Start it with GRIDFLOW_DATABASE_URL pointing to the PostgreSQL database you moved to, then try again."
+msgstr "Ese servidor no tiene un negocio configurado. Inícialo con GRIDFLOW_DATABASE_URL apuntando a la base PostgreSQL a la que mudaste el negocio y vuelve a intentarlo."
+
+msgid "That server runs GridFlow {}, which cannot work with this version of the app. Update the older one, then try again."
+msgstr "Ese servidor usa GridFlow {}, que no puede trabajar con esta versión de la app. Actualiza el más antiguo y vuelve a intentarlo."
+
+msgid "Backup"
+msgstr "Respaldo"
+
+msgid "Saves a complete copy of the business's database to a file you choose. It holds every record, user names and password hashes included: keep it somewhere safe. To restore it, open that file with GridFlow."
+msgstr "Guarda una copia completa de la base de datos del negocio en el archivo que elijas. Contiene todos los registros, incluidos los nombres de usuario y las contraseñas cifradas: guárdala en un lugar seguro. Para restaurarla, abre ese archivo con GridFlow."
+
+msgid "Backup saved to {} ({})."
+msgstr "Respaldo guardado en {} ({})."
+
+msgid "Every user's sessions"
+msgstr "Sesiones de todos los usuarios"
+
+msgid "Close a session that should not stay open, such as one on a computer someone no longer uses. Closing your own current session signs you out. Your own sessions are also in My account."
+msgstr "Cierra una sesión que no deba seguir abierta, como una en una computadora que alguien ya no usa. Cerrar tu sesión actual cierra tu sesión aquí. Tus propias sesiones también están en Mi cuenta."
+
+msgid "{} · {} · this session"
+msgstr "{} · {} · esta sesión"
+
+msgid "Opened {} · last used {} · ends {}"
+msgstr "Abierta {} · último uso {} · termina {}"
+
+msgid "Close the session of {} opened {}"
+msgstr "Cerrar la sesión de {} abierta el {}"
+
+msgid "Move to a server (PostgreSQL)"
+msgstr "Mudar a servidor (PostgreSQL)"
+
+msgid "Copies the business from this computer's file into an empty PostgreSQL database, so that a GridFlow server can use it and several computers can work on the same books."
+msgstr "Copia el negocio del archivo de esta computadora a una base de datos PostgreSQL vacía, para que un servidor de GridFlow la use y varias computadoras trabajen con la misma contabilidad."
+
+msgid "• The file on this computer is copied, not moved: it stays as it is."
+msgstr "• El archivo de esta computadora se copia, no se mueve: se queda como está."
+
+msgid "• A backup of the file is made next to it before anything is copied."
+msgstr "• Antes de copiar nada se hace un respaldo del archivo junto a él."
+
+msgid "• The PostgreSQL database must be empty."
+msgstr "• La base de datos PostgreSQL debe estar vacía."
+
+msgid "• Sessions are not copied: everyone signs in again on the server, with the same password."
+msgstr "• Las sesiones no se copian: todos vuelven a iniciar sesión en el servidor, con la misma contraseña."
+
+msgid "• GridFlow's local server pauses during the copy: nothing can be recorded until it ends."
+msgstr "• El servidor local de GridFlow se pausa durante la copia: no se puede registrar nada hasta que termine."
+
+msgid "PostgreSQL address"
+msgstr "Dirección de PostgreSQL"
+
+msgid "It holds the database password, so GridFlow hides it, never saves it and empties this field when the move starts."
+msgstr "Lleva la contraseña de la base de datos, así que GridFlow la oculta, nunca la guarda y vacía este campo al empezar la mudanza."
+
+msgid "I understand"
+msgstr "Entiendo"
+
+msgid "Move to the server"
+msgstr "Mudar al servidor"
+
+msgid "Move progress"
+msgstr "Avance de la mudanza"
+
+msgid "Preparing the PostgreSQL database…"
+msgstr "Preparando la base de datos PostgreSQL…"
+
+msgid "Backing up the file…"
+msgstr "Respaldando el archivo…"
+
+msgid "Copied {}…"
+msgstr "Tabla {} copiada…"
+
+msgid "Checking that the copy is identical…"
+msgstr "Comprobando que la copia sea idéntica…"
+
+msgid "Done."
+msgstr "Listo."
+
+msgid "The business was copied to PostgreSQL, and the copy reads back identical."
+msgstr "El negocio se copió a PostgreSQL, y la copia se lee idéntica."
+
+msgid "Rows copied, by table:"
+msgstr "Filas copiadas, por tabla:"
+
+msgid "{}: {}"
+msgstr "{}: {}"
+
+msgid "Sessions not copied: {}. Everyone signs in again on the server with the same password."
+msgstr "Sesiones no copiadas: {}. Todos vuelven a iniciar sesión en el servidor con la misma contraseña."
+
+msgid "Backup of the file: {}"
+msgstr "Respaldo del archivo: {}"
+
+msgid "Stay in local mode"
+msgstr "Seguir en modo local"
+
+msgid "Switch to server mode"
+msgstr "Cambiar a modo servidor"
+
+msgid "Nothing changes: GridFlow keeps working with the file on this computer. What you record here from now on will not be on the server."
+msgstr "No cambia nada: GridFlow sigue trabajando con el archivo de esta computadora. Lo que registres aquí de ahora en adelante no estará en el servidor."
+
+msgid "Type the address of the GridFlow server: the GridFlow API started with GRIDFLOW_DATABASE_URL pointing to that PostgreSQL database. It is not the PostgreSQL address. The README explains how to start it: https://github.com/DanielS0720/GridFlow#moving-from-local-to-a-server"
+msgstr "Escribe la dirección del servidor de GridFlow: la API de GridFlow iniciada con GRIDFLOW_DATABASE_URL apuntando a esa base PostgreSQL. No es la dirección de PostgreSQL. El README explica cómo iniciarla: https://github.com/DanielS0720/GridFlow#moving-from-local-to-a-server"
+
+msgid "You sign out here and sign in again on the server. A server on another computer must use https://."
+msgstr "Aquí se cierra tu sesión y vuelves a iniciarla en el servidor. Un servidor en otra computadora debe usar https://."
+
+msgid "Connect to the server"
+msgstr "Conectarse al servidor"
+
+msgid "Moving the business: the local server is paused…"
+msgstr "Mudando el negocio: el servidor local está en pausa…"
+
+msgid "Saving the backup…"
+msgstr "Guardando el respaldo…"
+
+msgid "Make a backup…"
+msgstr "Hacer un respaldo…"
+
+msgid "General"
+msgstr "General"
+
+msgid "Backup and sessions"
+msgstr "Respaldo y sesiones"

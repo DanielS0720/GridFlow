@@ -1,0 +1,366 @@
+import { Button, CheckBox, LineEdit, ProgressIndicator, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+import { HelpButton } from "../widgets/help_button.slint";
+
+// One session of any user, in the owner's list; the times are local, `YYYY-MM-DD HH:MM`.
+// `user` is "Display name (username)", `role` a role code; `current` marks this app's session.
+export struct AnySessionItem {
+    user: string,
+    role: string,
+    created-at: string,
+    last-seen-at: string,
+    expires-at: string,
+    user-agent: string,
+    current: bool,
+}
+
+// A table the move copied and how many rows it had.
+export struct TableCount {
+    table: string,
+    rows: string,
+}
+
+// What the "Backup and sessions" tab of Settings shows, set from Rust
+// (`controller::maintenance`). Owners only.
+export global Maintenance {
+    // The tab of Settings on screen: 0 the business settings, 1 backup and sessions.
+    in-out property <int> tab;
+    in-out property <bool> show-backup;
+    in-out property <bool> show-all-sessions;
+    in-out property <bool> show-move;
+
+    // The backup: `saving` or `saved`, empty otherwise; the error is a `Messages.error-text`
+    // code and its detail.
+    in-out property <string> backup-status;
+    in-out property <string> backup-path;
+    in-out property <string> backup-size;
+    in-out property <string> backup-error;
+    in-out property <string> backup-error-detail;
+
+    // Every user's sessions. `sessions-status` is `closed` after a close.
+    in-out property <bool> sessions-loaded;
+    in-out property <[AnySessionItem]> sessions;
+    in-out property <string> sessions-status;
+
+    // The move to a PostgreSQL server. The URL holds a password: Rust empties it when the move
+    // starts. `move-status` is `moving` or `done`; `move-step` is `preparing`, `backing_up`,
+    // `copying`, `verifying` or `done`; `move-choice` is `local` or `remote` once picked.
+    in-out property <string> pg-url;
+    in-out property <bool> understood;
+    in-out property <string> move-status;
+    in-out property <string> move-step;
+    in-out property <string> move-table;
+    in-out property <float> move-progress;
+    in-out property <string> move-error;
+    in-out property <string> move-error-detail;
+    in-out property <[TableCount]> moved-tables;
+    in-out property <string> sessions-skipped;
+    in-out property <string> move-backup;
+    in-out property <string> move-choice;
+    in-out property <string> server-url;
+    in-out property <string> switch-error;
+    in-out property <string> switch-error-detail;
+
+    callback open();
+    callback backup();
+    callback close-session(int);
+    callback start-move();
+    callback switch-to-remote();
+}
+
+component Section inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> topic;
+
+    spacing: Theme.spacing-s;
+    Text {
+        text: root.title;
+        font-size: 16px;
+        font-weight: 700;
+        color: Theme.brand-secondary;
+        vertical-alignment: center;
+    }
+    if root.topic != "": HelpButton {
+        topic: root.topic;
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+    }
+}
+
+component Hint inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.font-size-small;
+    wrap: word-wrap;
+}
+
+component Body inherits Text {
+    color: Theme.text;
+    wrap: word-wrap;
+}
+
+component Failure inherits Text {
+    color: Theme.cost-or-loss;
+    wrap: word-wrap;
+}
+
+// The owner's backup, every user's sessions and the move to a server. The sections scroll;
+// "Make a backup…" stays in view.
+export component MaintenanceTab inherits VerticalLayout {
+    in property <bool> busy;
+    in property <bool> restarting;
+
+    spacing: Theme.spacing-m;
+
+    scroll := ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            width: scroll.visible-width;
+            padding-right: Theme.spacing-l;
+            spacing: Theme.spacing-s;
+            alignment: start;
+
+            if Maintenance.show-backup: VerticalLayout {
+                spacing: Theme.spacing-s;
+                Section {
+                    title: @tr("Backup");
+                }
+                Hint {
+                    text: @tr("Saves a complete copy of the business's database to a file you choose. It holds every record, user names and password hashes included: keep it somewhere safe. To restore it, open that file with GridFlow.");
+                }
+                if Maintenance.backup-status == "saved": Body {
+                    text: @tr("Backup saved to {} ({}).", Maintenance.backup-path, Maintenance.backup-size);
+                }
+                if Maintenance.backup-error != "": Failure {
+                    text: Messages.error-text(Maintenance.backup-error, Maintenance.backup-error-detail);
+                }
+            }
+
+            if Maintenance.show-all-sessions: VerticalLayout {
+                spacing: Theme.spacing-s;
+                Section {
+                    title: @tr("Every user's sessions");
+                    topic: "roles";
+                }
+                Hint {
+                    text: @tr("Close a session that should not stay open, such as one on a computer someone no longer uses. Closing your own current session signs you out. Your own sessions are also in My account.");
+                }
+                if !Maintenance.sessions-loaded: Hint {
+                    text: @tr("Loading…");
+                }
+                for item[index] in Maintenance.sessions: Rectangle {
+                    border-color: item.current ? Theme.brand-accent : Theme.border;
+                    border-width: 1px;
+                    border-radius: 4px;
+                    HorizontalLayout {
+                        padding: Theme.spacing-s;
+                        spacing: Theme.spacing-m;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: Theme.spacing-xs;
+                            Text {
+                                text: item.current ? @tr("{} · {} · this session", item.user, Messages.role-text(item.role)) : @tr("{} · {}", item.user, Messages.role-text(item.role));
+                                font-weight: 700;
+                                color: Theme.text;
+                                wrap: word-wrap;
+                            }
+                            Hint {
+                                text: @tr("Opened {} · last used {} · ends {}", item.created-at, item.last-seen-at, item.expires-at);
+                            }
+                            if item.user-agent != "": Hint {
+                                text: item.user-agent;
+                                wrap: no-wrap;
+                                overflow: elide;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: item.current ? @tr("Close and sign out") : @tr("Close session");
+                                accessible-label: item.current ? self.text : @tr("Close the session of {} opened {}", item.user, item.created-at);
+                                enabled: !root.busy;
+                                clicked => {
+                                    Maintenance.close-session(index);
+                                }
+                            }
+                        }
+                    }
+                }
+                if Maintenance.sessions-status == "closed": Hint {
+                    text: @tr("The session was closed.");
+                }
+            }
+
+            if Maintenance.show-move: VerticalLayout {
+                spacing: Theme.spacing-s;
+                Section {
+                    title: @tr("Move to a server (PostgreSQL)");
+                }
+                Body {
+                    text: @tr("Copies the business from this computer's file into an empty PostgreSQL database, so that a GridFlow server can use it and several computers can work on the same books.");
+                }
+                Hint {
+                    text: @tr("• The file on this computer is copied, not moved: it stays as it is.");
+                }
+                Hint {
+                    text: @tr("• A backup of the file is made next to it before anything is copied.");
+                }
+                Hint {
+                    text: @tr("• The PostgreSQL database must be empty.");
+                }
+                Hint {
+                    text: @tr("• Sessions are not copied: everyone signs in again on the server, with the same password.");
+                }
+                Hint {
+                    text: @tr("• GridFlow's local server pauses during the copy: nothing can be recorded until it ends.");
+                }
+                VerticalLayout {
+                    spacing: Theme.spacing-xs;
+                    Text {
+                        text: @tr("PostgreSQL address");
+                        color: Theme.text-muted;
+                    }
+                    LineEdit {
+                        text <=> Maintenance.pg-url;
+                        input-type: InputType.password;
+                        placeholder-text: "postgres://user:password@host/database";
+                        accessible-label: @tr("PostgreSQL address");
+                        enabled: !root.busy && Maintenance.move-status != "done";
+                    }
+                    Hint {
+                        text: @tr("It holds the database password, so GridFlow hides it, never saves it and empties this field when the move starts.");
+                    }
+                }
+                CheckBox {
+                    text: @tr("I understand");
+                    checked <=> Maintenance.understood;
+                    accessible-label: self.text;
+                    enabled: !root.busy && Maintenance.move-status != "done";
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    Button {
+                        text: @tr("Move to the server");
+                        accessible-label: self.text;
+                        enabled: !root.busy && Maintenance.move-status != "done" && Maintenance.pg-url != "";
+                        clicked => {
+                            Maintenance.start-move();
+                        }
+                    }
+                }
+                if Maintenance.move-status == "moving": VerticalLayout {
+                    spacing: Theme.spacing-xs;
+                    ProgressIndicator {
+                        progress: Maintenance.move-progress;
+                        accessible-label: @tr("Move progress");
+                    }
+                    Hint {
+                        text: Maintenance.move-step == "preparing" ? @tr("Preparing the PostgreSQL database…") : Maintenance.move-step == "backing_up" ? @tr("Backing up the file…") : Maintenance.move-step == "copying" ? @tr("Copied {}…", Maintenance.move-table) : Maintenance.move-step == "verifying" ? @tr("Checking that the copy is identical…") : @tr("Done.");
+                    }
+                }
+                if Maintenance.move-error != "": Failure {
+                    text: Messages.error-text(Maintenance.move-error, Maintenance.move-error-detail);
+                }
+                if Maintenance.move-status == "done": VerticalLayout {
+                    spacing: Theme.spacing-s;
+                    Body {
+                        text: @tr("The business was copied to PostgreSQL, and the copy reads back identical.");
+                        font-weight: 700;
+                    }
+                    Hint {
+                        text: @tr("Rows copied, by table:");
+                    }
+                    for table in Maintenance.moved-tables: Hint {
+                        text: @tr("{}: {}", table.table, table.rows);
+                    }
+                    Hint {
+                        text: @tr("Sessions not copied: {}. Everyone signs in again on the server with the same password.", Maintenance.sessions-skipped);
+                    }
+                    Hint {
+                        text: @tr("Backup of the file: {}", Maintenance.move-backup);
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: Theme.spacing-s;
+                        Button {
+                            text: @tr("Stay in local mode");
+                            accessible-label: self.text;
+                            primary: Maintenance.move-choice == "local";
+                            enabled: !root.busy;
+                            clicked => {
+                                Maintenance.move-choice = "local";
+                            }
+                        }
+                        Button {
+                            text: @tr("Switch to server mode");
+                            accessible-label: self.text;
+                            primary: Maintenance.move-choice == "remote";
+                            enabled: !root.busy;
+                            clicked => {
+                                Maintenance.move-choice = "remote";
+                            }
+                        }
+                    }
+                    if Maintenance.move-choice == "local": Body {
+                        text: @tr("Nothing changes: GridFlow keeps working with the file on this computer. What you record here from now on will not be on the server.");
+                    }
+                    if Maintenance.move-choice == "remote": VerticalLayout {
+                        spacing: Theme.spacing-s;
+                        Body {
+                            text: @tr("Type the address of the GridFlow server: the GridFlow API started with GRIDFLOW_DATABASE_URL pointing to that PostgreSQL database. It is not the PostgreSQL address. The README explains how to start it: https://github.com/DanielS0720/GridFlow#moving-from-local-to-a-server");
+                        }
+                        Text {
+                            text: @tr("Server address");
+                            color: Theme.text-muted;
+                        }
+                        LineEdit {
+                            text <=> Maintenance.server-url;
+                            placeholder-text: "https://gridflow.example.com";
+                            accessible-label: @tr("Server address");
+                            enabled: !root.busy;
+                        }
+                        Hint {
+                            text: @tr("You sign out here and sign in again on the server. A server on another computer must use https://.");
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            Button {
+                                text: @tr("Connect to the server");
+                                accessible-label: self.text;
+                                enabled: !root.busy && Maintenance.server-url != "";
+                                clicked => {
+                                    Maintenance.switch-to-remote();
+                                }
+                            }
+                        }
+                        if Maintenance.switch-error != "": Failure {
+                            text: Messages.error-text(Maintenance.switch-error, Maintenance.switch-error-detail);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.spacing-s;
+        vertical-stretch: 0;
+        Text {
+            text: Maintenance.move-status == "moving" ? @tr("Moving the business: the local server is paused…") : root.restarting ? @tr("Restarting the local server…") : Maintenance.backup-status == "saving" ? @tr("Saving the backup…") : "";
+            color: Theme.text-muted;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if Maintenance.show-backup: Button {
+            text: @tr("Make a backup…");
+            accessible-label: self.text;
+            primary: true;
+            enabled: !root.busy;
+            clicked => {
+                Maintenance.backup();
+            }
+        }
+    }
+}

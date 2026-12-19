@@ -27,6 +27,9 @@ export global Messages {
         if code == "forbidden" {
             return @tr("Your role does not allow this action.");
         }
+        if code == "file" && fallback != "" {
+            return @tr("The file could not be saved: {}", fallback);
+        }
         if code == "file" {
             return @tr("The file could not be read or written.");
         }
@@ -149,6 +152,39 @@ export global Messages {
         }
         if code == "prefs" {
             return @tr("The preferences could not be saved: {}", fallback);
+        }
+        if code == "backup_not_supported" {
+            return @tr("This server keeps its data in PostgreSQL; back it up with `pg_dump` (see the README)");
+        }
+        if code == "move_not_understood" {
+            return @tr("Tick “I understand” to move the business.");
+        }
+        if code == "target_not_empty" {
+            return @tr("The PostgreSQL database is not empty, so nothing was written to it. Use a new database or an empty GridFlow one.");
+        }
+        if code == "source_schema" {
+            return @tr("The local database is not at the version this GridFlow expects, so nothing was copied: {}", fallback);
+        }
+        if code == "not_postgres" {
+            return @tr("That is not a PostgreSQL address. Write it as postgres://user:password@host/database.");
+        }
+        if code == "inexact" {
+            return @tr("The data cannot be copied exactly, so nothing was copied: {}", fallback);
+        }
+        if code == "mismatch" {
+            return @tr("The copy in PostgreSQL does not match the local file ({}). The rows stay in PostgreSQL: empty that database before trying again. The local file is unchanged and is still the one in use.", fallback);
+        }
+        if code == "source_missing" {
+            return @tr("The local database file does not exist.");
+        }
+        if code == "source_not_initialized" {
+            return @tr("The local database has no business set up yet, so there is nothing to move.");
+        }
+        if code == "remote_not_initialized" {
+            return @tr("That server has no business set up. Start it with GRIDFLOW_DATABASE_URL pointing to the PostgreSQL database you moved to, then try again.");
+        }
+        if code == "remote_incompatible" {
+            return @tr("That server runs GridFlow {}, which cannot work with this version of the app. Update the older one, then try again.", fallback);
         }
         if code == "not_posted" {
             return @tr("The document you left was not recorded: it had errors. Open its screen again to fix them.");
