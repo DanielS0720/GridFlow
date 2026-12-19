@@ -14,9 +14,10 @@ import { Settlements, SettlementErrors, OpenItemLine } from "screens/settlements
 import { Adjustments, AdjustmentLine, AdjustmentErrors, FixedAssets, AssetErrors, DisposalErrors, OpeningWizard, OpeningMoneyLine, OpeningStockLine, OpeningItemLine, OpeningAssetLine, OpeningErrors } from "screens/assets.slint";
 import { Operations, OperationErrors, OperationLineRow, MoneyRow, EntryRow } from "screens/operations.slint";
 import { Dashboard, KpiCard } from "screens/dashboard.slint";
+import { Reports, ReportChange, ReportKpi, ReportColumn, ReportRow, ReportTable, ReportErrors } from "screens/reports.slint";
 import { BandItem, NodeItem, LabelItem, MemberRow } from "widgets/sankey.slint";
 
-export { Theme, Messages, Help, AboutWindow, SetupErrors, Catalogs, CatalogErrors, Documents, DocumentErrors, DocumentLine, Credits, CreditErrors, CreditLine, Settlements, SettlementErrors, OpenItemLine, PostedWarning, Adjustments, AdjustmentLine, AdjustmentErrors, FixedAssets, AssetErrors, DisposalErrors, OpeningWizard, OpeningMoneyLine, OpeningStockLine, OpeningItemLine, OpeningAssetLine, OpeningErrors, Operations, OperationErrors, OperationLineRow, MoneyRow, EntryRow, Dashboard, KpiCard, BandItem, NodeItem, LabelItem, MemberRow }
+export { Theme, Messages, Help, AboutWindow, SetupErrors, Catalogs, CatalogErrors, Documents, DocumentErrors, DocumentLine, Credits, CreditErrors, CreditLine, Settlements, SettlementErrors, OpenItemLine, PostedWarning, Adjustments, AdjustmentLine, AdjustmentErrors, FixedAssets, AssetErrors, DisposalErrors, OpeningWizard, OpeningMoneyLine, OpeningStockLine, OpeningItemLine, OpeningAssetLine, OpeningErrors, Operations, OperationErrors, OperationLineRow, MoneyRow, EntryRow, Dashboard, KpiCard, BandItem, NodeItem, LabelItem, MemberRow, Reports, ReportChange, ReportKpi, ReportColumn, ReportRow, ReportTable, ReportErrors }
 
 // Which part of the startup flow the window shows.
 export enum StartupScreen {
@@ -52,6 +53,7 @@ export component AppWindow inherits Window {
     in-out property <string> mode-error-detail;
     callback choose-local();
     callback open-database();
+    callback browse-database();
     callback choose-remote();
 
     // Unreachable and incompatible.
@@ -134,6 +136,9 @@ export component AppWindow inherits Window {
         }
         open-database => {
             root.open-database();
+        }
+        browse-database => {
+            root.browse-database();
         }
         choose-remote => {
             root.choose-remote();

@@ -22,7 +22,7 @@ use super::common::{WAIT, fill, on_ui_thread, press, run_until, wait_for};
 
 const GREEN: Color = Color::from_rgb_u8(0x2E, 0x7D, 0x32);
 
-fn books() -> (TempDir, AppPaths, Arc<Bridge>) {
+pub(super) fn books() -> (TempDir, AppPaths, Arc<Bridge>) {
     let dir = TempDir::new().unwrap();
     let paths = AppPaths::at(dir.path());
     let bridge = Arc::new(Bridge::new().unwrap());
@@ -93,7 +93,7 @@ fn books() -> (TempDir, AppPaths, Arc<Bridge>) {
     (dir, paths, bridge)
 }
 
-fn wait_until(app: &AppWindow, test: impl Fn(&AppWindow) -> bool + 'static) {
+pub(super) fn wait_until(app: &AppWindow, test: impl Fn(&AppWindow) -> bool + 'static) {
     let weak = app.as_weak();
     run_until(move || weak.upgrade().is_some_and(|app| test(&app)), WAIT);
 }
@@ -166,6 +166,15 @@ fn dashboard_shows_kpis_and_hover_tooltip() {
             position: LogicalPosition::new(origin.x + 2.0, origin.y + 2.0),
         });
         wait_until(&app, |app| !app.global::<Dashboard>().get_tooltip_visible());
+
+        press(&app, "Español");
+        wait_until(&app, |app| {
+            app.global::<Dashboard>()
+                .get_kpis()
+                .row_data(0)
+                .is_some_and(|kpi| kpi.label == "Ingresos")
+        });
+        assert_eq!(dashboard.get_kpis().row_count(), 4);
 
         drop(app);
         controller.shutdown();

@@ -43,6 +43,8 @@ export component SankeyView inherits Rectangle {
     in property <[BandItem]> bands;
     in property <[NodeItem]> nodes;
     in property <[LabelItem]> labels;
+    // How far apart the layout keeps two labels, in pixels (`LayoutOptions::label_height`).
+    in property <float> label-height: 28;
     in property <bool> tooltip-visible;
     in property <string> tooltip-title;
     in property <string> tooltip-amount;
@@ -92,27 +94,35 @@ export component SankeyView inherits Rectangle {
     }
 
     for label in root.labels: Rectangle {
-        // The two lines of the SVG label: the name just above the centre, the amount below it.
-        // Names are at most 40 characters, so 320 px holds them.
+        // The block of a label is `label-height` tall around its centre, the spacing the layout
+        // keeps between labels, so visible labels never overlap. The two lines sit where the
+        // SVG puts their baselines (the name 1 px above the centre, the amount 12 px below it),
+        // with Inter's ascent of about 0.97 em. The name line ends where the amount line starts
+        // and the amount line ends at the block's edge, so neither overlaps. Names are at most
+        // 40 characters, so 320 px holds them.
         x: label.end-anchor ? label.x * 1px - self.width : label.x * 1px;
-        y: label.y * 1px - 15px;
+        y: label.y * 1px - self.height / 2;
         width: 320px;
-        height: 30px;
+        height: root.label-height * 1px;
         visible: label.visible;
-        VerticalLayout {
-            Text {
-                text: label.name;
-                font-size: 12px;
-                font-weight: 600;
-                color: Theme.brand-primary;
-                horizontal-alignment: label.end-anchor ? right : left;
-            }
-            Text {
-                text: label.amount;
-                font-size: 11px;
-                color: Theme.brand-secondary;
-                horizontal-alignment: label.end-anchor ? right : left;
-            }
+        Text {
+            y: parent.height / 2 - 13px;
+            width: parent.width;
+            height: 14px;
+            text: label.name;
+            font-size: 12px;
+            font-weight: 600;
+            color: Theme.brand-primary;
+            horizontal-alignment: label.end-anchor ? right : left;
+        }
+        Text {
+            y: parent.height / 2 + 1px;
+            width: parent.width;
+            height: 13px;
+            text: label.amount;
+            font-size: 11px;
+            color: Theme.brand-secondary;
+            horizontal-alignment: label.end-anchor ? right : left;
         }
     }
 

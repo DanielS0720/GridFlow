@@ -89,6 +89,9 @@ pub struct SankeyScene {
     pub bands: Vec<BandItem>,
     pub nodes: Vec<NodeItem>,
     pub labels: Vec<LabelItem>,
+    /// How far apart the layout keeps two visible labels, in pixels: the height of a label's
+    /// block on screen.
+    pub label_height: f32,
     model: SankeyModel,
     geometry: SankeyGeometry,
     /// The full name of each node, in node order.
@@ -257,6 +260,7 @@ impl SankeyScene {
             bands,
             nodes,
             labels,
+            label_height: px(options.label_height),
             revenue: report.statement.revenue.total,
             model,
             geometry,

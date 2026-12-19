@@ -5,6 +5,7 @@ slint::include_modules!();
 pub mod bridge;
 pub mod controller;
 pub mod embedded;
+pub mod files;
 pub mod help;
 pub mod paths;
 pub mod prefs;

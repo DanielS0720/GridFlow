@@ -27,9 +27,11 @@ gridflow-store = { path = "../store" }
 image = { workspace = true }
 keyring = "4.2"
 resvg = { workspace = true }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }
+tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 tracing = { workspace = true }
@@ -47,5 +49,4 @@ chrono = { workspace = true }
 i-slint-backend-testing = "=1.19.1"
 reqwest = { workspace = true }
 sqlx = { workspace = true, features = ["sqlite"] }
-tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

@@ -22,6 +22,7 @@ use serde::de::DeserializeOwned;
 
 pub use ::url::Url;
 pub use admin::{BackupSaved, LogoFile};
+pub use disposition::safe_file_name;
 pub use error::ClientError;
 pub use gridflow_api as api;
 pub use reports::{Download, ReportFile};

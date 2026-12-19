@@ -6,6 +6,7 @@ pub mod catalogs;
 pub mod dashboard;
 pub mod documents;
 pub mod operations;
+pub mod reports;
 pub mod settlements;
 pub mod startup;
 
@@ -25,6 +26,7 @@ use tokio::task::JoinHandle;
 
 use crate::bridge::Bridge;
 use crate::embedded::BanxicoConfig;
+use crate::files::{FilePicker, RfdPicker};
 use crate::paths::AppPaths;
 use crate::prefs::{Mode, Prefs};
 use crate::secrets::{BANXICO_TOKEN_KEY, SecretStore, open_secret_store};
@@ -361,6 +363,10 @@ struct Inner {
     operations: operations::OperationsData,
     /// What the dashboard loaded and the Sankey laid out at its size.
     dashboard: dashboard::DashboardData,
+    /// What the report screen loaded and the Sankey laid out at its size.
+    reports: reports::ReportData,
+    /// The dialogs that ask where to save a file and which one to open.
+    picker: Arc<dyn FilePicker>,
     /// Where the embedded API asks Banxico for suggested rates; `None` is Banxico's own URL.
     /// Only tests point it elsewhere ([`Controller::install_with_banxico_url`]).
     banxico_url: Option<String>,
@@ -440,6 +446,8 @@ impl Controller {
                 opening: assets::OpeningData::default(),
                 operations: operations::OperationsData::default(),
                 dashboard: dashboard::DashboardData::default(),
+                reports: reports::ReportData::default(),
+                picker: Arc::new(RfdPicker),
                 banxico_url,
             })),
         };
@@ -456,6 +464,8 @@ impl Controller {
         });
         let this = self.clone();
         app.on_open_database(move || this.open_database());
+        let this = self.clone();
+        app.on_browse_database(move || this.browse_database());
         let this = self.clone();
         app.on_choose_remote(move || this.choose_remote());
         let this = self.clone();
@@ -482,6 +492,7 @@ impl Controller {
         self.wire_opening(app);
         self.wire_operations(app);
         self.wire_dashboard(app);
+        self.wire_reports(app);
         app.on_quit(|| {
             let _ = slint::quit_event_loop();
         });
@@ -575,6 +586,35 @@ impl Controller {
         self.choose(Mode::Local {
             database: PathBuf::from(text),
         });
+    }
+
+    /// Asks for a database file with the native dialog (off the UI thread) and opens it. The
+    /// picked path is used as it is, not read back from the text field. The preferences keep
+    /// paths as text, so a path that is not valid Unicode is refused (`database_path`).
+    fn browse_database(&self) {
+        let picker = self.lock().picker.clone();
+        self.with_window(|app| app.set_busy(true));
+        let this = self.clone();
+        self.bridge.spawn_ui(
+            async move {
+                tokio::task::spawn_blocking(move || picker.open_database())
+                    .await
+                    .ok()
+                    .flatten()
+            },
+            move |path| {
+                this.with_window(|app| app.set_busy(false));
+                let Some(path) = path else {
+                    return;
+                };
+                let Some(text) = path.to_str() else {
+                    this.show_mode_error("database_path", &path.to_string_lossy());
+                    return;
+                };
+                this.with_window(|app| app.set_other_database(text.into()));
+                this.choose(Mode::Local { database: path });
+            },
+        );
     }
 
     fn choose_remote(&self) {
@@ -783,6 +823,7 @@ impl Controller {
         self.open_opening(&current);
         self.open_operations(&current);
         self.open_dashboard(&current);
+        self.open_reports(&current);
     }
 
     /// Puts the shell back as it is before anyone signs in.
@@ -810,6 +851,7 @@ impl Controller {
         self.reset_opening(app);
         self.reset_operations(app);
         self.reset_dashboard(app);
+        self.reset_reports(app);
         apply_brand(app, None);
     }
 
