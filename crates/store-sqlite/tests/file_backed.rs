@@ -1939,6 +1939,11 @@ async fn a_database_from_a_newer_gridflow_is_refused_untouched() {
     );
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert!(backups_in(&dir).is_empty());
+    let names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, vec!["books.db".to_owned()]);
     std::fs::remove_dir_all(&dir).ok();
 }
 

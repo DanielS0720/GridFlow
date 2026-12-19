@@ -168,18 +168,24 @@ impl SqliteStore {
 enum Access {
     /// Read-only: never created, migrated or written.
     ReadOnly,
+    /// Read-write but never created, and with no journal-mode pragma, so opening it changes
+    /// nothing: a rollback-mode file stays rollback-mode, and the last connection to a WAL file
+    /// removes the `-wal` and `-shm` files when it closes (a read-only connection cannot, and
+    /// would leave them behind). For looking at a file before deciding to open it for real.
+    Inspect,
     /// Read-write in WAL mode, creating the file when `create` is set.
     Write { create: bool },
 }
 
 /// The pragmas every file-backed store uses, whatever names the file: foreign keys on and a 5 s
-/// busy timeout, plus WAL for a store that writes.
+/// busy timeout, plus WAL for a store that writes (never for [`Access::Inspect`]).
 fn file_options(options: SqliteConnectOptions, access: Access) -> SqliteConnectOptions {
     let options = options
         .foreign_keys(true)
         .busy_timeout(Duration::from_secs(5));
     match access {
         Access::ReadOnly => options.read_only(true),
+        Access::Inspect => options.create_if_missing(false),
         Access::Write { create } => options
             .create_if_missing(create)
             .journal_mode(SqliteJournalMode::Wal),
@@ -199,12 +205,12 @@ async fn migrate(pool: &SqlitePool) -> Result<(), StoreError> {
 /// behind `options` has a migration applied that is newer than [`LATEST_SCHEMA_VERSION`]: a newer
 /// GridFlow wrote it, and this build must neither migrate nor back it up.
 ///
-/// Reads through its own read-only connection with no journal-mode pragma, closed before this
-/// returns, so the file and its directory are left exactly as they were.
+/// Reads through its own connection with no journal-mode pragma ([`Access::Inspect`]), closed
+/// before this returns, so the file and its directory are left exactly as they were.
 async fn refuse_newer_schema(options: SqliteConnectOptions) -> Result<(), StoreError> {
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
-        .connect_with(file_options(options, Access::ReadOnly))
+        .connect_with(file_options(options, Access::Inspect))
         .await
         .map_err(backend)?;
     let highest = backup::highest_applied_version(&pool).await;
