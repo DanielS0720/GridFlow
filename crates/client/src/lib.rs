@@ -1,0 +1,245 @@
+#![doc = "Typed async HTTP client for the GridFlow REST API.\n\nThe requests and responses are the API's own types (re-exported as [`api`]), so the client and the server cannot drift apart."]
+
+mod auth;
+mod error;
+mod url;
+mod version;
+
+use std::fmt;
+use std::sync::{Arc, PoisonError, RwLock};
+use std::time::Duration;
+
+use reqwest::header::RETRY_AFTER;
+use reqwest::redirect::Policy;
+use reqwest::{Method, RequestBuilder, Response, StatusCode};
+use serde::de::DeserializeOwned;
+
+pub use ::url::Url;
+pub use error::ClientError;
+pub use gridflow_api as api;
+pub use url::parse_server_url;
+pub use version::{Compatibility, MIN_SCHEMA_VERSION, check_compatibility};
+
+use gridflow_api::API_PREFIX;
+use gridflow_api::error::ErrorBody;
+
+/// How long connecting to the server may take.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a whole request, response body included, may take.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// A client for one GridFlow server.
+///
+/// Cheap to clone: clones share the HTTP connection pool, the base URL and the session token, so
+/// a login, a logout or a new base URL through one clone is seen by all of them.
+#[derive(Clone)]
+pub struct ApiClient {
+    http: reqwest::Client,
+    base: Arc<RwLock<Url>>,
+    token: Arc<RwLock<Option<String>>>,
+}
+
+/// Never shows the token, only whether there is one.
+impl fmt::Debug for ApiClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ApiClient")
+            .field("base_url", &self.base_url().as_str())
+            .field("has_token", &self.token().is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a `401` means for a request.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum On401 {
+    /// The token is missing or no longer valid: [`ClientError::Unauthenticated`].
+    Unauthenticated,
+    /// The server's error body is the answer, such as `invalid_credentials` on login.
+    KeepBody,
+}
+
+impl ApiClient {
+    /// A client for the server at `base` (normally from [`parse_server_url`]), without a token.
+    ///
+    /// Connecting times out after 5 s and a whole request after 30 s. Redirects are never
+    /// followed, so the token cannot be sent to a host `base` did not name. TLS is rustls with the
+    /// `ring` provider, which this installs for the process if none is installed yet.
+    pub fn new(base: Url) -> Result<ApiClient, ClientError> {
+        gridflow_api::fx::install_crypto_provider();
+        let http = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(REQUEST_TIMEOUT)
+            .redirect(Policy::none())
+            .build()
+            .map_err(|error| ClientError::Network(error_chain(&error)))?;
+        Ok(ApiClient {
+            http,
+            base: Arc::new(RwLock::new(base)),
+            token: Arc::new(RwLock::new(None)),
+        })
+    }
+
+    /// The server URL requests go to.
+    pub fn base_url(&self) -> Url {
+        self.base
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Points this client and all its clones at another server URL, such as the embedded server
+    /// after it restarted on a new port. The token is kept.
+    pub fn set_base_url(&self, url: Url) {
+        *self.base.write().unwrap_or_else(PoisonError::into_inner) = url;
+    }
+
+    /// The session token sent as `Authorization: Bearer`, if any.
+    pub fn token(&self) -> Option<String> {
+        self.token
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Replaces the session token of this client and all its clones.
+    pub fn set_token(&self, token: Option<String>) {
+        *self.token.write().unwrap_or_else(PoisonError::into_inner) = token;
+    }
+
+    /// A request to `path` under `/api/v1/` (such as `auth/me`), with the token if there is one.
+    fn request(&self, method: Method, path: &str) -> Result<RequestBuilder, ClientError> {
+        let relative = format!("{}/{path}", API_PREFIX.trim_start_matches('/'));
+        let url = self
+            .base_url()
+            .join(&relative)
+            .map_err(|error| ClientError::InvalidUrl(error.to_string()))?;
+        let request = self.http.request(method, url);
+        Ok(match self.token() {
+            Some(token) => request.bearer_auth(token),
+            None => request,
+        })
+    }
+
+    /// Sends `request` and turns a transport failure or an error status into a [`ClientError`].
+    async fn send(&self, request: RequestBuilder, on_401: On401) -> Result<Response, ClientError> {
+        let response = request.send().await.map_err(transport_error)?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response);
+        }
+        if status == StatusCode::UNAUTHORIZED && on_401 == On401::Unauthenticated {
+            return Err(ClientError::Unauthenticated);
+        }
+        if status == StatusCode::SERVICE_UNAVAILABLE {
+            let retry_after = response
+                .headers()
+                .get(RETRY_AFTER)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.trim().parse().ok());
+            return Err(ClientError::Busy { retry_after });
+        }
+        let body: ErrorBody = decode(response).await?;
+        Err(ClientError::Api {
+            status: status.as_u16(),
+            code: body.code,
+            message: body.message,
+        })
+    }
+
+    /// Sends `request` and decodes the JSON body of a successful response.
+    async fn json<T: DeserializeOwned>(
+        &self,
+        request: RequestBuilder,
+        on_401: On401,
+    ) -> Result<T, ClientError> {
+        let response = self.send(request, on_401).await?;
+        decode(response).await
+    }
+
+    /// Sends `request` and ignores the body of a successful response.
+    async fn empty(&self, request: RequestBuilder) -> Result<(), ClientError> {
+        self.send(request, On401::Unauthenticated).await.map(drop)
+    }
+}
+
+/// Reads `response` as JSON of type `T`; anything else is [`ClientError::Decode`].
+async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, ClientError> {
+    let bytes = response.bytes().await.map_err(transport_error)?;
+    serde_json::from_slice(&bytes).map_err(|error| {
+        ClientError::Decode(format!(
+            "the response is not a GridFlow API answer: {error}"
+        ))
+    })
+}
+
+fn transport_error(error: reqwest::Error) -> ClientError {
+    if error.is_timeout() {
+        ClientError::Timeout
+    } else if error.is_decode() {
+        ClientError::Decode(error_chain(&error))
+    } else {
+        ClientError::Network(error_chain(&error))
+    }
+}
+
+/// The error and its causes, joined with `: `.
+fn error_chain(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn client() -> ApiClient {
+        ApiClient::new(Url::parse("http://127.0.0.1:1/").unwrap()).unwrap()
+    }
+
+    #[test]
+    fn debug_never_shows_the_token() {
+        let client = client();
+        client.set_token(Some("secret-token-value".into()));
+        let text = format!("{client:?}");
+        assert!(!text.contains("secret-token-value"), "{text}");
+        assert!(text.contains("has_token: true"), "{text}");
+    }
+
+    #[test]
+    fn clones_share_the_token_and_the_base_url() {
+        let client = client();
+        let clone = client.clone();
+        client.set_token(Some("abc".into()));
+        assert_eq!(clone.token().as_deref(), Some("abc"));
+        let moved = Url::parse("http://127.0.0.1:4242/").unwrap();
+        clone.set_base_url(moved.clone());
+        assert_eq!(client.base_url(), moved);
+        client.set_token(None);
+        assert_eq!(clone.token(), None);
+    }
+
+    #[test]
+    fn requests_go_under_the_api_prefix() {
+        let client = client();
+        let request = client
+            .request(Method::GET, "auth/me")
+            .unwrap()
+            .build()
+            .unwrap();
+        assert_eq!(request.url().as_str(), "http://127.0.0.1:1/api/v1/auth/me");
+        assert!(request.headers().get("authorization").is_none());
+        client.set_token(Some("abc".into()));
+        let request = client
+            .request(Method::GET, "health")
+            .unwrap()
+            .build()
+            .unwrap();
+        assert_eq!(request.headers()["authorization"], "Bearer abc");
+    }
+}
