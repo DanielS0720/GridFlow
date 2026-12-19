@@ -397,9 +397,9 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
 **Interfaces:**
 - Produces: `docs_router(document)` serves `SwaggerUi::new("/docs").url(OPENAPI_PATH, document).config(Config::new([OPENAPI_PATH]).validator_url("none"))`; the hand-written `OPENAPI_PATH` route is removed (Swagger UI serves it). `GET /docs` redirects to `/docs/`.
 
-- [ ] **Step 1: Write the failing tests:** `docs_page_needs_no_internet` (GET `/docs/` → 200 HTML; no `http://` or `https://` in any `src`/`href`; each referenced script and stylesheet → 200); `swagger_validator_is_off` (the initializer script contains `"validatorUrl":"none"`); the existing `openapi.json` test still passes.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass; build once with the network off (`CARGO_NET_OFFLINE=true cargo build -p gridflow-api` after a fetch) and note it in the PR.
-- [ ] **Step 5:** Commit `feat(api): serve /docs with bundled swagger ui`.
+- [x] **Step 1: Write the failing tests:** `docs_page_needs_no_internet` (GET `/docs/` → 200 HTML; no `http://` or `https://` in any `src`/`href`; each referenced script and stylesheet → 200); `swagger_validator_is_off` (the initializer script contains `"validatorUrl":"none"`); the existing `openapi.json` test still passes.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass; build once with the network off (`CARGO_NET_OFFLINE=true cargo build -p gridflow-api` after a fetch) and note it in the PR.
+- [x] **Step 5:** Commit `feat(api): serve /docs with bundled swagger ui`.
 
 ---
 

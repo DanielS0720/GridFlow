@@ -105,3 +105,4 @@ Licenciado bajo [MIT](LICENSE-MIT) o [Apache-2.0](LICENSE-APACHE), a tu elecció
 ## Licencias de terceros
 
 - **Inter** (fuente de los reportes y del diagrama Sankey), versión 4.1, © The Inter Project Authors, <https://github.com/rsms/inter>. Con licencia [SIL Open Font License 1.1](assets/fonts/OFL.txt). Los archivos incluidos, su origen y sus sumas de verificación están en [assets/fonts/README.md](assets/fonts/README.md).
+- **Swagger UI** (la documentación interactiva de la API en `/docs`, incluida dentro del programa para que funcione sin internet), versión 5.32.6, © 2020-2021 SmartBear Software Inc., <https://github.com/swagger-api/swagger-ui>. Con licencia [Apache License 2.0](LICENSE-APACHE). La empaquetan los crates `utoipa-swagger-ui` (MIT OR Apache-2.0).

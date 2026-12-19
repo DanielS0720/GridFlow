@@ -44,7 +44,7 @@ typst-pdf = { workspace = true }
 usvg = { workspace = true }
 utoipa = { workspace = true, features = ["chrono", "uuid"] }
 utoipa-axum = { workspace = true }
-utoipa-scalar = { workspace = true }
+utoipa-swagger-ui = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
