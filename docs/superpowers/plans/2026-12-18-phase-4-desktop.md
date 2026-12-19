@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A native Slint desktop app, in Spanish and English, through which a small business does everything Phases 1–3 built: it picks local mode (its own SQLite file, with the API running inside the app on `127.0.0.1`) or remote mode (a server URL over HTTPS), signs in, records every operation except production, sees a dashboard with this month's KPIs and an interactive Sankey, views and downloads every report, manages its settings and users, and reads a plain-language explanation of every accounting concept. The Phase 3 follow-ups (M3, M4, I3, `/docs` offline) are closed first.
+**Goal:** A native Slint desktop app, in Spanish and English, through which a small business does everything Phases 1–3 built: it picks local mode (its own SQLite file, with the API running inside the app on `127.0.0.1`) or remote mode (a server URL over HTTPS), signs in, records every operation except production, sees a dashboard with this month's KPIs and an interactive Sankey, views and downloads every report, manages its settings and users, backs up its data and can move from local mode to a PostgreSQL server, and reads a plain-language explanation of every accounting concept. The Phase 3 follow-ups (M3, M4, I3, `/docs` offline) are closed first.
 
 **Architecture:** The app never touches the database (§5.1). A new crate `gridflow-client` is a typed async HTTP client over the API's own request/response types (D2). A new crate `gridflow-desktop` holds the Slint UI (`ui/*.slint`, compiled by `slint-build` with bundled translations, D4), thin Rust controllers that turn form text into API requests and API answers into view data, the embedded API for local mode (`gridflow_api::serve` on `127.0.0.1:0` in a background Tokio runtime), the OS secret store for the session token (D3) and the preferences file that remembers the mode. The Sankey is laid out by `gridflow_core::sankey::layout` inside the app at the widget's size and drawn with Slint `Path` elements; hover uses `SankeyGeometry::hit` (§8.3). Label placement and small-category grouping move into core (I3, D7) so the app, the SVG/PNG and the PDF draw the same picture (§4).
 
@@ -16,11 +16,11 @@
 - **I3:** Sankey labels that collide, and no outer margin; fixed in core geometry so app, PNG and PDF match (Task 4, with D7 in Task 3).
 - ROADMAP "Documentación `/docs` sin internet" (Task 5, D8).
 
-## Decisiones del dueño (pendientes de aprobación)
+## Decisiones del dueño (aprobadas el 2026-12-18)
 
-El loop **no ejecuta este plan** hasta que apruebes (o cambies) estas nueve decisiones. El plan ya asume la opción recomendada en cada una y marca las tareas afectadas con "(D#)". La Tarea 1 anota tus respuestas en el §18 del diseño.
+El dueño aprobó el plan el 2026-12-18: eligió la opción recomendada en las nueve decisiones (D6 y D9 con un comentario suyo), no vetó ninguna decisión del agente y respondió las preguntas abiertas (ver "Respuestas del dueño"). Las tareas afectadas llevan "(D#)". La Tarea 1 anota todo en el §18 del diseño.
 
-### D1 · Renderer de Slint: el motor que pinta la pantalla (Tareas 12 y 29)
+### D1 · Renderer de Slint: el motor que pinta la pantalla (Tareas 15 y 33)
 
 El *renderer* es la pieza que convierte la interfaz en píxeles. Algunos usan la tarjeta de video (OpenGL) y otros solo el procesador.
 *Ejemplo:* en tu PC con tarjeta de video, el Sankey se dibuja con la GPU. En una laptop vieja o una máquina virtual sin OpenGL, la app debe abrir de todas formas.
@@ -36,9 +36,11 @@ El *renderer* es la pieza que convierte la interfaz en píxeles. Algunos usan la
   - ✅ Funciona en cualquier PC.
   - ❌ Más lento con ventanas grandes; sin aceleración.
 
-**Recomendación: A.** Es el equilibrio que pide §4 (app ligera). La Tarea 29 mide la memoria en reposo y el tiempo de dibujo del tablero, y compara las curvas del Sankey en pantalla contra el PNG de la API; si la calidad no alcanza, te lo reporto antes de cerrar la fase. Detalle verificado: las *features* por defecto de Slint (`backend-default`) pueden intentar compilar el backend de Qt en Linux, así que el plan las apaga y elige a mano `backend-winit` + `renderer-femtovg` + `renderer-software`.
+**Recomendación: A.** Es el equilibrio que pide §4 (app ligera). La Tarea 33 mide la memoria en reposo y el tiempo de dibujo del tablero, y compara las curvas del Sankey en pantalla contra el PNG de la API; si la calidad no alcanza, te lo reporto antes de cerrar la fase. Detalle verificado: las *features* por defecto de Slint (`backend-default`) pueden intentar compilar el backend de Qt en Linux, así que el plan las apaga y elige a mano `backend-winit` + `renderer-femtovg` + `renderer-software`.
 
-### D2 · Cómo habla la app con la API (Tareas 7–10)
+**Decisión del dueño: A** (FemtoVG y, si falla, software).
+
+### D2 · Cómo habla la app con la API (Tareas 7 y 11–13)
 
 La app manda y recibe JSON. Hay que decidir quién escribe ese código y cómo se mantiene igual a la API.
 *Ejemplo:* si mañana la venta agrega un campo, ¿quién se entera: el compilador o el usuario con un error raro?
@@ -57,7 +59,9 @@ La app manda y recibe JSON. Hay que decidir quién escribe ese código y cómo s
 
 **Recomendación: B.** El cliente depende de `gridflow-api` para los tipos; no pesa de más porque la app ya incluye la API completa para el modo local.
 
-### D3 · Dónde se guarda la sesión si la PC no tiene almacén seguro (Tarea 15)
+**Decisión del dueño: B** (crate `gridflow-client`).
+
+### D3 · Dónde se guarda la sesión si la PC no tiene almacén seguro (Tarea 18)
 
 El diseño (§6) guarda el token de sesión en el almacén seguro del sistema (Windows Credential Manager, Llavero de macOS, Secret Service en Linux) y propone, como respaldo para un Arch mínimo sin Secret Service, "un archivo cifrado". El problema: para cifrar hace falta una llave, y si la llave vive en el mismo disco, quien copie la carpeta se lleva la llave y el archivo. Es seguridad aparente.
 *Ejemplo:* tu hermana instala GridFlow en un Arch sin escritorio completo. ¿Debe la app recordar su sesión?
@@ -75,7 +79,9 @@ El diseño (§6) guarda el token de sesión en el almacén seguro del sistema (W
 
 **Recomendación: B.** Es la única que no deja un secreto legible en disco. El costo (escribir la contraseña al abrir) solo lo paga quien no tiene almacén seguro. Esto cambia la propuesta del §6, por eso necesita tu aprobación.
 
-### D4 · Traducción de la app (Tareas 12, 17 y 18)
+**Decisión del dueño: B** (sin almacén seguro, la sesión no se guarda; reemplaza el "archivo cifrado" del §6).
+
+### D4 · Traducción de la app (Tareas 15, 20 y 21)
 
 - **A. `@tr()` de Slint con archivos gettext `.po` incluidos en el programa** y cambio de idioma en caliente (`select_bundled_translation`).
   - ✅ Los textos viven junto a la pantalla; Slint ya sabe traducirlos y cambiar de idioma sin reiniciar.
@@ -88,7 +94,9 @@ El diseño (§6) guarda el token de sesión en el almacén seguro del sistema (W
 
 **Recomendación: A.**
 
-### D5 · Pruebas de la interfaz (Tareas 16, 17, 20, 25 y 30)
+**Decisión del dueño: A.**
+
+### D5 · Pruebas de la interfaz (Tareas 19, 20, 23, 28 y 34)
 
 - **A. Pruebas sin ventana** con el backend de pruebas de Slint (`i-slint-backend-testing`), que maneja los flujos clave contra la API incrustada sobre SQLite, más pruebas unitarias de la lógica de cada pantalla.
   - ✅ Prueban lo que el usuario hace (llenar, pulsar, ver el resultado) y corren en CI sin pantalla.
@@ -101,7 +109,9 @@ El diseño (§6) guarda el token de sesión en el almacén seguro del sistema (W
 
 **Recomendación: A, con pocos flujos** (unos diez en total) para que todo el CI siga bajo 15 minutos.
 
-### D6 · Cómo se escriben los montos (Tareas 11 y 20–28)
+**Decisión del dueño: A.**
+
+### D6 · Cómo se escriben los montos (Tareas 14 y 23–31)
 
 *Ejemplo:* ¿"1,234.50" son mil doscientos treinta y cuatro pesos con cincuenta, o uno con veintitrés?
 
@@ -113,6 +123,8 @@ El diseño (§6) guarda el token de sesión en el almacén seguro del sistema (W
   - ❌ En español de México también se usa ".": cambiarlo confundiría justo a los usuarios reales.
 
 **Recomendación: A.**
+
+**Decisión del dueño: A**, en ambos idiomas. Comentario del dueño: quien quiera otro formato puede hacer su propio *fork*.
 
 ### D7 · Sankey con muchas categorías y etiquetas encimadas (Tareas 3 y 4)
 
@@ -131,6 +143,8 @@ Con 15 subcategorías de gasto, el Sankey se llena de franjas delgadas y sus eti
 
 **Recomendación: C**, con estos números: dentro de cada sección (ingresos, costo de ventas, gastos de operación), una categoría con **menos del 3 % de los ingresos** del periodo va a "Otros", y si aun así quedan **más de 8** nodos, se dejan las 7 mayores más "Otros". "Otros" solo se crea si junta **al menos 2** categorías. Mermas y Depreciación nunca se agrupan. Al pasar el mouse sobre "Otros", la app muestra cada categoría que contiene, y las tablas de los reportes siguen listando **todas** las categorías. Las etiquetas se acomodan para no encimarse; la que no cabe cerca de su nodo se oculta en el dibujo (se ve al pasar el mouse y en la tabla).
 
+**Decisión del dueño: C**, con exactamente las reglas propuestas (3 %, máximo 8 nodos, "Otros" con al menos 2, Mermas y Depreciación nunca se agrupan).
+
 ### D8 · `/docs` sin internet (Tarea 5)
 
 Hoy la página `/docs` (la documentación interactiva de la API) descarga su código de un CDN. Sin internet, en modo local, no carga.
@@ -147,7 +161,9 @@ Hoy la página `/docs` (la documentación interactiva de la API) descarga su có
 
 **Recomendación: B.** Es la única verificada que funciona sin internet y sin pasos manuales.
 
-### D9 · Meta de memoria de la app (Tarea 29)
+**Decisión del dueño: B** (Swagger UI incluido en el programa).
+
+### D9 · Meta de memoria de la app (Tarea 33)
 
 "Memoria" aquí es la RAM que el sistema le asigna a la app (RSS), medida con el tablero abierto y en reposo.
 
@@ -159,6 +175,8 @@ Hoy la página `/docs` (la documentación interactiva de la API) descarga su có
   - ❌ Sin meta no hay forma de decir "esto está mal".
 
 **Recomendación: B**, medida en Windows y en Linux. Generar un PDF sube la memoria un momento; la meta se mide en reposo.
+
+**Decisión del dueño: B** (≤ 150 MB en reposo). Comentario del dueño: optimizar lo más posible para intentar quedar por debajo; 150 MB sigue siendo el límite para detenerse y reportar (Tarea 33).
 
 ### Decisiones del agente (puedes vetarlas)
 
@@ -177,13 +195,21 @@ Son prácticas de seguridad o de bajo nivel que el plan ya aplica:
 11. **Fechas** se escriben como AAAA-MM-DD o se eligen en un calendario.
 12. **Dónde viven los archivos:** la base de datos local y las preferencias en las carpetas estándar del sistema (`directories`), mostradas en "Acerca de". `GRIDFLOW_DATA_DIR` permite otra carpeta (pruebas, USB).
 
-### Preguntas abiertas (no bloquean el plan)
+Las 1–12 no las vetaste. Las 13–17 son nuevas: salen de tus respuestas sobre respaldo, mudanza y sesiones, y también puedes vetarlas:
 
-- **Botón de respaldo en la app** (§9, propuesta): ¿en esta fase o en la 6? Hoy la API respalda el SQLite antes de migrar.
-- **Herramienta de migración SQLite → PostgreSQL** (§9): ¿en qué fase?
-- **Cambiar la contraseña propia** siendo capturista o lector: la API no lo permite hoy (solo un dueño cambia contraseñas). ¿Lo agregamos?
-- **Ver y cerrar sesiones de otros usuarios:** hoy cada quien ve las suyas; desactivar a un usuario cierra todas las suyas. ¿Basta?
-- **Tamaño mínimo de ventana:** propongo 1280 × 720.
+13. **El respaldo es solo para el dueño y solo para SQLite.** La API da el archivo completo de la base local, copiado "en línea" (una foto consistente aunque alguien esté registrando una venta en ese momento). En PostgreSQL la API responde que se use `pg_dump`, la herramienta estándar de PostgreSQL, y el README explica cómo (Tarea 8).
+14. **La mudanza a PostgreSQL es un comando de terminal y también un botón en la app (modo local).** El comando es `gridflow-api migrate-to-postgres`; el botón llama a la misma función de la API. Esto respeta el §5.1 ("la app nunca toca la base"): quien lee el SQLite y escribe en PostgreSQL es el código de la API, que en modo local ya corre dentro de la app; la pantalla solo pide la dirección y muestra el avance (Tareas 10 y 32).
+15. **La mudanza no copia las sesiones:** después de mudarse, cada usuario vuelve a iniciar sesión (con su misma contraseña). Así ningún token viejo sirve en el servidor nuevo.
+16. **La mudanza nunca modifica el archivo SQLite:** lo abre en solo lectura, saca antes un respaldo junto a él, y solo acepta una base PostgreSQL vacía de GridFlow. Si el SQLite viene de una versión anterior, primero hay que abrirlo una vez con esta versión de GridFlow (la app o la API lo actualizan con su respaldo automático); la herramienta no lo actualiza por su cuenta.
+17. **La dirección de PostgreSQL lleva contraseña:** el comando la acepta en `--postgres`, pero el README recomienda la variable `GRIDFLOW_TARGET_DATABASE_URL`, porque otros usuarios de la máquina pueden ver los argumentos de un programa en ejecución. Nunca se imprime la contraseña. En la app, la dirección no se guarda en ningún archivo.
+
+### Respuestas del dueño (2026-12-18)
+
+- **Q1 · Botón de respaldo en la app** (§9): **en esta fase** (Tareas 8, 12 y 32).
+- **Q2 · Herramienta de migración SQLite → PostgreSQL** (§9): **en esta fase si es factible**; si la copia no puede ser exacta, pasa a la Fase 5 (punto de paro en la Tarea 10).
+- **Q3 · Cambiar la contraseña propia** siendo capturista o lector: **no**. Solo el dueño cambia contraseñas; se queda como está, no se construye nada.
+- **Q4 · Ver y cerrar sesiones de otros usuarios:** **sí**, el dueño ve y cierra las sesiones de todos (Tareas 9, 12 y 32). Capturista y lector siguen viendo y cerrando solo las suyas.
+- **Tamaño mínimo de ventana:** 1280 × 720, aceptado.
 
 ## Global Constraints
 
@@ -200,15 +226,17 @@ Phases 1–3 Global Constraints all still apply (English code, comments, identif
 - **Accessibility and tests:** every button, input and list has an `accessible-label` (the UI tests find elements by it).
 - **Threads:** Slint runs on the main thread. One Tokio multi-thread runtime (2 workers) serves HTTP calls and the embedded API. Results return with `slint::invoke_from_event_loop`. The UI never blocks on I/O; every call shows a busy state and has a timeout (connect 5 s, request 30 s, PDF/PNG 120 s).
 - **Secrets:** the session token and the Banxico token live only in the OS secret store, or in memory (D3-B). They never go to the preferences file or the logs.
+- **Backup and migration are exact:** the backup is an online SQLite copy (`VACUUM INTO`, one read transaction), so it is a consistent snapshot even while other requests write. The SQLite → PostgreSQL migration opens the source read-only, never changes it, copies everything but sessions in one PostgreSQL transaction (all or nothing) and proves the copy: equal row counts, every row read back equal to the source, and the nine JSON reports equal on both engines for every year with data. A value that would change on the way (a type with no exact counterpart) stops the migration with an error; it is never rounded or guessed.
 - **Tests:** E2E/UI test files carry no comments and never sleep for a fixed time (poll with a timeout). UI tests live in one test target (`crates/desktop/tests/ui.rs` + `tests/ui/*.rs`) to limit link time. The whole `cargo test --workspace` stays under 15 minutes in CI (target 10).
 
 ## Review Focus
 
-1. **A remote server that is unreachable, slow, plain HTTP, or not GridFlow** (wrong URL, a web page, a TLS error) → a clear message within the timeout, the app stays responsive and lets the user fix the URL; a plain `http://` non-loopback URL is refused before any request. Tests in Tasks 8 and 16.
-2. **A session that ends while the app is open** (expired, revoked from another session, the user deactivated, or the owner resetting their own password) → the next call returns the user to the login screen with a message, the mode is kept, and the stale token is deleted from the secret store. Tests in Tasks 8, 17 and 28.
-3. **Amounts typed the way people really type them:** `" 1234 "`, `"$1,234.5"`, `"1.234,56"`, `"1,23"`, `"-5"` where negatives are not allowed, three decimals for MXN, zero decimals for JPY, 20 digits → each accepted exactly or refused with a field message; no float anywhere. Tests in Task 11.
-4. **Local data in odd places or states:** a data folder with spaces and accents (`C:\Users\José Pérez\…`), a read-only folder, a second copy of the app on the same folder, a database written by a newer GridFlow → a readable error or a working app, never a corrupted file. Tests in Tasks 13 and 14.
-5. **Crowded or hostile content on screen:** 15 expense categories, 200-character names, emoji, a loss month, an empty month → the Sankey groups small categories, visible labels never overlap and stay inside the canvas, and hover still names every grouped category. Tests in Tasks 3, 4 and 25.
+1. **A remote server that is unreachable, slow, plain HTTP, or not GridFlow** (wrong URL, a web page, a TLS error) → a clear message within the timeout, the app stays responsive and lets the user fix the URL; a plain `http://` non-loopback URL is refused before any request. Tests in Tasks 11 and 19.
+2. **A session that ends while the app is open** (expired, revoked from another session, the user deactivated, or the owner resetting their own password) → the next call returns the user to the login screen with a message, the mode is kept, and the stale token is deleted from the secret store. Tests in Tasks 11, 20, 31 and 32.
+3. **Amounts typed the way people really type them:** `" 1234 "`, `"$1,234.5"`, `"1.234,56"`, `"1,23"`, `"-5"` where negatives are not allowed, three decimals for MXN, zero decimals for JPY, 20 digits → each accepted exactly or refused with a field message; no float anywhere. Tests in Task 14.
+4. **Local data in odd places or states:** a data folder with spaces and accents (`C:\Users\José Pérez\…`), a read-only folder, a second copy of the app on the same folder, a database written by a newer GridFlow → a readable error or a working app, never a corrupted file. Tests in Tasks 16 and 17.
+5. **Crowded or hostile content on screen:** 15 expense categories, 200-character names, emoji, a loss month, an empty month → the Sankey groups small categories, visible labels never overlap and stay inside the canvas, and hover still names every grouped category. Tests in Tasks 3, 4 and 28.
+6. **Backup and migration never lose or bend data:** a backup taken while sales are being posted opens, passes `PRAGMA integrity_check` and has a balanced journal; a migrated database gives byte-equal report JSON on both engines; a non-empty target, an outdated source, or a value with no exact PostgreSQL counterpart is refused before anything is committed, and the SQLite file is byte-identical afterwards. Only owners can download a backup or see and close other users' sessions; a non-owner learns nothing about other sessions (`403` on the owner routes, `404` on another user's session id). Tests in Tasks 8, 9, 10 and 32.
 
 ---
 
@@ -225,7 +253,16 @@ crates/api/src/
   routes/business_profile.rs  # no-store on the logo (M3)
   openapi.rs             # Swagger UI vendored at /docs (D8)
   routes/*.rs, ops/*.rs  # wire types gain the other serde direction (D2)
-crates/store*/           # 0011_vat_rates.sql, BusinessSettings.vat_rates_bp; SqliteStore::open_file
+  routes/backup.rs       # GET /backup, owner only, SQLite online copy (§9)
+  routes/sessions.rs     # GET /sessions, DELETE /sessions/{id}, owner only (Q4)
+  migrate.rs             # sqlite_to_postgres, MigrationSummary, MigrateError (Q2)
+  routes/reports/bundle.rs  # the nine JSON reports as values, for the migration check
+  cli.rs                 # + migrate-to-postgres
+crates/store/src/transfer.rs     # TABLES (copy order), Cell, TableRows (Q2)
+crates/store-sqlite/src/transfer.rs  # read-only open, table reads
+crates/store-postgres/src/transfer.rs  # emptiness check, batched inserts, read-back
+crates/store*/           # 0011_vat_rates.sql, BusinessSettings.vat_rates_bp; SqliteStore::open_file;
+                         # Store::backup_to, list_all_sessions, revoke_any_session
 crates/client/           # gridflow-client (D2)
   src/{lib,error,url,version,auth,catalog,admin,ops,reports}.rs
   tests/{common/mod.rs,auth.rs,endpoints.rs,reports.rs}
@@ -234,7 +271,7 @@ crates/desktop/          # gridflow-desktop, binary `gridflow`
   ui/app.slint           # AppWindow: screen switcher
   ui/theme.slint, ui/messages.slint (global Messages), ui/help.slint
   ui/widgets/{money_field,date_field,data_table,toast,help_button,sankey}.slint
-  ui/screens/{mode,setup,login,incompatible,shell,dashboard,catalogs,documents,settlements,assets,operations,reports,settings,users,about}.slint
+  ui/screens/{mode,setup,login,incompatible,shell,dashboard,catalogs,documents,settlements,assets,operations,reports,settings,users,maintenance,about}.slint
   lang/es/LC_MESSAGES/gridflow-desktop.po
   src/main.rs, src/lib.rs
   src/paths.rs           # AppPaths, InstanceLock
@@ -244,7 +281,7 @@ crates/desktop/          # gridflow-desktop, binary `gridflow`
   src/bridge.rs          # Runtime handle, spawn_ui
   src/files.rs           # FilePicker, RfdPicker, FakePicker
   src/sankey_view.rs     # SankeyScene from the income-statement JSON
-  src/controller/{mod,startup,catalogs,documents,settlements,assets,operations,dashboard,reports,settings,users}.rs
+  src/controller/{mod,startup,catalogs,documents,settlements,assets,operations,dashboard,reports,settings,users,maintenance}.rs
   tests/ui.rs + tests/ui/{common,startup,shell,sale,dashboard,scenario}.rs
   tests/controllers.rs + tests/controllers/*.rs
 docker/ci.Dockerfile     # rust image + the Linux packages Slint needs
@@ -264,8 +301,13 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
 
 **Interfaces:** none (docs).
 
-- [ ] **Step 1:** Append to spec §18 a block headed `**2026-12-18, al aprobar el plan de la Fase 4** [Decisión del dueño]:`, numbered from 21, one item per answered D1–D9 (choice + one line on what was discarded and why), one item for the agent decisions the owner did not veto (list them by number), and the owner's answers to the open questions, if any. D3's item states that it replaces the "archivo cifrado" fallback of §6.
-- [ ] **Step 2:** ROADMAP: Phase 4 row → plan link, 🔄, `0/30 tareas`. Add a "Fase 4 — detalle" table (T1–T30, one Spanish line each). In "Decisiones pendientes del dueño", mark the `/docs` row as decided (D8) and add the D1–D9 status row.
+- [ ] **Step 1:** Append to spec §18 a block headed `**2026-12-18, al aprobar el plan de la Fase 4** [Decisión del dueño]:`, numbered from 21, in Spanish:
+  - one item per D1–D9 with the owner's choice and one line on what was discarded and why: D1-A, D2-B, D3-B, D4-A, D5-A, D6-A (with the owner's remark that another format belongs in a fork), D7-C with its exact numbers, D8-B, D9-B (≤ 150 MB idle, with the owner's instruction to optimise as far as possible below it);
+  - D3's item states that it **replaces** the "archivo cifrado" fallback of §6 (without a secure store the session is not kept);
+  - one item for the agent decisions the owner did not veto, listed by number (1–17, minus any of 13–17 the owner vetoes before this task runs), naming the new ones in a few words: 13 backup owner-only and SQLite-only (`pg_dump` for PostgreSQL), 14 migration as a command and an app action that calls the API's code (consistent with §5.1), 15 sessions not migrated, 16 source never modified and must already be on the current schema, 17 the PostgreSQL URL preferably from `GRIDFLOW_TARGET_DATABASE_URL`;
+  - the answers to the open questions: Q1 the backup button and export endpoint are built in Phase 4; Q2 the SQLite → PostgreSQL tool is built in Phase 4 if the copy can be exact, otherwise in Phase 5; Q3 only the owner changes passwords (capturista and lector cannot change their own; nothing is built); Q4 the owner sees and closes every user's sessions; the minimum window size is 1280 × 720;
+  - in §9, the two `[Propuesta]` marks of "Herramienta de migración" and "Respaldos" become `[Decisión del dueño: Fase 4, §18 punto N]` with the item number of Q1/Q2. In §6, the "archivo cifrado" sentence gets `[Reemplazado: §18 punto N]` with D3's item number (the text stays, the mark points to the decision).
+- [ ] **Step 2:** ROADMAP: Phase 4 row → plan link, 🔄, `0/34 tareas`. Add a "Fase 4 — detalle" table (T1–T34, one Spanish line each). In "Decisiones pendientes del dueño", mark the `/docs` row as decided (D8), add the D1–D9 status row as approved, and mark the backup and migration rows (if present) as decided for Phase 4.
 - [ ] **Step 3:** Commit `docs: record owner decisions and plan phase 4`.
 
 ---
@@ -389,9 +431,83 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
 
 ---
 
+### Task 8: Backup export (§9, Q1)
+
+**Files:**
+- Create: `crates/api/src/routes/backup.rs`, `crates/api/tests/backup.rs`
+- Modify: `crates/store/src/lib.rs` (`Store::backup_to`, `StoreError::Unsupported`), `crates/store/src/contract.rs`, `crates/store-sqlite/src/{lib,backup}.rs`, `crates/store-postgres/src/lib.rs`, `crates/api/src/error.rs` (`BackupNotSupported`), `crates/api/src/routes/mod.rs`, `crates/api/src/openapi.rs` (tag `backup`: "A full copy of a SQLite database, for owners only"), `crates/api/Cargo.toml` (`tokio-util` `io` for `ReaderStream`, `tempfile` in normal deps, if missing), `README.md`, `README.es.md` (backups: the button, the endpoint, and `pg_dump -Fc` for PostgreSQL)
+- Test: `crates/api/tests/backup.rs`; contract; unit tests in `backup.rs`
+
+**Interfaces:**
+- Consumes: the pre-migration backup of `crates/store-sqlite/src/backup.rs` (its `VACUUM INTO` code is factored out and reused, not copied); `OwnerOnly`; `ReportQuery.lang`'s `Lang` and the settings' `report_language` for the file name.
+- Produces:
+  - `gridflow_store_sqlite::backup::vacuum_into(pool: &SqlitePool, target: &Path) -> Result<(), StoreError>`: refuses a target that exists, runs `VACUUM INTO ?`, removes a partial file on failure. `backup_before_migrating` calls it (its behaviour and tests are unchanged).
+  - `StoreError::Unsupported(&'static str)` (`"unsupported: {0}"`).
+  - `Store::backup_to(&self, target: &Path) -> Result<(), StoreError>`: SQLite → `vacuum_into` (a consistent snapshot even while other connections write; works for `in_memory` too); PostgreSQL → `Err(StoreError::Unsupported("backup"))`.
+  - `GET /api/v1/backup?lang=es|en` (`routes::backup::download_backup`, tag `backup`, owner only through `OwnerOnly`, so a bookkeeper or viewer gets `403 forbidden` first). Creates a `tempfile::TempDir`, calls `backup_to(<dir>/backup.db)`, and streams the file (`tokio_util::io::ReaderStream`, never read whole into memory); the temp dir is removed when the body ends or the client goes away. Headers: `Content-Type: application/octet-stream`, `Content-Disposition: attachment; filename="gridflow-respaldo-YYYY-MM-DD.db"` (es) / `"gridflow-backup-YYYY-MM-DD.db"` (en), language from `lang` else the settings' `report_language` (as the PDF names), date = `state.clock` today; `Cache-Control: no-store`.
+  - `pub fn backup_file_name(lang: Lang, date: NaiveDate) -> String` in `routes::backup`, re-exported as `gridflow_api::backup_file_name` (the app uses it to suggest the name in the save dialog).
+  - `ApiError::BackupNotSupported` → `409`, code `backup_not_supported`, message `"this server keeps its data in PostgreSQL; back it up with pg_dump (see the README)"`. OpenAPI lists 200 (`application/octet-stream`), 401, 403, 409 (`not_initialized`, `backup_not_supported`), 422, 500.
+
+- [ ] **Step 1: Write the failing tests:** unit `vacuum_into_refuses_an_existing_target` and `vacuum_into_copies_a_file_database`; contract `backup_to_copies_or_is_unsupported` (SQLite: the copy opens and holds the settings; PostgreSQL: `Unsupported("backup")`); API (`engines()`) `owner_downloads_backup` (SQLite: after a sale, the body starts with `SQLite format 3\0`, written to a temp file and opened with `SqliteStore::connect_existing` it lists the sale; headers as above, `es` name by default and `en` with `lang=en`; PostgreSQL: `409 backup_not_supported`); `backup_is_owner_only` (bookkeeper and viewer → 403; no token → 401); `backup_while_writing_is_consistent` (SQLite file store: 20 sales posted concurrently with 3 backup downloads; each downloaded file passes `PRAGMA integrity_check` = `ok`, its journal is balanced (sum of debits = sum of credits) and every operation in it has its journal entry); `backup_leaves_no_temp_files` (the temp dir is gone after the response is read).
+- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` (PG URL set) → pass.
+- [ ] **Step 5:** Commit `feat(api): owner backup download for sqlite`.
+
+---
+
+### Task 9: Owner sees and closes every session (Q4)
+
+**Files:**
+- Create: `crates/api/src/routes/sessions.rs`, `crates/api/tests/sessions_admin.rs`
+- Modify: `crates/store/src/{lib,contract}.rs`, `crates/store-sqlite/src/lib.rs`, `crates/store-postgres/src/lib.rs` (+ `.sqlx` of both), `crates/api/src/routes/mod.rs`, `crates/api/src/openapi.rs` (tag `sessions`: "Every user's active sessions, for owners only")
+
+**Interfaces:**
+- Consumes: `OwnerOnly`, `AuthUser.session_id`; `Store::{list_sessions, revoke_session}` (unchanged).
+- Produces:
+  - `Store::list_all_sessions(&self, now: DateTime<Utc>) -> Result<Vec<(Session, User)>, StoreError>`: every session that is neither revoked nor expired at `now`, with its user, ordered by `last_seen_at` descending then `id`.
+  - `Store::revoke_any_session(&self, session_id: Uuid) -> Result<(), StoreError>`: revokes the session whoever owns it; an unknown id → `NotFound`; an already revoked one succeeds (as `revoke_session`).
+  - `GET /api/v1/sessions` (owner only) → `AllSessionsResponse { sessions: Vec<UserSessionDto> }`, `UserSessionDto { id: Uuid, user_id: Uuid, username: String, display_name: String, role: Role, created_at, expires_at, last_seen_at, user_agent: Option<String>, current: bool }` (`current` = the caller's own session); `Cache-Control: no-store`. Both types `Serialize + Deserialize` (Task 7 rule).
+  - `DELETE /api/v1/sessions/{id}` (owner only) → `204`; unknown → `404 not_found`. An owner may close their own current session this way (the next call is `401`).
+  - Unchanged and re-tested: `GET /auth/sessions` and `DELETE /auth/sessions/{id}` stay "own sessions only" for every role; another user's session id there → `404 not_found` (no leak). A bookkeeper or viewer on `/sessions` → `403 forbidden` before the path is read.
+  - No change to `Role`, password rules or `PUT /users/{id}/password`: only owners change passwords (Q3).
+
+- [ ] **Step 1: Write the failing tests:** contract `list_all_sessions_spans_users` (two users, three sessions, one revoked, one expired → the live ones with their users) and `revoke_any_session_rules` (another user's session → revoked; unknown → `NotFound`; twice → ok); API (`engines()`) `owner_lists_every_session` (owner, bookkeeper and viewer logged in → three rows with usernames and roles, the owner's `current: true`, header `no-store`); `owner_closes_another_users_session` (the bookkeeper's token → `401` afterwards, the bookkeeper's other session still works); `owner_closing_own_current_session_logs_out`; `non_owner_cannot_use_owner_session_routes` (bookkeeper and viewer: `GET /sessions` and `DELETE /sessions/{id}` → 403); `non_owner_cannot_revoke_another_users_session` (bookkeeper `DELETE /auth/sessions/{owner session id}` → 404, the owner's session still works); `unknown_session_is_404`.
+- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` (PG URL set) → pass; `bash scripts/sqlx-check.sh`.
+- [ ] **Step 5:** Commit `feat(api): owners list and revoke every session`.
+
+---
+
+### Task 10: SQLite → PostgreSQL migration tool (§9, Q2)
+
+> **STOP POINT.** If the copy cannot be made exact (a column whose SQLite value has no exact PostgreSQL counterpart, a schema difference between the engines, a self-reference that cannot be ordered, or report JSON that differs after the copy for a reason that is not a bug in this task), stop and report to the owner with the table, column and example value. The tool then moves to Phase 5: this task's branch is not merged, Task 32 drops its migration part, and the ROADMAP says so.
+
+**Files:**
+- Create: `crates/store/src/transfer.rs`, `crates/store-sqlite/src/transfer.rs`, `crates/store-postgres/src/transfer.rs`, `crates/api/src/migrate.rs`, `crates/api/src/routes/reports/bundle.rs`, `crates/api/tests/migrate.rs`
+- Modify: `crates/store/src/lib.rs`, `crates/store-sqlite/src/lib.rs` (`open_read_only`), `crates/store-postgres/src/lib.rs`, `crates/api/src/{lib,cli,main}.rs`, `crates/api/src/routes/reports.rs` (the `bundle` child module), `README.md`, `README.es.md` (moving from local to a server)
+- Test: `crates/api/tests/migrate.rs`; unit tests in `cli.rs`, `transfer.rs` of each store
+
+**Interfaces:**
+- Consumes: `backup::vacuum_into` (Task 8); `PgStore::connect` (runs the migrations); `config::redact_url_password`; the report builders behind the nine JSON handlers; `tests/scenario_quarter_reports.rs` helpers (moved into `tests/common/scenario.rs` if needed, unchanged).
+- Produces:
+  - `gridflow_store::transfer`: `pub const TABLES: &[&str]` — every GridFlow table except `sessions` and `_sqlx_migrations`, in foreign-key order: `settings, users, business_profile, business_logo, categories, contacts, money_accounts, products, journal_entries, journal_lines, operations, operation_lines, inventory_layers, inventory_consumptions, serial_items, serial_movements, open_items, settlements, money_movements, fixed_assets, cost_adjustments` (the test below is the authority on the order); `pub enum Cell { Null, Integer(i64), Real(f64), Text(String), Blob(Vec<u8>) }` (SQLite's storage classes; `Real` exists only to be refused); `pub struct TableRows { pub table: &'static str, pub columns: Vec<String>, pub rows: Vec<Vec<Cell>> }`.
+  - `SqliteStore::open_read_only(path: &Path) -> Result<SqliteStore, StoreError>`: `SqliteConnectOptions::new().filename(path).read_only(true)`, foreign keys on, no `create_if_missing`, **no** migrations and **no** pre-migration backup; a missing file → `NotFound`. `gridflow_store_sqlite::transfer::read_all(store: &SqliteStore) -> Result<Vec<TableRows>, StoreError>`: one read transaction for every table (a consistent snapshot even if the server is running), rows in `rowid` order (insertion order, so a row's references to its own table point to rows already read), columns by name.
+  - `gridflow_store_postgres::transfer`: `pub enum TargetState { Fresh, EmptyGridFlow, NotEmpty }` and `pub async fn probe(url: &str) -> Result<TargetState, StoreError>` (a plain connection that runs no migration: no `_sqlx_migrations` table → `Fresh`; GridFlow tables present but no row in any `TABLES` table nor in `sessions` → `EmptyGridFlow`; else `NotEmpty`); `pub async fn column_types(store: &PgStore, table: &str) -> Result<Vec<(String, String)>, StoreError>` (from `information_schema.columns`); `pub async fn copy_all(store: &PgStore, tables: &[TableRows], progress: &(dyn Fn(&'static str, usize) + Send + Sync)) -> Result<(), StoreError>`: one transaction; each cell converted by the target column type with no rounding — `uuid` ← `Text` parsed as a UUID, `timestamp with time zone` ← `Text` in the SQLite store's fixed format, `date` ← `Text` `YYYY-MM-DD`, `boolean` ← `Integer` 0/1, `bigint`/`integer` ← `Integer` (range-checked), `text` ← `Text`, `bytea` ← `Blob`, any column ← `Null` when nullable; any other pair (a `Real`, text in an integer column, an out-of-range integer) → `StoreError::Invalid("cannot copy <table>.<column> exactly: <found>")` and nothing is committed; batched multi-row `INSERT`s (at most 60 000 bind parameters each); after the inserts, every sequence of the schema is set past its column's maximum (`setval`; GridFlow has none today because every id is a UUID, and the step asserts that); `pub async fn read_all(store: &PgStore) -> Result<Vec<TableRows>, StoreError>` (read-back in the SQLite representation: UUIDs hyphenated lowercase, timestamps in the SQLite format, booleans 0/1), ordered by primary key, for the comparison.
+  - `routes::reports::bundle::json_reports(state: &AppState, query: ReportQuery) -> Result<BTreeMap<&'static str, serde_json::Value>, ApiError>`: the nine JSON reports (`income_statement`, `expenses`, `sales`, `vat`, `inventory`, `receivables`, `payables`, `money_accounts`, `fixed_assets`) built by the same code the handlers use (`Prepared::new` + one snapshot per report), serialised to values. No route.
+  - `gridflow_api::migrate`:
+    - `pub struct MigrationSummary { pub source: PathBuf, pub source_backup: PathBuf, pub target: String /* URL, password redacted */, pub schema_version: i64, pub tables: Vec<(String, u64)>, pub sessions_skipped: u64, pub years_checked: Vec<i32> }` with `impl Display` (the printed summary, English).
+    - `pub enum MigrateProgress { BackingUp, PreparingTarget, Copying { table: &'static str, rows: usize, done_tables: usize, total_tables: usize }, Verifying, Done }`.
+    - `pub enum MigrateError { SourceMissing, SourceNotInitialized, SourceSchema { found: i64, expected: i64 }, NotPostgres, TargetNotEmpty, Inexact(String), Mismatch(String), Source(String), Target(String), Backup(String) }` with `code(&self) -> &'static str` (`source_missing`, `source_not_initialized`, `source_schema`, `not_postgres`, `target_not_empty`, `inexact`, `mismatch`, …) and `Display` messages in English that never contain the URL's password. `SourceSchema` says: "open this database once with this version of GridFlow (the app or gridflow-api), which upgrades it after a backup, then run the migration again".
+    - `pub async fn sqlite_to_postgres(sqlite_path: &Path, pg_url: &str, progress: &(dyn Fn(MigrateProgress) + Send + Sync)) -> Result<MigrationSummary, MigrateError>`. Order: (1) `pg_url` must start with `postgres:`/`postgresql:` → else `NotPostgres`; (2) open the source read-only; it must be initialized and its `schema_version()` must equal the binary's latest migration (`gridflow_store_sqlite::LATEST_SCHEMA_VERSION`, a new `pub const` checked against the migrator by a unit test) → else `SourceSchema` (the source is never migrated by this tool); (3) back the source up with `vacuum_into` to `<file>.backup-before-postgres-<YYYYMMDDTHHMMSSZ>.db` next to it; (4) `probe(pg_url)`: `NotEmpty` → `TargetNotEmpty` before anything is written to the target; then `PgStore::connect(pg_url)` (creates or completes the schema); check that both engines have the same column names per table → else `Inexact`; (5) `read_all` from SQLite, `copy_all` to PostgreSQL (sessions are counted, not copied); (6) verify: row counts per table equal; PostgreSQL `read_all` equals the SQLite rows table by table (sorted by primary key) → else `Mismatch`; then, with two `AppState`s (one per store, `FixedClock` = today), `json_reports` with `period=year`, `compare=none`, `lang=es` for every fiscal year from the first to the last journal entry date are equal as `serde_json::Value` → else `Mismatch("<report> <year>")`. A `Mismatch` after the commit leaves the data in PostgreSQL: the message says the target must be emptied before trying again and the SQLite file is still the one to use.
+  - CLI: `gridflow-api migrate-to-postgres --sqlite <FILE> [--postgres <URL>]`; without `--postgres`, the URL comes from `GRIDFLOW_TARGET_DATABASE_URL` (agent decision 17); neither → usage error. `Command::MigrateToPostgres { sqlite: PathBuf, postgres: Option<String> }`; `UsageError::{MissingSqlite, MissingTarget}`. It prints the progress to stderr and the `MigrationSummary` to stdout, and says sessions were not copied ("every user signs in again with the same password"). `USAGE` documents it.
+
+- [ ] **Step 1: Write the failing tests:** unit `tables_follow_foreign_keys` (PostgreSQL, gated like the other PG tests: every foreign key of the migrated schema points to a table earlier in `TABLES` or to its own table, and `TABLES` plus `sessions` is exactly the set of GridFlow tables in both engines); `cells_convert_exactly` (each supported pair; `Real`, `"12a"` into `bigint`, `i64::MAX` into `integer` → `Invalid`); `latest_schema_version_matches_the_migrator`; cli `parse_migrate_args` (flags in either order, missing `--sqlite`, unknown flag, env fallback). API (`crates/api/tests/migrate.rs`; the PostgreSQL ones skip like `engines()` without `GRIDFLOW_TEST_PG_URL` and fail with `GRIDFLOW_REQUIRE_PG=1`): `migrated_reports_are_identical` (the quarter scenario of `scenario_quarter_reports.rs` on a SQLite file plus a logo and a closed period → migrate into a fresh database → the summary counts equal per table, `sessions_skipped` > 0, and an API over the PostgreSQL database answers the nine JSON reports for the scenario's periods with bodies equal to the SQLite API's; the owner logs in there with the same password); `source_file_is_untouched` (SHA-256 of the SQLite file and its `-wal` before and after are equal; the `backup-before-postgres` file exists and opens); `target_not_empty_is_refused` (a migrated target with one user → `TargetNotEmpty`; its rows and `_sqlx_migrations` are unchanged); `outdated_source_is_refused` (a SQLite file migrated only to 10 → `SourceSchema { found: 10, expected: 11 }`, file unchanged); `inexact_value_rolls_back` (a SQLite file with a text value forced into an integer column via a raw connection → `Inexact`, `probe` still answers `EmptyGridFlow`); `not_postgres_is_refused`; `password_never_printed` (the summary and every error `Display` of a run with `postgres://u:secret@…` do not contain `secret`).
+- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` (PG URL set) → pass. Run the CLI once by hand against the Docker PostgreSQL with the Task 33 demo database if it exists, else the scenario file, and paste the summary (password redacted) in the PR.
+- [ ] **Step 5:** Commit `feat(api): sqlite to postgresql migration tool`.
+
+---
+
 ## Part B — The client crate (D2)
 
-### Task 8: Client core: errors, URL rule, version check, auth
+### Task 11: Client core: errors, URL rule, version check, auth
 
 **Files:**
 - Create: `crates/client/Cargo.toml`, `crates/client/src/{lib,error,url,version,auth}.rs`, `crates/client/tests/common/mod.rs`, `crates/client/tests/auth.rs`
@@ -413,33 +529,34 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
 
 ---
 
-### Task 9: Client: catalogs, operations, settings and users
+### Task 12: Client: catalogs, operations, settings and users
 
 **Files:**
 - Create: `crates/client/src/{catalog,admin,ops}.rs`, `crates/client/tests/endpoints.rs`
 
 **Interfaces:**
-- Consumes: Task 8.
+- Consumes: Task 11; Tasks 8 and 9 (backup and session routes).
 - Produces (`impl ApiClient`, one method per route, the API's own request and response types):
   - `catalog.rs`: `categories()`, `create_category(&CreateCategoryRequest)`, `update_category(Uuid, &UpdateCategoryRequest)`; the same three for contacts and money accounts; `products()`, `create_product`, `update_product`, `serials(Uuid, &SerialsQuery) -> SerialsResponse`.
   - `admin.rs`: `settings() -> SettingsDto`, `update_settings(&UpdateSettingsRequest) -> SettingsDto`, `business_profile() -> BusinessProfileDto`, `update_business_profile(&UpdateBusinessProfileRequest)`, `logo() -> Option<LogoFile { media_type: String, bytes: Vec<u8> }>` (404 → `None`), `put_logo(media_type: &str, bytes: Vec<u8>)`, `delete_logo()`, `users()`, `create_user`, `update_user(Uuid, &UpdateUserRequest)`, `set_password(Uuid, &SetPasswordRequest)`, `close_period(&ClosePeriodRequest) -> ClosePeriodResponse`.
+  - `admin.rs`, owner tools (Tasks 8 and 9): `all_sessions() -> AllSessionsResponse` (`GET /sessions`), `revoke_any_session(id: Uuid) -> Result<(), ClientError>` (`DELETE /sessions/{id}`), and `backup(lang: Option<Lang>, dest: &Path) -> Result<BackupSaved, ClientError>` with `pub struct BackupSaved { pub file_name: String, pub bytes: u64 }`: streams the body to `<dest>.part` chunk by chunk (never the whole file in memory), renames it to `dest` when complete and removes the `.part` on any error; timeout 600 s; `409 backup_not_supported` stays `Api { status: 409, code: "backup_not_supported", .. }` so the app can show the `pg_dump` text.
   - `ops.rs` (each posting returns `PostedOperationResponse`): `purchase`, `sale`, `customer_return`, `supplier_return`, `sale_discount`, `purchase_discount`, `expense`, `inventory_adjustment`, `fixed_asset(&AssetPurchaseRequest)`, `collection(&SettlementRequest)`, `payment`, `transfer`, `owner_contribution`, `owner_withdrawal`, `opening`, `cancel_operation(Uuid, &CancelRequest)`; plus `fixed_assets() -> FixedAssetsResponse`, `dispose_fixed_asset(Uuid, &DisposalRequest) -> DisposalResponse`, `operations(&OperationsQuery) -> OperationsResponse`, `operation(Uuid) -> OperationResponse`, `open_items(&OpenItemsQuery) -> OpenItemsResponse`, `suggested_rate(&SuggestedRateQuery) -> SuggestedRateResponse`.
 
-- [ ] **Step 1: Write the failing tests** (one shared server per test, SQLite): `catalog_round_trip` (create and update one of each; list shows them); `credit_sale_then_collection` (product, purchase, credit sale, `open_items(receivable, open)` has it, collection clears it); `cancel_and_list_operations_pages` (`limit` 2 over 5 operations walks `next_cursor` to the end); `settings_and_logo` (PATCH `vat_rates_bp`; PNG logo put, get, delete → `None`); `users_and_password_reset` (create a bookkeeper, reset their password, old token → `Unauthenticated`); `conflict_codes_reach_the_caller` (sale without stock → `Api { status: 409, code: "insufficient_stock" }`).
+- [ ] **Step 1: Write the failing tests** (one shared server per test, SQLite): `catalog_round_trip` (create and update one of each; list shows them); `credit_sale_then_collection` (product, purchase, credit sale, `open_items(receivable, open)` has it, collection clears it); `cancel_and_list_operations_pages` (`limit` 2 over 5 operations walks `next_cursor` to the end); `settings_and_logo` (PATCH `vat_rates_bp`; PNG logo put, get, delete → `None`); `users_and_password_reset` (create a bookkeeper, reset their password, old token → `Unauthenticated`); `owner_lists_and_closes_any_session` (owner and bookkeeper logged in; `all_sessions` has both; `revoke_any_session` on the bookkeeper's → their client gets `Unauthenticated`); `bookkeeper_gets_forbidden_on_owner_tools` (`all_sessions`, `revoke_any_session`, `backup` → `Api { status: 403, code: "forbidden" }`, no file written); `backup_streams_to_a_file` (the saved file starts with `SQLite format 3\0`, `file_name` is `gridflow-respaldo-<today>.db`, no `.part` left); `conflict_codes_reach_the_caller` (sale without stock → `Api { status: 409, code: "insufficient_stock" }`).
 - [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
 - [ ] **Step 5:** Commit `feat(client): catalog, operation, settings and user endpoints`.
 
 ---
 
-### Task 10: Client: reports and downloads
+### Task 13: Client: reports and downloads
 
 **Files:**
 - Create: `crates/client/src/reports.rs`, `crates/client/tests/reports.rs`
 
 **Interfaces:**
-- Consumes: Task 8; report types of `routes/reports.rs`; `ReportQuery`.
+- Consumes: Task 11; report types of `routes/reports.rs`; `ReportQuery`.
 - Produces:
-  - `tests/common::spawn_api_with(limiter: RenderLimiter) -> TestServer` (Task 8's helper with a chosen limiter).
+  - `tests/common::spawn_api_with(limiter: RenderLimiter) -> TestServer` (Task 11's helper with a chosen limiter).
   - JSON: `income_statement(&ReportQuery) -> IncomeStatementReport`, `expenses_report -> ExpensesReport`, `sales_report -> SalesReport`, `vat_report -> VatReport`, `inventory_report -> InventoryReport`, `receivables_report` / `payables_report -> OpenItemsReport`, `money_accounts_report -> MoneyAccountsReport`, `fixed_assets_report -> FixedAssetsReport`.
   - `pub enum ReportFile { IncomeStatement, Expenses, Sales, Inventory, Vat, Receivables, Payables, MoneyAccounts, FixedAssets, Package }` with `pdf_path(self) -> &'static str`.
   - `pub struct Download { pub file_name: String, pub media_type: String, pub bytes: Vec<u8> }`; `download_pdf(ReportFile, &ReportQuery) -> Download` and `sankey_png(&ReportQuery, scale: u32) -> Download` (timeout 120 s; `file_name` from `Content-Disposition`, else `"<report>.pdf"`/`"sankey.png"`); `503` → `Busy { retry_after }`.
@@ -452,7 +569,7 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
 
 ## Part C — Desktop foundations
 
-### Task 11: Amount text in core (D6)
+### Task 14: Amount text in core (D6)
 
 **Files:**
 - Create: `crates/core/src/amount_text.rs`
@@ -472,7 +589,7 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
 
 ---
 
-### Task 12: Desktop crate skeleton, renderer, fonts, About, translations and Linux CI (D1, D4)
+### Task 15: Desktop crate skeleton, renderer, fonts, About, translations and Linux CI (D1, D4)
 
 **Files:**
 - Create: `crates/desktop/{Cargo.toml,build.rs}`, `crates/desktop/src/{main,lib}.rs`, `crates/desktop/ui/{app,theme,messages}.slint`, `crates/desktop/ui/screens/about.slint`, `crates/desktop/lang/es/LC_MESSAGES/gridflow-desktop.po`, `crates/desktop/tests/{ui.rs,ui/common.rs,ui/about.rs}`, `crates/desktop/tests/i18n.rs`, `scripts/linux-deps.sh`, `docker/ci.Dockerfile`
@@ -484,6 +601,7 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
   - `build.rs`: `slint_build::compile_with_config("ui/app.slint", CompilerConfiguration::new().with_bundled_translations("lang"))`.
   - `ui/theme.slint`: `import "../../../assets/fonts/Inter-Regular.ttf"` (and the other three weights); `export global Theme` with the fixed colours, spacing and `brand-primary/secondary/accent` (in-out, set from the business profile).
   - `ui/messages.slint`: `export global Messages { pure public function error-text(code: string, fallback: string) -> string; pure public function warning-text(code: string, fallback: string) -> string; }` (starts with the codes `network`, `timeout`, `server_busy`, `unauthenticated`, `forbidden`; later tasks add theirs).
+  - `ui/app.slint`: `AppWindow` with `min-width: 1280px; min-height: 720px` (the minimum window size the owner accepted).
   - `ui/screens/about.slint`: `AboutWindow` with the app name, version, the data and preferences folders, the licences line, and `AboutSlint {}` (§11).
   - `pub fn renderer_choice(software_pref: bool, env: Option<&str>) -> RendererChoice` (`enum RendererChoice { FemtoVgThenSoftware, Software }`; env `GRIDFLOW_RENDERER=software` or the pref → `Software`) and `pub fn select_backend(choice: RendererChoice) -> Result<(), slint::PlatformError>` (`BackendSelector::new().backend_name("winit")` with renderer `femtovg`; on error, `software`).
   - `pub fn set_language(code: &str)` → `slint::select_bundled_translation` (`"es"` or `""` for English).
@@ -498,7 +616,7 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
 
 ---
 
-### Task 13: Paths, single instance and preferences
+### Task 16: Paths, single instance and preferences
 
 **Files:**
 - Create: `crates/desktop/src/{paths,prefs}.rs`
@@ -519,14 +637,14 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
 
 ---
 
-### Task 14: Embedded API for local mode
+### Task 17: Embedded API for local mode
 
 **Files:**
 - Create: `crates/desktop/src/embedded.rs`, `crates/desktop/tests/controllers.rs`, `crates/desktop/tests/controllers/embedded.rs`
 - Modify: `crates/store-sqlite/src/lib.rs` (`open_file`), `crates/api/src/config.rs` (`open_sqlite_file`)
 
 **Interfaces:**
-- Consumes: `gridflow_api::{AppState, serve, RenderLimiter}`, `SystemClock`, `BanxicoFix`; Task 13 paths.
+- Consumes: `gridflow_api::{AppState, serve, RenderLimiter}`, `SystemClock`, `BanxicoFix`; Task 16 paths.
 - Produces:
   - `SqliteStore::open_file(path: &Path) -> Result<SqliteStore, StoreError>`: `SqliteConnectOptions::new().filename(path).create_if_missing(true)` with the same pragmas, pre-migration backup and migrations as `connect` (no URL text, so spaces and accents in the path are safe). `gridflow_api::open_sqlite_file(path) -> Result<Arc<dyn Store>, StoreError>`.
   - `pub struct EmbeddedApi { addr: SocketAddr, shutdown: Option<oneshot::Sender<()>>, task: JoinHandle<io::Result<()>> }`; `pub struct BanxicoConfig { pub token: String, pub url: String }` (`url` defaults to `gridflow_api::fx::DEFAULT_BANXICO_URL`); `EmbeddedApi::start(database: &Path, banxico: Option<BanxicoConfig>) -> Result<EmbeddedApi, EmbedError>` binds `127.0.0.1:0` (never another address), builds `AppState` with `SystemClock` and `RenderLimiter::default()`; `base_url(&self) -> Url`; `stop(self) -> Result<(), EmbedError>` (graceful, waits at most 5 s).
@@ -538,7 +656,7 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
 
 ---
 
-### Task 15: Secret store with the D3-B fallback
+### Task 18: Secret store with the D3-B fallback
 
 **Files:**
 - Create: `crates/desktop/src/secrets.rs`
@@ -557,14 +675,14 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
 
 ---
 
-### Task 16: Startup flow: mode, version check, setup, login, logout (D5)
+### Task 19: Startup flow: mode, version check, setup, login, logout (D5)
 
 **Files:**
 - Create: `crates/desktop/src/{bridge,controller/mod,controller/startup}.rs`, `crates/desktop/ui/screens/{mode,setup,login,incompatible}.slint`, `crates/desktop/tests/controllers/startup.rs`, `crates/desktop/tests/ui/startup.rs`
 - Modify: `crates/desktop/src/main.rs`, `ui/app.slint`, `ui/messages.slint`, the es `.po`
 
 **Interfaces:**
-- Consumes: Tasks 8, 13, 14, 15.
+- Consumes: Tasks 11, 16, 17, 18.
 - Produces:
   - `bridge.rs`: `pub struct Bridge { rt: tokio::runtime::Runtime }` (multi-thread, 2 workers); `pub fn spawn_ui<T: Send + 'static>(&self, work: impl Future<Output = T> + Send + 'static, done: impl FnOnce(T) + Send + 'static)` (runs `work` on Tokio and `done` through `slint::invoke_from_event_loop`).
   - `pub enum Backend { Local(EmbeddedApi), Remote }`; `pub struct Session { pub client: ApiClient, pub user: UserDto, pub settings: SettingsDto, pub profile: BusinessProfileDto }`.
@@ -580,14 +698,14 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
 
 ---
 
-### Task 17: Shell: navigation by role, runtime language, errors and session end
+### Task 20: Shell: navigation by role, runtime language, errors and session end
 
 **Files:**
 - Create: `crates/desktop/ui/screens/shell.slint`, `crates/desktop/ui/widgets/{toast,data_table,money_field,date_field}.slint`, `crates/desktop/tests/ui/shell.rs`
 - Modify: `crates/desktop/src/controller/mod.rs`, `ui/app.slint`, `ui/messages.slint`, the es `.po`
 
 **Interfaces:**
-- Consumes: Task 16 (`Session`, `Bridge`), Task 11 (`parse_amount`).
+- Consumes: Task 19 (`Session`, `Bridge`), Task 14 (`parse_amount`).
 - Produces:
   - `pub enum Screen { Dashboard, Sales, Purchases, Expenses, Settlements, MoneyAccounts, Products, Contacts, Categories, FixedAssets, Adjustments, Opening, Operations, Reports, Settings, Users }`; `pub fn screens_for(role: Role) -> Vec<Screen>` (viewer: Dashboard, Operations, Reports, and read-only lists; bookkeeper: all but Settings and Users; owner: all).
   - `pub fn can_write(role: Role) -> bool`, `pub fn can_administer(role: Role) -> bool`.
@@ -602,7 +720,7 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
 
 ---
 
-### Task 18: Contextual help in Spanish and English (§11, D4)
+### Task 21: Contextual help in Spanish and English (§11, D4)
 
 **Files:**
 - Create: `crates/desktop/ui/help.slint`, `crates/desktop/ui/widgets/help_button.slint`, `crates/desktop/src/help.rs`
@@ -613,7 +731,7 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
 - Produces:
   - `pub enum HelpTopic { Fifo, SpecificIdentification, SerialThreshold, Shrinkage, InventoryAdjustment, GrossProfit, OperatingProfit, NetProfit, Margin, EstimatedIsr, TaxRegime, CashBasisVat, Receivables, Payables, ExchangeDifference, FixRate, FixedAsset, Depreciation, Opening, CancelAndCorrect, PeriodClose, Comparatives, ReadingTheSankey, Roles }` with `ALL` and `key() -> &'static str` (`"fifo"`, …).
   - `help.slint`: `export global Help { pure public function title(key: string) -> string; pure public function body(key: string) -> string; }` (every text `@tr`). Each body answers "¿Qué es esto y cómo afecta mis números?" with a worked example with numbers (§11). The `EstimatedIsr` body says it is an estimate, not the tax owed (§4).
-  - `HelpButton { in property <string> topic; }` opens a side panel; each screen places it next to the concept (Tasks 19–28 use these keys).
+  - `HelpButton { in property <string> topic; }` opens a side panel; each screen places it next to the concept (Tasks 22–31 use these keys).
 
 - [ ] **Step 1: Write the failing tests:** `every_help_topic_has_both_languages` (testing backend: for each `HelpTopic::ALL`, title and body non-empty in en and es, bodies differ between languages, each body contains a digit); `help_keys_are_unique`.
 - [ ] **Step 2:** fail. **Step 3:** write the texts. **Step 4:** pass, plus `po_translates_every_tr_string`.
@@ -623,15 +741,15 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
 
 ## Part D — Screens
 
-Each screen task: a controller with plain Rust view data and form types, its `.slint` screen using the Task 17 widgets, `HelpButton`s for its concepts, `Messages` texts for its error codes, and controller tests against the embedded API (`tests/controllers/<screen>.rs`). Only Tasks 20 and 25 add UI tests.
+Each screen task: a controller with plain Rust view data and form types, its `.slint` screen using the Task 20 widgets, `HelpButton`s for its concepts, `Messages` texts for its error codes, and controller tests against the embedded API (`tests/controllers/<screen>.rs`). Only Tasks 23 and 28 add UI tests.
 
-### Task 19: Catalogs: products, categories, contacts, money accounts
+### Task 22: Catalogs: products, categories, contacts, money accounts
 
 **Files:**
 - Create: `crates/desktop/src/controller/catalogs.rs`, `crates/desktop/ui/screens/catalogs.slint`, `crates/desktop/tests/controllers/catalogs.rs`
 
 **Interfaces:**
-- Consumes: Task 9 catalog methods.
+- Consumes: Task 12 catalog methods.
 - Produces: `ProductForm { sku, name, kind, unit, serial_tracked, revenue_category_id, cost_category_id }` → `to_create(&self) -> Result<CreateProductRequest, FormErrors>` and `to_update(&self, current: &ProductDto) -> Result<UpdateProductRequest, FormErrors>` (only changed fields); `CategoryForm`, `ContactForm`, `MoneyAccountForm` likewise; `ProductRow { id, sku, name, kind_label_key, on_hand, serial_tracked, active }`; `list_serials(client, product_id) -> Vec<SerialRow>`. The serial-threshold suggestion (`serial_suggested` warning) shows with `HelpTopic::SerialThreshold`. Money accounts list shows `balance` and `balance_base`.
 
 - [ ] **Step 1: Write the failing tests:** `create_and_edit_each_catalog`; `duplicate_sku_shows_sku_taken` (case-insensitive, `FormErrors["sku"] = "sku_taken"`); `update_sends_only_changed_fields`; `inactive_items_are_listed_apart`.
@@ -640,13 +758,13 @@ Each screen task: a controller with plain Rust view data and form types, its `.s
 
 ---
 
-### Task 20: Sales and purchases
+### Task 23: Sales and purchases
 
 **Files:**
 - Create: `crates/desktop/src/controller/documents.rs`, `crates/desktop/ui/screens/documents.slint`, `crates/desktop/tests/controllers/documents.rs`, `crates/desktop/tests/ui/sale.rs`
 
 **Interfaces:**
-- Consumes: Tasks 9, 11; `SettingsDto.vat_rates_bp` (Task 6).
+- Consumes: Tasks 12, 14; `SettingsDto.vat_rates_bp` (Task 6).
 - Produces:
   - `pub struct DocumentForm { pub kind: DocumentKind, pub date: String, pub contact_id: Option<Uuid>, pub currency: String, pub rate: String, pub memo: String, pub payment: PaymentForm, pub lines: Vec<LineForm> }`, `enum DocumentKind { Sale, Purchase }`, `LineForm { product_id: Option<Uuid>, quantity: String, unit_price: String, tax: TaxChoice, serials: Vec<String> }`, `enum TaxChoice { Rate(u32), Exempt }`, `enum PaymentForm { Credit { due_date: String }, Cash { money_account_id: Option<Uuid>, amount: String } }`.
   - `DocumentForm::to_sale(&self, base: Currency) -> Result<SaleRequest, FormErrors>` / `to_purchase(..) -> Result<PurchaseRequest, FormErrors>` (amounts via `parse_amount` in the document currency; rate via `ExchangeRate::parse`, required only for a foreign currency; errors keyed `"lines[2].unit_price"`); `totals(&self) -> Result<DocumentTotals { subtotal, tax, total }, FormErrors>` for the live preview, computed with `gridflow_core::tax::TaxLine` per line, the same rule as the API.
@@ -658,14 +776,14 @@ Each screen task: a controller with plain Rust view data and form types, its `.s
 
 ---
 
-### Task 21: Expenses, returns and discounts
+### Task 24: Expenses, returns and discounts
 
 **Files:**
 - Modify: `crates/desktop/src/controller/documents.rs`, `crates/desktop/ui/screens/documents.slint`
 - Test: `crates/desktop/tests/controllers/documents.rs`
 
 **Interfaces:**
-- Consumes: Task 20 forms.
+- Consumes: Task 23 forms.
 - Produces: `ExpenseForm` → `ExpenseRequest` (category per line, cash or credit; ISR paid goes to the `IncomeTax` category, with `HelpTopic::EstimatedIsr` explaining the difference); `ReturnForm { source_operation_id, lines: Vec<ReturnLineForm { source_line_id, quantity, serials }> }` → `CustomerReturnRequest` / `SupplierReturnRequest`, prefilled from `OperationDetailDto` of the source (only its product lines, with the quantity still returnable); `DiscountForm` → `DiscountRequest`.
 - [ ] **Step 1: Write the failing tests:** `expense_on_credit_creates_a_payable`; `customer_return_prefills_from_the_sale`; `return_dated_before_the_sale_is_refused` (`422` message shown on the date field); `purchase_discount_posts`; `layer_consumed_supplier_return_explains_adjustment` (`409 layer_consumed` → message pointing to inventory adjustments).
 - [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
@@ -673,13 +791,13 @@ Each screen task: a controller with plain Rust view data and form types, its `.s
 
 ---
 
-### Task 22: Collections, payments, transfers and owner movements
+### Task 25: Collections, payments, transfers and owner movements
 
 **Files:**
 - Create: `crates/desktop/src/controller/settlements.rs`, `crates/desktop/ui/screens/settlements.slint`, `crates/desktop/tests/controllers/settlements.rs`
 
 **Interfaces:**
-- Consumes: Task 9 (`open_items`, `collection`, `payment`, `transfer`, `owner_contribution`, `owner_withdrawal`).
+- Consumes: Task 12 (`open_items`, `collection`, `payment`, `transfer`, `owner_contribution`, `owner_withdrawal`).
 - Produces: `SettlementForm { kind: OpenItemKind, date, money_account_id, account_amount, rate, allocations: Vec<AllocationForm { open_item_id, amount }> }` → `SettlementRequest`; `open_item_rows(client, kind) -> Vec<OpenItemRow { id, document_date, contact, currency, outstanding, due_date }>`; "pay in full" fills each allocation with its outstanding; `TransferForm`, `OwnerMovementForm`. `HelpTopic::{Receivables, Payables, ExchangeDifference, CashBasisVat}` beside the form.
 - [ ] **Step 1: Write the failing tests:** `collect_two_invoices_partially`; `usd_payment_from_mxn_account_shows_rate_deviation_on_typo`; `payment_before_invoice_date_422_on_date`; `transfer_between_currencies`; `owner_withdrawal_below_zero_warns`.
 - [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
@@ -687,13 +805,13 @@ Each screen task: a controller with plain Rust view data and form types, its `.s
 
 ---
 
-### Task 23: Inventory adjustments, fixed assets and the opening
+### Task 26: Inventory adjustments, fixed assets and the opening
 
 **Files:**
 - Create: `crates/desktop/src/controller/assets.rs`, `crates/desktop/ui/screens/assets.slint`, `crates/desktop/tests/controllers/assets.rs`
 
 **Interfaces:**
-- Consumes: Task 9 (`inventory_adjustment`, `fixed_asset`, `fixed_assets`, `dispose_fixed_asset`, `opening`).
+- Consumes: Task 12 (`inventory_adjustment`, `fixed_asset`, `fixed_assets`, `dispose_fixed_asset`, `opening`).
 - Produces: `AdjustmentForm { date, kind: AdjustmentKind (shrinkage | count), direction, lines }` → `AdjustmentRequest` (shrinkage is the "merma" screen, `HelpTopic::Shrinkage`, §7.6); `AssetForm` → `AssetPurchaseRequest` (category picks the suggested annual rate shown as a percent, editable, `HelpTopic::Depreciation`); `DisposalForm` → `DisposalRequest`; `OpeningForm { date, money: Vec<…>, stock: Vec<…>, open_items: Vec<…>, assets: Vec<…> }` → `OpeningRequest` as a four-step wizard; `opening_exists` → the wizard explains it can only be redone before any other operation (§7.7).
 - [ ] **Step 1: Write the failing tests:** `shrinkage_takes_fifo_cost`; `asset_with_suggested_rate`; `dispose_sold_asset_shows_gain_or_loss`; `opening_with_all_four_parts`; `second_opening_shows_opening_exists`.
 - [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
@@ -701,13 +819,13 @@ Each screen task: a controller with plain Rust view data and form types, its `.s
 
 ---
 
-### Task 24: Operations: list, detail, cancel and "Corregir" (§7.7)
+### Task 27: Operations: list, detail, cancel and "Corregir" (§7.7)
 
 **Files:**
 - Create: `crates/desktop/src/controller/operations.rs`, `crates/desktop/ui/screens/operations.slint`, `crates/desktop/tests/controllers/operations.rs`
 
 **Interfaces:**
-- Consumes: Task 9 (`operations`, `operation`, `cancel_operation`), Tasks 20–23 forms.
+- Consumes: Task 12 (`operations`, `operation`, `cancel_operation`), Tasks 23–26 forms.
 - Produces: `OperationsPage { rows: Vec<OperationRow>, next_cursor: Option<String> }`; `OperationsFilter { kind: Option<OperationKind>, from: String, to: String, status: Option<OperationStatus>, contact_id: Option<Uuid> }` → `OperationsQuery`; `load_page(client, filter: &OperationsFilter, cursor: Option<String>) -> OperationsPage` (`limit` 100; "cargar más" follows `next_cursor`); `OperationDetailView` from `OperationDetailDto` (lines, settlements, money movements, journal entry shown read-only as "Asientos generados"); `cancel(client, id, date) -> PostedOperationResponse`; `correct(client, detail) -> CorrectionDraft` = cancel, then a prefilled form of the same kind (`DocumentForm::from_operation(&OperationDetailDto)`, `ExpenseForm::from_operation`, …). When the original date is in a closed period, the cancel date defaults to today and the screen says why (§7.7).
 - [ ] **Step 1: Write the failing tests:** `pages_follow_the_cursor`; `cancel_in_closed_period_uses_today`; `correct_sale_prefills_every_field` (the form round-trips to an equal `SaleRequest` except the date); `already_cancelled_is_explained`; `has_dependents_is_explained`.
 - [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
@@ -715,13 +833,13 @@ Each screen task: a controller with plain Rust view data and form types, its `.s
 
 ---
 
-### Task 25: Dashboard: KPIs and the month's Sankey with hover (§8.3)
+### Task 28: Dashboard: KPIs and the month's Sankey with hover (§8.3)
 
 **Files:**
 - Create: `crates/desktop/src/sankey_view.rs`, `crates/desktop/src/controller/dashboard.rs`, `crates/desktop/ui/screens/dashboard.slint`, `crates/desktop/ui/widgets/sankey.slint`, `crates/desktop/tests/controllers/dashboard.rs`, `crates/desktop/tests/ui/dashboard.rs`
 
 **Interfaces:**
-- Consumes: `IncomeStatementReport` (Task 10), `layout`, `SankeyGeometry::hit`, `LabelBox` (Tasks 3–4), `format_amount`.
+- Consumes: `IncomeStatementReport` (Task 13), `layout`, `SankeyGeometry::hit`, `LabelBox` (Tasks 3–4), `format_amount`.
 - Produces:
   - `pub struct SankeyScene { pub width: f32, pub height: f32, pub bands: Vec<BandItem { path: String, color: Color, opacity: f32 }>, pub nodes: Vec<NodeItem { x, y, w, h: f32, color: Color }>, pub labels: Vec<LabelItem { x, y: f32, end_anchor: bool, name: String, amount: String, visible: bool }> }`; `SankeyScene::build(report: &IncomeStatementReport, width_px: u32, height_px: u32) -> Result<SankeyScene, ViewError>`: rebuilds a `SankeyModel` from `report.sankey` (`SankeyNodeId::from_key`, kind, column, value; `groups`), runs `layout` with `LayoutOptions { width: w × 100, height: h × 100, ..Default }`, converts centi-px to px. It must use the same `LayoutOptions` the SVG endpoint uses for that size. Colours are the fixed meaning colours (§8.4); names longer than 40 characters are cut with `…` as in the SVG.
   - `SankeyScene::hover(&self, x_px: f32, y_px: f32) -> Option<Tooltip { title: String, amount: String, share_of_revenue: Option<String>, members: Vec<(String, String)> }>` through `geometry.hit((x × 100) as i64, (y × 100) as i64)`; a grouped node lists its members (D7).
@@ -733,14 +851,14 @@ Each screen task: a controller with plain Rust view data and form types, its `.s
 
 ---
 
-### Task 26: Reports: view and download
+### Task 29: Reports: view and download
 
 **Files:**
 - Create: `crates/desktop/src/{files,controller/reports}.rs`, `crates/desktop/ui/screens/reports.slint`, `crates/desktop/tests/controllers/reports.rs`
 - Modify: `crates/desktop/Cargo.toml` (`rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }`)
 
 **Interfaces:**
-- Consumes: Task 10, Task 25 (`SankeyScene` for the income statement tab).
+- Consumes: Task 13, Task 28 (`SankeyScene` for the income statement tab).
 - Produces:
   - `pub trait FilePicker: Send + Sync { fn save(&self, suggested_name: &str) -> Option<PathBuf>; fn open_image(&self) -> Option<PathBuf>; }`, `RfdPicker` (native dialogs; agent decision 7), `FakePicker` (tests: returns a preset path).
   - `PeriodForm { kind: PeriodKind, year, month, quarter, from, to, compare: Compare, lang: Option<Lang>, as_of }` → `to_query(&self) -> Result<ReportQuery, FormErrors>` (the same rules as the API, so errors show before the request).
@@ -752,13 +870,13 @@ Each screen task: a controller with plain Rust view data and form types, its `.s
 
 ---
 
-### Task 27: Settings I: business, brand, logo, currency, taxes, regime and exchange rate
+### Task 30: Settings I: business, brand, logo, currency, taxes, regime and exchange rate
 
 **Files:**
 - Create: `crates/desktop/src/controller/settings.rs`, `crates/desktop/ui/screens/settings.slint`, `crates/desktop/tests/controllers/settings.rs`
 
 **Interfaces:**
-- Consumes: Tasks 6, 9, 15, 26 (`FilePicker::open_image`), 14 (`EmbeddedApi`).
+- Consumes: Tasks 6, 12, 18, 29 (`FilePicker::open_image`), 17 (`EmbeddedApi`).
 - Produces:
   - `BusinessForm` → `UpdateBusinessProfileRequest` + `UpdateSettingsRequest { business_name }`; colours as `#RRGGBB` with a live preview of the header (§8.4); the logo picked from disk (PNG, JPG, SVG; > 1 MiB refused before upload) → `put_logo`; "quitar logo" → `delete_logo`.
   - Base currency shown read-only with the reason ("no se puede cambiar"); `serial_threshold` as an amount (`HelpTopic::SerialThreshold`).
@@ -771,29 +889,50 @@ Each screen task: a controller with plain Rust view data and form types, its `.s
 
 ---
 
-### Task 28: Settings II: period close, users, sessions, owner password reset (§18 item 3), app preferences
+### Task 31: Settings II: period close, users, owner password reset (§18 item 3), app preferences
 
 **Files:**
 - Create: `crates/desktop/src/controller/users.rs`, `crates/desktop/ui/screens/users.slint`, `crates/desktop/tests/controllers/users.rs`
 - Modify: `crates/desktop/src/controller/settings.rs`, `crates/desktop/ui/screens/settings.slint`
 
 **Interfaces:**
-- Consumes: Task 9 (`close_period`, `users`, `create_user`, `update_user`, `set_password`, `sessions`, `revoke_session`).
+- Consumes: Task 12 (`close_period`, `users`, `create_user`, `update_user`, `set_password`).
 - Produces:
   - `ClosePeriodForm { through: String }` → `ClosePeriodRequest`; the screen shows `closed_through`, explains with `HelpTopic::PeriodClose` that the close cannot be undone, and asks for confirmation by typing the month name.
   - `UserForm` → `CreateUserRequest` (password twice, 10–128 characters); role and active toggles → `UpdateUserRequest`; `last_owner` explained.
-  - `PasswordResetForm { user_id, password, password_again }` → `SetPasswordRequest` (the owner-password-reset screen of §18 item 3: an owner sets a new password for any user, another owner included). Resetting one's own password ends the session → login with `LoginNotice::PasswordChanged`. The screen also says that when no owner can sign in, `gridflow-api reset-owner <usuario>` is run on the server or the PC (§18 item 3).
-  - Sessions: the caller's sessions (current marked), "cerrar" → `revoke_session`.
-  - App preferences: language (Task 17), "modo de compatibilidad gráfica" (`Prefs.software_renderer`, applied at next start, D1), and "cambiar de modo" (back to the mode picker; logs out first).
-- [ ] **Step 1: Write the failing tests:** `close_period_needs_confirmation`; `future_month_close_shows_the_api_message`; `create_user_and_change_role`; `last_owner_is_explained`; `owner_resets_another_owners_password` (the other owner's old token → `Unauthenticated`); `resetting_own_password_returns_to_login`; `revoke_other_session`.
+  - `PasswordResetForm { user_id, password, password_again }` → `SetPasswordRequest` (the owner-password-reset screen of §18 item 3: an owner sets a new password for any user, another owner included). Resetting one's own password ends the session → login with `LoginNotice::PasswordChanged`. The screen also says that when no owner can sign in, `gridflow-api reset-owner <usuario>` is run on the server or the PC (§18 item 3). Only owners change passwords (Q3): a bookkeeper or viewer has no password option anywhere in the app, their own included; the users screen tells them to ask an owner.
+  - App preferences: language (Task 20), "modo de compatibilidad gráfica" (`Prefs.software_renderer`, applied at next start, D1), and "cambiar de modo" (back to the mode picker; logs out first).
+- [ ] **Step 1: Write the failing tests:** `close_period_needs_confirmation`; `future_month_close_shows_the_api_message`; `create_user_and_change_role`; `last_owner_is_explained`; `owner_resets_another_owners_password` (the other owner's old token → `Unauthenticated`); `resetting_own_password_returns_to_login`; `non_owner_has_no_password_option` (the users view for a bookkeeper and a viewer offers no password action).
 - [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(desktop): period close, users, sessions and password reset`.
+- [ ] **Step 5:** Commit `feat(desktop): period close, users and password reset`.
+
+---
+
+### Task 32: Backup, sessions and the move to a server (Q1, Q2, Q4)
+
+**Files:**
+- Create: `crates/desktop/src/controller/maintenance.rs`, `crates/desktop/ui/screens/maintenance.slint`, `crates/desktop/tests/controllers/maintenance.rs`, `crates/desktop/tests/controllers/pg.rs` (PostgreSQL test database helper)
+- Modify: `crates/desktop/ui/screens/settings.slint` (the "Respaldo y sesiones" tab), `ui/messages.slint`, the es `.po`, `crates/desktop/Cargo.toml` (dev: `gridflow-store-postgres`, `sqlx` with `postgres`, for the helper)
+
+**Interfaces:**
+- Consumes: Task 12 (`sessions`, `revoke_session`, `all_sessions`, `revoke_any_session`, `backup`); Task 8 (`gridflow_api::backup_file_name`); Task 10 (`gridflow_api::migrate::{sqlite_to_postgres, MigrateProgress, MigrationSummary, MigrateError}`); Tasks 16 (`Prefs`, `Mode`), 17 (`EmbeddedApi`), 18 (`SecretStore`), 19 (`connect`, `Backend`, `Session`), 20 (`handle_error`), 29 (`FilePicker`).
+- Produces:
+  - `pub struct MaintenanceView { pub show_backup: bool, pub show_all_sessions: bool, pub show_move_to_server: bool }`; `MaintenanceView::new(role: Role, mode: &Mode) -> MaintenanceView` (backup and all sessions: owners only; move to server: owners in local mode only).
+  - Sessions: `pub struct SessionRow { pub id: Uuid, pub user: Option<String> /* "Display name (username)", owners only */, pub role: Option<Role>, pub created_at: String, pub last_seen_at: String, pub expires_at: String, pub user_agent: String, pub current: bool }`; `load_sessions(session: &Session) -> Result<Vec<SessionRow>, UiError>` (owner → `all_sessions`, grouped by user, own first; others → `sessions`); `close_session(session: &Session, row: &SessionRow) -> Result<(), UiError>` (owner → `revoke_any_session`; others → `revoke_session`). Closing one's own current session goes to the login screen with `LoginNotice::SessionEnded`. The list refreshes after each close.
+  - Backup ("Respaldo", owners only): `backup(session: &Session, picker: &dyn FilePicker, lang: Lang, today: NaiveDate) -> Result<Option<PathBuf>, UiError>`: suggests `backup_file_name(lang, today)`, `None` when the dialog is cancelled, else `client.backup(Some(lang), path)` with a busy state; success shows the path and size. On a PostgreSQL server, `backup_not_supported` shows `Messages.error-text("backup_not_supported")`: "Este servidor guarda los datos en PostgreSQL; respáldalo con `pg_dump` (ver README)".
+  - Move to a server ("Mudar a servidor (PostgreSQL)", owners in local mode only): `pub struct MoveForm { pub pg_url: String, pub understood: bool }`; the screen explains in plain words what happens (the local file is copied, not moved, and stays as it is; a backup is made next to it; the target must be an empty PostgreSQL database; sessions are not copied, so everyone signs in again with the same password; the app's local API pauses during the copy) and needs the "entiendo" box ticked. The URL field hides its text like a password field and is never saved to `Prefs` or logged (agent decision 17).
+  - `pub async fn move_to_postgres(backend: &mut Backend, database: &Path, banxico: Option<BanxicoConfig>, form: &MoveForm, progress: impl Fn(MigrateProgress) + Send + Sync + 'static) -> Result<MigrationSummary, UiError>`: stops the embedded API (no writes during the copy), runs `sqlite_to_postgres(database, &form.pg_url, &progress)` on the Tokio runtime, then starts the embedded API again on the same file whatever the outcome (the client's base URL is updated, as in Task 30). Progress goes to a progress bar with the table name through `slint::invoke_from_event_loop`. Each `MigrateError::code()` has a `Messages.error-text` (`target_not_empty`, `source_schema`, `not_postgres`, `inexact`, `mismatch`, `source_missing`, `source_not_initialized`; others → the API message).
+  - After success the screen shows the summary (rows per table, sessions not copied, where the backup is) and two choices. "Seguir en modo local": nothing changes; a note says that what is recorded locally from now on will not be on the server. "Cambiar a modo servidor": asks for the **server's** URL (the GridFlow API started with `GRIDFLOW_DATABASE_URL` pointing to that PostgreSQL, which the screen explains is not the PostgreSQL address, with the README link); `switch_to_remote(url: &str, prefs: &mut Prefs, paths: &AppPaths, secrets: &dyn SecretStore, current: Session) -> Result<StartupState, UiError>` checks it with `connect` (health, compatibility, initialized), logs out of the local session (its token is deleted), stops the embedded API, saves `Prefs.mode = Remote { url }` only after the check passes, and returns the login state for the server.
+  - `tests/controllers/pg.rs`: `fresh_pg_database() -> Option<PgTestDatabase { url: String }>` — like the API tests: `GRIDFLOW_TEST_PG_URL` unset → `None` and the test prints that it skips, but with `GRIDFLOW_REQUIRE_PG=1` a missing URL panics; the database is dropped on `Drop`.
+- [ ] **Step 1: Write the failing tests:** `owner_downloads_backup` (local mode, a sale; `FakePicker` → the file starts with `SQLite format 3\0`, the suggested name is `gridflow-respaldo-<today>.db`; opened with `SqliteStore::connect_existing` it holds the sale); `cancelled_backup_writes_nothing`; `capturista_has_no_backup_button` (`MaintenanceView::new(Role::Bookkeeper, local)` and `(Role::Viewer, …)` → no backup, no all-sessions, no move; owner in remote mode → no move); `owner_closes_another_users_session` (owner and bookkeeper signed in; the owner's list names the bookkeeper; closing it → the bookkeeper's next call is `SessionEnded`); `non_owner_sees_only_own_sessions` (a bookkeeper's rows are all theirs, `user` is `None`); `closing_own_session_returns_to_login`; PostgreSQL-gated `remote_postgres_backup_shows_pg_dump_message` (an in-process `gridflow_api::serve` on a `PgStore` as the remote server → `backup_not_supported` message); PostgreSQL-gated `migrate_to_postgres_then_switch_to_remote` (local mode with a sale and a bookkeeper → `move_to_postgres` into a fresh database → summary counts > 0, the embedded API answers again; an in-process `gridflow_api::serve` on that database as the server; `switch_to_remote` with its URL → login state, `Prefs.mode` is `Remote`; the owner logs in with the same password and the sale is in `operations`); PostgreSQL-gated `move_refuses_a_non_empty_target` (`target_not_empty` message; the local API still runs and `Prefs.mode` is unchanged); `move_needs_the_understood_box` (no call made).
+- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test -p gridflow-desktop` with and without `GRIDFLOW_TEST_PG_URL` → pass.
+- [ ] **Step 5:** Commit `feat(desktop): backup, session management and move to a postgresql server`.
 
 ---
 
 ## Part E — Measure and finish
 
-### Task 29: Measure memory, rendering and curve quality (D1, D9)
+### Task 33: Measure memory, rendering and curve quality (D1, D9)
 
 **Files:**
 - Create: `scripts/measure-desktop.sh`, `scripts/measure-desktop.ps1`, `crates/desktop/examples/seed_demo.rs`
@@ -804,15 +943,16 @@ Each screen task: a controller with plain Rust view data and form types, its `.s
 - Produces:
   - `cargo run -p gridflow-desktop --release --example seed_demo -- <dir>`: creates `<dir>/gridflow.db` through the embedded API with a year of a hardware store (50 products, 12 categories, 2 000 sales, 300 purchases, 200 expenses) and owner `demo` / a printed random password.
   - `measure-desktop.{sh,ps1} <pid>`: samples the process RSS once a second for 30 s and prints the maximum and the last value (Linux `/proc/<pid>/status` `VmRSS`; Windows `Get-Process -Id <pid>` `WorkingSet64`).
-- [ ] **Step 1:** Seed, start `target/release/gridflow` with `GRIDFLOW_DATA_DIR=<dir>`, log in, open the dashboard, wait for it to render, then run the script for 30 s idle. Do it on Windows and Linux, with FemtoVG and with `GRIDFLOW_RENDERER=software`.
-- [ ] **Step 2:** Time the dashboard from click to the first frame with the Sankey (with `GRIDFLOW_TRACE_TIMING=1` the dashboard controller prints `dashboard_ready_ms=<n>` to stderr), and the redraw after a window resize.
-- [ ] **Step 3:** Screenshot the dashboard Sankey at 1200 × 600 and put it next to `sankey.png` of the same month in the PR; note any visible difference in curves or text (D1).
-- [ ] **Step 4:** Record the numbers in the ROADMAP. If idle RSS exceeds 150 MB (D9-B) on either system, or the curves differ visibly, stop and report to the owner with the measurements.
-- [ ] **Step 5:** Commit `perf(desktop): measure memory and rendering against the d9 target`.
+- [ ] **Step 1:** Seed, start `target/release/gridflow` with `GRIDFLOW_DATA_DIR=<dir>`, log in, open the dashboard, wait for it to render, then run the script for 30 s idle. Do it on Windows and Linux, with FemtoVG and with `GRIDFLOW_RENDERER=software`. This is the "before" number.
+- [ ] **Step 2: Where the memory goes, and cheap reductions (D9, owner: "optimise as much as possible").** Break the idle RSS down: the app right after start with no window content, after login, after the dashboard; on Linux `/proc/<pid>/smaps_rollup` and a heap profile (`heaptrack` or `dhat` behind an example, not a Cargo feature of the crate), on Windows the private bytes of `Get-Process`. Then try each cheap reduction below on its own, measure it the same way, and keep it only if it saves memory without breaking a test or the look: (a) embed only the Inter weights the UI uses and check whether the PDF/PNG renderer's font set is loaded at start rather than at the first render (load it lazily if so); (b) drop decoded images that are not on screen (the logo is decoded once at its displayed size, not at the uploaded size); (c) renderer settings: FemtoVG glyph/texture cache sizes and the software renderer's buffer (one buffer, no extra partial-rendering copies), and whether the Sankey `Path`s are rebuilt only on data or size change; (d) the embedded API: the Tokio runtime at 2 workers, the SQLite pool's connection count and `cache_size`, and the render limiter's permits in local mode (1 is enough for one user); (e) allocator: release-mode only, try the system allocator vs. `mimalloc` and keep the smaller idle number. Record a table in the PR (change → MB saved on Windows and Linux → kept or not and why). Changes that are not cheap (a rewrite, a feature removed, a dependency swap beyond the allocator) are listed as ideas for the owner, not done.
+- [ ] **Step 3:** Time the dashboard from click to the first frame with the Sankey (with `GRIDFLOW_TRACE_TIMING=1` the dashboard controller prints `dashboard_ready_ms=<n>` to stderr), and the redraw after a window resize.
+- [ ] **Step 4:** Screenshot the dashboard Sankey at 1200 × 600 and put it next to `sankey.png` of the same month in the PR; note any visible difference in curves or text (D1).
+- [ ] **Step 5:** Record the before and after numbers in the ROADMAP. 150 MB idle (D9-B) is still the stop line: if idle RSS after the reductions exceeds it on either system, or the curves differ visibly, stop and report to the owner with the measurements and the breakdown of Step 2.
+- [ ] **Step 6:** Commit `perf(desktop): measure and reduce memory against the d9 target`.
 
 ---
 
-### Task 30: Scenario, timings, docs and roadmap
+### Task 34: Scenario, timings, docs and roadmap
 
 **Files:**
 - Create: `crates/desktop/tests/ui/scenario.rs`
@@ -830,18 +970,21 @@ Each screen task: a controller with plain Rust view data and form types, its `.s
   6. Open the income statement report: totals equal the dashboard's; save the PDF with a `FakePicker` (starts with `%PDF`).
   7. Switch to English: the navigation is in English, the amounts are unchanged.
   8. Cancel the shrinkage through "Corregir" and post the corrected one.
-  9. Log out; start again with the same `MemoryStore`: lands on the shell without the login screen.
+  9. Download a backup from "Respaldo y sesiones" with a `FakePicker` (the file starts with `SQLite format 3\0`).
+  10. Log out; start again with the same `MemoryStore`: lands on the shell without the login screen.
 - [ ] **Step 2:** `cargo test --workspace` (PG URL set) → pass.
 - [ ] **Step 3:** Docker CI `docker compose -f docker-compose.ci.yml run --rm ci` → exit 0. Note in the PR the warm run time (under 15 minutes, target 10), the desktop tests' share of it, and the GitHub `lint` / `test-linux` / `test-desktop-os` times.
-- [ ] **Step 4:** READMEs (es/en): how to run the app (`cargo run -p gridflow-desktop --release`), local vs remote mode, where files live, the Linux packages, the D3-B behaviour without a secret store, "Made with Slint", Swagger UI at `/docs`. ROADMAP: Phase 4 ✅ when merged.
+- [ ] **Step 4:** READMEs (es/en): how to run the app (`cargo run -p gridflow-desktop --release`), local vs remote mode, where files live, the Linux packages, the D3-B behaviour without a secret store, "Made with Slint", Swagger UI at `/docs`; backups (the app button and `GET /api/v1/backup` for SQLite, `pg_dump` for PostgreSQL, owners only); moving from local to a server (`gridflow-api migrate-to-postgres --sqlite <file>` with `GRIDFLOW_TARGET_DATABASE_URL`, or the app action; the target must be an empty database, the SQLite file is left as it is, everyone signs in again); only owners change passwords and see every session. Check that the Task 8 and Task 10 README sections and these agree. ROADMAP: Phase 4 ✅ when merged.
 - [ ] **Step 5:** Commit `test(desktop): end-to-end scenario and phase 4 docs`.
 
 ---
 
 ## Phase 4 done when
 
-- Tasks 1–30 are merged to `develop` with green CI (`lint`, `test-linux`; Windows and macOS non-blocking) or the local Docker CI as the documented fallback.
-- The owner has answered D1–D9, and spec §18 records them.
+- Tasks 1–34 are merged to `develop` with green CI (`lint`, `test-linux`; Windows and macOS non-blocking) or the local Docker CI as the documented fallback.
+- The owner's answers to D1–D9 and to the open questions (backup, migration, own passwords, sessions, window size) are recorded in spec §18.
+- An owner can download a SQLite backup from the app and the API, and see and close any user's session; non-owners cannot.
+- A local database can be moved to an empty PostgreSQL database with the command or the app, with identical reports on both engines; or, if Task 10 hit its stop point, the owner moved the tool to Phase 5.
 - In local mode a new user can go from first start to a recorded sale, the dashboard Sankey and a downloaded PDF without leaving the app or opening a terminal; in remote mode the same against an HTTPS server, with a clear message for an incompatible or unreachable one.
 - Every §11 screen except production exists in Spanish and English, every concept §11 names has its help, and the "Made with Slint" credit is in "Acerca de".
 - The app's Sankey paths equal the API SVG's for the same size, visible labels never overlap, and idle memory meets D9 on Windows and Linux (or the owner accepted the measured value).
