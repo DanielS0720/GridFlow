@@ -4,6 +4,7 @@
 pub mod assets;
 pub mod catalogs;
 pub mod documents;
+pub mod operations;
 pub mod settlements;
 pub mod startup;
 
@@ -355,6 +356,8 @@ struct Inner {
     fixed_assets: assets::AssetData,
     /// What the opening wizard loaded.
     opening: assets::OpeningData,
+    /// What the operations screen loaded.
+    operations: operations::OperationsData,
     /// Where the embedded API asks Banxico for suggested rates; `None` is Banxico's own URL.
     /// Only tests point it elsewhere ([`Controller::install_with_banxico_url`]).
     banxico_url: Option<String>,
@@ -432,6 +435,7 @@ impl Controller {
                 adjustments: assets::AdjustmentData::default(),
                 fixed_assets: assets::AssetData::default(),
                 opening: assets::OpeningData::default(),
+                operations: operations::OperationsData::default(),
                 banxico_url,
             })),
         };
@@ -472,6 +476,7 @@ impl Controller {
         self.wire_adjustments(app);
         self.wire_fixed_assets(app);
         self.wire_opening(app);
+        self.wire_operations(app);
         app.on_quit(|| {
             let _ = slint::quit_event_loop();
         });
@@ -771,10 +776,12 @@ impl Controller {
         self.open_adjustments(&current);
         self.open_fixed_assets(&current);
         self.open_opening(&current);
+        self.open_operations(&current);
     }
 
     /// Puts the shell back as it is before anyone signs in.
     fn clear_shell(&self, app: &AppWindow) {
+        app.set_correcting(false);
         app.set_business_name("".into());
         app.set_user_name("".into());
         app.set_user_role("".into());
@@ -795,6 +802,7 @@ impl Controller {
         self.reset_adjustments(app);
         self.reset_fixed_assets(app);
         self.reset_opening(app);
+        self.reset_operations(app);
         apply_brand(app, None);
     }
 
@@ -933,6 +941,7 @@ impl Controller {
             self.render_adjustments(app);
             self.render_fixed_assets(app);
             self.render_opening(app);
+            self.render_operations(app);
         });
         let mut inner = self.lock();
         if inner.prefs.language.as_deref() == Some(code) {

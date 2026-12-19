@@ -25,8 +25,8 @@ use gridflow_api::routes::products::ProductDto;
 use gridflow_api::routes::purchases::PostedOperationResponse;
 use gridflow_client::{ApiClient, ClientError};
 use gridflow_core::{
-    AmountError, AssetCategory, Currency, ExchangeRate, Money, Sign, SystemAccount, convert,
-    format_amount, format_percent_bp, parse_percent_bp,
+    AmountError, AssetCategory, Currency, ExchangeRate, Money, Sign, SystemAccount, TaxTreatment,
+    convert, format_amount, format_percent_bp, parse_percent_bp,
 };
 use gridflow_store::{OpenItemKind, OperationKind, ProductKind};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, StandardListViewItem};
@@ -35,11 +35,12 @@ use uuid::Uuid;
 use super::catalogs::copy;
 use super::documents::{
     CheckedHeader, HeaderText, MAX_LINES, PaymentForm, PostError, PostedDocument, RECENT_LIMIT,
-    RateGuard, TaxChoice, check_header, check_serials, clean_serials, date_field,
+    RateGuard, TaxChoice, amount_text, check_header, check_serials, clean_serials, date_field,
     description_field, id_at, index_of, is_serial_code, left_behind, line_count, line_key,
-    memo_field, model, operation_rows, parse_quantity, refusal, serial_line, split_serials,
-    suggest_rate, today, warning_notes,
+    memo_field, model, operation_rows, parse_quantity, payment_of, rate_text, refusal, serial_line,
+    split_serials, suggest_rate, tax_choice, today, warning_notes,
 };
+use super::operations::CorrectionDraft;
 use super::settlements::{account_field, rate_field};
 use super::startup::FormErrors;
 use super::{Controller, Screen, UiError, parse_money, resolve_error};
@@ -388,6 +389,56 @@ pub struct AssetForm {
 }
 
 impl AssetForm {
+    /// The asset purchase `detail` recorded (`None` for any other operation, or for another
+    /// asset than `asset`, the one it bought), as a form dated `date`: the purchase header
+    /// ([`payment_of`] with `due_date`, the due date of its payable), and the asset's name,
+    /// category, cost, VAT, annual rate and in-service date, which moves to `date` when it was
+    /// earlier (the API refuses an asset in service before its purchase).
+    pub fn from_operation(
+        detail: &OperationDetailDto,
+        asset: &FixedAssetDto,
+        due_date: Option<NaiveDate>,
+        accounts: &[MoneyAccountDto],
+        date: &str,
+    ) -> Option<AssetForm> {
+        if detail.header.kind != OperationKind::AssetPurchase {
+            return None;
+        }
+        let line = detail
+            .lines
+            .iter()
+            .find(|line| line.fixed_asset_id == Some(asset.id))?;
+        let currency = Currency::parse(&detail.header.currency).ok()?;
+        let mut form = AssetForm {
+            date: date.to_owned(),
+            contact_id: detail.header.contact_id,
+            currency: currency.code().to_owned(),
+            rate: rate_text(detail.header.rate.as_deref()),
+            memo: detail.header.memo.clone(),
+            payment: payment_of(detail, due_date, accounts),
+            name: asset.name.clone(),
+            category: asset.category,
+            subtotal: amount_text(line.subtotal, currency),
+            tax: tax_choice(line.treatment),
+            annual_rate: format_percent_bp(asset.annual_rate_bp),
+            in_service_date: asset.in_service_date.to_string(),
+        };
+        form.set_date(date);
+        Some(form)
+    }
+
+    /// Dates the purchase `date`; the in-service date follows when it was earlier.
+    pub fn set_date(&mut self, date: &str) {
+        self.date = date.to_owned();
+        if let (Ok(date), Ok(in_service)) = (
+            NaiveDate::parse_from_str(date, "%Y-%m-%d"),
+            NaiveDate::parse_from_str(&self.in_service_date, "%Y-%m-%d"),
+        ) && in_service < date
+        {
+            self.in_service_date = date.to_string();
+        }
+    }
+
     /// The request, or the fields to fix, with the API's rules: the purchase header of a
     /// document (date, currency and rate, cash or credit), a name, a positive cost, a rate from
     /// 0.01 % to 100 % and an in-service date not before the date.
@@ -489,6 +540,41 @@ pub struct DisposalForm {
 }
 
 impl DisposalForm {
+    /// The asset disposal `detail` recorded (`None` for any other operation), as a form dated
+    /// `date` (§7.7 "Corregir"): the asset it took out of use, sold into the account its money
+    /// went to at its price and VAT, or written off when no money moved and nothing was charged
+    /// (a sale at a price of zero with no VAT books the same entry).
+    pub fn from_operation(detail: &OperationDetailDto, date: &str) -> Option<DisposalForm> {
+        if detail.header.kind != OperationKind::AssetDisposal {
+            return None;
+        }
+        let line = detail
+            .lines
+            .iter()
+            .find(|line| line.fixed_asset_id.is_some())?;
+        let currency = Currency::parse(&detail.header.currency).ok()?;
+        let movement = detail.movements.first();
+        let sold =
+            movement.is_some() || line.subtotal != 0 || line.treatment != TaxTreatment::Exempt;
+        Some(DisposalForm {
+            asset_id: line.fixed_asset_id,
+            date: date.to_owned(),
+            memo: detail.header.memo.clone(),
+            sold,
+            money_account_id: movement.map(|movement| movement.money_account_id),
+            price: if sold {
+                amount_text(line.subtotal, currency)
+            } else {
+                String::new()
+            },
+            tax: if sold {
+                tax_choice(line.treatment)
+            } else {
+                TaxChoice::Exempt
+            },
+        })
+    }
+
     /// The asset and the request, or the fields to fix: a sale goes into a money account in the
     /// base currency `base` (as the API requires) at a price of zero or more.
     pub fn to_request(
@@ -1777,12 +1863,137 @@ impl Controller {
                             data.contacts = contacts.contacts;
                             data.accounts = accounts.money_accounts;
                         }
-                        this.with_window(|app| this.render_fixed_assets(app));
+                        this.with_window(|app| {
+                            this.render_fixed_assets(app);
+                            let draft = this.take_correction(|draft| {
+                                matches!(
+                                    draft,
+                                    CorrectionDraft::Asset(_) | CorrectionDraft::Disposal(_)
+                                )
+                            });
+                            match draft {
+                                Some(CorrectionDraft::Asset(form)) => this.put_asset(app, &form),
+                                Some(CorrectionDraft::Disposal(form)) => {
+                                    this.put_disposal(app, &form);
+                                }
+                                _ => {}
+                            }
+                        });
                     }
                     Err(error) => this.fail(error),
                 }
             },
         );
+    }
+
+    /// Puts the asset purchase `form`, a corrected one (§7.7), on the purchase form, its
+    /// drop-downs by id (one no longer offered shows the first entry, and a warning names it); a
+    /// later rate suggestion never replaces its rate.
+    fn put_asset(&self, app: &AppWindow, form: &AssetForm) {
+        let assets = app.global::<FixedAssets>();
+        let (contact_index, account_index, tax_index, changed) = {
+            let mut inner = self.lock();
+            let data = &mut inner.fixed_assets;
+            if !data.shown {
+                return;
+            }
+            data.rate.typed();
+            let account = match &form.payment {
+                PaymentForm::Cash {
+                    money_account_id, ..
+                } => *money_account_id,
+                PaymentForm::Credit { .. } => None,
+            };
+            let gone = |ids: &[Uuid], id: Option<Uuid>| id.is_some_and(|id| !ids.contains(&id));
+            let mut changed = Vec::new();
+            if gone(&data.contact_ids, form.contact_id) {
+                changed.push("contact");
+            }
+            if gone(&data.account_ids, account) {
+                changed.push("account");
+            }
+            if !data.taxes.contains(&form.tax) {
+                changed.push("tax");
+            }
+            (
+                index_of(&data.contact_ids, form.contact_id, 1),
+                index_of(&data.account_ids, account, 0),
+                position(&data.taxes, &form.tax),
+                changed,
+            )
+        };
+        assets.set_mode_index(0);
+        assets.set_has_result(false);
+        assets.set_date(form.date.as_str().into());
+        assets.set_currency(form.currency.as_str().into());
+        assets.set_rate(form.rate.as_str().into());
+        assets.set_memo(form.memo.as_str().into());
+        assets.set_contact_index(contact_index);
+        match &form.payment {
+            PaymentForm::Cash { amount, .. } => {
+                assets.set_payment_index(0);
+                assets.set_account_index(account_index);
+                assets.set_amount(amount.as_str().into());
+                assets.set_due_date("".into());
+            }
+            PaymentForm::Credit { due_date } => {
+                assets.set_payment_index(1);
+                assets.set_account_index(0);
+                assets.set_amount("".into());
+                assets.set_due_date(due_date.as_str().into());
+            }
+        }
+        assets.set_name(form.name.as_str().into());
+        assets.set_category_index(position(AssetCategory::ALL, &form.category));
+        assets.set_subtotal(form.subtotal.as_str().into());
+        assets.set_tax_index(tax_index);
+        assets.set_annual_rate(form.annual_rate.as_str().into());
+        assets.set_in_service_date(form.in_service_date.as_str().into());
+        assets.set_errors(AssetErrors::default());
+        self.refresh_asset(app);
+        self.warn_correction_changed(app, &changed);
+    }
+
+    /// Puts the disposal `form`, a corrected one (§7.7), on the disposal form, its drop-downs
+    /// by id (one no longer offered shows the first entry, and a warning names it).
+    fn put_disposal(&self, app: &AppWindow, form: &DisposalForm) {
+        let assets = app.global::<FixedAssets>();
+        let (asset_index, proceeds_index, tax_index, changed) = {
+            let inner = self.lock();
+            let data = &inner.fixed_assets;
+            if !data.shown {
+                return;
+            }
+            let gone = |ids: &[Uuid], id: Option<Uuid>| id.is_some_and(|id| !ids.contains(&id));
+            let mut changed = Vec::new();
+            if gone(&data.asset_ids, form.asset_id) {
+                changed.push("asset");
+            }
+            if form.sold && gone(&data.proceeds_ids, form.money_account_id) {
+                changed.push("account");
+            }
+            if form.sold && !data.taxes.contains(&form.tax) {
+                changed.push("tax");
+            }
+            (
+                index_of(&data.asset_ids, form.asset_id, 1),
+                index_of(&data.proceeds_ids, form.money_account_id, 0),
+                position(&data.taxes, &form.tax),
+                changed,
+            )
+        };
+        assets.set_mode_index(1);
+        assets.set_has_result(false);
+        assets.set_asset_index(asset_index);
+        assets.set_disposal_date(form.date.as_str().into());
+        assets.set_outcome_index(if form.sold { 0 } else { 1 });
+        assets.set_proceeds_index(proceeds_index);
+        assets.set_price(form.price.as_str().into());
+        assets.set_disposal_tax_index(tax_index);
+        assets.set_disposal_memo(form.memo.as_str().into());
+        assets.set_disposal_errors(DisposalErrors::default());
+        self.refresh_asset(app);
+        self.warn_correction_changed(app, &changed);
     }
 
     pub(super) fn leave_fixed_assets(&self) {

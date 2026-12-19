@@ -92,7 +92,22 @@ export global Messages {
             return @tr("Part of the stock this purchase brought in was already sold or used, so it cannot go back to the supplier. Record an inventory adjustment instead.");
         }
         if code == "already_cancelled" {
-            return @tr("That document was cancelled.");
+            return @tr("That operation was cancelled, so it no longer counts. Its cancellation is in the list of operations.");
+        }
+        if code == "not_cancellable" {
+            return @tr("A cancellation or a depreciation cannot be cancelled. Depreciation follows the asset and the calendar; to undo a cancellation, record the operation again.");
+        }
+        if code == "has_dependents" {
+            return @tr("Other operations depend on this one: returns, discounts, collections or payments of what it left owing, or the depreciation and disposal of its asset. Cancel those first, then this one.");
+        }
+        if code == "cancel_layer_consumed" {
+            return @tr("Part of the stock this operation brought in was already sold or used, so it cannot be cancelled. Record an inventory adjustment instead.");
+        }
+        if code == "not_correctable" {
+            return @tr("This kind of operation has no form to correct it here: cancel it, then record it again on its screen.");
+        }
+        if code == "correction_not_opened" {
+            return @tr("The operation was cancelled. Its corrected form opens the next time you go to {}.", fallback);
         }
         if code == "unsupported_document" {
             return @tr("This form cannot record that kind of document.");
@@ -220,6 +235,12 @@ export global Messages {
         }
         if code == "account_currency" {
             return @tr("Choose an account in the document currency or in the base currency.");
+        }
+        if code == "date_range" {
+            return @tr("The end date cannot be before the start date.");
+        }
+        if code == "before_opening" {
+            return @tr("The date cannot be before the opening balance.");
         }
         if code == "before_source_date" {
             return @tr("The date cannot be before the date of the original document.");
@@ -536,6 +557,166 @@ export global Messages {
         if key == "choose_asset" {
             return @tr("Choose an asset");
         }
+        if key == "changed_contact" {
+            return @tr("the contact");
+        }
+        if key == "changed_account" {
+            return @tr("the money account");
+        }
+        if key == "changed_product" {
+            return @tr("a product");
+        }
+        if key == "changed_category" {
+            return @tr("a category");
+        }
+        if key == "changed_tax" {
+            return @tr("a VAT rate");
+        }
+        if key == "changed_item" {
+            return @tr("a document it settled");
+        }
+        if key == "changed_asset" {
+            return @tr("the asset");
+        }
+        if key == "any_kind" {
+            return @tr("Any kind");
+        }
+        if key == "any_status" {
+            return @tr("Any status");
+        }
+        if key == "any_contact" {
+            return @tr("Any contact");
+        }
+        return key;
+    }
+
+    // The name of an operation kind, by its API key (`sale`, `owner_withdrawal`, …).
+    pure public function kind-text(key: string) -> string {
+        if key == "opening" {
+            return @tr("Opening balances");
+        }
+        if key == "purchase" {
+            return @tr("Purchase");
+        }
+        if key == "sale" {
+            return @tr("Sale");
+        }
+        if key == "expense" {
+            return @tr("Expense");
+        }
+        if key == "collection" {
+            return @tr("Collection");
+        }
+        if key == "payment" {
+            return @tr("Payment");
+        }
+        if key == "transfer" {
+            return @tr("Transfer");
+        }
+        if key == "owner_contribution" {
+            return @tr("Owner contribution");
+        }
+        if key == "owner_withdrawal" {
+            return @tr("Owner withdrawal");
+        }
+        if key == "inventory_adjustment" {
+            return @tr("Inventory adjustment");
+        }
+        if key == "customer_return" {
+            return @tr("Customer return");
+        }
+        if key == "supplier_return" {
+            return @tr("Return to supplier");
+        }
+        if key == "sale_discount" {
+            return @tr("Sale discount");
+        }
+        if key == "purchase_discount" {
+            return @tr("Purchase discount");
+        }
+        if key == "asset_purchase" {
+            return @tr("Fixed asset purchase");
+        }
+        if key == "asset_disposal" {
+            return @tr("Fixed asset disposal");
+        }
+        if key == "depreciation" {
+            return @tr("Depreciation");
+        }
+        if key == "cancellation" {
+            return @tr("Cancellation");
+        }
+        return key;
+    }
+
+    // The name of an account of a journal entry, by its key (`inventory`, `money`, …).
+    pure public function account-text(key: string) -> string {
+        if key == "money" {
+            return @tr("Money account");
+        }
+        if key == "inventory" {
+            return @tr("Inventory");
+        }
+        if key == "accounts_receivable" {
+            return @tr("Accounts receivable");
+        }
+        if key == "accounts_payable" {
+            return @tr("Accounts payable");
+        }
+        if key == "vat_output_pending" {
+            return @tr("Output VAT pending collection");
+        }
+        if key == "vat_output_collected" {
+            return @tr("Output VAT collected");
+        }
+        if key == "vat_input_pending" {
+            return @tr("Input VAT pending payment");
+        }
+        if key == "vat_input_paid" {
+            return @tr("Input VAT paid");
+        }
+        if key == "fixed_assets" {
+            return @tr("Fixed assets");
+        }
+        if key == "accumulated_depreciation" {
+            return @tr("Accumulated depreciation");
+        }
+        if key == "owner_equity" {
+            return @tr("Owner's equity");
+        }
+        if key == "opening_balance_equity" {
+            return @tr("Opening balance equity");
+        }
+        if key == "revenue" {
+            return @tr("Revenue");
+        }
+        if key == "cost_of_sales" {
+            return @tr("Cost of sales");
+        }
+        if key == "shrinkage" {
+            return @tr("Shrinkage");
+        }
+        if key == "operating_expenses" {
+            return @tr("Operating expenses");
+        }
+        if key == "depreciation" {
+            return @tr("Depreciation");
+        }
+        if key == "other_income" {
+            return @tr("Other income");
+        }
+        if key == "other_expenses" {
+            return @tr("Other expenses");
+        }
+        if key == "fx_gain" {
+            return @tr("Exchange gain");
+        }
+        if key == "fx_loss" {
+            return @tr("Exchange loss");
+        }
+        if key == "income_tax" {
+            return @tr("Income tax");
+        }
         return key;
     }
 
@@ -557,6 +738,12 @@ export global Messages {
         }
         if code == "rate_deviation" {
             return @tr("The exchange rate is more than 10% away from the last one recorded. It was recorded anyway; check that it is right.");
+        }
+        if code == "correction_changed" {
+            return @tr("The corrected form could not keep {}: no longer offered, so the first choice is shown instead. Check it before you record the form.", fallback);
+        }
+        if code == "correction_rate_kept" {
+            return @tr("The corrected form keeps the original exchange rate, {}, although it is dated in the open period. Change it if the new date needs another rate.", fallback);
         }
         return fallback;
     }

@@ -840,8 +840,8 @@ msgstr "Cerrar avisos"
 msgid "Part of the stock this purchase brought in was already sold or used, so it cannot go back to the supplier. Record an inventory adjustment instead."
 msgstr "Parte de la mercancía que entró con esta compra ya se vendió o se usó, así que no puede regresar al proveedor. Registra un ajuste de inventario en su lugar."
 
-msgid "That document was cancelled."
-msgstr "Ese documento está cancelado."
+msgid "That operation was cancelled, so it no longer counts. Its cancellation is in the list of operations."
+msgstr "Esa operación está cancelada, así que ya no cuenta. Su cancelación está en la lista de operaciones."
 
 msgid "The document you left was not recorded: it had errors. Open its screen again to fix them."
 msgstr "El documento que dejaste no se registró porque tenía errores. Vuelve a abrir su pantalla para corregirlos."
@@ -1448,3 +1448,225 @@ msgstr "Borrar todo"
 
 msgid "Choose an asset"
 msgstr "Elige un activo"
+
+msgid "A cancellation or a depreciation cannot be cancelled. Depreciation follows the asset and the calendar; to undo a cancellation, record the operation again."
+msgstr "Una cancelación o una depreciación no se puede cancelar. La depreciación depende del activo y del calendario; para deshacer una cancelación, registra la operación de nuevo."
+
+msgid "Other operations depend on this one: returns, discounts, collections or payments of what it left owing, or the depreciation and disposal of its asset. Cancel those first, then this one."
+msgstr "Otras operaciones dependen de esta: devoluciones, descuentos, cobros o pagos de lo que dejó pendiente, o la depreciación y la baja de su activo. Cancela primero esas y después esta."
+
+msgid "Part of the stock this operation brought in was already sold or used, so it cannot be cancelled. Record an inventory adjustment instead."
+msgstr "Parte de la mercancía que entró con esta operación ya se vendió o se usó, así que no se puede cancelar. Registra un ajuste de inventario en su lugar."
+
+msgid "This kind of operation has no form to correct it here: cancel it, then record it again on its screen."
+msgstr "Este tipo de operación no tiene aquí un formulario para corregirla: cancélala y después regístrala de nuevo en su pantalla."
+
+msgid "The operation was cancelled. Its corrected form opens the next time you go to {}."
+msgstr "La operación se canceló. Su formulario corregido se abre la próxima vez que entres a {}."
+
+msgid "The end date cannot be before the start date."
+msgstr "La fecha final no puede ser anterior a la inicial."
+
+msgid "The date cannot be before the opening balance."
+msgstr "La fecha no puede ser anterior a los saldos iniciales."
+
+msgid "Any kind"
+msgstr "Cualquier tipo"
+
+msgid "Any status"
+msgstr "Cualquier estado"
+
+msgid "Any contact"
+msgstr "Cualquier contacto"
+
+msgid "Purchase"
+msgstr "Compra"
+
+msgid "Sale"
+msgstr "Venta"
+
+msgid "Expense"
+msgstr "Gasto"
+
+msgid "Collection"
+msgstr "Cobro"
+
+msgid "Transfer"
+msgstr "Transferencia"
+
+msgid "Return to supplier"
+msgstr "Devolución a proveedor"
+
+msgid "Sale discount"
+msgstr "Descuento sobre venta"
+
+msgid "Purchase discount"
+msgstr "Descuento sobre compra"
+
+msgid "Fixed asset purchase"
+msgstr "Compra de activo fijo"
+
+msgid "Fixed asset disposal"
+msgstr "Baja de activo fijo"
+
+msgid "Cancellation"
+msgstr "Cancelación"
+
+msgid "Inventory"
+msgstr "Inventario"
+
+msgid "Accounts receivable"
+msgstr "Cuentas por cobrar"
+
+msgid "Accounts payable"
+msgstr "Cuentas por pagar"
+
+msgid "Output VAT pending collection"
+msgstr "IVA trasladado pendiente de cobro"
+
+msgid "Output VAT collected"
+msgstr "IVA trasladado cobrado"
+
+msgid "Input VAT pending payment"
+msgstr "IVA acreditable pendiente de pago"
+
+msgid "Input VAT paid"
+msgstr "IVA acreditable pagado"
+
+msgid "Accumulated depreciation"
+msgstr "Depreciación acumulada"
+
+msgid "Owner's equity"
+msgstr "Capital del dueño"
+
+msgid "Opening balance equity"
+msgstr "Capital por saldos iniciales"
+
+msgid "Exchange gain"
+msgstr "Utilidad cambiaria"
+
+msgid "Exchange loss"
+msgstr "Pérdida cambiaria"
+
+msgid "From"
+msgstr "Desde"
+
+msgid "To"
+msgstr "Hasta"
+
+msgid "No operation matches these filters."
+msgstr "Ninguna operación coincide con estos filtros."
+
+msgid "{} shown"
+msgstr "{} mostradas"
+
+msgid "Load more"
+msgstr "Cargar más"
+
+msgid "Choose an operation in the list to see what it recorded."
+msgstr "Elige una operación de la lista para ver lo que registró."
+
+msgid "{} at {}"
+msgstr "{} a {}"
+
+msgid "This is the cancellation of another operation: its entry reverses that operation's entry line by line."
+msgstr "Esta es la cancelación de otra operación: su asiento revierte, línea por línea, el asiento de aquella."
+
+msgid "Unit price"
+msgstr "Precio unitario"
+
+msgid "Applied to documents"
+msgstr "Aplicado a documentos"
+
+msgid "Applied: {}"
+msgstr "Aplicado: {}"
+
+msgid "Value paid: {}"
+msgstr "Valor pagado: {}"
+
+msgid "Journal entries generated"
+msgstr "Asientos generados"
+
+msgid "Dated {}, read-only"
+msgstr "Con fecha {}, solo lectura"
+
+msgid "Account"
+msgstr "Cuenta"
+
+msgid "Debit"
+msgstr "Debe"
+
+msgid "Credit"
+msgstr "Haber"
+
+msgid "Totals"
+msgstr "Totales"
+
+msgid "A cancellation is recorded on the operation's own date, {}."
+msgstr "La cancelación se registra en la fecha de la propia operación, {}."
+
+msgid "This operation is in a closed period (closed through {}). Its cancellation is recorded in the open period, on the date below."
+msgstr "Esta operación está en un periodo cerrado (cerrado hasta el {}). Su cancelación se registra en el periodo abierto, en la fecha de abajo."
+
+msgid "Cancellation date"
+msgstr "Fecha de la cancelación"
+
+msgid "Your role can look at operations but not cancel or correct them."
+msgstr "Tu rol puede consultar las operaciones, pero no cancelarlas ni corregirlas."
+
+msgid "Cancelled. The reversal was recorded on {}."
+msgstr "Cancelada. El movimiento contrario se registró el {}."
+
+msgid "GridFlow first cancels this operation: it records the opposite movement, linked to it, and nothing is deleted. Then it opens the form of this kind filled in with the same data, dated as the cancellation, so you can fix it and record it. If you leave that form without recording it, the operation stays cancelled."
+msgstr "GridFlow primero cancela esta operación: registra el movimiento contrario, ligado a ella, y no se borra nada. Después abre el formulario de este tipo lleno con los mismos datos, con la fecha de la cancelación, para que lo corrijas y lo registres. Si sales de ese formulario sin registrarlo, la operación queda cancelada."
+
+msgid "GridFlow records the opposite movement, linked to this operation, so it no longer counts. Nothing is deleted, and the operation stays in the list as cancelled."
+msgstr "GridFlow registra el movimiento contrario, ligado a esta operación, para que ya no cuente. No se borra nada, y la operación sigue en la lista como cancelada."
+
+msgid "Keep it"
+msgstr "Conservarla"
+
+msgid "Cancel and open the form"
+msgstr "Cancelar y abrir el formulario"
+
+msgid "Yes, cancel it"
+msgstr "Sí, cancelarla"
+
+msgid "Cancel operation"
+msgstr "Cancelar operación"
+
+msgid "Correct"
+msgstr "Corregir"
+
+msgid "the contact"
+msgstr "el contacto"
+
+msgid "the money account"
+msgstr "la cuenta de dinero"
+
+msgid "a product"
+msgstr "un producto"
+
+msgid "a category"
+msgstr "una categoría"
+
+msgid "a VAT rate"
+msgstr "una tasa de IVA"
+
+msgid "a document it settled"
+msgstr "un documento que liquidó"
+
+msgid "the asset"
+msgstr "el activo"
+
+msgid "The serial numbers of its units are not kept with the operation: the form asks for them again, so note them down before you go on."
+msgstr "Los números de serie de sus unidades no se guardan con la operación: el formulario los vuelve a pedir, así que anótalos antes de continuar."
+
+msgid "Its period is closed, so the corrected form is dated in the open period but keeps the original exchange rate, {}. Change it on the form if the new date needs another rate."
+msgstr "Su periodo está cerrado, así que el formulario corregido lleva una fecha del periodo abierto pero conserva el tipo de cambio original, {}. Cámbialo en el formulario si la nueva fecha necesita otro."
+
+msgid "The corrected form could not keep {}: no longer offered, so the first choice is shown instead. Check it before you record the form."
+msgstr "El formulario corregido no pudo conservar {}: ya no se ofrece, así que se muestra la primera opción. Revísalo antes de registrar el formulario."
+
+msgid "The corrected form keeps the original exchange rate, {}, although it is dated in the open period. Change it if the new date needs another rate."
+msgstr "El formulario corregido conserva el tipo de cambio original, {}, aunque tiene fecha del periodo abierto. Cámbialo si la nueva fecha necesita otro."

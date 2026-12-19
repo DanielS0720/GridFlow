@@ -12,8 +12,9 @@ import { Catalogs, CatalogErrors } from "screens/catalogs.slint";
 import { Documents, DocumentErrors, DocumentLine, Credits, CreditErrors, CreditLine } from "screens/documents.slint";
 import { Settlements, SettlementErrors, OpenItemLine } from "screens/settlements.slint";
 import { Adjustments, AdjustmentLine, AdjustmentErrors, FixedAssets, AssetErrors, DisposalErrors, OpeningWizard, OpeningMoneyLine, OpeningStockLine, OpeningItemLine, OpeningAssetLine, OpeningErrors } from "screens/assets.slint";
+import { Operations, OperationErrors, OperationLineRow, MoneyRow, EntryRow } from "screens/operations.slint";
 
-export { Theme, Messages, Help, AboutWindow, SetupErrors, Catalogs, CatalogErrors, Documents, DocumentErrors, DocumentLine, Credits, CreditErrors, CreditLine, Settlements, SettlementErrors, OpenItemLine, PostedWarning, Adjustments, AdjustmentLine, AdjustmentErrors, FixedAssets, AssetErrors, DisposalErrors, OpeningWizard, OpeningMoneyLine, OpeningStockLine, OpeningItemLine, OpeningAssetLine, OpeningErrors }
+export { Theme, Messages, Help, AboutWindow, SetupErrors, Catalogs, CatalogErrors, Documents, DocumentErrors, DocumentLine, Credits, CreditErrors, CreditLine, Settlements, SettlementErrors, OpenItemLine, PostedWarning, Adjustments, AdjustmentLine, AdjustmentErrors, FixedAssets, AssetErrors, DisposalErrors, OpeningWizard, OpeningMoneyLine, OpeningStockLine, OpeningItemLine, OpeningAssetLine, OpeningErrors, Operations, OperationErrors, OperationLineRow, MoneyRow, EntryRow }
 
 // Which part of the startup flow the window shows.
 export enum StartupScreen {
@@ -38,6 +39,8 @@ export component AppWindow inherits Window {
     in-out property <StartupScreen> screen: StartupScreen.starting;
     // A request is running: buttons are disabled.
     in-out property <bool> busy;
+    // A correction (§7.7) is between its cancellation and its form: no other screen opens.
+    in-out property <bool> correcting;
 
     // Mode picker.
     in-out property <string> default-database;
@@ -193,6 +196,7 @@ export component AppWindow inherits Window {
         width: 100%;
         height: 100%;
         busy: root.busy;
+        correcting: root.correcting;
         business-name: root.business-name;
         has-logo: root.has-logo;
         logo: root.business-logo;

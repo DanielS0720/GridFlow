@@ -914,6 +914,7 @@ impl Controller {
     /// screen its form's lists. Any other screen makes the loads still running stale, so they
     /// neither draw nor show an error.
     pub(super) fn navigate(&self, key: &str) {
+        self.release_corrections();
         self.with_window(|app| {
             let catalogs = app.global::<Catalogs>();
             catalogs.set_form_open(false);
@@ -939,12 +940,16 @@ impl Controller {
         if screen != Some(Screen::Opening) {
             self.leave_opening();
         }
+        if screen != Some(Screen::Operations) {
+            self.leave_operations();
+        }
         self.open_catalog(key);
         self.open_documents(key);
         self.open_settlements(key);
         self.open_adjustments(key);
         self.open_fixed_assets(key);
         self.open_opening(key);
+        self.open_operations(key);
     }
 
     /// Loads the catalog of the screen `key`, if it shows one; while it loads, the previous

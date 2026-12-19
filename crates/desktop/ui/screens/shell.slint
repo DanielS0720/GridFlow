@@ -12,6 +12,7 @@ import { CatalogScreen } from "catalogs.slint";
 import { DocumentScreen } from "documents.slint";
 import { SettlementScreen } from "settlements.slint";
 import { AdjustmentScreen, FixedAssetScreen, OpeningScreen } from "assets.slint";
+import { OperationScreen } from "operations.slint";
 
 export { DataTable, MoneyField, DateField, Toast, HelpButton }
 
@@ -27,6 +28,9 @@ export struct PostedWarning {
 // "My account" side panel and the About view.
 export component Shell inherits Rectangle {
     in property <bool> busy;
+    // A correction (§7.7) is between its cancellation and its form: the screens stay closed,
+    // so its form opens on its screen.
+    in property <bool> correcting;
     in property <string> business-name;
     in property <bool> has-logo;
     in property <image> logo;
@@ -63,7 +67,8 @@ export component Shell inherits Rectangle {
     property <bool> shows-adjustment: root.can-write && root.current-screen == "adjustments";
     property <bool> shows-assets: root.current-screen == "fixed_assets";
     property <bool> shows-opening: root.can-administer && root.current-screen == "opening";
-    property <bool> fills: root.shows-catalog || root.shows-document || root.shows-settlement || root.shows-adjustment || root.shows-assets || root.shows-opening;
+    property <bool> shows-operations: root.current-screen == "operations";
+    property <bool> fills: root.shows-catalog || root.shows-document || root.shows-settlement || root.shows-adjustment || root.shows-assets || root.shows-opening || root.shows-operations;
     callback refresh();
     callback logout();
 
@@ -184,6 +189,7 @@ export component Shell inherits Rectangle {
                                 primary: key == root.current-screen;
                                 accessible-item-selectable: true;
                                 accessible-item-selected: key == root.current-screen;
+                                enabled: !root.correcting;
                                 clicked => {
                                     root.current-screen = key;
                                     root.navigate(key);
@@ -232,6 +238,11 @@ export component Shell inherits Rectangle {
                 if root.shows-opening: OpeningScreen {
                     vertical-stretch: 1;
                     busy: root.busy;
+                }
+                if root.shows-operations: OperationScreen {
+                    vertical-stretch: 1;
+                    busy: root.busy;
+                    can-write: root.can-write;
                 }
             }
 
