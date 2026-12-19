@@ -1,0 +1,204 @@
+import { Button, CheckBox, ComboBox, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+
+// One of the user's own sessions; the times are local, `YYYY-MM-DD HH:MM`. `current` marks the
+// session this app is using.
+export struct SessionItem {
+    created-at: string,
+    last-seen-at: string,
+    expires-at: string,
+    user-agent: string,
+    current: bool,
+}
+
+// What the "My account" panel shows, set from Rust (`controller::my_account`).
+export global MyAccount {
+    in-out property <bool> loaded;
+    in-out property <[SessionItem]> sessions;
+    in-out property <bool> software-renderer;
+    in-out property <bool> show-password-note: true;
+    // Owners only: the pointer to the users screen.
+    in-out property <bool> show-users-link;
+    // What the last action did: `closed` or `renderer`; empty for nothing.
+    in-out property <string> status;
+
+    callback close-session(int);
+    callback set-software-renderer(bool);
+    callback change-mode();
+    callback open-users();
+}
+
+component Heading inherits Text {
+    font-size: 16px;
+    font-weight: 700;
+    color: Theme.brand-secondary;
+}
+
+component Hint inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.font-size-small;
+    wrap: word-wrap;
+}
+
+// The side panel of every role: own sessions, the password note and the app's preferences.
+export component MyAccountPanel inherits Rectangle {
+    in property <bool> busy;
+    in property <string> user-name;
+    // `owner`, `bookkeeper` or `viewer`.
+    in property <string> role;
+    // `es` or `en`.
+    in property <string> language;
+    callback switch-language(string);
+
+    width: 320px;
+    background: Theme.surface;
+    border-color: Theme.border;
+    border-width: 1px;
+
+    scroll := ScrollView {
+        VerticalLayout {
+            width: scroll.visible-width;
+            padding: Theme.spacing-m;
+            spacing: Theme.spacing-s;
+            alignment: start;
+
+            Text {
+                text: @tr("My account");
+                font-size: Theme.font-size-title;
+                font-weight: 700;
+                color: Theme.text;
+            }
+            Text {
+                text: @tr("{} · {}", root.user-name, Messages.role-text(root.role));
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+
+            Heading {
+                text: @tr("My sessions");
+            }
+            Hint {
+                text: @tr("Close a session you no longer use, such as one on another computer. Closing this one signs you out.");
+            }
+            if !MyAccount.loaded: Hint {
+                text: @tr("Loading…");
+            }
+            for item[index] in MyAccount.sessions: Rectangle {
+                border-color: item.current ? Theme.brand-accent : Theme.border;
+                border-width: 1px;
+                border-radius: 4px;
+                VerticalLayout {
+                    padding: Theme.spacing-s;
+                    spacing: Theme.spacing-xs;
+                    Text {
+                        text: item.current ? @tr("This session") : @tr("Another session");
+                        font-weight: 700;
+                        color: Theme.text;
+                    }
+                    Hint {
+                        text: @tr("Opened {}", item.created-at);
+                    }
+                    Hint {
+                        text: @tr("Last used {}", item.last-seen-at);
+                    }
+                    Hint {
+                        text: @tr("Ends {}", item.expires-at);
+                    }
+                    if item.user-agent != "": Hint {
+                        text: item.user-agent;
+                        wrap: no-wrap;
+                        overflow: elide;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Button {
+                            text: item.current ? @tr("Close and sign out") : @tr("Close session");
+                            accessible-label: item.current ? self.text : @tr("Close the session opened {}", item.created-at);
+                            enabled: !root.busy;
+                            clicked => {
+                                MyAccount.close-session(index);
+                            }
+                        }
+                    }
+                }
+            }
+            if MyAccount.status == "closed": Hint {
+                text: @tr("The session was closed.");
+            }
+
+            Heading {
+                text: @tr("Password");
+            }
+            if MyAccount.show-password-note: Text {
+                text: @tr("Only an owner changes passwords; ask an owner if you need yours changed");
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            if MyAccount.show-users-link: VerticalLayout {
+                spacing: Theme.spacing-xs;
+                Hint {
+                    text: @tr("As an owner, you set passwords, yours included, on the Users screen.");
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    Button {
+                        text: @tr("Open Users");
+                        accessible-label: self.text;
+                        enabled: !root.busy;
+                        clicked => {
+                            MyAccount.open-users();
+                        }
+                    }
+                }
+            }
+
+            Heading {
+                text: @tr("Preferences");
+            }
+            Text {
+                text: @tr("Language");
+                color: Theme.text-muted;
+            }
+            // Each language is named in its own language, so they are not translated.
+            ComboBox {
+                model: ["Español", "English"];
+                current-index: root.language == "en" ? 1 : 0;
+                enabled: !root.busy;
+                accessible-label: @tr("Language");
+                selected => {
+                    root.switch-language(self.current-index == 1 ? "en" : "es");
+                }
+            }
+            CheckBox {
+                text: @tr("Graphics compatibility mode");
+                checked: MyAccount.software-renderer;
+                accessible-label: self.text;
+                toggled => {
+                    MyAccount.set-software-renderer(self.checked);
+                }
+            }
+            Hint {
+                text: @tr("Draws the window without the graphics card's help. Turn it on if the window looks wrong or stays empty. It takes effect the next time GridFlow starts.");
+            }
+            if MyAccount.status == "renderer": Hint {
+                text: @tr("Saved. It takes effect the next time GridFlow starts.");
+            }
+            HorizontalLayout {
+                alignment: start;
+                Button {
+                    text: @tr("Change mode…");
+                    accessible-label: self.text;
+                    enabled: !root.busy;
+                    clicked => {
+                        MyAccount.change-mode();
+                    }
+                }
+            }
+            Hint {
+                text: @tr("Signs you out and goes back to choosing between this computer and a server.");
+            }
+
+        }
+    }
+}

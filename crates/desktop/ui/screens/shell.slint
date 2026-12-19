@@ -16,6 +16,8 @@ import { OperationScreen } from "operations.slint";
 import { DashboardScreen } from "dashboard.slint";
 import { ReportScreen } from "reports.slint";
 import { SettingsScreen } from "settings.slint";
+import { UsersScreen } from "users.slint";
+import { MyAccountPanel } from "my_account.slint";
 
 export { DataTable, MoneyField, DateField, Toast, HelpButton }
 
@@ -76,7 +78,8 @@ export component Shell inherits Rectangle {
     property <bool> shows-dashboard: root.current-screen == "dashboard";
     property <bool> shows-reports: root.current-screen == "reports";
     property <bool> shows-settings: root.can-administer && root.current-screen == "settings";
-    property <bool> fills: root.shows-settings || root.shows-dashboard || root.shows-reports || root.shows-catalog || root.shows-document || root.shows-settlement || root.shows-adjustment || root.shows-assets || root.shows-opening || root.shows-operations;
+    property <bool> shows-users: root.can-administer && root.current-screen == "users";
+    property <bool> fills: root.shows-settings || root.shows-users || root.shows-dashboard || root.shows-reports || root.shows-catalog || root.shows-document || root.shows-settlement || root.shows-adjustment || root.shows-assets || root.shows-opening || root.shows-operations;
     callback refresh();
     callback logout();
 
@@ -261,6 +264,10 @@ export component Shell inherits Rectangle {
                     has-logo: root.has-logo;
                     logo: root.logo;
                 }
+                if root.shows-users: UsersScreen {
+                    vertical-stretch: 1;
+                    busy: root.busy;
+                }
                 if root.shows-operations: OperationScreen {
                     vertical-stretch: 1;
                     busy: root.busy;
@@ -270,20 +277,14 @@ export component Shell inherits Rectangle {
 
             if Help.open-topic != "": HelpPanel { }
 
-            // Task 31 puts the "My account" panel here (own sessions, app preferences).
-            if root.my-account-open: my-account-panel := Rectangle {
-                width: 320px;
-                background: Theme.surface;
-                border-color: Theme.border;
-                border-width: 1px;
-                VerticalBox {
-                    alignment: start;
-                    Text {
-                        text: @tr("My account");
-                        font-size: Theme.font-size-title;
-                        font-weight: 700;
-                        color: Theme.text;
-                    }
+            // The "My account" panel: own sessions, the app's preferences, the password note.
+            if root.my-account-open: my-account-panel := MyAccountPanel {
+                busy: root.busy || root.restarting;
+                user-name: root.user-name;
+                role: root.role;
+                language: root.language;
+                switch-language(code) => {
+                    root.switch-language(code);
                 }
             }
         }

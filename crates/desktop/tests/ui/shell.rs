@@ -12,7 +12,7 @@ use gridflow_desktop::controller::startup::{Backend, SetupForm, connect, setup};
 use gridflow_desktop::paths::AppPaths;
 use gridflow_desktop::prefs::{Mode, Prefs};
 use gridflow_desktop::secrets::{MemoryStore, SecretStore};
-use gridflow_desktop::{AppWindow, Catalogs, Help, Messages, StartupScreen};
+use gridflow_desktop::{AppWindow, Catalogs, Help, Messages, MyAccount, StartupScreen, Users};
 use gridflow_store::{ProductKind, Role};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use slint::{ComponentHandle, Model};
@@ -526,6 +526,77 @@ fn inactive_revenue_category_is_shown_and_can_be_cleared() {
         });
         let products = books.bridge.block_on(client.products()).unwrap().products;
         assert_eq!(products[0].revenue_category_id, None);
+
+        controller.shutdown();
+    });
+}
+
+fn in_view(app: &AppWindow, label: &str) {
+    let button = find(app, AccessibleRole::Button, label);
+    let (at, extent) = (button.absolute_position(), button.size());
+    let size = app.window().size().to_logical(app.window().scale_factor());
+    assert!(
+        at.x >= 0.0
+            && at.y >= 0.0
+            && at.x + extent.width <= size.width
+            && at.y + extent.height <= size.height,
+        "{label} is outside the window"
+    );
+}
+
+#[test]
+fn users_footer_and_my_account_panel_fit_the_smallest_window() {
+    on_ui_thread(|| {
+        let books = books();
+        let store = Arc::new(KeptStore::default());
+        let (app, controller) = open(&books, store.clone());
+        app.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        let key = books.mode().secret_key();
+
+        sign_in(&app, BOOKKEEPER);
+        press(&app, "My account");
+        wait_until(&app, |app| app.global::<MyAccount>().get_loaded());
+        assert!(visible_text(
+            &app,
+            "Only an owner changes passwords; ask an owner if you need yours changed"
+        ));
+        assert!(!has(&app, AccessibleRole::Button, "Open Users"));
+        assert_eq!(app.global::<MyAccount>().get_sessions().row_count(), 1);
+        find(
+            &app,
+            AccessibleRole::Checkbox,
+            "Graphics compatibility mode",
+        )
+        .invoke_accessible_default_action();
+        assert!(Prefs::load(&books.paths).software_renderer);
+        assert!(store.get(&key).unwrap().is_some());
+        in_view(&app, "Close and sign out");
+        press(&app, "Close and sign out");
+        wait_for(&app, StartupScreen::Login);
+        assert_eq!(app.get_login_notice(), "session_ended");
+        assert_eq!(store.get(&key).unwrap(), None);
+
+        sign_in(&app, OWNER);
+        press(&app, "Users");
+        wait_until(&app, |app| app.global::<Users>().get_loaded());
+        in_view(&app, "Add user");
+        assert_eq!(app.global::<Users>().get_rows().row_count(), 3);
+        press(&app, "My account");
+        wait_until(&app, |app| app.global::<MyAccount>().get_loaded());
+        assert!(app.global::<MyAccount>().get_show_users_link());
+        assert!(has(&app, AccessibleRole::Button, "Open Users"));
+        in_view(&app, "Add user");
+        press(&app, "New password for Daniel Suárez");
+        fill(&app, "New password", "my own new password");
+        fill(&app, "New password again", "my own new password");
+        press(&app, "Set password");
+        assert!(app.global::<Users>().get_reset_confirming());
+        press(&app, "Yes, set the password");
+        wait_for(&app, StartupScreen::Login);
+        assert_eq!(app.get_login_notice(), "password_changed");
+        assert_eq!(store.get(&key).unwrap(), None);
+        sign_in(&app, ("daniel", "my own new password"));
 
         controller.shutdown();
     });

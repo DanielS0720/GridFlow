@@ -10,16 +10,20 @@
 //! In local mode the Banxico token is kept in the secret store (agent decision 8) and saving it
 //! restarts the embedded API on the same database with the new setting; the client follows the
 //! new port. In remote mode the server owns the source and the screen only probes it.
+//!
+//! Settings II adds the period close (spec §7.7): an owner closes every month through the one
+//! chosen, after typing that month's name in the language on screen. A close cannot be undone.
 
 use std::future::Future;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use chrono::NaiveDate;
+use chrono::{Datelike, Months, NaiveDate};
 use gridflow_api::logo::{JPEG, MAX_BYTES, PNG, SVG};
 use gridflow_api::routes::business_profile::{BusinessProfileDto, UpdateBusinessProfileRequest};
 use gridflow_api::routes::exchange_rates::SuggestedRateQuery;
+use gridflow_api::routes::periods::{ClosePeriodRequest, ClosePeriodResponse};
 use gridflow_api::routes::settings::{SettingsDto, TaxRegimeDto, UpdateSettingsRequest};
 use gridflow_client::{ApiClient, ClientError};
 use gridflow_core::{
@@ -679,6 +683,98 @@ where
     }
 }
 
+/// The month to close, as typed: `YYYY-MM`. Closing it closes every earlier month too.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClosePeriodForm {
+    pub through: String,
+}
+
+impl ClosePeriodForm {
+    /// The first day of the month typed, if it is a `YYYY-MM` month.
+    fn first_day(&self) -> Option<NaiveDate> {
+        let (year, month) = self.through.trim().split_once('-')?;
+        if year.len() != 4 || month.len() != 2 {
+            return None;
+        }
+        if !year
+            .bytes()
+            .chain(month.bytes())
+            .all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        NaiveDate::from_ymd_opt(year.parse().ok()?, month.parse().ok()?, 1)
+    }
+
+    /// The month typed (1 to 12), if it is a `YYYY-MM` month.
+    pub fn month(&self) -> Option<u32> {
+        self.first_day().map(|day| day.month())
+    }
+
+    /// The request that closes through the last day of the month typed, or the `through` error:
+    /// `required` or `invalid_month`. Whether the month has ended is the API's to say.
+    pub fn to_request(&self) -> Result<ClosePeriodRequest, FormErrors> {
+        let mut errors = FormErrors::default();
+        if self.through.trim().is_empty() {
+            errors.add("through", "required");
+            return Err(errors);
+        }
+        let last_day = self
+            .first_day()
+            .and_then(|first| first.checked_add_months(Months::new(1)))
+            .and_then(|next| next.pred_opt());
+        match last_day {
+            Some(through) => Ok(ClosePeriodRequest { through }),
+            None => {
+                errors.add("through", "invalid_month");
+                Err(errors)
+            }
+        }
+    }
+}
+
+/// Lower case without accents or surrounding spaces, to compare a typed month name.
+fn fold(text: &str) -> String {
+    text.trim()
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'á' | 'à' | 'ä' | 'â' => 'a',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            other => other,
+        })
+        .collect()
+}
+
+/// Whether `typed` confirms closing the month named `month_name` (its name in the language on
+/// screen). Case, accents and surrounding spaces are ignored; anything else must match.
+pub fn confirms_month(typed: &str, month_name: &str) -> bool {
+    let typed = fold(typed);
+    !typed.is_empty() && typed == fold(month_name)
+}
+
+/// Closes every period through the month of `form`, once `typed` confirms `month_name`. A form
+/// with errors or without its confirmation (`confirmation`) sends nothing. What the API refuses
+/// as invalid (a month that has not ended, one already closed) comes back as
+/// [`SaveError::Invalid`] with the API's message under `form_detail`.
+pub async fn close_period(
+    client: &ApiClient,
+    form: &ClosePeriodForm,
+    typed: &str,
+    month_name: &str,
+) -> Result<ClosePeriodResponse, SaveError> {
+    let request = form.to_request().map_err(SaveError::Invalid)?;
+    if !confirms_month(typed, month_name) {
+        let mut errors = FormErrors::default();
+        errors.add("confirmation", "confirmation");
+        return Err(SaveError::Invalid(errors));
+    }
+    Ok(client.close_period(&request).await?)
+}
+
 /// What the settings screen keeps.
 #[derive(Debug, Default)]
 pub(super) struct SettingsData {
@@ -837,6 +933,10 @@ impl Controller {
         screen.on_save_token(move || this.save_token());
         let this = self.clone();
         screen.on_probe(move || this.probe());
+        let this = self.clone();
+        screen.on_close_month_edited(move || this.with_window(show_close_month));
+        let this = self.clone();
+        screen.on_close_period(move || this.close_period_screen());
         app.global::<crate::Messages>()
             .set_max_logo_mb(i32::try_from(MAX_BYTES / (1024 * 1024)).unwrap_or(1));
     }
@@ -878,6 +978,9 @@ impl Controller {
         screen.set_token_saved(false);
         screen.set_session_only(false);
         clear_probe(app);
+        screen.set_closed_through("".into());
+        screen.set_close_month("".into());
+        clear_close(app);
     }
 
     fn settings_generation(&self) -> u64 {
@@ -970,11 +1073,17 @@ impl Controller {
         let Some(base) = self.base_currency() else {
             return;
         };
+        let closed = self
+            .lock()
+            .session
+            .as_ref()
+            .and_then(|session| session.settings.closed_through);
         app.set_business_name(form.business.business_name.as_str().into());
         fill_form(&app, &form, base);
         app.global::<Settings>().set_loaded(true);
         preview_brand(&app);
         show_regime(&app);
+        show_closed(&app, closed, super::dashboard::today_date());
     }
 
     /// The settings were saved but the profile was not: the session, the header and the
@@ -1313,6 +1422,80 @@ impl Controller {
         inner.connecting.push(handle);
     }
 
+    /// Closes the periods through the month typed, once its name is typed to confirm. The name
+    /// is the one on screen, in the language of the UI.
+    fn close_period_screen(&self) {
+        let Some(app) = self.window.upgrade() else {
+            return;
+        };
+        if app.get_busy() || !app.get_can_administer() || self.lock().settings.restarting {
+            return;
+        }
+        let Some((client, mode, shell)) = self.signed_in() else {
+            return;
+        };
+        let screen = app.global::<Settings>();
+        let form = ClosePeriodForm {
+            through: screen.get_close_month().into(),
+        };
+        let typed: String = screen.get_close_confirmation().into();
+        let month_name: String = form
+            .month()
+            .and_then(|month| i32::try_from(month).ok())
+            .map(|month| screen.invoke_month_name(month).into())
+            .unwrap_or_default();
+        clear_close(&app);
+        screen.set_status("".into());
+        app.set_busy(true);
+        let secrets = self.secrets();
+        let used_token = client.token();
+        let this = self.clone();
+        self.bridge.spawn_ui(
+            async move {
+                match close_period(&client, &form, &typed, &month_name).await {
+                    Ok(closed) => Ok(closed.closed_through),
+                    Err(SaveError::Invalid(errors)) => Err(Saving::Invalid(errors)),
+                    Err(SaveError::Failed(error) | SaveError::Partial { error, .. }) => {
+                        Err(Saving::Failed(resolve_error(
+                            &error,
+                            used_token.as_deref(),
+                            secrets.as_ref(),
+                            &mode,
+                        )))
+                    }
+                }
+            },
+            move |result| {
+                if !this.is_current(shell) {
+                    return;
+                }
+                this.with_window(|app| app.set_busy(false));
+                match result {
+                    Ok(through) => {
+                        if let Some(session) = this.lock().session.as_mut() {
+                            session.settings.closed_through = Some(through);
+                        }
+                        this.with_window(|app| {
+                            let screen = app.global::<Settings>();
+                            screen.set_close_confirmation("".into());
+                            show_closed(app, Some(through), super::dashboard::today_date());
+                            screen.set_status("closed".into());
+                        });
+                    }
+                    Err(Saving::Invalid(errors)) => this.with_window(|app| {
+                        let screen = app.global::<Settings>();
+                        let get = |field: &str| errors.get(field).unwrap_or_default().into();
+                        screen.set_close_error_through(get("through"));
+                        screen.set_close_error_confirmation(get("confirmation"));
+                        screen.set_close_error(get("form"));
+                        screen.set_close_error_detail(get("form_detail"));
+                    }),
+                    Err(Saving::Failed(error) | Saving::Partial(_, error)) => this.fail(error),
+                }
+            },
+        );
+    }
+
     /// The embedded API could not start again: the session cannot go on. The shell closes and
     /// the startup screen offers Retry (which starts the server again from the saved setting) or
     /// another mode.
@@ -1405,6 +1588,48 @@ async fn token_in_store(secrets: Arc<dyn SecretStore>) -> bool {
         })
         .flatten()
         .is_some_and(|token| !token.trim().is_empty())
+}
+
+/// Shows the last closed day and suggests the month to close next: the last month that has
+/// ended, unless it is already closed.
+fn show_closed(app: &AppWindow, closed: Option<NaiveDate>, today: NaiveDate) {
+    let screen = app.global::<Settings>();
+    screen.set_closed_through(
+        closed
+            .map(|day| day.format("%Y-%m-%d").to_string())
+            .unwrap_or_default()
+            .into(),
+    );
+    let last_ended = today.with_day(1).and_then(|first| first.pred_opt());
+    let suggested = last_ended
+        .filter(|end| closed.is_none_or(|closed| *end > closed))
+        .map(|end| end.format("%Y-%m").to_string())
+        .unwrap_or_default();
+    screen.set_close_month(suggested.into());
+    screen.set_close_confirmation("".into());
+    clear_close(app);
+    show_close_month(app);
+}
+
+/// Shows which month's name confirms the close (0: the month typed is not a month).
+fn show_close_month(app: &AppWindow) {
+    let screen = app.global::<Settings>();
+    let form = ClosePeriodForm {
+        through: screen.get_close_month().into(),
+    };
+    let month = form
+        .month()
+        .and_then(|month| i32::try_from(month).ok())
+        .unwrap_or(0);
+    screen.set_close_month_number(month);
+}
+
+fn clear_close(app: &AppWindow) {
+    let screen = app.global::<Settings>();
+    screen.set_close_error_through("".into());
+    screen.set_close_error_confirmation("".into());
+    screen.set_close_error("".into());
+    screen.set_close_error_detail("".into());
 }
 
 fn clear_probe(app: &AppWindow) {

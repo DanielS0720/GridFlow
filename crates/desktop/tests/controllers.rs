@@ -4,10 +4,12 @@ mod controllers {
     mod dashboard;
     mod documents;
     mod embedded;
+    mod my_account;
     mod operations;
     mod reports;
     mod settings;
     mod settlements;
     mod shell;
     mod startup;
+    mod users;
 }

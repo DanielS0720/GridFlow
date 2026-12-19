@@ -144,6 +144,12 @@ export global Messages {
         if code == "secret_store" {
             return @tr("The token could not be kept in this computer's secure store, so nothing changed.");
         }
+        if code == "last_owner" {
+            return @tr("The business must keep at least one active owner, so this change was refused. Make another user an owner first.");
+        }
+        if code == "prefs" {
+            return @tr("The preferences could not be saved: {}", fallback);
+        }
         if code == "not_posted" {
             return @tr("The document you left was not recorded: it had errors. Open its screen again to fix them.");
         }
@@ -168,6 +174,12 @@ export global Messages {
         }
         if code == "mismatch" {
             return @tr("The passwords do not match.");
+        }
+        if code == "invalid_month" {
+            return @tr("Write the month as YYYY-MM, such as 2027-03.");
+        }
+        if code == "confirmation" {
+            return @tr("Type the month's name as shown to confirm.");
         }
         if code == "invalid_amount" {
             return @tr("Write the amount as a number, such as 1,234.56.");
