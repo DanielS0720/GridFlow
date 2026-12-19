@@ -15,10 +15,13 @@ reqwest = { workspace = true, features = ["query", "rustls-no-provider"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util"] }
 url = "2"
 uuid = { workspace = true }
 
 [dev-dependencies]
 axum = { workspace = true }
+futures = { workspace = true }
+image = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }

@@ -79,6 +79,15 @@ mod tests {
             Err(ClientError::InsecureUrl)
         );
         assert_eq!(ok("http://localhost:8080"), "http://localhost:8080/");
+        assert_eq!(ok("HTTP://LOCALHOST:8080"), "http://localhost:8080/");
+        assert_eq!(
+            parse_server_url("http://localhost.evil.com"),
+            Err(ClientError::InsecureUrl)
+        );
+        assert_eq!(
+            parse_server_url("http://127.0.0.1.nip.io"),
+            Err(ClientError::InsecureUrl)
+        );
         assert_eq!(ok("http://127.0.0.1"), "http://127.0.0.1/");
         assert_eq!(ok("http://[::1]:9"), "http://[::1]:9/");
         assert_eq!(ok("localhost:8080"), "https://localhost:8080/");

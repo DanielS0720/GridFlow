@@ -1,7 +1,10 @@
 #![doc = "Typed async HTTP client for the GridFlow REST API.\n\nThe requests and responses are the API's own types (re-exported as [`api`]), so the client and the server cannot drift apart."]
 
+mod admin;
 mod auth;
+mod catalog;
 mod error;
+mod ops;
 mod url;
 mod version;
 
@@ -12,9 +15,11 @@ use std::time::Duration;
 use reqwest::header::RETRY_AFTER;
 use reqwest::redirect::Policy;
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 pub use ::url::Url;
+pub use admin::{BackupSaved, LogoFile};
 pub use error::ClientError;
 pub use gridflow_api as api;
 pub use url::parse_server_url;
@@ -59,7 +64,10 @@ enum On401 {
 }
 
 impl ApiClient {
-    /// A client for the server at `base` (normally from [`parse_server_url`]), without a token.
+    /// A client for the server at `base`, without a token.
+    ///
+    /// `base` must come from [`parse_server_url`] or be the embedded server's own loopback URL
+    /// (`http://127.0.0.1:<port>/`): this constructor does not check the https rule itself.
     ///
     /// Connecting times out after 5 s and a whole request after 30 s. Redirects are never
     /// followed, so the token cannot be sent to a host `base` did not name. TLS is rustls with the
@@ -89,6 +97,9 @@ impl ApiClient {
 
     /// Points this client and all its clones at another server URL, such as the embedded server
     /// after it restarted on a new port. The token is kept.
+    ///
+    /// Like [`ApiClient::new`], `url` must come from [`parse_server_url`] or be the embedded
+    /// server's own loopback URL: the https rule is not checked here.
     pub fn set_base_url(&self, url: Url) {
         *self.base.write().unwrap_or_else(PoisonError::into_inner) = url;
     }
@@ -159,6 +170,33 @@ impl ApiClient {
     /// Sends `request` and ignores the body of a successful response.
     async fn empty(&self, request: RequestBuilder) -> Result<(), ClientError> {
         self.send(request, On401::Unauthenticated).await.map(drop)
+    }
+
+    /// `GET path` and decodes the JSON answer.
+    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
+        let request = self.request(Method::GET, path)?;
+        self.json(request, On401::Unauthenticated).await
+    }
+
+    /// `GET path?query` and decodes the JSON answer.
+    async fn get_with<Q: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &Q,
+    ) -> Result<T, ClientError> {
+        let request = self.request(Method::GET, path)?.query(query);
+        self.json(request, On401::Unauthenticated).await
+    }
+
+    /// `method path` with a JSON body, and decodes the JSON answer.
+    async fn send_json<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: &B,
+    ) -> Result<T, ClientError> {
+        let request = self.request(method, path)?.json(body);
+        self.json(request, On401::Unauthenticated).await
     }
 }
 
