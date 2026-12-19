@@ -930,9 +930,21 @@ impl Controller {
         if screen != Some(Screen::Settlements) {
             self.leave_settlements();
         }
+        if screen != Some(Screen::Adjustments) {
+            self.leave_adjustments();
+        }
+        if screen != Some(Screen::FixedAssets) {
+            self.leave_fixed_assets();
+        }
+        if screen != Some(Screen::Opening) {
+            self.leave_opening();
+        }
         self.open_catalog(key);
         self.open_documents(key);
         self.open_settlements(key);
+        self.open_adjustments(key);
+        self.open_fixed_assets(key);
+        self.open_opening(key);
     }
 
     /// Loads the catalog of the screen `key`, if it shows one; while it loads, the previous

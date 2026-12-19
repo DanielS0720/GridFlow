@@ -39,7 +39,7 @@ use crate::{
 };
 
 /// The most lines a document takes (the API's limit).
-const MAX_LINES: usize = 200;
+pub(super) const MAX_LINES: usize = 200;
 /// The longest memo the API takes.
 const MAX_MEMO_CHARS: usize = 500;
 /// The longest line description the API takes.
@@ -231,21 +231,21 @@ impl DocumentTotals {
 }
 
 /// The header fields shared by a sale, a purchase and an expense, as typed.
-struct HeaderText<'a> {
-    date: &'a str,
-    currency: &'a str,
-    rate: &'a str,
-    memo: &'a str,
-    payment: &'a PaymentForm,
+pub(super) struct HeaderText<'a> {
+    pub(super) date: &'a str,
+    pub(super) currency: &'a str,
+    pub(super) rate: &'a str,
+    pub(super) memo: &'a str,
+    pub(super) payment: &'a PaymentForm,
 }
 
 /// A header that passed the checks.
-struct CheckedHeader {
-    date: NaiveDate,
-    currency: Currency,
-    rate: Option<String>,
-    memo: Option<String>,
-    payment: PaymentTerms,
+pub(super) struct CheckedHeader {
+    pub(super) date: NaiveDate,
+    pub(super) currency: Currency,
+    pub(super) rate: Option<String>,
+    pub(super) memo: Option<String>,
+    pub(super) payment: PaymentTerms,
 }
 
 /// A line that passed the checks.
@@ -263,7 +263,7 @@ struct Checked {
     lines: Vec<CheckedLine>,
 }
 
-fn line_key(index: usize, field: &str) -> String {
+pub(super) fn line_key(index: usize, field: &str) -> String {
     format!("lines[{index}].{field}")
 }
 
@@ -318,7 +318,11 @@ pub(super) fn memo_field(errors: &mut FormErrors, text: &str) -> Option<String> 
 }
 
 /// A line's description, trimmed and required, under `key`.
-fn description_field(errors: &mut FormErrors, key: String, text: &str) -> Option<String> {
+pub(super) fn description_field(
+    errors: &mut FormErrors,
+    key: String,
+    text: &str,
+) -> Option<String> {
     let description = text.trim();
     if description.is_empty() {
         errors.add(key, "required");
@@ -334,7 +338,7 @@ fn description_field(errors: &mut FormErrors, key: String, text: &str) -> Option
     }
 }
 
-fn line_count(errors: &mut FormErrors, count: usize) {
+pub(super) fn line_count(errors: &mut FormErrors, count: usize) {
     if count == 0 {
         errors.add("lines", "no_lines");
     } else if count > MAX_LINES {
@@ -403,7 +407,7 @@ fn payment_terms(
 
 /// Checks the header; gives the currency apart, as the lines need it even when another header
 /// field is wrong.
-fn check_header(
+pub(super) fn check_header(
     errors: &mut FormErrors,
     header: &HeaderText<'_>,
     base: Currency,
@@ -439,7 +443,7 @@ fn check_header(
 }
 
 /// A quantity typed as plain digits with up to 3 decimals, greater than zero.
-fn parse_quantity(text: &str) -> Result<Quantity, &'static str> {
+pub(super) fn parse_quantity(text: &str) -> Result<Quantity, &'static str> {
     let text = text.trim();
     if text.is_empty() {
         return Err("required");
@@ -453,7 +457,7 @@ fn parse_quantity(text: &str) -> Result<Quantity, &'static str> {
 }
 
 /// The serial numbers of a line, trimmed, blanks left out.
-fn clean_serials(serials: &[String]) -> Vec<String> {
+pub(super) fn clean_serials(serials: &[String]) -> Vec<String> {
     serials
         .iter()
         .map(|serial| serial.trim())
@@ -476,7 +480,7 @@ pub fn split_serials(text: &str) -> Vec<String> {
 /// The serial number rules of line `index` of `product_id`: a product not tracked by serial
 /// number takes none; a tracked one takes whole quantities and exactly one serial number per
 /// unit, never repeated for the same product (`seen`).
-fn check_serials(
+pub(super) fn check_serials(
     errors: &mut FormErrors,
     index: usize,
     product_id: Uuid,
@@ -1159,12 +1163,16 @@ fn wrong_kind() -> PostError {
 pub fn error_help(code: &str) -> Option<HelpTopic> {
     match code {
         "layer_consumed" => Some(HelpTopic::InventoryAdjustment),
+        "opening_exists" => Some(HelpTopic::Opening),
         _ => None,
     }
 }
 
 /// The line whose serial numbers (`lines`, in order) an API serial error message names.
-fn serial_line(mut lines: impl Iterator<Item = Vec<String>>, message: &str) -> Option<usize> {
+pub(super) fn serial_line(
+    mut lines: impl Iterator<Item = Vec<String>>,
+    message: &str,
+) -> Option<usize> {
     lines.position(|serials| {
         serials
             .iter()
@@ -1172,7 +1180,7 @@ fn serial_line(mut lines: impl Iterator<Item = Vec<String>>, message: &str) -> O
     })
 }
 
-fn is_serial_code(code: &str) -> bool {
+pub(super) fn is_serial_code(code: &str) -> bool {
     matches!(
         code,
         "serial_taken" | "serial_unavailable" | "serial_unavailable_at_date"

@@ -1,0 +1,1509 @@
+import { Button, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+import { DataTable } from "../widgets/data_table.slint";
+import { DateField } from "../widgets/date_field.slint";
+import { HelpButton } from "../widgets/help_button.slint";
+
+// A line of an inventory adjustment. Rust keeps it in step with what the user types and fills
+// the errors (`Messages.field-error` codes, empty for none).
+export struct AdjustmentLine {
+    // In `Adjustments.product-names`: 0 is "Choose a product".
+    product-index: int,
+    quantity: string,
+    // What the units that come in are worth in all, in the base currency.
+    value: string,
+    // One per unit, separated by commas or line breaks.
+    serials: string,
+    serial-tracked: bool,
+    product-error: string,
+    quantity-error: string,
+    value-error: string,
+    serials-error: string,
+}
+
+// The errors of the adjustment form. `form` and `form-detail` are a `Messages.error-text` code
+// and its fallback.
+export struct AdjustmentErrors {
+    date: string,
+    memo: string,
+    lines: string,
+    form: string,
+    form-detail: string,
+}
+
+// What the inventory adjustment screen shows, set from Rust (`controller::assets`). The
+// drop-downs are built by Rust.
+export global Adjustments {
+    // Shrinkage or physical count, in Rust's order; `shrinkage` follows the choice.
+    in-out property <[string]> kind-names;
+    in-out property <int> kind-index;
+    in-out property <bool> shrinkage: true;
+    // A count: a shortage (stock out) or a surplus (stock in), in Rust's order.
+    in-out property <[string]> direction-names;
+    in-out property <int> direction-index;
+    // The lines take the value of what comes in.
+    in-out property <bool> takes-value;
+    in-out property <string> base-currency;
+    in-out property <string> date;
+    in-out property <string> memo;
+    in-out property <[string]> product-names;
+    in-out property <[AdjustmentLine]> lines;
+    in-out property <AdjustmentErrors> errors;
+    // The last adjustment recorded on this screen: the cost that left the stock and the value
+    // that came in, formatted; empty before the first one.
+    in-out property <string> posted-cost;
+    in-out property <string> posted-value;
+    in-out property <[[StandardListViewItem]]> recent-rows;
+
+    // A field changed: `kind`, `direction`, `date` or `memo`.
+    callback edited(string);
+    callback add-line();
+    callback remove-line(int);
+    // Line `row`, field `quantity`, `value` or `serials`, new text.
+    callback edit-line(int, string, string);
+    // Line `row`, chosen product index.
+    callback choose-product(int, int);
+    callback post();
+    callback clear();
+}
+
+// The errors of the asset purchase form, like `AdjustmentErrors`.
+export struct AssetErrors {
+    date: string,
+    contact: string,
+    currency: string,
+    rate: string,
+    memo: string,
+    money-account: string,
+    amount: string,
+    due-date: string,
+    name: string,
+    subtotal: string,
+    annual-rate: string,
+    in-service-date: string,
+    form: string,
+    form-detail: string,
+}
+
+// The errors of the disposal form, like `AdjustmentErrors`.
+export struct DisposalErrors {
+    asset: string,
+    date: string,
+    money-account: string,
+    price: string,
+    memo: string,
+    form: string,
+    form-detail: string,
+}
+
+// What the fixed assets screen shows, set from Rust (`controller::assets`): the purchase of an
+// asset or the disposal of one, and the list of assets.
+export global FixedAssets {
+    // Buy or dispose, in Rust's order; `disposing` follows the choice.
+    in-out property <[string]> mode-names;
+    in-out property <int> mode-index;
+    in-out property <bool> disposing;
+    in-out property <string> base-currency;
+
+    // The purchase.
+    in-out property <string> date;
+    in-out property <string> currency;
+    in-out property <bool> foreign;
+    in-out property <string> rate;
+    in-out property <string> memo;
+    in-out property <[string]> contact-names;
+    in-out property <int> contact-index;
+    in-out property <[string]> payment-names;
+    in-out property <int> payment-index;
+    in-out property <bool> cash: true;
+    in-out property <[string]> account-names;
+    in-out property <int> account-index;
+    in-out property <string> amount;
+    // The currency of the chosen money account when it is not the document's; empty otherwise.
+    in-out property <string> amount-currency;
+    in-out property <string> due-date;
+    in-out property <string> name;
+    in-out property <[string]> category-names;
+    in-out property <int> category-index;
+    in-out property <string> subtotal;
+    in-out property <[string]> tax-names;
+    in-out property <int> tax-index;
+    // A percent: the category's suggested rate until the user writes another one.
+    in-out property <string> annual-rate;
+    in-out property <string> in-service-date;
+    in-out property <AssetErrors> errors;
+
+    // The disposal.
+    in-out property <[string]> asset-names;
+    in-out property <int> asset-index;
+    in-out property <string> disposal-date;
+    // Sold or written off, in Rust's order; `sold` follows the choice.
+    in-out property <[string]> outcome-names;
+    in-out property <int> outcome-index;
+    in-out property <bool> sold: true;
+    // The money accounts in the base currency.
+    in-out property <[string]> proceeds-names;
+    in-out property <int> proceeds-index;
+    in-out property <string> price;
+    in-out property <int> disposal-tax-index;
+    in-out property <string> disposal-memo;
+    in-out property <DisposalErrors> disposal-errors;
+    // The last disposal recorded: its gain (or loss), formatted without sign, as the API booked
+    // it, and the months of depreciation posted first.
+    in-out property <bool> has-result;
+    in-out property <bool> result-gain;
+    in-out property <string> result-amount;
+    in-out property <string> result-asset;
+    in-out property <int> result-months;
+
+    in-out property <[[StandardListViewItem]]> asset-rows;
+
+    // A field changed: `mode`, `date`, `currency`, `rate`, `contact`, `payment`, `account`,
+    // `category`, `outcome`, …
+    callback edited(string);
+    callback post();
+    callback clear();
+}
+
+// A money balance of the opening.
+export struct OpeningMoneyLine {
+    // In `OpeningWizard.account-names`: 0 is "Choose an account".
+    account-index: int,
+    amount: string,
+    rate: string,
+    // The account's currency, and whether it is not the base currency (it then takes a rate).
+    currency: string,
+    foreign: bool,
+    account-error: string,
+    amount-error: string,
+    rate-error: string,
+}
+
+// Goods in stock at the opening.
+export struct OpeningStockLine {
+    // In `OpeningWizard.product-names`: 0 is "Choose a product".
+    product-index: int,
+    quantity: string,
+    // What the goods of the line cost in all, in the base currency.
+    cost: string,
+    serials: string,
+    serial-tracked: bool,
+    product-error: string,
+    quantity-error: string,
+    cost-error: string,
+    serials-error: string,
+}
+
+// A receivable or payable still open at the opening.
+export struct OpeningItemLine {
+    // In `OpeningWizard.item-kind-names`: receivable or payable.
+    kind-index: int,
+    // In `OpeningWizard.contact-names`: 0 is "Choose a contact".
+    contact-index: int,
+    currency: string,
+    // The currency is not the base currency: the line takes a rate.
+    foreign: bool,
+    amount: string,
+    rate: string,
+    // The VAT in the amount still pending, in the base currency.
+    vat: string,
+    due-date: string,
+    contact-error: string,
+    currency-error: string,
+    amount-error: string,
+    rate-error: string,
+    vat-error: string,
+    due-date-error: string,
+}
+
+// A fixed asset already in use at the opening.
+export struct OpeningAssetLine {
+    name: string,
+    // In `OpeningWizard.category-names`.
+    category-index: int,
+    cost: string,
+    // A percent: the category's suggested rate until the user writes another one.
+    annual-rate: string,
+    in-service-date: string,
+    accumulated: string,
+    name-error: string,
+    cost-error: string,
+    rate-error: string,
+    in-service-error: string,
+    accumulated-error: string,
+}
+
+// The errors of the opening besides its lines. `opening` is an error of the opening as a whole;
+// `form-help` the help topic that explains the form's error (empty for none).
+export struct OpeningErrors {
+    date: string,
+    memo: string,
+    opening: string,
+    form: string,
+    form-detail: string,
+    form-help: string,
+}
+
+// What the opening wizard shows, set from Rust (`controller::assets`). Every step keeps its
+// lines while the user moves between steps.
+export global OpeningWizard {
+    // 0 money, 1 stock, 2 receivables and payables, 3 fixed assets, 4 summary.
+    in-out property <int> step;
+    in-out property <string> base-currency;
+    in-out property <string> date;
+    in-out property <string> memo;
+    in-out property <[string]> account-names;
+    in-out property <[string]> product-names;
+    in-out property <[string]> contact-names;
+    in-out property <[string]> item-kind-names;
+    in-out property <[string]> category-names;
+    in-out property <[OpeningMoneyLine]> money;
+    in-out property <[OpeningStockLine]> stock;
+    in-out property <[OpeningItemLine]> items;
+    in-out property <[OpeningAssetLine]> assets;
+    // The summary: how many balances of each part will be recorded.
+    in-out property <int> money-count;
+    in-out property <int> stock-count;
+    in-out property <int> receivable-count;
+    in-out property <int> payable-count;
+    in-out property <int> asset-count;
+    // The steps (0 to 3) that have an error to fix.
+    in-out property <[bool]> step-errors;
+    in-out property <OpeningErrors> errors;
+    // The API answered that an opening already exists or another operation came first.
+    in-out property <bool> exists;
+    // The opening was just recorded.
+    in-out property <bool> posted;
+
+    // `date` or `memo` changed.
+    callback edited(string);
+    // Go to step `n`.
+    callback go(int);
+    // Add a line to `money`, `stock`, `items` or `assets`.
+    callback add-line(string);
+    // Remove line `row` of a list.
+    callback remove-line(string, int);
+    // List, line `row`, field, new text.
+    callback edit-line(string, int, string, string);
+    // List, line `row`, drop-down (`account`, `product`, `kind`, `contact`, `category`), index.
+    callback choose-line(string, int, string, int);
+    callback post();
+    callback clear();
+}
+
+component FieldError inherits Text {
+    in property <string> code;
+    text: Messages.field-error(root.code);
+    color: Theme.cost-or-loss;
+    font-size: Theme.font-size-small;
+    wrap: word-wrap;
+}
+
+component FormField inherits VerticalLayout {
+    in property <string> label;
+    in property <string> error;
+    in property <string> placeholder;
+    in-out property <string> text;
+
+    callback edited();
+
+    spacing: Theme.spacing-xs;
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+    }
+    LineEdit {
+        text <=> root.text;
+        placeholder-text: root.placeholder;
+        accessible-label: root.label;
+        edited => {
+            root.edited();
+        }
+    }
+    if root.error != "": FieldError {
+        code: root.error;
+    }
+}
+
+component FormChoice inherits VerticalLayout {
+    in property <string> label;
+    in property <[string]> model;
+    in property <string> error;
+    in-out property <int> current-index;
+
+    callback selected();
+
+    spacing: Theme.spacing-xs;
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+    }
+    ComboBox {
+        model: root.model;
+        current-index <=> root.current-index;
+        accessible-label: root.label;
+        selected => {
+            root.selected();
+        }
+    }
+    if root.error != "": FieldError {
+        code: root.error;
+    }
+}
+
+component SectionTitle inherits Text {
+    font-weight: 700;
+    color: Theme.brand-secondary;
+    vertical-alignment: center;
+}
+
+component FormMessage inherits Text {
+    in property <string> code;
+    in property <string> detail;
+    text: Messages.error-text(root.code, root.detail);
+    color: Theme.cost-or-loss;
+    wrap: word-wrap;
+}
+
+// Shrinkage ("merma") and physical counts: the form, the actions (always in view) and the latest
+// adjustments.
+export component AdjustmentScreen inherits VerticalLayout {
+    in property <bool> busy;
+
+    spacing: Theme.spacing-m;
+
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding-right: Theme.spacing-l;
+            spacing: Theme.spacing-s;
+            alignment: start;
+
+            HorizontalLayout {
+                spacing: Theme.spacing-m;
+                FormChoice {
+                    label: @tr("What happened");
+                    model: Adjustments.kind-names;
+                    current-index <=> Adjustments.kind-index;
+                    selected => {
+                        Adjustments.edited("kind");
+                    }
+                }
+                if !Adjustments.shrinkage: FormChoice {
+                    label: @tr("Difference");
+                    model: Adjustments.direction-names;
+                    current-index <=> Adjustments.direction-index;
+                    selected => {
+                        Adjustments.edited("direction");
+                    }
+                }
+                DateField {
+                    label: @tr("Date");
+                    text <=> Adjustments.date;
+                    error: Adjustments.errors.date;
+                    edited => {
+                        Adjustments.edited("date");
+                    }
+                }
+                HelpButton {
+                    topic: Adjustments.shrinkage ? "shrinkage" : "inventory_adjustment";
+                }
+            }
+            Text {
+                text: Adjustments.shrinkage ? @tr("Goods that were lost, damaged or spoiled leave the stock at their cost (FIFO, or the cost of each serial number). That cost goes to Shrinkage.") : Adjustments.takes-value ? @tr("Extra goods found in a count come in at the value you write, which goes to Other income.") : @tr("Goods missing in a count leave the stock at their cost (FIFO). That cost goes to Other expenses.");
+                color: Theme.text-muted;
+                wrap: word-wrap;
+            }
+
+            FormField {
+                label: @tr("Memo");
+                text <=> Adjustments.memo;
+                error: Adjustments.errors.memo;
+                edited => {
+                    Adjustments.edited("memo");
+                }
+            }
+
+            HorizontalLayout {
+                spacing: Theme.spacing-s;
+                SectionTitle {
+                    text: @tr("Products");
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: @tr("Cost: FIFO");
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+                HelpButton {
+                    topic: "fifo";
+                }
+            }
+
+            for line[row] in Adjustments.lines: VerticalLayout {
+                spacing: Theme.spacing-xs;
+                HorizontalLayout {
+                    spacing: Theme.spacing-s;
+                    ComboBox {
+                        horizontal-stretch: 3;
+                        model: Adjustments.product-names;
+                        current-index: line.product-index;
+                        accessible-label: @tr("Product, line {}", row + 1);
+                        selected => {
+                            Adjustments.choose-product(row, self.current-index);
+                        }
+                    }
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        text: line.quantity;
+                        placeholder-text: @tr("Quantity");
+                        accessible-label: @tr("Quantity, line {}", row + 1);
+                        edited(text) => {
+                            Adjustments.edit-line(row, "quantity", text);
+                        }
+                    }
+                    if Adjustments.takes-value: LineEdit {
+                        horizontal-stretch: 2;
+                        text: line.value;
+                        placeholder-text: @tr("Value in {}", Adjustments.base-currency);
+                        accessible-label: @tr("Value, line {}", row + 1);
+                        edited(text) => {
+                            Adjustments.edit-line(row, "value", text);
+                        }
+                    }
+                    Button {
+                        text: @tr("Remove");
+                        accessible-label: @tr("Remove line {}", row + 1);
+                        enabled: !root.busy;
+                        clicked => {
+                            Adjustments.remove-line(row);
+                        }
+                    }
+                }
+                if line.serial-tracked: HorizontalLayout {
+                    spacing: Theme.spacing-s;
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        text: line.serials;
+                        placeholder-text: @tr("Serial numbers, one per unit, separated by commas");
+                        accessible-label: @tr("Serial numbers, line {}", row + 1);
+                        edited(text) => {
+                            Adjustments.edit-line(row, "serials", text);
+                        }
+                    }
+                    HelpButton {
+                        topic: "specific_identification";
+                    }
+                }
+                if line.product-error != "": FieldError {
+                    code: line.product-error;
+                }
+                if line.quantity-error != "": FieldError {
+                    code: line.quantity-error;
+                }
+                if line.value-error != "": FieldError {
+                    code: line.value-error;
+                }
+                if line.serials-error != "": FieldError {
+                    code: line.serials-error;
+                }
+            }
+            if Adjustments.errors.lines != "": FieldError {
+                code: Adjustments.errors.lines;
+            }
+        }
+    }
+
+    // The actions stay in view below the form, however many lines it has.
+    VerticalLayout {
+        padding-right: Theme.spacing-l;
+        spacing: Theme.spacing-s;
+        if Adjustments.posted-cost != "": Text {
+            text: Adjustments.posted-value == "" ? @tr("Recorded: {} {} left the stock at cost.", Adjustments.posted-cost, Adjustments.base-currency) : @tr("Recorded: {} {} left the stock at cost and {} {} came in.", Adjustments.posted-cost, Adjustments.base-currency, Adjustments.posted-value, Adjustments.base-currency);
+            wrap: word-wrap;
+        }
+        if Adjustments.errors.form != "": FormMessage {
+            code: Adjustments.errors.form;
+            detail: Adjustments.errors.form-detail;
+        }
+        HorizontalLayout {
+            spacing: Theme.spacing-s;
+            Button {
+                text: @tr("Add line");
+                accessible-label: self.text;
+                enabled: !root.busy;
+                clicked => {
+                    Adjustments.add-line();
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: @tr("Clear");
+                accessible-label: self.text;
+                enabled: !root.busy;
+                clicked => {
+                    Adjustments.clear();
+                }
+            }
+            Button {
+                text: @tr("Post adjustment");
+                accessible-label: self.text;
+                primary: true;
+                enabled: !root.busy;
+                clicked => {
+                    Adjustments.post();
+                }
+            }
+        }
+    }
+
+    DataTable {
+        min-height: 96px;
+        preferred-height: 160px;
+        vertical-stretch: 0;
+        label: @tr("Latest adjustments");
+        empty-text: @tr("Nothing recorded yet.");
+        columns: [
+            { title: @tr("Date") },
+            { title: @tr("Memo") },
+            { title: @tr("Status") },
+        ];
+        rows: Adjustments.recent-rows;
+    }
+}
+
+// Buying a fixed asset.
+component AssetPurchaseForm inherits VerticalLayout {
+    spacing: Theme.spacing-s;
+    alignment: start;
+
+    HorizontalLayout {
+        spacing: Theme.spacing-m;
+        DateField {
+            label: @tr("Date");
+            text <=> FixedAssets.date;
+            error: FixedAssets.errors.date;
+            edited => {
+                FixedAssets.edited("date");
+            }
+        }
+        FormChoice {
+            label: @tr("Supplier");
+            model: FixedAssets.contact-names;
+            current-index <=> FixedAssets.contact-index;
+            error: FixedAssets.errors.contact;
+            selected => {
+                FixedAssets.edited("contact");
+            }
+        }
+        FormField {
+            label: @tr("Currency");
+            text <=> FixedAssets.currency;
+            error: FixedAssets.errors.currency;
+            edited => {
+                FixedAssets.edited("currency");
+            }
+        }
+        if FixedAssets.foreign: HorizontalLayout {
+            spacing: Theme.spacing-xs;
+            FormField {
+                label: @tr("Exchange rate to {}", FixedAssets.base-currency);
+                text <=> FixedAssets.rate;
+                error: FixedAssets.errors.rate;
+                edited => {
+                    FixedAssets.edited("rate");
+                }
+            }
+            HelpButton {
+                topic: "fix_rate";
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.spacing-m;
+        FormField {
+            label: @tr("Asset name");
+            text <=> FixedAssets.name;
+            error: FixedAssets.errors.name;
+            edited => {
+                FixedAssets.edited("name");
+            }
+        }
+        FormChoice {
+            label: @tr("Category");
+            model: FixedAssets.category-names;
+            current-index <=> FixedAssets.category-index;
+            selected => {
+                FixedAssets.edited("category");
+            }
+        }
+        HelpButton {
+            topic: "fixed_asset";
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.spacing-m;
+        FormField {
+            label: @tr("Cost before VAT");
+            text <=> FixedAssets.subtotal;
+            error: FixedAssets.errors.subtotal;
+            edited => {
+                FixedAssets.edited("subtotal");
+            }
+        }
+        FormChoice {
+            label: @tr("VAT");
+            model: FixedAssets.tax-names;
+            current-index <=> FixedAssets.tax-index;
+            selected => {
+                FixedAssets.edited("tax");
+            }
+        }
+        FormField {
+            label: @tr("Annual depreciation rate (%)");
+            text <=> FixedAssets.annual-rate;
+            error: FixedAssets.errors.annual-rate;
+            edited => {
+                FixedAssets.edited("annual_rate");
+            }
+        }
+        DateField {
+            label: @tr("In service since");
+            text <=> FixedAssets.in-service-date;
+            error: FixedAssets.errors.in-service-date;
+            edited => {
+                FixedAssets.edited("in_service_date");
+            }
+        }
+        HelpButton {
+            topic: "depreciation";
+        }
+    }
+    Text {
+        text: @tr("The rate suggested for each category comes from LISR art. 34; you can change it. Depreciation starts the month after the asset goes into service.");
+        color: Theme.text-muted;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        spacing: Theme.spacing-m;
+        FormChoice {
+            label: @tr("Payment");
+            model: FixedAssets.payment-names;
+            current-index <=> FixedAssets.payment-index;
+            selected => {
+                FixedAssets.edited("payment");
+            }
+        }
+        if FixedAssets.cash: FormChoice {
+            label: @tr("Money account");
+            model: FixedAssets.account-names;
+            current-index <=> FixedAssets.account-index;
+            error: FixedAssets.errors.money-account;
+            selected => {
+                FixedAssets.edited("account");
+            }
+        }
+        if FixedAssets.cash && FixedAssets.amount-currency != "": FormField {
+            label: @tr("Amount paid, in {}", FixedAssets.amount-currency);
+            text <=> FixedAssets.amount;
+            error: FixedAssets.errors.amount;
+            edited => {
+                FixedAssets.edited("amount");
+            }
+        }
+        if !FixedAssets.cash: DateField {
+            label: @tr("Due date");
+            text <=> FixedAssets.due-date;
+            error: FixedAssets.errors.due-date;
+            edited => {
+                FixedAssets.edited("due_date");
+            }
+        }
+        HelpButton {
+            topic: "payables";
+        }
+    }
+
+    FormField {
+        label: @tr("Memo");
+        text <=> FixedAssets.memo;
+        error: FixedAssets.errors.memo;
+        edited => {
+            FixedAssets.edited("memo");
+        }
+    }
+}
+
+// Selling or writing off a fixed asset.
+component AssetDisposalForm inherits VerticalLayout {
+    spacing: Theme.spacing-s;
+    alignment: start;
+
+    HorizontalLayout {
+        spacing: Theme.spacing-m;
+        FormChoice {
+            label: @tr("Asset");
+            model: FixedAssets.asset-names;
+            current-index <=> FixedAssets.asset-index;
+            error: FixedAssets.disposal-errors.asset;
+            selected => {
+                FixedAssets.edited("asset");
+            }
+        }
+        DateField {
+            label: @tr("Date");
+            text <=> FixedAssets.disposal-date;
+            error: FixedAssets.disposal-errors.date;
+            edited => {
+                FixedAssets.edited("disposal_date");
+            }
+        }
+        FormChoice {
+            label: @tr("What happened");
+            model: FixedAssets.outcome-names;
+            current-index <=> FixedAssets.outcome-index;
+            selected => {
+                FixedAssets.edited("outcome");
+            }
+        }
+        HelpButton {
+            topic: "depreciation";
+        }
+    }
+    if FixedAssets.sold: HorizontalLayout {
+        spacing: Theme.spacing-m;
+        FormChoice {
+            label: @tr("Into account");
+            model: FixedAssets.proceeds-names;
+            current-index <=> FixedAssets.proceeds-index;
+            error: FixedAssets.disposal-errors.money-account;
+            selected => {
+                FixedAssets.edited("proceeds");
+            }
+        }
+        FormField {
+            label: @tr("Price before VAT, in {}", FixedAssets.base-currency);
+            text <=> FixedAssets.price;
+            error: FixedAssets.disposal-errors.price;
+            edited => {
+                FixedAssets.edited("price");
+            }
+        }
+        FormChoice {
+            label: @tr("VAT");
+            model: FixedAssets.tax-names;
+            current-index <=> FixedAssets.disposal-tax-index;
+            selected => {
+                FixedAssets.edited("disposal_tax");
+            }
+        }
+    }
+    Text {
+        text: @tr("The depreciation still due up to the day before is recorded first. The difference between the price and the book value is a gain (Other income) or a loss (Other expenses); without a sale the whole book value is a loss.");
+        color: Theme.text-muted;
+        wrap: word-wrap;
+    }
+    FormField {
+        label: @tr("Memo");
+        text <=> FixedAssets.disposal-memo;
+        error: FixedAssets.disposal-errors.memo;
+        edited => {
+            FixedAssets.edited("disposal_memo");
+        }
+    }
+}
+
+// Fixed assets: buy or dispose of one (when the role may record), and the list of assets.
+export component FixedAssetScreen inherits VerticalLayout {
+    in property <bool> busy;
+    in property <bool> can-write;
+
+    spacing: Theme.spacing-m;
+
+    if root.can-write: ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding-right: Theme.spacing-l;
+            spacing: Theme.spacing-s;
+            alignment: start;
+            HorizontalLayout {
+                spacing: Theme.spacing-m;
+                FormChoice {
+                    label: @tr("What to record");
+                    model: FixedAssets.mode-names;
+                    current-index <=> FixedAssets.mode-index;
+                    selected => {
+                        FixedAssets.edited("mode");
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+            }
+            if !FixedAssets.disposing: AssetPurchaseForm { }
+            if FixedAssets.disposing: AssetDisposalForm { }
+        }
+    }
+
+    // The actions stay in view below the form.
+    if root.can-write: VerticalLayout {
+        padding-right: Theme.spacing-l;
+        spacing: Theme.spacing-s;
+        if FixedAssets.has-result: Text {
+            text: FixedAssets.result-gain ? @tr("{} was disposed of with a gain of {} {}.", FixedAssets.result-asset, FixedAssets.result-amount, FixedAssets.base-currency) : @tr("{} was disposed of with a loss of {} {}.", FixedAssets.result-asset, FixedAssets.result-amount, FixedAssets.base-currency);
+            font-weight: 700;
+            color: FixedAssets.result-gain ? Theme.text : Theme.cost-or-loss;
+            wrap: word-wrap;
+        }
+        if FixedAssets.has-result && FixedAssets.result-months > 0: Text {
+            text: @tr("{} months of depreciation were recorded first.", FixedAssets.result-months);
+            color: Theme.text-muted;
+            wrap: word-wrap;
+        }
+        if !FixedAssets.disposing && FixedAssets.errors.form != "": FormMessage {
+            code: FixedAssets.errors.form;
+            detail: FixedAssets.errors.form-detail;
+        }
+        if FixedAssets.disposing && FixedAssets.disposal-errors.form != "": FormMessage {
+            code: FixedAssets.disposal-errors.form;
+            detail: FixedAssets.disposal-errors.form-detail;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: Theme.spacing-s;
+            Button {
+                text: @tr("Clear");
+                accessible-label: self.text;
+                enabled: !root.busy;
+                clicked => {
+                    FixedAssets.clear();
+                }
+            }
+            Button {
+                text: FixedAssets.disposing ? @tr("Post disposal") : @tr("Post asset purchase");
+                accessible-label: self.text;
+                primary: true;
+                enabled: !root.busy;
+                clicked => {
+                    FixedAssets.post();
+                }
+            }
+        }
+    }
+
+    DataTable {
+        min-height: 96px;
+        preferred-height: root.can-write ? 160px : 480px;
+        vertical-stretch: root.can-write ? 0 : 1;
+        label: @tr("Fixed assets");
+        empty-text: @tr("No fixed assets yet.");
+        columns: [
+            { title: @tr("Name") },
+            { title: @tr("Category") },
+            { title: @tr("Cost") },
+            { title: @tr("Depreciated") },
+            { title: @tr("Book value") },
+            { title: @tr("Annual rate") },
+            { title: @tr("In service since") },
+            { title: @tr("Status") },
+        ];
+        rows: FixedAssets.asset-rows;
+    }
+}
+
+component RemoveButton inherits Button {
+    in property <int> line-number;
+    text: @tr("Remove");
+    accessible-label: @tr("Remove line {}", root.line-number);
+}
+
+// Step 1: the balances of the money accounts.
+component OpeningMoneyStep inherits VerticalLayout {
+    in property <bool> busy;
+    spacing: Theme.spacing-s;
+    alignment: start;
+
+    Text {
+        text: @tr("Write what each money account held on the opening date, in the account's currency.");
+        color: Theme.text-muted;
+        wrap: word-wrap;
+    }
+    for line[row] in OpeningWizard.money: VerticalLayout {
+        spacing: Theme.spacing-xs;
+        HorizontalLayout {
+            spacing: Theme.spacing-s;
+            ComboBox {
+                horizontal-stretch: 3;
+                model: OpeningWizard.account-names;
+                current-index: line.account-index;
+                accessible-label: @tr("Money account, line {}", row + 1);
+                selected => {
+                    OpeningWizard.choose-line("money", row, "account", self.current-index);
+                }
+            }
+            LineEdit {
+                horizontal-stretch: 2;
+                text: line.amount;
+                placeholder-text: line.currency == "" ? @tr("Balance") : @tr("Balance in {}", line.currency);
+                accessible-label: @tr("Balance, line {}", row + 1);
+                edited(text) => {
+                    OpeningWizard.edit-line("money", row, "amount", text);
+                }
+            }
+            if line.foreign: LineEdit {
+                horizontal-stretch: 2;
+                text: line.rate;
+                placeholder-text: @tr("Exchange rate to {}", OpeningWizard.base-currency);
+                accessible-label: @tr("Exchange rate, line {}", row + 1);
+                edited(text) => {
+                    OpeningWizard.edit-line("money", row, "rate", text);
+                }
+            }
+            RemoveButton {
+                line-number: row + 1;
+                enabled: !root.busy;
+                clicked => {
+                    OpeningWizard.remove-line("money", row);
+                }
+            }
+        }
+        if line.account-error != "": FieldError {
+            code: line.account-error;
+        }
+        if line.amount-error != "": FieldError {
+            code: line.amount-error;
+        }
+        if line.rate-error != "": FieldError {
+            code: line.rate-error;
+        }
+    }
+}
+
+// Step 2: the goods in stock.
+component OpeningStockStep inherits VerticalLayout {
+    in property <bool> busy;
+    spacing: Theme.spacing-s;
+    alignment: start;
+
+    HorizontalLayout {
+        spacing: Theme.spacing-s;
+        Text {
+            text: @tr("Write the goods in stock and what they cost in all, in {}. Each line becomes a FIFO layer; the units of a product tracked by serial number share the line's cost evenly.", OpeningWizard.base-currency);
+            color: Theme.text-muted;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+        HelpButton {
+            topic: "fifo";
+        }
+    }
+    for line[row] in OpeningWizard.stock: VerticalLayout {
+        spacing: Theme.spacing-xs;
+        HorizontalLayout {
+            spacing: Theme.spacing-s;
+            ComboBox {
+                horizontal-stretch: 3;
+                model: OpeningWizard.product-names;
+                current-index: line.product-index;
+                accessible-label: @tr("Product, line {}", row + 1);
+                selected => {
+                    OpeningWizard.choose-line("stock", row, "product", self.current-index);
+                }
+            }
+            LineEdit {
+                horizontal-stretch: 1;
+                text: line.quantity;
+                placeholder-text: @tr("Quantity");
+                accessible-label: @tr("Quantity, line {}", row + 1);
+                edited(text) => {
+                    OpeningWizard.edit-line("stock", row, "quantity", text);
+                }
+            }
+            LineEdit {
+                horizontal-stretch: 2;
+                text: line.cost;
+                placeholder-text: @tr("Total cost in {}", OpeningWizard.base-currency);
+                accessible-label: @tr("Total cost, line {}", row + 1);
+                edited(text) => {
+                    OpeningWizard.edit-line("stock", row, "cost", text);
+                }
+            }
+            RemoveButton {
+                line-number: row + 1;
+                enabled: !root.busy;
+                clicked => {
+                    OpeningWizard.remove-line("stock", row);
+                }
+            }
+        }
+        if line.serial-tracked: LineEdit {
+            text: line.serials;
+            placeholder-text: @tr("Serial numbers, one per unit, separated by commas");
+            accessible-label: @tr("Serial numbers, line {}", row + 1);
+            edited(text) => {
+                OpeningWizard.edit-line("stock", row, "serials", text);
+            }
+        }
+        if line.product-error != "": FieldError {
+            code: line.product-error;
+        }
+        if line.quantity-error != "": FieldError {
+            code: line.quantity-error;
+        }
+        if line.cost-error != "": FieldError {
+            code: line.cost-error;
+        }
+        if line.serials-error != "": FieldError {
+            code: line.serials-error;
+        }
+    }
+}
+
+// Step 3: receivables and payables still open.
+component OpeningItemsStep inherits VerticalLayout {
+    in property <bool> busy;
+    spacing: Theme.spacing-s;
+    alignment: start;
+
+    HorizontalLayout {
+        spacing: Theme.spacing-s;
+        Text {
+            text: @tr("Write what customers owe the business and what it owes suppliers, with the VAT in each amount still pending, in {}.", OpeningWizard.base-currency);
+            color: Theme.text-muted;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+        HelpButton {
+            topic: "receivables";
+        }
+        HelpButton {
+            topic: "cash_basis_vat";
+        }
+    }
+    for line[row] in OpeningWizard.items: VerticalLayout {
+        spacing: Theme.spacing-xs;
+        HorizontalLayout {
+            spacing: Theme.spacing-s;
+            ComboBox {
+                horizontal-stretch: 2;
+                model: OpeningWizard.item-kind-names;
+                current-index: line.kind-index;
+                accessible-label: @tr("Owed by or to, line {}", row + 1);
+                selected => {
+                    OpeningWizard.choose-line("items", row, "kind", self.current-index);
+                }
+            }
+            ComboBox {
+                horizontal-stretch: 3;
+                model: OpeningWizard.contact-names;
+                current-index: line.contact-index;
+                accessible-label: @tr("Contact, line {}", row + 1);
+                selected => {
+                    OpeningWizard.choose-line("items", row, "contact", self.current-index);
+                }
+            }
+            LineEdit {
+                horizontal-stretch: 1;
+                text: line.currency;
+                placeholder-text: @tr("Currency");
+                accessible-label: @tr("Currency, line {}", row + 1);
+                edited(text) => {
+                    OpeningWizard.edit-line("items", row, "currency", text);
+                }
+            }
+            LineEdit {
+                horizontal-stretch: 2;
+                text: line.amount;
+                placeholder-text: @tr("Amount owed");
+                accessible-label: @tr("Amount owed, line {}", row + 1);
+                edited(text) => {
+                    OpeningWizard.edit-line("items", row, "amount", text);
+                }
+            }
+            RemoveButton {
+                line-number: row + 1;
+                enabled: !root.busy;
+                clicked => {
+                    OpeningWizard.remove-line("items", row);
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.spacing-s;
+            if line.foreign: LineEdit {
+                horizontal-stretch: 2;
+                text: line.rate;
+                placeholder-text: @tr("Exchange rate to {}", OpeningWizard.base-currency);
+                accessible-label: @tr("Exchange rate, line {}", row + 1);
+                edited(text) => {
+                    OpeningWizard.edit-line("items", row, "rate", text);
+                }
+            }
+            LineEdit {
+                horizontal-stretch: 2;
+                text: line.vat;
+                placeholder-text: @tr("Pending VAT in {}", OpeningWizard.base-currency);
+                accessible-label: @tr("Pending VAT, line {}", row + 1);
+                edited(text) => {
+                    OpeningWizard.edit-line("items", row, "vat", text);
+                }
+            }
+            LineEdit {
+                horizontal-stretch: 2;
+                text: line.due-date;
+                placeholder-text: @tr("Due date (YYYY-MM-DD)");
+                accessible-label: @tr("Due date, line {}", row + 1);
+                edited(text) => {
+                    OpeningWizard.edit-line("items", row, "due_date", text);
+                }
+            }
+        }
+        if line.contact-error != "": FieldError {
+            code: line.contact-error;
+        }
+        if line.currency-error != "": FieldError {
+            code: line.currency-error;
+        }
+        if line.amount-error != "": FieldError {
+            code: line.amount-error;
+        }
+        if line.rate-error != "": FieldError {
+            code: line.rate-error;
+        }
+        if line.vat-error != "": FieldError {
+            code: line.vat-error;
+        }
+        if line.due-date-error != "": FieldError {
+            code: line.due-date-error;
+        }
+    }
+}
+
+// Step 4: fixed assets already in use.
+component OpeningAssetsStep inherits VerticalLayout {
+    in property <bool> busy;
+    spacing: Theme.spacing-s;
+    alignment: start;
+
+    HorizontalLayout {
+        spacing: Theme.spacing-s;
+        Text {
+            text: @tr("Write each fixed asset with its cost and the depreciation accumulated through the opening month, in {}. The rate suggested for each category comes from LISR art. 34; you can change it.", OpeningWizard.base-currency);
+            color: Theme.text-muted;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+        HelpButton {
+            topic: "depreciation";
+        }
+    }
+    for line[row] in OpeningWizard.assets: VerticalLayout {
+        spacing: Theme.spacing-xs;
+        HorizontalLayout {
+            spacing: Theme.spacing-s;
+            LineEdit {
+                horizontal-stretch: 3;
+                text: line.name;
+                placeholder-text: @tr("Asset name");
+                accessible-label: @tr("Asset name, line {}", row + 1);
+                edited(text) => {
+                    OpeningWizard.edit-line("assets", row, "name", text);
+                }
+            }
+            ComboBox {
+                horizontal-stretch: 2;
+                model: OpeningWizard.category-names;
+                current-index: line.category-index;
+                accessible-label: @tr("Category, line {}", row + 1);
+                selected => {
+                    OpeningWizard.choose-line("assets", row, "category", self.current-index);
+                }
+            }
+            LineEdit {
+                horizontal-stretch: 2;
+                text: line.cost;
+                placeholder-text: @tr("Cost before VAT");
+                accessible-label: @tr("Cost, line {}", row + 1);
+                edited(text) => {
+                    OpeningWizard.edit-line("assets", row, "cost", text);
+                }
+            }
+            RemoveButton {
+                line-number: row + 1;
+                enabled: !root.busy;
+                clicked => {
+                    OpeningWizard.remove-line("assets", row);
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.spacing-s;
+            LineEdit {
+                horizontal-stretch: 1;
+                text: line.annual-rate;
+                placeholder-text: @tr("Annual rate (%)");
+                accessible-label: @tr("Annual depreciation rate, line {}", row + 1);
+                edited(text) => {
+                    OpeningWizard.edit-line("assets", row, "annual_rate", text);
+                }
+            }
+            LineEdit {
+                horizontal-stretch: 2;
+                text: line.in-service-date;
+                placeholder-text: @tr("In service since (YYYY-MM-DD)");
+                accessible-label: @tr("In service since, line {}", row + 1);
+                edited(text) => {
+                    OpeningWizard.edit-line("assets", row, "in_service_date", text);
+                }
+            }
+            LineEdit {
+                horizontal-stretch: 2;
+                text: line.accumulated;
+                placeholder-text: @tr("Depreciation accumulated");
+                accessible-label: @tr("Depreciation accumulated, line {}", row + 1);
+                edited(text) => {
+                    OpeningWizard.edit-line("assets", row, "accumulated", text);
+                }
+            }
+        }
+        if line.name-error != "": FieldError {
+            code: line.name-error;
+        }
+        if line.cost-error != "": FieldError {
+            code: line.cost-error;
+        }
+        if line.rate-error != "": FieldError {
+            code: line.rate-error;
+        }
+        if line.in-service-error != "": FieldError {
+            code: line.in-service-error;
+        }
+        if line.accumulated-error != "": FieldError {
+            code: line.accumulated-error;
+        }
+    }
+}
+
+component SummaryRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <int> count;
+    in property <bool> has-error;
+    spacing: Theme.spacing-m;
+    Text {
+        text: root.label;
+        horizontal-stretch: 1;
+    }
+    Text {
+        text: root.count;
+        font-weight: 700;
+    }
+    if root.has-error: Text {
+        text: @tr("Has errors to fix");
+        color: Theme.cost-or-loss;
+    }
+}
+
+// Step 5: what will be recorded.
+component OpeningSummaryStep inherits VerticalLayout {
+    spacing: Theme.spacing-s;
+    alignment: start;
+
+    Text {
+        text: @tr("Check what will be recorded on {}. The difference between what the business has and what it owes goes to opening equity; the opening is neither income nor VAT.", OpeningWizard.date);
+        color: Theme.text-muted;
+        wrap: word-wrap;
+    }
+    SummaryRow {
+        label: @tr("Money account balances");
+        count: OpeningWizard.money-count;
+        has-error: OpeningWizard.step-errors[0];
+    }
+    SummaryRow {
+        label: @tr("Products in stock");
+        count: OpeningWizard.stock-count;
+        has-error: OpeningWizard.step-errors[1];
+    }
+    SummaryRow {
+        label: @tr("Receivables");
+        count: OpeningWizard.receivable-count;
+        has-error: OpeningWizard.step-errors[2];
+    }
+    SummaryRow {
+        label: @tr("Payables");
+        count: OpeningWizard.payable-count;
+        has-error: OpeningWizard.step-errors[2];
+    }
+    SummaryRow {
+        label: @tr("Fixed assets");
+        count: OpeningWizard.asset-count;
+        has-error: OpeningWizard.step-errors[3];
+    }
+    if OpeningWizard.errors.opening != "": FieldError {
+        code: OpeningWizard.errors.opening;
+    }
+}
+
+// The opening balance as a wizard: money, stock, open items and fixed assets, then a summary
+// before posting. Owners only.
+export component OpeningScreen inherits VerticalLayout {
+    in property <bool> busy;
+
+    property <int> last-step: 4;
+
+    spacing: Theme.spacing-m;
+
+    HorizontalLayout {
+        spacing: Theme.spacing-m;
+        DateField {
+            label: @tr("Opening date");
+            text <=> OpeningWizard.date;
+            error: OpeningWizard.errors.date;
+            edited => {
+                OpeningWizard.edited("date");
+            }
+        }
+        FormField {
+            label: @tr("Memo");
+            text <=> OpeningWizard.memo;
+            error: OpeningWizard.errors.memo;
+            edited => {
+                OpeningWizard.edited("memo");
+            }
+        }
+        HelpButton {
+            topic: "opening";
+        }
+    }
+    Text {
+        text: @tr("The opening loads what an existing business already has on the day before it starts using GridFlow. It is recorded once, before any other operation.");
+        color: Theme.text-muted;
+        wrap: word-wrap;
+    }
+    if OpeningWizard.exists: Rectangle {
+        background: Theme.surface;
+        border-color: Theme.cost-or-loss;
+        border-width: 1px;
+        border-radius: 6px;
+        HorizontalLayout {
+            padding: Theme.spacing-m;
+            spacing: Theme.spacing-s;
+            Text {
+                text: @tr("This business already has an opening, or other operations were recorded first. The opening can only be redone before any other operation: cancel the current opening in Operations while nothing else is recorded.");
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+            HelpButton {
+                topic: "opening";
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.spacing-l;
+        for title[index] in [@tr("1. Money"), @tr("2. Stock"), @tr("3. Owed"), @tr("4. Fixed assets"), @tr("5. Summary")]: Text {
+            text: title;
+            font-weight: index == OpeningWizard.step ? 700 : 400;
+            color: index == OpeningWizard.step ? Theme.brand-secondary : Theme.text-muted;
+        }
+    }
+
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding-right: Theme.spacing-l;
+            spacing: Theme.spacing-s;
+            alignment: start;
+            if OpeningWizard.step == 0: OpeningMoneyStep {
+                busy: root.busy;
+            }
+            if OpeningWizard.step == 1: OpeningStockStep {
+                busy: root.busy;
+            }
+            if OpeningWizard.step == 2: OpeningItemsStep {
+                busy: root.busy;
+            }
+            if OpeningWizard.step == 3: OpeningAssetsStep {
+                busy: root.busy;
+            }
+            if OpeningWizard.step == 4: OpeningSummaryStep { }
+        }
+    }
+
+    // The wizard's actions stay in view below the step, however many lines it has.
+    VerticalLayout {
+        padding-right: Theme.spacing-l;
+        spacing: Theme.spacing-s;
+        if OpeningWizard.posted: Text {
+            text: @tr("The opening was recorded.");
+            font-weight: 700;
+            wrap: word-wrap;
+        }
+        if OpeningWizard.errors.form != "": HorizontalLayout {
+            spacing: Theme.spacing-s;
+            FormMessage {
+                code: OpeningWizard.errors.form;
+                detail: OpeningWizard.errors.form-detail;
+                horizontal-stretch: 1;
+            }
+            if OpeningWizard.errors.form-help != "": HelpButton {
+                topic: OpeningWizard.errors.form-help;
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.spacing-s;
+            if OpeningWizard.step < root.last-step: Button {
+                text: @tr("Add line");
+                accessible-label: self.text;
+                enabled: !root.busy;
+                clicked => {
+                    OpeningWizard.add-line(OpeningWizard.step == 0 ? "money" : OpeningWizard.step == 1 ? "stock" : OpeningWizard.step == 2 ? "items" : "assets");
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: @tr("Clear");
+                accessible-label: self.text;
+                enabled: !root.busy;
+                clicked => {
+                    OpeningWizard.clear();
+                }
+            }
+            Button {
+                text: @tr("Back");
+                accessible-label: self.text;
+                enabled: !root.busy && OpeningWizard.step > 0;
+                clicked => {
+                    OpeningWizard.go(OpeningWizard.step - 1);
+                }
+            }
+            if OpeningWizard.step < root.last-step: Button {
+                text: @tr("Next");
+                accessible-label: self.text;
+                primary: true;
+                enabled: !root.busy;
+                clicked => {
+                    OpeningWizard.go(OpeningWizard.step + 1);
+                }
+            }
+            if OpeningWizard.step == root.last-step: Button {
+                text: @tr("Post opening");
+                accessible-label: self.text;
+                primary: true;
+                enabled: !root.busy;
+                clicked => {
+                    OpeningWizard.post();
+                }
+            }
+        }
+    }
+}

@@ -3,6 +3,7 @@ mod ui {
     pub mod common;
 
     mod about;
+    mod assets;
     mod i18n;
     mod sale;
     mod settlements;
