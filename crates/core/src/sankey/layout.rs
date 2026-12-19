@@ -1,7 +1,11 @@
+use std::cmp::Reverse;
+
 use super::SankeyModel;
+#[cfg(doc)]
+use super::SankeyNodeId;
 use crate::CoreError;
 
-/// The canvas and node sizes of a Sankey, in centi-pixels (1/100 px).
+/// The canvas, node and label sizes of a Sankey, in centi-pixels (1/100 px).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LayoutOptions {
     pub width: i64,
@@ -9,34 +13,57 @@ pub struct LayoutOptions {
     pub node_width: i64,
     /// The vertical space between two nodes of a column.
     pub node_gap: i64,
+    /// The empty band kept on all four sides: nodes and bands are laid out inside the canvas
+    /// less this margin. Labels may use it.
+    pub margin: i64,
+    /// The height of a label block (the name and the amount below it).
+    pub label_height: i64,
+    /// The horizontal space between a node and its label.
+    pub label_gap: i64,
 }
 
 impl Default for LayoutOptions {
-    /// 1200 × 600 px, nodes 18 px wide and 16 px apart.
+    /// 1200 × 600 px, nodes 18 px wide and 16 px apart, a 16 px margin, labels 28 px tall and
+    /// 6 px from their node.
     fn default() -> Self {
         LayoutOptions {
             width: 120_000,
             height: 60_000,
             node_width: 1_800,
             node_gap: 1_600,
+            margin: 1_600,
+            label_height: 2_800,
+            label_gap: 600,
         }
     }
 }
 
 impl LayoutOptions {
+    /// The height left for the nodes once the margin is taken off the top and the bottom.
+    fn inner_height(&self) -> i128 {
+        i128::from(self.height) - 2 * i128::from(self.margin)
+    }
+
+    /// The width left for the nodes once the margin is taken off the left and the right.
+    fn inner_width(&self) -> i128 {
+        i128::from(self.width) - 2 * i128::from(self.margin)
+    }
+
     /// The most nodes one column can hold: the gaps between them must leave some of the height
-    /// for the nodes themselves, `node_gap × (n - 1) < height`. [`layout`] refuses a model with a
-    /// column of more nodes with [`CoreError::InvalidAmount`]; see
-    /// [`SankeyModel::largest_column`]. Without a gap there is no limit (`usize::MAX`); with no
-    /// height there is no room at all (0). The default 1200 × 600 px takes 38.
+    /// inside the margin for the nodes themselves, `node_gap × (n - 1) < height - 2 × margin`.
+    /// [`layout`] refuses a model with a column of more nodes with [`CoreError::InvalidAmount`];
+    /// see [`SankeyModel::largest_column`]. Without a gap there is no limit (`usize::MAX`); with
+    /// no height inside the margin there is no room at all (0). The default 1200 × 600 px takes
+    /// 36.
     pub fn max_column_nodes(&self) -> usize {
-        if self.height <= 0 {
+        let room = self.inner_height();
+        if room <= 0 {
             return 0;
         }
         if self.node_gap <= 0 {
             return usize::MAX;
         }
-        usize::try_from((self.height - 1) / self.node_gap + 1).unwrap_or(usize::MAX)
+        usize::try_from((room - 1) / i128::from(self.node_gap) + 1).unwrap_or(usize::MAX)
     }
 }
 
@@ -64,6 +91,28 @@ pub struct LinkBand {
     pub path: String,
 }
 
+/// Which side of its anchor point a label's text runs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelAnchor {
+    /// The text starts at `x` and runs right: the label is right of its node.
+    Start,
+    /// The text ends at `x`: the label is left of its node (the last column).
+    End,
+}
+
+/// Where the label of a node is drawn, in centi-pixels. `node` is its index in
+/// [`SankeyModel::nodes`]; `y` is the centre of the label block. A label with `visible: false`
+/// would collide with its neighbours: it is left out of the drawing and shown only on hover
+/// (owner decision D7-C).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LabelBox {
+    pub node: usize,
+    pub x: i64,
+    pub y: i64,
+    pub anchor: LabelAnchor,
+    pub visible: bool,
+}
+
 /// The picture of a [`SankeyModel`], computed once so that the app, the SVG/PNG and the PDF all
 /// draw the same thing. `nodes[i].node == i` and `links[i].link == i`; links are drawn in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +121,8 @@ pub struct SankeyGeometry {
     pub height: i64,
     pub nodes: Vec<NodeBox>,
     pub links: Vec<LinkBand>,
+    /// One label per node, in node order: `labels[i].node == i`.
+    pub labels: Vec<LabelBox>,
 }
 
 /// `numerator / denominator` rounded half away from zero. `denominator` must be positive.
@@ -125,7 +176,7 @@ fn group_by_column(model: &SankeyModel) -> Vec<Vec<usize>> {
     grouped
 }
 
-/// The tightest column sets the scale: `k = min over columns of (height - gaps) / Σ values`,
+/// The tightest column sets the scale: `k = min over columns of (inner height - gaps) / Σ values`,
 /// compared exactly by cross-multiplying. A column with no room left for its nodes (the gaps
 /// alone fill the height) cannot be drawn, nor can a column whose values sum to 0 (which
 /// [`SankeyModel::validate`] already rules out).
@@ -137,7 +188,7 @@ fn scale_of(
     let mut tightest: Option<Scale> = None;
     for members in columns.iter().filter(|members| !members.is_empty()) {
         let gaps = i128::from(options.node_gap) * (members.len() as i128 - 1);
-        let room = i128::from(options.height) - gaps;
+        let room = options.inner_height() - gaps;
         let total: i128 = members
             .iter()
             .map(|&index| i128::from(model.nodes[index].value))
@@ -164,10 +215,11 @@ fn scale_of(
     tightest.ok_or(CoreError::InvalidAmount)
 }
 
-/// Column `c` of `n` starts at `c × (width - node_width) / (n - 1)` (half away from zero); each
-/// column is stacked in model order with `node_gap` between nodes and centred vertically. A
-/// column whose rounded node heights add up to more than the height (by less than half a
-/// centi-pixel per node) overflows evenly at the top and the bottom.
+/// Column `c` of `n` starts at `margin + c × (inner width - node_width) / (n - 1)` (half away
+/// from zero); each column is stacked in model order with `node_gap` between nodes and centred
+/// vertically inside the margin. A column whose rounded node heights add up to more than the
+/// inner height (by less than half a centi-pixel per node) overflows evenly at the top and the
+/// bottom.
 fn place_nodes(
     model: &SankeyModel,
     columns: &[Vec<usize>],
@@ -183,15 +235,16 @@ fn place_nodes(
             h: 0,
         })
         .collect();
-    let span = i128::from(options.width) - i128::from(options.node_width);
+    let margin = i128::from(options.margin);
+    let span = options.inner_width() - i128::from(options.node_width);
     let gap = i128::from(options.node_gap);
     for (column, members) in columns.iter().enumerate() {
         if members.is_empty() {
             continue;
         }
         let x = match columns.len() {
-            1 => 0,
-            count => to_i64(divide_half_away(span * column as i128, count as i128 - 1))?,
+            1 => to_i64(margin)?,
+            count => to_i64(margin + divide_half_away(span * column as i128, count as i128 - 1))?,
         };
         let mut stacked = gap * (members.len() as i128 - 1);
         for &index in members {
@@ -199,7 +252,7 @@ fn place_nodes(
             boxes[index].h = h;
             stacked += i128::from(h);
         }
-        let mut y = divide_half_away(i128::from(options.height) - stacked, 2);
+        let mut y = margin + divide_half_away(options.inner_height() - stacked, 2);
         for &index in members {
             boxes[index].x = x;
             boxes[index].y = to_i64(y)?;
@@ -290,35 +343,213 @@ fn place_links(
         .collect()
 }
 
+/// How far `centre` is from the vertical span `[y, y + h]` of `node` (0 inside it).
+fn distance(centre: i128, node: &NodeBox) -> i128 {
+    let (top, bottom) = (i128::from(node.y), i128::from(node.y) + i128::from(node.h));
+    if centre < top {
+        top - centre
+    } else if centre > bottom {
+        centre - bottom
+    } else {
+        0
+    }
+}
+
+/// Whether a label centred at `centre` cannot stay where it is: its block leaves the canvas, it
+/// is more than half its height outside its node's span, or, outside that span, it is not
+/// strictly closer to its own node than to every other node of the column (it would seem to
+/// name another node).
+fn misplaced(
+    centre: i128,
+    node: usize,
+    boxes: &[NodeBox],
+    neighbours: &[usize],
+    options: &LayoutOptions,
+) -> bool {
+    let height = i128::from(options.label_height);
+    let canvas = 2 * i128::from(options.height);
+    if 2 * centre < height || 2 * centre > canvas - height {
+        return true;
+    }
+    let own = distance(centre, &boxes[node]);
+    if 2 * own > height {
+        return true;
+    }
+    own > 0
+        && neighbours
+            .iter()
+            .filter(|&&other| other != node)
+            .any(|&other| distance(centre, &boxes[other]) <= own)
+}
+
+/// The labels of a gap that collide with another one: those in a run of labels exactly
+/// `label_height` apart that holds a misplaced label. A misplaced label touching no other one
+/// (pushed by the canvas edge alone) is its own run.
+fn colliding(centres: &[i128], offenders: &[usize], step: i128) -> Vec<usize> {
+    let mut chosen = vec![false; centres.len()];
+    for &offender in offenders {
+        let mut first = offender;
+        while first > 0 && centres[first] - centres[first - 1] <= step {
+            first -= 1;
+        }
+        let mut last = offender;
+        while last + 1 < centres.len() && centres[last + 1] - centres[last] <= step {
+            last += 1;
+        }
+        chosen[first..=last].iter_mut().for_each(|c| *c = true);
+    }
+    (0..centres.len()).filter(|&i| chosen[i]).collect()
+}
+
+/// Places the labels of one gap, given as `(node, wanted centre)` sorted by wanted centre: each
+/// is pushed down until it is at least `label_height` below the one above (and inside the top
+/// of the canvas), then pulled up from the bottom so that none leaves the canvas.
+fn spread(wanted: &[(usize, i128)], options: &LayoutOptions) -> Vec<i128> {
+    let step = i128::from(options.label_height);
+    let lowest = (step + 1) / 2;
+    let highest = i128::from(options.height) - lowest;
+    let mut centres: Vec<i128> = Vec::with_capacity(wanted.len());
+    for &(_, centre) in wanted {
+        let floor = centres.last().map_or(lowest, |above| above + step);
+        centres.push(centre.max(floor));
+    }
+    let mut ceiling = highest;
+    for centre in centres.iter_mut().rev() {
+        *centre = (*centre).min(ceiling);
+        ceiling = *centre - step;
+    }
+    centres
+}
+
+/// The labels of every node (see [`layout`]).
+fn place_labels(
+    model: &SankeyModel,
+    boxes: &[NodeBox],
+    columns: &[Vec<usize>],
+    options: &LayoutOptions,
+) -> Result<Vec<LabelBox>, CoreError> {
+    let last = columns.len().saturating_sub(1);
+    let mut labels = Vec::with_capacity(boxes.len());
+    let mut gaps: Vec<Vec<(usize, i128)>> = vec![Vec::new(); columns.len().max(1)];
+    for (node, b) in boxes.iter().enumerate() {
+        let column = usize::from(model.nodes[node].column);
+        let (x, anchor, gap) = if column == last && last > 0 {
+            (
+                b.x.checked_sub(options.label_gap),
+                LabelAnchor::End,
+                column - 1,
+            )
+        } else {
+            (
+                b.x.checked_add(b.w)
+                    .and_then(|right| right.checked_add(options.label_gap)),
+                LabelAnchor::Start,
+                column,
+            )
+        };
+        let centre = i128::from(b.y) + i128::from(b.h / 2);
+        labels.push(LabelBox {
+            node,
+            x: x.ok_or(CoreError::Overflow)?,
+            y: to_i64(centre)?,
+            anchor,
+            visible: true,
+        });
+        gaps[gap].push((node, centre));
+    }
+    for gap in &mut gaps {
+        gap.sort_unstable_by_key(|&(node, centre)| (centre, node));
+        // While a label cannot stay near its own node, one label of its collision run is hidden
+        // and frees its room: breakdown lines before totals, then the smallest value, then the
+        // later node.
+        loop {
+            let centres = spread(gap, options);
+            let offenders: Vec<usize> = (0..gap.len())
+                .filter(|&i| {
+                    let node = gap[i].0;
+                    let column = &columns[usize::from(model.nodes[node].column)];
+                    misplaced(centres[i], node, boxes, column, options)
+                })
+                .collect();
+            if offenders.is_empty() {
+                for (&(node, _), &centre) in gap.iter().zip(&centres) {
+                    labels[node].y = to_i64(centre)?;
+                }
+                break;
+            }
+            let step = i128::from(options.label_height);
+            let dropped = colliding(&centres, &offenders, step)
+                .into_iter()
+                .min_by_key(|&i| {
+                    let node = gap[i].0;
+                    let id = model.nodes[node].id;
+                    (!id.is_breakdown(), model.nodes[node].value, Reverse(node))
+                })
+                .ok_or(CoreError::InvalidAmount)?;
+            labels[gap[dropped].0].visible = false;
+            gap.remove(dropped);
+        }
+    }
+    Ok(labels)
+}
+
 /// Lays `model` out on a canvas of `options` size (spec §8.3), in centi-pixels.
 ///
+/// - **Margin.** Nodes and bands are laid out inside the canvas less `margin` on all four
+///   sides; the inner width and height are `width - 2 × margin` and `height - 2 × margin`.
 /// - **Columns.** There are `n` columns, where `n` is the highest column present in the model
 ///   plus one; an empty column in between (or before the first node) keeps its slot, so a node
-///   always sits where its column says. Column `c` starts at `x = c × (width - node_width) /
-///   (n - 1)`, half away from zero (one column: `x = 0`).
-/// - **Scale.** One scale for the whole picture, `k = min over columns of (height - node_gap ×
-///   (count - 1)) / Σ values`, kept as an exact ratio and applied with `i128`, half away from
-///   zero. A node is `value × k` tall; columns are stacked in model order and centred vertically.
+///   always sits where its column says. Column `c` starts at `x = margin + c × (inner width -
+///   node_width) / (n - 1)`, half away from zero (one column: `x = margin`).
+/// - **Scale.** One scale for the whole picture, `k = min over columns of (inner height -
+///   node_gap × (count - 1)) / Σ values`, kept as an exact ratio and applied with `i128`, half
+///   away from zero. A node is `value × k` tall; columns are stacked in model order and centred
+///   vertically inside the margin.
 /// - **Bands.** Offsets inside a node are cumulative, `round(cum × k)`, so the bands tile their
 ///   node with no gap or overlap. At the source they are ordered by the y of their target, at the
 ///   target by the y of their source.
 /// - **Path.** Each band's `path` has two cubic Béziers whose control points sit at
 ///   `xm = (x0 + x1) / 2` (half away from zero when the sum is odd). Numbers are px with exactly
 ///   two decimals, formatted from the integers.
+/// - **Labels.** One per node, shared by every renderer. A label is right of its node
+///   ([`LabelAnchor::Start`], `x = node right edge + label_gap`), except in the last column of a
+///   picture with more than one column, where it is left of it ([`LabelAnchor::End`], `x = node
+///   left edge - label_gap`). The labels right of column `k` and those left of column `k + 1`
+///   share the gap between the two columns and are placed together: sorted by node centre
+///   (`y + h / 2`, ties by node), each pushed down to at least `label_height` below the one
+///   above and to the top of the canvas, then pulled up from the bottom so that every block
+///   lies inside `[0, height]`. A label is misplaced when its block leaves the canvas, when it
+///   ends more than `label_height / 2` outside its node's `[y, y + h]`, or when, outside that
+///   span, it is not strictly closer to its own node than to every other node of the column.
+///   While some label of the gap is misplaced, one label of its collision run (the labels
+///   exactly `label_height` apart around it; the label alone when it touches none) is hidden
+///   (`visible: false`, left at its node's centre) and the gap is placed again without it. The
+///   label given up is a breakdown line ([`SankeyNodeId::is_breakdown`]) before a total, then
+///   the smallest value, then the later node. Visible labels of one gap are therefore never
+///   closer than `label_height`.
 ///
 /// An empty model gives an empty geometry. The model is checked with [`SankeyModel::validate`];
-/// unusable options are [`CoreError::InvalidAmount`]: a width, height or node width that is not
-/// positive, a negative gap, a height that the gaps of some column use up entirely, or a width
-/// that cannot fit `n` columns of nodes side by side. Sizes too large to compute are
-/// [`CoreError::Overflow`].
+/// unusable options are [`CoreError::InvalidAmount`]: a width, height, node width or label
+/// height that is not positive, a negative gap, margin or label gap, a margin that leaves no
+/// width or height inside it, a height that the gaps of some column use up entirely, or a width
+/// that cannot fit `n` columns of nodes side by side inside the margin. Sizes too large to
+/// compute are [`CoreError::Overflow`].
 pub fn layout(model: &SankeyModel, options: &LayoutOptions) -> Result<SankeyGeometry, CoreError> {
-    if options.width <= 0 || options.height <= 0 || options.node_width <= 0 || options.node_gap < 0
+    if options.width <= 0
+        || options.height <= 0
+        || options.node_width <= 0
+        || options.node_gap < 0
+        || options.margin < 0
+        || options.label_height <= 0
+        || options.label_gap < 0
+        || options.inner_width() <= 0
+        || options.inner_height() <= 0
     {
         return Err(CoreError::InvalidAmount);
     }
     model.validate()?;
     let columns = group_by_column(model);
-    if i128::from(options.width) < i128::from(options.node_width) * columns.len() as i128 {
+    if options.inner_width() < i128::from(options.node_width) * columns.len() as i128 {
         return Err(CoreError::InvalidAmount);
     }
     let mut geometry = SankeyGeometry {
@@ -326,6 +557,7 @@ pub fn layout(model: &SankeyModel, options: &LayoutOptions) -> Result<SankeyGeom
         height: options.height,
         nodes: Vec::new(),
         links: Vec::new(),
+        labels: Vec::new(),
     };
     if columns.is_empty() {
         return Ok(geometry);
@@ -333,6 +565,7 @@ pub fn layout(model: &SankeyModel, options: &LayoutOptions) -> Result<SankeyGeom
     let scale = scale_of(model, &columns, options)?;
     geometry.nodes = place_nodes(model, &columns, scale, options)?;
     geometry.links = place_links(model, &geometry.nodes, scale)?;
+    geometry.labels = place_labels(model, &geometry.nodes, &columns, options)?;
     Ok(geometry)
 }
 
@@ -346,8 +579,18 @@ fn px(centi: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sankey::fixtures::{model, reference_model, reference_statement, small_options};
-    use crate::sankey::from_statement;
+    use crate::sankey::fixtures::{
+        crowded_model, model, reference_model, reference_statement, small_options,
+    };
+    use crate::sankey::{SankeyNodeId, from_statement};
+
+    /// The default options without the margin, so that the Phase 3 numbers still hold.
+    fn no_margin() -> LayoutOptions {
+        LayoutOptions {
+            margin: 0,
+            ..LayoutOptions::default()
+        }
+    }
 
     fn boxes(geometry: &SankeyGeometry) -> Vec<(i64, i64, i64, i64)> {
         geometry
@@ -379,6 +622,9 @@ mod tests {
                 height: 60_000,
                 node_width: 1_800,
                 node_gap: 1_600,
+                margin: 1_600,
+                label_height: 2_800,
+                label_gap: 600,
             }
         );
     }
@@ -473,7 +719,7 @@ mod tests {
     #[test]
     fn columns_are_stacked_in_model_order_with_the_gap_and_centred() {
         let m = reference_model();
-        let options = LayoutOptions::default();
+        let options = no_margin();
         let g = layout(&m, &options).unwrap();
         let mut column_x = Vec::new();
         for column in 0..=5u8 {
@@ -500,7 +746,7 @@ mod tests {
 
     #[test]
     fn the_fullest_column_sets_the_scale_for_all() {
-        let g = layout(&reference_model(), &LayoutOptions::default()).unwrap();
+        let g = layout(&reference_model(), &no_margin()).unwrap();
         assert_eq!(
             boxes(&g)[6..10],
             [
@@ -520,6 +766,9 @@ mod tests {
             height: 1_000,
             node_width: 100,
             node_gap: 0,
+            margin: 0,
+            label_height: 2_800,
+            label_gap: 600,
         };
         let m = model(
             &[(0, 3), (1, 1), (1, 1), (1, 1)],
@@ -581,6 +830,9 @@ mod tests {
             height: 1_000,
             node_width: 1_000,
             node_gap: 0,
+            margin: 0,
+            label_height: 2_800,
+            label_gap: 600,
         };
         let m = model(&[(0, 5), (1, 5), (2, 5)], &[(0, 1, 5), (1, 2, 5)]);
         let g = layout(&m, &options).unwrap();
@@ -638,6 +890,27 @@ mod tests {
                 ..ok
             },
             LayoutOptions { node_gap: -1, ..ok },
+            LayoutOptions { margin: -1, ..ok },
+            LayoutOptions {
+                label_height: 0,
+                ..ok
+            },
+            LayoutOptions {
+                label_height: -1,
+                ..ok
+            },
+            LayoutOptions {
+                label_gap: -1,
+                ..ok
+            },
+            LayoutOptions {
+                margin: 25_000,
+                ..ok
+            },
+            LayoutOptions {
+                margin: 50_000,
+                ..ok
+            },
         ];
         let too_small_for_the_model = [
             LayoutOptions {
@@ -645,6 +918,11 @@ mod tests {
                 ..ok
             },
             LayoutOptions { width: 3_999, ..ok },
+            LayoutOptions {
+                width: 5_999,
+                margin: 1_000,
+                ..ok
+            },
         ];
         for options in unusable {
             assert_eq!(
@@ -670,6 +948,17 @@ mod tests {
             layout(
                 &m,
                 &LayoutOptions {
+                    width: 6_000,
+                    margin: 1_000,
+                    ..ok
+                }
+            )
+            .is_ok()
+        );
+        assert!(
+            layout(
+                &m,
+                &LayoutOptions {
                     height: 1_001,
                     ..ok
                 }
@@ -688,12 +977,13 @@ mod tests {
 
     #[test]
     fn a_column_holds_as_many_nodes_as_its_gaps_leave_room_for() {
-        assert_eq!(LayoutOptions::default().max_column_nodes(), 38);
+        assert_eq!(LayoutOptions::default().max_column_nodes(), 36);
+        assert_eq!(no_margin().max_column_nodes(), 38);
         assert_eq!(small_options().max_column_nodes(), 50);
         let tight = LayoutOptions {
             height: 1_600,
             node_gap: 1_600,
-            ..LayoutOptions::default()
+            ..no_margin()
         };
         assert_eq!(tight.max_column_nodes(), 1);
         let loose = LayoutOptions {
@@ -706,6 +996,11 @@ mod tests {
             ..LayoutOptions::default()
         };
         assert_eq!(flat.max_column_nodes(), 0);
+        let squeezed = LayoutOptions {
+            height: 3_200,
+            ..LayoutOptions::default()
+        };
+        assert_eq!(squeezed.max_column_nodes(), 0);
         for options in [LayoutOptions::default(), small_options(), tight] {
             let room = options.max_column_nodes();
             assert!(layout(&crowded(room), &options).is_ok(), "{options:?}");
@@ -735,6 +1030,271 @@ mod tests {
     }
 
     #[test]
+    fn margin_insets_nodes() {
+        let options = LayoutOptions::default();
+        for m in [reference_model(), crowded_model()] {
+            let g = layout(&m, &options).unwrap();
+            let first = g
+                .nodes
+                .iter()
+                .filter(|n| m.nodes[n.node].column == 0)
+                .min_by_key(|n| n.y)
+                .unwrap();
+            assert_eq!(first.x, 1_600);
+            assert!(first.y >= 1_600, "{first:?}");
+            // A full column may overflow by its rounding, under half a centi-pixel per node.
+            let slack = 6;
+            for node in &g.nodes {
+                assert!(node.x >= 1_600 && node.x + node.w <= 120_000 - 1_600);
+                assert!(node.y >= 1_600 - slack, "{node:?}");
+                assert!(node.y + node.h <= 60_000 - 1_600 + slack, "{node:?}");
+            }
+            let last = g.nodes.iter().map(|n| n.x).max().unwrap();
+            assert_eq!(last, 120_000 - 1_600 - 1_800);
+        }
+    }
+
+    /// The gap a label is placed in: right of column `k` or left of column `k + 1`.
+    fn gap_of(m: &SankeyModel, label: &LabelBox) -> u8 {
+        let column = m.nodes[label.node].column;
+        match label.anchor {
+            LabelAnchor::Start => column,
+            LabelAnchor::End => column - 1,
+        }
+    }
+
+    #[test]
+    fn visible_labels_never_overlap() {
+        let options = LayoutOptions::default();
+        let crowded_month = crowded_model();
+        assert_eq!(crowded_month.largest_column(), 11);
+        for m in [reference_model(), crowded_month] {
+            let g = layout(&m, &options).unwrap();
+            assert_eq!(g.labels.len(), m.nodes.len());
+            let last_gap = g.labels.iter().map(|l| gap_of(&m, l)).max().unwrap();
+            assert_eq!(last_gap, 4);
+            for gap in 0..=last_gap {
+                let mut ys: Vec<i64> = g
+                    .labels
+                    .iter()
+                    .filter(|l| l.visible && gap_of(&m, l) == gap)
+                    .map(|l| l.y)
+                    .collect();
+                assert!(!ys.is_empty(), "gap {gap}");
+                ys.sort_unstable();
+                for pair in ys.windows(2) {
+                    assert!(
+                        pair[1] - pair[0] >= options.label_height,
+                        "gap {gap}: {ys:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn labels_stay_inside_the_canvas() {
+        let squat = LayoutOptions {
+            width: 40_000,
+            height: 30_000,
+            ..LayoutOptions::default()
+        };
+        for options in [LayoutOptions::default(), squat, small_options()] {
+            for m in [reference_model(), crowded_model()] {
+                let g = layout(&m, &options).unwrap();
+                for label in g.labels.iter().filter(|l| l.visible) {
+                    let half = options.label_height / 2;
+                    assert!(label.y - half >= 0, "{label:?}");
+                    assert!(label.y + half <= options.height, "{label:?}");
+                    let node = &g.nodes[label.node];
+                    assert!(label.y >= node.y - half, "{label:?} {node:?}");
+                    assert!(label.y <= node.y + node.h + half, "{label:?} {node:?}");
+                    let own = distance(i128::from(label.y), node);
+                    if own > 0 {
+                        for other in g.nodes.iter().filter(|n| {
+                            n.node != label.node
+                                && m.nodes[n.node].column == m.nodes[label.node].column
+                        }) {
+                            assert!(distance(i128::from(label.y), other) > own, "{label:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_tiny_node_between_big_ones_hides_its_label() {
+        let options = LayoutOptions {
+            width: 10_000,
+            height: 10_000,
+            node_width: 100,
+            node_gap: 100,
+            margin: 0,
+            label_height: 2_800,
+            label_gap: 600,
+        };
+        let m = model(
+            &[
+                (0, 3_000),
+                (0, 10),
+                (0, 3_000),
+                (0, 3_890),
+                (1, 9_900),
+                (2, 9_900),
+            ],
+            &[
+                (0, 4, 3_000),
+                (1, 4, 10),
+                (2, 4, 3_000),
+                (3, 4, 3_890),
+                (4, 5, 9_900),
+            ],
+        );
+        let g = layout(&m, &options).unwrap();
+        let visible: Vec<bool> = g.labels.iter().map(|l| l.visible).collect();
+        assert_eq!(visible, vec![true, false, true, true, true, true]);
+        let tiny = &g.nodes[1];
+        assert_eq!(g.labels[1].y, tiny.y + tiny.h / 2);
+        for i in [0, 2, 3] {
+            assert_eq!(g.labels[i].y, g.nodes[i].y + g.nodes[i].h / 2);
+        }
+
+        let roomy = LayoutOptions {
+            height: 100_000,
+            ..options
+        };
+        let g = layout(&m, &roomy).unwrap();
+        assert!(g.labels.iter().all(|l| l.visible), "{:?}", g.labels);
+    }
+
+    #[test]
+    fn a_label_never_sits_nearer_another_node_than_its_own() {
+        let options = LayoutOptions {
+            width: 10_000,
+            height: 100_000,
+            node_width: 100,
+            node_gap: 1_000,
+            margin: 0,
+            label_height: 2_000,
+            label_gap: 600,
+        };
+        let m = model(
+            &[
+                (0, 40_000),
+                (0, 10),
+                (0, 10),
+                (0, 59_980),
+                (1, 100_000),
+                (2, 100_000),
+            ],
+            &[
+                (0, 4, 40_000),
+                (1, 4, 10),
+                (2, 4, 10),
+                (3, 4, 59_980),
+                (4, 5, 100_000),
+            ],
+        );
+        let g = layout(&m, &options).unwrap();
+        let (second, big) = (&g.nodes[2], &g.nodes[3]);
+        let pushed = i128::from(g.nodes[1].y + g.nodes[1].h / 2 + options.label_height);
+        assert!(2 * distance(pushed, second) <= i128::from(options.label_height));
+        assert!(distance(pushed, big) < distance(pushed, second));
+        let visible: Vec<bool> = g.labels.iter().map(|l| l.visible).collect();
+        assert_eq!(visible, vec![true, true, false, true, true, true]);
+        assert_eq!(g.labels[1].y, g.nodes[1].y + g.nodes[1].h / 2);
+    }
+
+    #[test]
+    fn totals_keep_their_labels_before_categories() {
+        let m = crowded_model();
+        let g = layout(&m, &LayoutOptions::default()).unwrap();
+        for id in [SankeyNodeId::IncomeTax, SankeyNodeId::NetProfit] {
+            let node = m.nodes.iter().position(|n| n.id == id).unwrap();
+            assert!(g.labels[node].visible, "{id:?}");
+        }
+        for (label, node) in g.labels.iter().zip(&m.nodes) {
+            if !node.id.is_breakdown() {
+                assert!(label.visible, "{:?}", node.id);
+            }
+        }
+        assert!(g.labels.iter().any(|l| !l.visible));
+    }
+
+    #[test]
+    fn close_labels_are_pushed_down_then_pulled_up() {
+        let options = LayoutOptions {
+            width: 10_000,
+            height: 10_000,
+            node_width: 100,
+            node_gap: 100,
+            margin: 0,
+            label_height: 3_300,
+            label_gap: 600,
+        };
+        let m = model(
+            &[(0, 1), (0, 1), (0, 1), (1, 3), (2, 3)],
+            &[(0, 3, 1), (1, 3, 1), (2, 3, 1), (3, 4, 3)],
+        );
+        let g = layout(&m, &options).unwrap();
+        let centres: Vec<i64> = g.nodes[..3].iter().map(|n| n.y + n.h / 2).collect();
+        assert_eq!(centres, vec![1_632, 4_999, 8_366]);
+        let ys: Vec<i64> = g.labels[..3].iter().map(|l| l.y).collect();
+        assert_eq!(ys, vec![1_650, centres[1], 8_350]);
+        assert!(g.labels.iter().all(|l| l.visible));
+        let roomy = LayoutOptions {
+            label_height: 2_800,
+            ..options
+        };
+        let g = layout(&m, &roomy).unwrap();
+        let ys: Vec<i64> = g.labels[..3].iter().map(|l| l.y).collect();
+        assert_eq!(ys, centres);
+    }
+
+    #[test]
+    fn label_sides_follow_the_column() {
+        let options = LayoutOptions::default();
+        let m = reference_model();
+        let g = layout(&m, &options).unwrap();
+        let last = m.nodes.iter().map(|n| n.column).max().unwrap();
+        for (index, label) in g.labels.iter().enumerate() {
+            assert_eq!(label.node, index);
+            let node = &g.nodes[index];
+            if m.nodes[index].column == last {
+                assert_eq!(label.anchor, LabelAnchor::End);
+                assert_eq!(label.x, node.x - options.label_gap);
+            } else {
+                assert_eq!(label.anchor, LabelAnchor::Start);
+                assert_eq!(label.x, node.x + node.w + options.label_gap);
+            }
+        }
+        let single = layout(&model(&[(0, 10), (0, 5)], &[]), &small_options()).unwrap();
+        assert!(
+            single
+                .labels
+                .iter()
+                .all(|l| l.anchor == LabelAnchor::Start && l.x == 2_600)
+        );
+    }
+
+    #[test]
+    fn same_input_same_labels() {
+        let options = LayoutOptions::default();
+        let first = layout(&crowded_model(), &options).unwrap();
+        let second = layout(&crowded_model(), &options).unwrap();
+        assert_eq!(first.labels, second.labels);
+        assert!(first.labels.iter().any(|l| !l.visible));
+        let reference = layout(&reference_model(), &options).unwrap();
+        assert_eq!(
+            reference.labels,
+            layout(&from_statement(&reference_statement()).unwrap(), &options)
+                .unwrap()
+                .labels
+        );
+    }
+
+    #[test]
     fn empty_model() {
         let g = layout(&SankeyModel::default(), &LayoutOptions::default()).unwrap();
         assert_eq!(
@@ -744,6 +1304,7 @@ mod tests {
                 height: 60_000,
                 nodes: Vec::new(),
                 links: Vec::new(),
+                labels: Vec::new(),
             }
         );
     }

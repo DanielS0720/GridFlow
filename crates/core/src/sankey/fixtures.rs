@@ -44,6 +44,44 @@ pub(super) fn reference_model() -> SankeyModel {
     from_statement(&reference_statement()).unwrap()
 }
 
+/// A crowded month after "Otros" grouping (owner decision D7-C): every category section shows
+/// its full eight nodes, so columns 3 and 4 hold eleven nodes each, some of them tiny.
+pub(super) fn crowded_model() -> SankeyModel {
+    let from = NaiveDate::from_ymd_opt(2027, 3, 1).unwrap();
+    let to = NaiveDate::from_ymd_opt(2027, 3, 31).unwrap();
+    let mut totals: Vec<AccountTotal> = (0..10)
+        .map(|i| total(SystemAccount::Revenue, Some(0x501 + i), 0, 100_000))
+        .collect();
+    let cost = [
+        300_000, 40_000, 35_000, 32_000, 31_000, 30_000, 30_000, 1_000, 1_000,
+    ];
+    totals.extend(
+        cost.iter()
+            .enumerate()
+            .map(|(i, &v)| total(SystemAccount::CostOfSales, Some(0x601 + i as u128), v, 0)),
+    );
+    let opex = [
+        150_000, 30_000, 30_000, 30_000, 30_000, 30_000, 30_000, 30_000, 500, 500,
+    ];
+    totals.extend(opex.iter().enumerate().map(|(i, &v)| {
+        total(
+            SystemAccount::OperatingExpenses,
+            Some(0x701 + i as u128),
+            v,
+            0,
+        )
+    }));
+    totals.extend([
+        total(SystemAccount::Shrinkage, None, 5_000, 0),
+        total(SystemAccount::Depreciation, None, 4_000, 0),
+        total(SystemAccount::OtherExpenses, None, 3_000, 0),
+        total(SystemAccount::FxLoss, None, 2_000, 0),
+        total(SystemAccount::IncomeTax, None, 30_000, 0),
+    ]);
+    let statement = IncomeStatement::build(DateRange::new(from, to).unwrap(), &totals, 0).unwrap();
+    from_statement(&statement).unwrap()
+}
+
 /// A model from `(column, value)` nodes and `(source, target, value)` links, every node with
 /// its own id.
 pub(super) fn model(nodes: &[(u8, i64)], links: &[(usize, usize, i64)]) -> SankeyModel {
@@ -82,5 +120,8 @@ pub(super) fn small_options() -> LayoutOptions {
         height: 50_000,
         node_width: 2_000,
         node_gap: 1_000,
+        margin: 0,
+        label_height: 2_800,
+        label_gap: 600,
     }
 }

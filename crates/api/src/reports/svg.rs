@@ -5,7 +5,9 @@
 use std::fmt::Write as _;
 
 use gridflow_core::Currency;
-use gridflow_core::sankey::{LayoutOptions, SankeyModel, SankeyNodeId, SankeyNodeKind, layout};
+use gridflow_core::sankey::{
+    LabelAnchor, LayoutOptions, SankeyModel, SankeyNodeId, SankeyNodeKind, layout,
+};
 
 use super::BrandColours;
 use super::fonts::FONT_FAMILY;
@@ -23,10 +25,8 @@ const NEUTRAL: &str = "#546E7A";
 const BACKGROUND: &str = "#FFFFFF";
 /// The opacity of a link band.
 const LINK_OPACITY: &str = "0.35";
-/// The space between a node and its label, in centi-pixels.
-const LABEL_GAP: i64 = 600;
-/// Where the baselines of a label's two lines sit, from the centre of its node, in
-/// centi-pixels: the name just above the centre and the amount below it.
+/// Where the baselines of a label's two lines sit, from the centre of its label block (placed
+/// by the layout), in centi-pixels: the name just above the centre and the amount below it.
 const NAME_BASELINE: i64 = -100;
 const AMOUNT_BASELINE: i64 = 1_200;
 /// A node name longer than this many characters is cut, ending in `…`.
@@ -195,8 +195,9 @@ pub fn sankey_unavailable_svg(
 /// filled with the colour of its source node's kind at 35 % opacity; the node rectangles in
 /// their fixed colours (green profit, red cost, tax and loss, neutral revenue); and the labels,
 /// in Inter: the node's name (from `names`, cut to 40 characters) in the brand's primary colour
-/// and its amount in the brand's secondary colour. Labels sit left of the node in the last
-/// column and right of it elsewhere. All text is XML-escaped. A model with no nodes shows a
+/// and its amount in the brand's secondary colour. Labels are drawn where the layout placed them
+/// (left of the node in the last column, right of it elsewhere, never overlapping); a label the
+/// layout hid is left out. All text is XML-escaped. A model with no nodes shows a
 /// centred "Sin datos para este periodo" / "No data for this period". For a Sankey that cannot
 /// be drawn at all see [`sankey_unavailable_svg`].
 ///
@@ -244,15 +245,14 @@ pub fn sankey_svg(
         svg,
         "</g>\n<g font-family=\"{FONT_FAMILY}\" font-size=\"12\">"
     );
-    let last = model.nodes.iter().map(|n| n.column).max().unwrap_or(0);
-    for (node, b) in model.nodes.iter().zip(&geometry.nodes) {
-        let (x, anchor) = if node.column == last && last > 0 {
-            (b.x.saturating_sub(LABEL_GAP), "end")
-        } else {
-            (b.x.saturating_add(b.w).saturating_add(LABEL_GAP), "start")
+    // Only the labels the layout left visible: a hidden one is shown on hover in the app.
+    for label in geometry.labels.iter().filter(|label| label.visible) {
+        let node = &model.nodes[label.node];
+        let anchor = match label.anchor {
+            LabelAnchor::Start => "start",
+            LabelAnchor::End => "end",
         };
-        // Saturating: the layout already refused sizes it cannot compute.
-        let centre = b.y.saturating_add(b.h / 2);
+        let (x, centre) = (label.x, label.y);
         let name = escape(&cut(&names(&node.id)));
         let amount = escape(&format::money(node.value, style.currency, style.lang));
         let _ = writeln!(
@@ -482,7 +482,7 @@ mod tests {
         }
         assert!(svg.contains("<g fill-opacity=\"0.35\">"));
         let links_at = svg.find("<path ").unwrap();
-        let nodes_at = svg.find("<rect x=\"0.00\"").unwrap();
+        let nodes_at = svg.find("<rect x=\"16.00\"").unwrap();
         let labels_at = svg.find("<text ").unwrap();
         assert!(links_at < nodes_at && nodes_at < labels_at);
     }
@@ -530,16 +530,22 @@ mod tests {
         let svg = render(&model, &reference_names(), Lang::Es);
         let g = geometry(&model);
         let last = model.nodes.iter().map(|n| n.column).max().unwrap();
+        assert!(g.labels.iter().all(|l| l.visible));
         for (node, (index, b)) in model.nodes.iter().zip(g.nodes.iter().enumerate()) {
             let name = node_label(&model, node.id, &reference_names(), Lang::Es);
             let name = name.replace('&', "&amp;");
             let label = texts_of(&svg, &name);
             assert_eq!(label.len(), 1, "{index} {name}");
-            let expected = if node.column == last {
-                format!("<text x=\"{}\" ", px(b.x - 600))
+            let x = if node.column == last {
+                b.x - 600
             } else {
-                format!("<text x=\"{}\" ", px(b.x + b.w + 600))
+                b.x + b.w + 600
             };
+            let expected = format!(
+                "<text x=\"{}\" y=\"{}\" ",
+                px(x),
+                px(g.labels[index].y - 100)
+            );
             assert!(label[0].starts_with(&expected), "{}", label[0]);
             let anchor = if node.column == last { "end" } else { "start" };
             assert!(
@@ -547,6 +553,95 @@ mod tests {
                 "{}",
                 label[0]
             );
+        }
+    }
+
+    /// A crowded month after "Otros" grouping: columns 3 and 4 hold eleven nodes each, some
+    /// too small for their label to fit, and the names of its categories.
+    fn crowded() -> (SankeyModel, CategoryNames) {
+        let mut totals = Vec::new();
+        let mut pairs = Vec::new();
+        let revenue = [150_000, 150_000, 150_000, 150_000, 150_000, 150_000];
+        let revenue = revenue.iter().chain(&[25_000; 4]);
+        let cost = [
+            300_000, 40_000, 35_000, 32_000, 31_000, 30_000, 30_000, 1_000, 1_000,
+        ];
+        let opex = [
+            150_000, 30_000, 30_000, 30_000, 30_000, 30_000, 30_000, 30_000, 500, 500,
+        ];
+        let sections = [
+            (
+                SystemAccount::Revenue,
+                0x500,
+                "Ingreso",
+                revenue.collect::<Vec<_>>(),
+            ),
+            (
+                SystemAccount::CostOfSales,
+                0x600,
+                "Costo",
+                cost.iter().collect(),
+            ),
+            (
+                SystemAccount::OperatingExpenses,
+                0x700,
+                "Gasto",
+                opex.iter().collect(),
+            ),
+        ];
+        for (account, base, prefix, amounts) in sections {
+            for (index, &&amount) in amounts.iter().enumerate() {
+                let category = base + index as u128;
+                pairs.push((category, format!("{prefix} {index}")));
+                let (debit, credit) = if account == SystemAccount::Revenue {
+                    (0, amount)
+                } else {
+                    (amount, 0)
+                };
+                totals.push(total(account, Some(category), debit, credit));
+            }
+        }
+        totals.extend([
+            total(SystemAccount::Shrinkage, None, 5_000, 0),
+            total(SystemAccount::Depreciation, None, 4_000, 0),
+            total(SystemAccount::OtherExpenses, None, 3_000, 0),
+            total(SystemAccount::FxLoss, None, 2_000, 0),
+            total(SystemAccount::IncomeTax, None, 30_000, 0),
+        ]);
+        let model = from_statement(&statement(&totals, 0)).unwrap();
+        let pairs: Vec<(u128, &str)> = pairs.iter().map(|(id, n)| (*id, n.as_str())).collect();
+        (model, names(&pairs))
+    }
+
+    #[test]
+    fn hidden_labels_are_not_drawn() {
+        let (model, categories) = crowded();
+        let svg = render(&model, &categories, Lang::Es);
+        let g = geometry(&model);
+        let hidden = g.labels.iter().filter(|l| !l.visible).count();
+        assert!(hidden > 0);
+        assert_eq!(
+            svg.matches("<text ").count(),
+            2 * (model.nodes.len() - hidden)
+        );
+        for label in &g.labels {
+            let name = node_label(&model, model.nodes[label.node].id, &categories, Lang::Es);
+            let drawn = texts_of(&svg, &name);
+            if label.visible {
+                assert_eq!(drawn.len(), 1, "{name}");
+                let anchor = match label.anchor {
+                    LabelAnchor::Start => "start",
+                    LabelAnchor::End => "end",
+                };
+                let expected = format!(
+                    "<text x=\"{}\" y=\"{}\" text-anchor=\"{anchor}\"",
+                    px(label.x),
+                    px(label.y - 100)
+                );
+                assert!(drawn[0].starts_with(&expected), "{}", drawn[0]);
+            } else {
+                assert!(drawn.is_empty(), "{name}");
+            }
         }
     }
 

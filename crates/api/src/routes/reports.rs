@@ -646,6 +646,7 @@ fn drawable_sankey(
         return Err(Unavailable::NegativeTotal);
     };
     let largest = model.largest_column();
+    // Safety net: unreachable after the D7 "Otros" grouping caps every section.
     if largest > options.max_column_nodes() {
         tracing::warn!(
             nodes = model.nodes.len(),

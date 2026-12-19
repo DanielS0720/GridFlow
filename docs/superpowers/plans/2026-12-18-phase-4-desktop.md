@@ -382,9 +382,9 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
   - `svg.rs` draws only visible labels, at `LabelBox` (name baseline `y − 100`, amount baseline `y + 1 200`, as before relative to the centre).
 - Existing tests that build `LayoutOptions` literally add `margin: 0` and the label fields so their expected numbers do not change.
 
-- [ ] **Step 1: Write the failing tests:** `margin_insets_nodes` (default options: the first column's top node starts at y ≥ 1 600 and x = 1 600); `visible_labels_never_overlap` (for the Task 3 crowded model and the Phase 3 reference model: any two visible labels in the same column are ≥ `label_height` apart); `labels_stay_inside_the_canvas`; `a_tiny_node_between_big_ones_hides_its_label`; `label_sides_follow_the_column`; `same_input_same_labels`; svg `hidden_labels_are_not_drawn`; svg `svg_matches_golden` (re-blessed with `GRIDFLOW_BLESS=1`, the diff reviewed in the PR).
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` → pass.
-- [ ] **Step 5:** Commit `feat(core): sankey margin and label placement shared by every renderer`.
+- [x] **Step 1: Write the failing tests:** `margin_insets_nodes` (default options: the first column's top node starts at y ≥ 1 600 and x = 1 600); `visible_labels_never_overlap` (for the Task 3 crowded model and the Phase 3 reference model: any two visible labels in the same column are ≥ `label_height` apart); `labels_stay_inside_the_canvas`; `a_tiny_node_between_big_ones_hides_its_label`; `label_sides_follow_the_column`; `same_input_same_labels`; svg `hidden_labels_are_not_drawn`; svg `svg_matches_golden` (re-blessed with `GRIDFLOW_BLESS=1`, the diff reviewed in the PR).
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` → pass.
+- [x] **Step 5:** Commit `feat(core): sankey margin and label placement shared by every renderer`.
 
 ---
 
