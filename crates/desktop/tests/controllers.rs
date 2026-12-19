@@ -1,4 +1,5 @@
 mod controllers {
+    mod assets;
     mod catalogs;
     mod documents;
     mod embedded;

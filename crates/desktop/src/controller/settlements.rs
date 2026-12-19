@@ -131,7 +131,7 @@ pub struct SettlementForm {
 }
 
 /// A rate typed in `text`, or its error under `field`.
-fn rate_field(errors: &mut FormErrors, field: &str, text: &str) -> Option<String> {
+pub(super) fn rate_field(errors: &mut FormErrors, field: &str, text: &str) -> Option<String> {
     let text = text.trim();
     if text.is_empty() {
         errors.add(field, "required");
@@ -145,7 +145,7 @@ fn rate_field(errors: &mut FormErrors, field: &str, text: &str) -> Option<String
 }
 
 /// The money account `id` names under `field`: required, and one of `accounts`.
-fn account_field<'a>(
+pub(super) fn account_field<'a>(
     errors: &mut FormErrors,
     field: &str,
     id: Option<Uuid>,

@@ -11,8 +11,9 @@ import { Shell, PostedWarning } from "screens/shell.slint";
 import { Catalogs, CatalogErrors } from "screens/catalogs.slint";
 import { Documents, DocumentErrors, DocumentLine, Credits, CreditErrors, CreditLine } from "screens/documents.slint";
 import { Settlements, SettlementErrors, OpenItemLine } from "screens/settlements.slint";
+import { Adjustments, AdjustmentLine, AdjustmentErrors, FixedAssets, AssetErrors, DisposalErrors, OpeningWizard, OpeningMoneyLine, OpeningStockLine, OpeningItemLine, OpeningAssetLine, OpeningErrors } from "screens/assets.slint";
 
-export { Theme, Messages, Help, AboutWindow, SetupErrors, Catalogs, CatalogErrors, Documents, DocumentErrors, DocumentLine, Credits, CreditErrors, CreditLine, Settlements, SettlementErrors, OpenItemLine, PostedWarning }
+export { Theme, Messages, Help, AboutWindow, SetupErrors, Catalogs, CatalogErrors, Documents, DocumentErrors, DocumentLine, Credits, CreditErrors, CreditLine, Settlements, SettlementErrors, OpenItemLine, PostedWarning, Adjustments, AdjustmentLine, AdjustmentErrors, FixedAssets, AssetErrors, DisposalErrors, OpeningWizard, OpeningMoneyLine, OpeningStockLine, OpeningItemLine, OpeningAssetLine, OpeningErrors }
 
 // Which part of the startup flow the window shows.
 export enum StartupScreen {
@@ -198,6 +199,7 @@ export component AppWindow inherits Window {
         user-name: root.user-name;
         role: root.user-role;
         can-write: root.can-write;
+        can-administer: root.can-administer;
         language: root.language;
         screens: root.screens;
         current-screen <=> root.current-screen;

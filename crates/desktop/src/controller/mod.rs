@@ -1,6 +1,7 @@
 //! The controllers: the Rust side of the screens. They take what the user typed from the window,
 //! run the work on the [`Bridge`] and put the result back on screen.
 
+pub mod assets;
 pub mod catalogs;
 pub mod documents;
 pub mod settlements;
@@ -348,6 +349,12 @@ struct Inner {
     documents: documents::DocumentData,
     /// What the collections, payments and money movements screen loaded.
     settlements: settlements::SettlementData,
+    /// What the inventory adjustment screen loaded.
+    adjustments: assets::AdjustmentData,
+    /// What the fixed assets screen loaded.
+    fixed_assets: assets::AssetData,
+    /// What the opening wizard loaded.
+    opening: assets::OpeningData,
     /// Where the embedded API asks Banxico for suggested rates; `None` is Banxico's own URL.
     /// Only tests point it elsewhere ([`Controller::install_with_banxico_url`]).
     banxico_url: Option<String>,
@@ -422,6 +429,9 @@ impl Controller {
                 catalogs: catalogs::CatalogData::default(),
                 documents: documents::DocumentData::default(),
                 settlements: settlements::SettlementData::default(),
+                adjustments: assets::AdjustmentData::default(),
+                fixed_assets: assets::AssetData::default(),
+                opening: assets::OpeningData::default(),
                 banxico_url,
             })),
         };
@@ -459,6 +469,9 @@ impl Controller {
         self.wire_catalogs(app);
         self.wire_documents(app);
         self.wire_settlements(app);
+        self.wire_adjustments(app);
+        self.wire_fixed_assets(app);
+        self.wire_opening(app);
         app.on_quit(|| {
             let _ = slint::quit_event_loop();
         });
@@ -755,6 +768,9 @@ impl Controller {
         self.open_catalog(&current);
         self.open_documents(&current);
         self.open_settlements(&current);
+        self.open_adjustments(&current);
+        self.open_fixed_assets(&current);
+        self.open_opening(&current);
     }
 
     /// Puts the shell back as it is before anyone signs in.
@@ -776,6 +792,9 @@ impl Controller {
         self.reset_catalogs(app);
         self.reset_documents(app);
         self.reset_settlements(app);
+        self.reset_adjustments(app);
+        self.reset_fixed_assets(app);
+        self.reset_opening(app);
         apply_brand(app, None);
     }
 
@@ -911,6 +930,9 @@ impl Controller {
             self.render_catalog(app);
             self.render_documents(app);
             self.render_settlements(app);
+            self.render_adjustments(app);
+            self.render_fixed_assets(app);
+            self.render_opening(app);
         });
         let mut inner = self.lock();
         if inner.prefs.language.as_deref() == Some(code) {

@@ -1130,3 +1130,321 @@ msgstr "Este documento ya no está pendiente. Actualiza la lista."
 
 msgid "This money account is no longer available. Choose another one."
 msgstr "Esta cuenta de dinero ya no está disponible. Elige otra."
+
+msgid "That asset was already disposed of, or its purchase was cancelled."
+msgstr "Ese activo ya se dio de baja o su compra se canceló."
+
+msgid "The opening cannot be recorded: an opening already exists, or other operations were recorded first."
+msgstr "No se puede registrar la apertura: ya existe una apertura o antes se registraron otras operaciones."
+
+msgid "This product is no longer available. Choose another one."
+msgstr "Este producto ya no está disponible. Elige otro."
+
+msgid "A service has no stock."
+msgstr "Un servicio no tiene existencias."
+
+msgid "Write a rate from 0.01 to 100."
+msgstr "Escribe una tasa de 0.01 a 100."
+
+msgid "Write the rate as a percent, such as 30 or 12.5."
+msgstr "Escribe la tasa como porcentaje, por ejemplo 30 o 12.5."
+
+msgid "The asset cannot go into service before its purchase date."
+msgstr "El activo no puede empezar a usarse antes de su fecha de compra."
+
+msgid "The asset must be in service on or before the opening date."
+msgstr "El activo debe estar en uso en la fecha de apertura o antes."
+
+msgid "The depreciation cannot be more than the cost."
+msgstr "La depreciación no puede ser mayor que el costo."
+
+msgid "Choose an account in the base currency."
+msgstr "Elige una cuenta en la moneda principal."
+
+msgid "The pending VAT cannot be more than the amount in the base currency."
+msgstr "El IVA pendiente no puede ser mayor que el monto en la moneda principal."
+
+msgid "Write at least one balance in any step."
+msgstr "Escribe al menos un saldo en algún paso."
+
+msgid "A step takes at most {} lines."
+msgstr "Un paso admite como máximo {} líneas."
+
+msgid "Shrinkage (lost or damaged goods)"
+msgstr "Merma (mercancía perdida o dañada)"
+
+msgid "Physical count"
+msgstr "Conteo físico"
+
+msgid "Shortage: fewer than the system says"
+msgstr "Faltante: menos de lo que dice el sistema"
+
+msgid "Surplus: more than the system says"
+msgstr "Sobrante: más de lo que dice el sistema"
+
+msgid "Computer equipment"
+msgstr "Equipo de cómputo"
+
+msgid "Furniture and office equipment"
+msgstr "Mobiliario y equipo de oficina"
+
+msgid "Machinery"
+msgstr "Maquinaria"
+
+msgid "Vehicle"
+msgstr "Vehículo"
+
+msgid "Disposed of"
+msgstr "Dado de baja"
+
+msgid "Buy an asset"
+msgstr "Comprar un activo"
+
+msgid "Sell or write off an asset"
+msgstr "Vender o dar de baja un activo"
+
+msgid "A customer owes us"
+msgstr "Un cliente nos debe"
+
+msgid "We owe a supplier"
+msgstr "Le debemos a un proveedor"
+
+msgid "Choose an account"
+msgstr "Elige una cuenta"
+
+msgid "Choose a contact"
+msgstr "Elige un contacto"
+
+msgid "What happened"
+msgstr "Qué pasó"
+
+msgid "Difference"
+msgstr "Diferencia"
+
+msgid "Goods that were lost, damaged or spoiled leave the stock at their cost (FIFO, or the cost of each serial number). That cost goes to Shrinkage."
+msgstr "La mercancía perdida, dañada o echada a perder sale del inventario a su costo (PEPS, o el costo de cada número de serie). Ese costo va a Mermas."
+
+msgid "Extra goods found in a count come in at the value you write, which goes to Other income."
+msgstr "La mercancía de más que aparece en un conteo entra al valor que escribas, que va a Otros ingresos."
+
+msgid "Goods missing in a count leave the stock at their cost (FIFO). That cost goes to Other expenses."
+msgstr "La mercancía que falta en un conteo sale del inventario a su costo (PEPS). Ese costo va a Otros gastos."
+
+msgid "Cost: FIFO"
+msgstr "Costo: PEPS"
+
+msgid "Value in {}"
+msgstr "Valor en {}"
+
+msgid "Value, line {}"
+msgstr "Valor, línea {}"
+
+msgid "Recorded: {} {} left the stock at cost."
+msgstr "Registrado: salieron {} {} del inventario a costo."
+
+msgid "Recorded: {} {} left the stock at cost and {} {} came in."
+msgstr "Registrado: salieron {} {} del inventario a costo y entraron {} {}."
+
+msgid "Post adjustment"
+msgstr "Registrar ajuste"
+
+msgid "Latest adjustments"
+msgstr "Últimos ajustes"
+
+msgid "Asset name"
+msgstr "Nombre del activo"
+
+msgid "Category"
+msgstr "Categoría"
+
+msgid "Cost before VAT"
+msgstr "Costo antes de IVA"
+
+msgid "Annual depreciation rate (%)"
+msgstr "Tasa de depreciación anual (%)"
+
+msgid "In service since"
+msgstr "En uso desde"
+
+msgid "The rate suggested for each category comes from LISR art. 34; you can change it. Depreciation starts the month after the asset goes into service."
+msgstr "La tasa sugerida de cada categoría viene del art. 34 de la LISR; puedes cambiarla. La depreciación empieza el mes siguiente a que el activo empieza a usarse."
+
+msgid "Asset"
+msgstr "Activo"
+
+msgid "Price before VAT, in {}"
+msgstr "Precio antes de IVA, en {}"
+
+msgid "The depreciation still due up to the day before is recorded first. The difference between the price and the book value is a gain (Other income) or a loss (Other expenses); without a sale the whole book value is a loss."
+msgstr "Primero se registra la depreciación pendiente hasta el día anterior. La diferencia entre el precio y el valor en libros es una utilidad (Otros ingresos) o una pérdida (Otros gastos); sin venta, todo el valor en libros es pérdida."
+
+msgid "{} was disposed of with a gain of {} {}."
+msgstr "{} se dio de baja con una utilidad de {} {}."
+
+msgid "{} was disposed of with a loss of {} {}."
+msgstr "{} se dio de baja con una pérdida de {} {}."
+
+msgid "{} months of depreciation were recorded first."
+msgstr "Antes se registraron {} meses de depreciación."
+
+msgid "Post disposal"
+msgstr "Registrar baja"
+
+msgid "Post asset purchase"
+msgstr "Registrar compra del activo"
+
+msgid "No fixed assets yet."
+msgstr "Aún no hay activos fijos."
+
+msgid "Depreciated"
+msgstr "Depreciado"
+
+msgid "Book value"
+msgstr "Valor en libros"
+
+msgid "Annual rate"
+msgstr "Tasa anual"
+
+msgid "Write what each money account held on the opening date, in the account's currency."
+msgstr "Escribe lo que tenía cada cuenta de dinero en la fecha de apertura, en la moneda de la cuenta."
+
+msgid "Money account, line {}"
+msgstr "Cuenta de dinero, línea {}"
+
+msgid "Balance in {}"
+msgstr "Saldo en {}"
+
+msgid "Balance, line {}"
+msgstr "Saldo, línea {}"
+
+msgid "Exchange rate, line {}"
+msgstr "Tipo de cambio, línea {}"
+
+msgid "Write the goods in stock and what they cost in all, in {}. Each line becomes a FIFO layer; the units of a product tracked by serial number share the line's cost evenly."
+msgstr "Escribe la mercancía en existencia y cuánto costó en total, en {}. Cada línea se vuelve una capa PEPS; las piezas de un producto con número de serie se reparten el costo de la línea en partes iguales."
+
+msgid "Total cost in {}"
+msgstr "Costo total en {}"
+
+msgid "Total cost, line {}"
+msgstr "Costo total, línea {}"
+
+msgid "Write what customers owe the business and what it owes suppliers, with the VAT in each amount still pending, in {}."
+msgstr "Escribe lo que los clientes le deben al negocio y lo que el negocio les debe a los proveedores, con el IVA de cada monto aún pendiente, en {}."
+
+msgid "Owed by or to, line {}"
+msgstr "Quién debe, línea {}"
+
+msgid "Contact, line {}"
+msgstr "Contacto, línea {}"
+
+msgid "Currency, line {}"
+msgstr "Moneda, línea {}"
+
+msgid "Amount owed in {}"
+msgstr "Monto adeudado en {}"
+
+msgid "Amount owed, line {}"
+msgstr "Monto adeudado, línea {}"
+
+msgid "Pending VAT in {}"
+msgstr "IVA pendiente en {}"
+
+msgid "Pending VAT, line {}"
+msgstr "IVA pendiente, línea {}"
+
+msgid "Due date (YYYY-MM-DD)"
+msgstr "Vencimiento (AAAA-MM-DD)"
+
+msgid "Due date, line {}"
+msgstr "Vencimiento, línea {}"
+
+msgid "Write each fixed asset with its cost and the depreciation accumulated through the opening month, in {}. The rate suggested for each category comes from LISR art. 34; you can change it."
+msgstr "Escribe cada activo fijo con su costo y la depreciación acumulada hasta el mes de apertura, en {}. La tasa sugerida de cada categoría viene del art. 34 de la LISR; puedes cambiarla."
+
+msgid "Asset name, line {}"
+msgstr "Nombre del activo, línea {}"
+
+msgid "Cost, line {}"
+msgstr "Costo, línea {}"
+
+msgid "Annual rate (%)"
+msgstr "Tasa anual (%)"
+
+msgid "Annual depreciation rate, line {}"
+msgstr "Tasa de depreciación anual, línea {}"
+
+msgid "In service since (YYYY-MM-DD)"
+msgstr "En uso desde (AAAA-MM-DD)"
+
+msgid "In service since, line {}"
+msgstr "En uso desde, línea {}"
+
+msgid "Depreciation accumulated"
+msgstr "Depreciación acumulada"
+
+msgid "Depreciation accumulated, line {}"
+msgstr "Depreciación acumulada, línea {}"
+
+msgid "Has errors to fix"
+msgstr "Tiene errores por corregir"
+
+msgid "Check what will be recorded on {}. The difference between what the business has and what it owes goes to opening equity; the opening is neither income nor VAT."
+msgstr "Revisa lo que se registrará el {}. La diferencia entre lo que el negocio tiene y lo que debe va al capital de apertura; la apertura no es ingreso ni IVA."
+
+msgid "Money account balances"
+msgstr "Saldos de cuentas de dinero"
+
+msgid "Products in stock"
+msgstr "Productos en existencia"
+
+msgid "Opening date"
+msgstr "Fecha de apertura"
+
+msgid "The opening loads what an existing business already has on the day before it starts using GridFlow. It is recorded once, before any other operation."
+msgstr "La apertura carga lo que un negocio existente ya tiene el día anterior a empezar a usar GridFlow. Se registra una sola vez, antes de cualquier otra operación."
+
+msgid "This business already has an opening, or other operations were recorded first. The opening can only be redone before any other operation: cancel the current opening in Operations while nothing else is recorded."
+msgstr "Este negocio ya tiene una apertura, o antes se registraron otras operaciones. La apertura solo puede rehacerse antes de cualquier otra operación: cancela la apertura actual en Operaciones mientras no haya nada más registrado."
+
+msgid "1. Money"
+msgstr "1. Dinero"
+
+msgid "2. Stock"
+msgstr "2. Inventario"
+
+msgid "3. Owed"
+msgstr "3. Por cobrar y por pagar"
+
+msgid "4. Fixed assets"
+msgstr "4. Activos fijos"
+
+msgid "5. Summary"
+msgstr "5. Resumen"
+
+msgid "The opening was recorded."
+msgstr "La apertura se registró."
+
+msgid "Back"
+msgstr "Atrás"
+
+msgid "Next"
+msgstr "Siguiente"
+
+msgid "Post opening"
+msgstr "Registrar apertura"
+
+msgid "Recorded: {} {} came into the stock."
+msgstr "Registrado: entraron {} {} al inventario."
+
+msgid "Clear the whole opening? The lines of every step are emptied."
+msgstr "¿Borrar toda la apertura? Se vacían las líneas de todos los pasos."
+
+msgid "Keep the opening"
+msgstr "Conservar la apertura"
+
+msgid "Clear everything"
+msgstr "Borrar todo"
+
+msgid "Choose an asset"
+msgstr "Elige un activo"

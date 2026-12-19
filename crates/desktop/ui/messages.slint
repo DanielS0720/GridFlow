@@ -100,6 +100,12 @@ export global Messages {
         if code == "quantity_overflow" {
             return @tr("The quantities already returned from this document are too large to add up.");
         }
+        if code == "asset_not_active" {
+            return @tr("That asset was already disposed of, or its purchase was cancelled.");
+        }
+        if code == "opening_exists" {
+            return @tr("The opening cannot be recorded: an opening already exists, or other operations were recorded first.");
+        }
         if code == "not_posted" {
             return @tr("The document you left was not recorded: it had errors. Open its screen again to fix them.");
         }
@@ -247,6 +253,39 @@ export global Messages {
         }
         if code == "same_account" {
             return @tr("Choose two different accounts.");
+        }
+        if code == "unknown_product" {
+            return @tr("This product is no longer available. Choose another one.");
+        }
+        if code == "service_no_stock" {
+            return @tr("A service has no stock.");
+        }
+        if code == "rate_range" {
+            return @tr("Write a rate from 0.01 to 100.");
+        }
+        if code == "invalid_percent" {
+            return @tr("Write the rate as a percent, such as 30 or 12.5.");
+        }
+        if code == "in_service_before_date" {
+            return @tr("The asset cannot go into service before its purchase date.");
+        }
+        if code == "in_service_after_date" {
+            return @tr("The asset must be in service on or before the opening date.");
+        }
+        if code == "exceeds_cost" {
+            return @tr("The depreciation cannot be more than the cost.");
+        }
+        if code == "base_account" {
+            return @tr("Choose an account in the base currency.");
+        }
+        if code == "vat_above_amount" {
+            return @tr("The pending VAT cannot be more than the amount in the base currency.");
+        }
+        if code == "no_balances" {
+            return @tr("Write at least one balance in any step.");
+        }
+        if code == "too_many_entries" {
+            return @tr("A step takes at most {} lines.", 5000);
         }
         return @tr("This value is not valid.");
     }
@@ -448,6 +487,54 @@ export global Messages {
         }
         if key == "owner_withdrawal" {
             return @tr("Owner withdrawal");
+        }
+        if key == "shrinkage" {
+            return @tr("Shrinkage (lost or damaged goods)");
+        }
+        if key == "count" {
+            return @tr("Physical count");
+        }
+        if key == "shortage" {
+            return @tr("Shortage: fewer than the system says");
+        }
+        if key == "surplus" {
+            return @tr("Surplus: more than the system says");
+        }
+        if key == "computer" {
+            return @tr("Computer equipment");
+        }
+        if key == "furniture" {
+            return @tr("Furniture and office equipment");
+        }
+        if key == "machinery" {
+            return @tr("Machinery");
+        }
+        if key == "vehicle" {
+            return @tr("Vehicle");
+        }
+        if key == "disposed" {
+            return @tr("Disposed of");
+        }
+        if key == "buy_asset" {
+            return @tr("Buy an asset");
+        }
+        if key == "dispose_asset" {
+            return @tr("Sell or write off an asset");
+        }
+        if key == "receivable" {
+            return @tr("A customer owes us");
+        }
+        if key == "payable" {
+            return @tr("We owe a supplier");
+        }
+        if key == "choose_account" {
+            return @tr("Choose an account");
+        }
+        if key == "choose_contact" {
+            return @tr("Choose a contact");
+        }
+        if key == "choose_asset" {
+            return @tr("Choose an asset");
         }
         return key;
     }
