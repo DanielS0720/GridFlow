@@ -4,6 +4,7 @@ mod ui {
 
     mod about;
     mod assets;
+    mod dashboard;
     mod i18n;
     mod operations;
     mod sale;

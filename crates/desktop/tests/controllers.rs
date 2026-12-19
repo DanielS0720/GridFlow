@@ -1,6 +1,7 @@
 mod controllers {
     mod assets;
     mod catalogs;
+    mod dashboard;
     mod documents;
     mod embedded;
     mod operations;

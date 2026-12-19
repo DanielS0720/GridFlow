@@ -3,6 +3,7 @@
 
 pub mod assets;
 pub mod catalogs;
+pub mod dashboard;
 pub mod documents;
 pub mod operations;
 pub mod settlements;
@@ -358,6 +359,8 @@ struct Inner {
     opening: assets::OpeningData,
     /// What the operations screen loaded.
     operations: operations::OperationsData,
+    /// What the dashboard loaded and the Sankey laid out at its size.
+    dashboard: dashboard::DashboardData,
     /// Where the embedded API asks Banxico for suggested rates; `None` is Banxico's own URL.
     /// Only tests point it elsewhere ([`Controller::install_with_banxico_url`]).
     banxico_url: Option<String>,
@@ -436,6 +439,7 @@ impl Controller {
                 fixed_assets: assets::AssetData::default(),
                 opening: assets::OpeningData::default(),
                 operations: operations::OperationsData::default(),
+                dashboard: dashboard::DashboardData::default(),
                 banxico_url,
             })),
         };
@@ -477,6 +481,7 @@ impl Controller {
         self.wire_fixed_assets(app);
         self.wire_opening(app);
         self.wire_operations(app);
+        self.wire_dashboard(app);
         app.on_quit(|| {
             let _ = slint::quit_event_loop();
         });
@@ -777,6 +782,7 @@ impl Controller {
         self.open_fixed_assets(&current);
         self.open_opening(&current);
         self.open_operations(&current);
+        self.open_dashboard(&current);
     }
 
     /// Puts the shell back as it is before anyone signs in.
@@ -803,6 +809,7 @@ impl Controller {
         self.reset_fixed_assets(app);
         self.reset_opening(app);
         self.reset_operations(app);
+        self.reset_dashboard(app);
         apply_brand(app, None);
     }
 
@@ -942,6 +949,7 @@ impl Controller {
             self.render_fixed_assets(app);
             self.render_opening(app);
             self.render_operations(app);
+            self.render_dashboard(app);
         });
         let mut inner = self.lock();
         if inner.prefs.language.as_deref() == Some(code) {

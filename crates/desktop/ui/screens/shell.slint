@@ -13,6 +13,7 @@ import { DocumentScreen } from "documents.slint";
 import { SettlementScreen } from "settlements.slint";
 import { AdjustmentScreen, FixedAssetScreen, OpeningScreen } from "assets.slint";
 import { OperationScreen } from "operations.slint";
+import { DashboardScreen } from "dashboard.slint";
 
 export { DataTable, MoneyField, DateField, Toast, HelpButton }
 
@@ -68,7 +69,8 @@ export component Shell inherits Rectangle {
     property <bool> shows-assets: root.current-screen == "fixed_assets";
     property <bool> shows-opening: root.can-administer && root.current-screen == "opening";
     property <bool> shows-operations: root.current-screen == "operations";
-    property <bool> fills: root.shows-catalog || root.shows-document || root.shows-settlement || root.shows-adjustment || root.shows-assets || root.shows-opening || root.shows-operations;
+    property <bool> shows-dashboard: root.current-screen == "dashboard";
+    property <bool> fills: root.shows-dashboard || root.shows-catalog || root.shows-document || root.shows-settlement || root.shows-adjustment || root.shows-assets || root.shows-opening || root.shows-operations;
     callback refresh();
     callback logout();
 
@@ -238,6 +240,9 @@ export component Shell inherits Rectangle {
                 if root.shows-opening: OpeningScreen {
                     vertical-stretch: 1;
                     busy: root.busy;
+                }
+                if root.shows-dashboard: DashboardScreen {
+                    vertical-stretch: 1;
                 }
                 if root.shows-operations: OperationScreen {
                     vertical-stretch: 1;

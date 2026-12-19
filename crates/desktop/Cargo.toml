@@ -45,6 +45,7 @@ slint-build = "1.19.1"
 axum = { workspace = true }
 chrono = { workspace = true }
 i-slint-backend-testing = "=1.19.1"
+reqwest = { workspace = true }
 sqlx = { workspace = true, features = ["sqlite"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

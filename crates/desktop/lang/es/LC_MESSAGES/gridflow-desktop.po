@@ -1670,3 +1670,30 @@ msgstr "El formulario corregido no pudo conservar {}: ya no se ofrece, así que 
 
 msgid "The corrected form keeps the original exchange rate, {}, although it is dated in the open period. Change it if the new date needs another rate."
 msgstr "El formulario corregido conserva el tipo de cambio original, {}, aunque tiene fecha del periodo abierto. Cámbialo si la nueva fecha necesita otro."
+
+msgid "Flow diagram"
+msgstr "Diagrama de flujo"
+
+msgid "{} of revenue"
+msgstr "{} de los ingresos"
+
+msgid "Margin {}"
+msgstr "Margen {}"
+
+msgid "{} vs. previous month"
+msgstr "{} vs. mes anterior"
+
+msgid "{} {} vs. previous month"
+msgstr "{} {} vs. mes anterior"
+
+msgid "Where the month's money went"
+msgstr "A dónde fue el dinero del mes"
+
+msgid "No data for this month yet"
+msgstr "Aún no hay datos de este mes"
+
+msgid "The flow diagram is not available for this month because a total is negative."
+msgstr "El diagrama de flujo no está disponible para este mes porque algún total es negativo."
+
+msgid "The flow diagram does not fit this window; make the window larger."
+msgstr "El diagrama de flujo no cabe en esta ventana; hazla más grande."

@@ -2328,6 +2328,7 @@ dependencies = [
  "i-slint-backend-testing",
  "image",
  "keyring",
+ "reqwest",
  "resvg 0.47.0",
  "serde",
  "serde_json",
