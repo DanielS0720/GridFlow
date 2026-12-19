@@ -68,6 +68,16 @@ Reports are computed from the ledger on every request and never cached. An opera
 
 **The ISR estimate is only an estimate** for the owner's information: it is clearly labelled, never posted to the ledger, and not a tax calculation to file. With an estimate, the net profit of the report subtracts the estimate, and the ISR recorded in the period is shown apart as information, with a note on why the report's net profit can differ from the ledger's.
 
+## Backups
+
+**SQLite.** An owner can download a complete copy of the database at any time: the desktop app's backup button asks where to save it, and the API serves the same file at `GET /api/v1/backup` (`?lang=es|en` picks the language of the file name, which defaults to the report language). The copy is named `gridflow-respaldo-YYYY-MM-DD.db` / `gridflow-backup-YYYY-MM-DD.db`, is one consistent snapshot even while other users keep recording operations, and opens in GridFlow as it is: to restore it, stop the server and point `GRIDFLOW_DATABASE_URL` at the file (or copy it over the old one). Only owners can download it (others get `403 forbidden`), because it holds every record, user names and password hashes included: keep it somewhere safe. The server writes it to a private temporary directory, streams it and deletes it right away; it is never cached.
+
+```sh
+curl -fH "Authorization: Bearer $TOKEN" -o gridflow-backup.db http://127.0.0.1:8080/api/v1/backup
+```
+
+**PostgreSQL.** A server that keeps its data in PostgreSQL answers `409 backup_not_supported`: back it up with PostgreSQL's own tools, for example `pg_dump -Fc -d "$GRIDFLOW_DATABASE_URL" -f gridflow.dump`, and restore it into an empty database with `pg_restore -d <url> gridflow.dump`.
+
 ## Forgot the owner password
 
 If no owner can sign in any more, run this on the machine that holds the database, with the same `GRIDFLOW_DATABASE_URL` as the server (the default `sqlite://gridflow.db` is relative to the current directory):

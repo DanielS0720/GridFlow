@@ -95,6 +95,10 @@ pub enum ApiError {
     /// [`crate::RenderLimiter`]). Sent with `Retry-After: 5`.
     #[error("the server is busy rendering other reports; try again shortly")]
     Busy,
+    /// `409 backup_not_supported`: the server keeps its data in PostgreSQL, whose backups are
+    /// made with `pg_dump`, not through the API.
+    #[error("this server keeps its data in PostgreSQL; back it up with pg_dump (see the README)")]
+    BackupNotSupported,
     /// The detail is logged, never returned to the client.
     #[error("internal error")]
     Backend(String),
@@ -109,6 +113,11 @@ impl From<StoreError> for ApiError {
             StoreError::LastOwner => ApiError::LastOwner,
             StoreError::Invalid(message) => ApiError::Validation(message),
             StoreError::Backend(detail) => ApiError::Backend(detail),
+            // A handler that offers an engine-specific feature maps its own `Unsupported` code
+            // (the backup download does); anywhere else it is a server bug.
+            StoreError::Unsupported(feature) => {
+                ApiError::Backend(format!("unsupported store feature: {feature}"))
+            }
         }
     }
 }
@@ -169,6 +178,7 @@ impl ApiError {
             ApiError::FxSourceDisabled => (StatusCode::CONFLICT, "fx_source_disabled"),
             ApiError::FxSourceError => (StatusCode::BAD_GATEWAY, "fx_source_error"),
             ApiError::Busy => (StatusCode::SERVICE_UNAVAILABLE, "server_busy"),
+            ApiError::BackupNotSupported => (StatusCode::CONFLICT, "backup_not_supported"),
             ApiError::Backend(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
         }
     }
@@ -254,6 +264,7 @@ mod tests {
             (ApiError::FxSourceDisabled, 409, "fx_source_disabled"),
             (ApiError::FxSourceError, 502, "fx_source_error"),
             (ApiError::Busy, 503, "server_busy"),
+            (ApiError::BackupNotSupported, 409, "backup_not_supported"),
             (ApiError::Backend("boom".into()), 500, "internal_error"),
         ];
         for (error, status, code) in cases {
@@ -370,6 +381,7 @@ mod tests {
                 "validation_error",
             ),
             (StoreError::Backend("x".into()), 500, "internal_error"),
+            (StoreError::Unsupported("backup"), 500, "internal_error"),
         ];
         for (error, status, code) in cases {
             let (actual_status, body) = render(ApiError::from(error)).await;

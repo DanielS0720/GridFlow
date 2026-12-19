@@ -29,6 +29,7 @@ pub(crate) mod validate;
 pub use config::{Config, ConfigError, database_url_from_env, open_store};
 pub use error::ApiError;
 pub use reports::limit::RenderLimiter;
+pub use routes::backup::backup_file_name;
 
 /// What every handler can reach. Cheap to clone.
 #[derive(Clone)]

@@ -110,6 +110,28 @@ async fn postgres_satisfies_concurrent_contract() {
 }
 
 #[tokio::test]
+async fn postgres_backup_is_unsupported() {
+    let Ok(admin_url) = std::env::var(URL_VAR) else {
+        assert!(
+            std::env::var("CI").as_deref() != Ok("true"),
+            "{URL_VAR} must be set when CI=true"
+        );
+        println!("skipping: {URL_VAR} not set");
+        return;
+    };
+    let created = Mutex::new(Vec::new());
+    let store = fresh_store(&admin_url, &created).await;
+    let dir = std::env::temp_dir().join(format!("gridflow-pg-backup-{}", Uuid::now_v7()));
+    let target = dir.join("backup.db");
+    let outcome = store.backup_to(&target).await;
+    let written = target.exists();
+    drop(store);
+    drop_databases(&admin_url, &created).await;
+    assert_eq!(outcome, Err(StoreError::Unsupported("backup")));
+    assert!(!written, "an unsupported backup writes nothing");
+}
+
+#[tokio::test]
 async fn a_failure_after_the_header_rolls_the_whole_post_back() {
     let Ok(admin_url) = std::env::var(URL_VAR) else {
         assert!(
