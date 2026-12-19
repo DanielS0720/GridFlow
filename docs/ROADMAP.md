@@ -132,7 +132,7 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T21 | Ayuda contextual en español e inglés | [#96](https://github.com/DanielS0720/GridFlow/pull/96) | ✅ |
 | T22 | Catálogos: productos, categorías, contactos y cuentas de dinero | [#97](https://github.com/DanielS0720/GridFlow/pull/97) | ✅ |
 | T23 | Ventas y compras | [#98](https://github.com/DanielS0720/GridFlow/pull/98) | ✅ |
-| T24 | Gastos, devoluciones y descuentos | — | ✅ |
+| T24 | Gastos, devoluciones y descuentos | [#99](https://github.com/DanielS0720/GridFlow/pull/99) | ✅ |
 | T25 | Cobros, pagos, transferencias y movimientos del dueño | — | 📝 |
 | T26 | Ajustes de inventario, activos fijos y apertura | — | 📝 |
 | T27 | Operaciones: lista, detalle, cancelar y "Corregir" | — | 📝 |
