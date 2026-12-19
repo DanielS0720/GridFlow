@@ -2,6 +2,7 @@
 
 slint::include_modules!();
 
+pub mod embedded;
 pub mod paths;
 pub mod prefs;
 

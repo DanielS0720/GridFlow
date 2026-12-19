@@ -160,9 +160,12 @@ impl Drop for TempArea {
             return;
         }
         // A file in it is still open: on Windows a copy that a cancelled request is still
-        // writing, or a read in flight when the client went away. Try again in the background.
+        // writing, or a read in flight when the client went away. Try again in the background,
+        // on a detached thread rather than Tokio's blocking pool: a runtime waits for its
+        // blocking tasks when it shuts down, and this retry must not hold up the embedded API's
+        // stop or the app's exit.
         let path = std::mem::take(&mut self.path);
-        let retry = move || {
+        drop(std::thread::spawn(move || {
             for _ in 0..RETRIES {
                 std::thread::sleep(RETRY_EVERY);
                 if remove(&path) {
@@ -170,11 +173,7 @@ impl Drop for TempArea {
                 }
             }
             tracing::warn!(path = %path.display(), "could not remove a backup temporary directory");
-        };
-        match tokio::runtime::Handle::try_current() {
-            Ok(handle) => drop(handle.spawn_blocking(retry)),
-            Err(_) => drop(std::thread::spawn(retry)),
-        }
+        }));
     }
 }
 

@@ -382,6 +382,12 @@ pub trait Store: Send + Sync {
     /// one consistent snapshot even while other connections write. An engine that cannot copy
     /// itself to a file fails with [`StoreError::Unsupported`]`("backup")` and writes nothing.
     async fn backup_to(&self, target: &Path) -> Result<(), StoreError>;
+
+    /// Closes every connection and waits until they are closed, so a database file is released
+    /// (on Windows it can then be renamed or deleted). Every later call on this store, or on a
+    /// clone of it, fails. An engine with nothing to release keeps the default, which does
+    /// nothing.
+    async fn close(&self) {}
 }
 
 const _: () = {

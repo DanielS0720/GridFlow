@@ -60,15 +60,28 @@ impl SqliteStore {
     /// Opens (creating it if missing) the database file at `url`, enables foreign keys and WAL,
     /// and applies the embedded migrations. An existing file with pending migrations is copied to
     /// a `.backup-v<version>-<timestamp>.db` file next to it first (see [`backup`]).
+    ///
+    /// A database that a newer GridFlow has migrated past [`LATEST_SCHEMA_VERSION`] is refused
+    /// with [`StoreError::Conflict`]`("database_too_new")` before anything is written to it.
     pub async fn connect(url: &str) -> Result<SqliteStore, StoreError> {
-        SqliteStore::open(url, true).await
+        let options = SqliteConnectOptions::from_str(url).map_err(backend)?;
+        SqliteStore::open(options, true).await
     }
 
     /// Opens the database file at `url` as [`SqliteStore::connect`] does, but never creates it:
     /// a file that does not exist is [`StoreError::NotFound`] and is left uncreated. For tools,
     /// such as a password reset, that must act on an existing database only.
     pub async fn connect_existing(url: &str) -> Result<SqliteStore, StoreError> {
-        SqliteStore::open(url, false).await
+        let options = SqliteConnectOptions::from_str(url).map_err(backend)?;
+        SqliteStore::open(options, false).await
+    }
+
+    /// Opens (creating it if missing) the database file at `path` exactly as
+    /// [`SqliteStore::connect`] does, with the same pragmas, pre-migration backup, migrations and
+    /// refusal of a newer database. The path is never written into a URL, so spaces, accents and
+    /// `?` or `#` in it are safe. For the desktop app's local mode.
+    pub async fn open_file(path: &Path) -> Result<SqliteStore, StoreError> {
+        SqliteStore::open(SqliteConnectOptions::new().filename(path), true).await
     }
 
     /// Opens the existing database file at `path` read-only, with foreign keys on: no migration
@@ -79,11 +92,7 @@ impl SqliteStore {
         if !path.is_file() {
             return Err(StoreError::NotFound);
         }
-        let options = SqliteConnectOptions::new()
-            .filename(path)
-            .read_only(true)
-            .foreign_keys(true)
-            .busy_timeout(Duration::from_secs(5));
+        let options = file_options(SqliteConnectOptions::new().filename(path), Access::ReadOnly);
         let pool = SqlitePoolOptions::new()
             .connect_with(options)
             .await
@@ -91,23 +100,29 @@ impl SqliteStore {
         Ok(SqliteStore { pool })
     }
 
-    async fn open(url: &str, create: bool) -> Result<SqliteStore, StoreError> {
-        let options = SqliteConnectOptions::from_str(url)
-            .map_err(backend)?
-            .create_if_missing(create)
-            .foreign_keys(true)
-            .journal_mode(SqliteJournalMode::Wal)
-            .busy_timeout(Duration::from_secs(5));
+    async fn open(options: SqliteConnectOptions, create: bool) -> Result<SqliteStore, StoreError> {
         let filename = options.get_filename().to_owned();
-        if !create && !filename.is_file() {
+        if filename.is_file() {
+            // Before any write pragma: switching a rollback-mode file to WAL already rewrites
+            // its header, and a refused file must stay byte for byte as it was.
+            refuse_newer_schema(options.clone()).await?;
+        } else if !create {
             return Err(StoreError::NotFound);
         }
         let pool = SqlitePoolOptions::new()
-            .connect_with(options)
+            .connect_with(file_options(options, Access::Write { create }))
             .await
             .map_err(backend)?;
-        backup::backup_before_migrating(&pool, &filename).await?;
-        SqliteStore::migrated(pool).await
+        let prepared = async {
+            backup::backup_before_migrating(&pool, &filename).await?;
+            migrate(&pool).await
+        }
+        .await;
+        if let Err(error) = prepared {
+            pool.close().await;
+            return Err(error);
+        }
+        Ok(SqliteStore { pool })
     }
 
     /// A private in-memory database on a single connection, for tests.
@@ -134,11 +149,7 @@ impl SqliteStore {
     }
 
     async fn migrated(pool: SqlitePool) -> Result<SqliteStore, StoreError> {
-        MIGRATOR
-            .run(&pool)
-            .await
-            .map_err(|error| StoreError::Backend(error.to_string()))?;
-        keys::backfill_product_keys(&pool).await?;
+        migrate(&pool).await?;
         Ok(SqliteStore { pool })
     }
 
@@ -149,6 +160,66 @@ impl SqliteStore {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(backend)
+    }
+}
+
+/// How a database file is opened.
+#[derive(Clone, Copy)]
+enum Access {
+    /// Read-only: never created, migrated or written.
+    ReadOnly,
+    /// Read-write but never created, and with no journal-mode pragma, so opening it changes
+    /// nothing: a rollback-mode file stays rollback-mode, and the last connection to a WAL file
+    /// removes the `-wal` and `-shm` files when it closes (a read-only connection cannot, and
+    /// would leave them behind). For looking at a file before deciding to open it for real.
+    Inspect,
+    /// Read-write in WAL mode, creating the file when `create` is set.
+    Write { create: bool },
+}
+
+/// The pragmas every file-backed store uses, whatever names the file: foreign keys on and a 5 s
+/// busy timeout, plus WAL for a store that writes (never for [`Access::Inspect`]).
+fn file_options(options: SqliteConnectOptions, access: Access) -> SqliteConnectOptions {
+    let options = options
+        .foreign_keys(true)
+        .busy_timeout(Duration::from_secs(5));
+    match access {
+        Access::ReadOnly => options.read_only(true),
+        Access::Inspect => options.create_if_missing(false),
+        Access::Write { create } => options
+            .create_if_missing(create)
+            .journal_mode(SqliteJournalMode::Wal),
+    }
+}
+
+/// Applies the embedded migrations, then fills in product keys older rows lack.
+async fn migrate(pool: &SqlitePool) -> Result<(), StoreError> {
+    MIGRATOR
+        .run(pool)
+        .await
+        .map_err(|error| StoreError::Backend(error.to_string()))?;
+    keys::backfill_product_keys(pool).await
+}
+
+/// Fails with [`StoreError::Conflict`]`("database_too_new")` when the existing database file
+/// behind `options` has a migration applied that is newer than [`LATEST_SCHEMA_VERSION`]: a newer
+/// GridFlow wrote it, and this build must neither migrate nor back it up.
+///
+/// Reads through its own connection with no journal-mode pragma ([`Access::Inspect`]), closed
+/// before this returns, so the file and its directory are left exactly as they were.
+async fn refuse_newer_schema(options: SqliteConnectOptions) -> Result<(), StoreError> {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(file_options(options, Access::Inspect))
+        .await
+        .map_err(backend)?;
+    let highest = backup::highest_applied_version(&pool).await;
+    pool.close().await;
+    match highest? {
+        Some(version) if version > LATEST_SCHEMA_VERSION => {
+            Err(StoreError::Conflict("database_too_new"))
+        }
+        _ => Ok(()),
     }
 }
 
@@ -1536,6 +1607,12 @@ impl Store for SqliteStore {
     async fn list_fixed_assets(&self) -> Result<Vec<FixedAsset>, StoreError> {
         assets::list_fixed_assets(&self.pool).await
     }
+
+    /// Closes the pool and waits for its connections, so the file is released.
+    async fn close(&self) {
+        self.pool.close().await;
+    }
+
     async fn backup_to(&self, target: &Path) -> Result<(), StoreError> {
         backup::vacuum_into(&self.pool, target).await
     }

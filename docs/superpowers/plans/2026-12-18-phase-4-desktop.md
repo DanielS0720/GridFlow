@@ -660,9 +660,9 @@ scripts/measure-desktop.{sh,ps1}  # RSS sampling (D9)
   - `pub struct EmbeddedApi { addr: SocketAddr, shutdown: Option<oneshot::Sender<()>>, task: JoinHandle<io::Result<()>> }`; `pub struct BanxicoConfig { pub token: String, pub url: String }` (`url` defaults to `gridflow_api::fx::DEFAULT_BANXICO_URL`); `EmbeddedApi::start(database: &Path, banxico: Option<BanxicoConfig>) -> Result<EmbeddedApi, EmbedError>` binds `127.0.0.1:0` (never another address), builds `AppState` with `SystemClock` and `RenderLimiter::default()`; `base_url(&self) -> Url`; `stop(self) -> Result<(), EmbedError>` (graceful, waits at most 5 s).
   - `pub enum EmbedError { Database(String), DatabaseTooNew, Bind(String), Stopped(String) }`; a migration-history mismatch from a newer GridFlow maps to `DatabaseTooNew`.
 
-- [ ] **Step 1: Write the failing tests:** `embedded_api_answers_health_on_loopback` (`base_url` host is `127.0.0.1`; `ApiClient::health` → `initialized: false`); `database_path_with_spaces_and_accents`; `stop_releases_the_port_and_file` (after `stop`, the port refuses connections and the DB file can be renamed); `newer_database_is_refused` (a DB with an extra row in `_sqlx_migrations`, version 99 → `DatabaseTooNew`, the file is unchanged byte for byte); `two_starts_on_two_files_get_two_ports`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test -p gridflow-desktop -p gridflow-store-sqlite` → pass.
-- [ ] **Step 5:** Commit `feat(desktop): embedded api for local mode`.
+- [x] **Step 1: Write the failing tests:** `embedded_api_answers_health_on_loopback` (`base_url` host is `127.0.0.1`; `ApiClient::health` → `initialized: false`); `database_path_with_spaces_and_accents`; `stop_releases_the_port_and_file` (after `stop`, the port refuses connections and the DB file can be renamed); `newer_database_is_refused` (a DB with an extra row in `_sqlx_migrations`, version 99 → `DatabaseTooNew`, the file is unchanged byte for byte); `two_starts_on_two_files_get_two_ports`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test -p gridflow-desktop -p gridflow-store-sqlite` → pass.
+- [x] **Step 5:** Commit `feat(desktop): embedded api for local mode`.
 
 ---
 
