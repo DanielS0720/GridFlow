@@ -1,0 +1,136 @@
+import { Button, ComboBox, LineEdit, VerticalBox } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+
+// Error codes of the setup form by field (`FormErrors` in Rust); empty means no error.
+export struct SetupErrors {
+    business-name: string,
+    base-currency: string,
+    locale: string,
+    username: string,
+    display-name: string,
+    password: string,
+    password-again: string,
+    form: string,
+    form-detail: string,
+}
+
+component FormField inherits VerticalLayout {
+    in property <string> label;
+    in property <string> error;
+    in property <bool> enabled: true;
+    in property <InputType> input-type: InputType.text;
+    in-out property <string> text;
+
+    spacing: Theme.spacing-xs;
+
+    Text {
+        text: root.label;
+        color: Theme.text;
+    }
+    LineEdit {
+        text <=> root.text;
+        input-type: root.input-type;
+        enabled: root.enabled;
+        accessible-label: root.label;
+    }
+    if root.error != "": Text {
+        text: Messages.field-error(root.error);
+        color: Theme.cost-or-loss;
+        font-size: Theme.font-size-small;
+    }
+}
+
+// The first run: the business and its owner.
+export component SetupScreen inherits VerticalBox {
+    in property <bool> busy;
+    in property <SetupErrors> errors;
+    in-out property <string> business-name;
+    in-out property <string> base-currency;
+    // 0 = Spanish, 1 = English: the language of the starting categories.
+    in-out property <int> locale-index;
+    in-out property <string> username;
+    in-out property <string> display-name;
+    in-out property <string> password;
+    in-out property <string> password-again;
+
+    callback submit();
+
+    alignment: start;
+    spacing: Theme.spacing-m;
+
+    Text {
+        text: @tr("Set up your business");
+        font-size: Theme.font-size-title;
+        font-weight: 700;
+        color: Theme.text;
+    }
+    FormField {
+        label: @tr("Business name");
+        text <=> root.business-name;
+        error: root.errors.business-name;
+        enabled: !root.busy;
+    }
+    FormField {
+        label: @tr("Currency of the books (ISO code, such as MXN)");
+        text <=> root.base-currency;
+        error: root.errors.base-currency;
+        enabled: !root.busy;
+    }
+    VerticalLayout {
+        spacing: Theme.spacing-xs;
+        Text {
+            text: @tr("Language of the starting categories");
+            color: Theme.text;
+        }
+        ComboBox {
+            model: ["Español", "English"];
+            current-index <=> root.locale-index;
+            enabled: !root.busy;
+            accessible-label: @tr("Language of the starting categories");
+        }
+    }
+    FormField {
+        label: @tr("Your user name");
+        text <=> root.username;
+        error: root.errors.username;
+        enabled: !root.busy;
+    }
+    FormField {
+        label: @tr("Your name");
+        text <=> root.display-name;
+        error: root.errors.display-name;
+        enabled: !root.busy;
+    }
+    FormField {
+        label: @tr("Password");
+        text <=> root.password;
+        input-type: InputType.password;
+        error: root.errors.password;
+        enabled: !root.busy;
+    }
+    FormField {
+        label: @tr("Password again");
+        text <=> root.password-again;
+        input-type: InputType.password;
+        error: root.errors.password-again;
+        enabled: !root.busy;
+    }
+    if root.errors.form != "": Text {
+        text: Messages.error-text(root.errors.form, root.errors.form-detail);
+        color: Theme.cost-or-loss;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: start;
+        Button {
+            text: @tr("Create business");
+            accessible-label: self.text;
+            enabled: !root.busy;
+            primary: true;
+            clicked => {
+                root.submit();
+            }
+        }
+    }
+}

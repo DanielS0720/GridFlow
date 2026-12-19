@@ -1,22 +1,40 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::fs::OpenOptions;
 use std::process::{Command, ExitCode};
+use std::sync::{Arc, Mutex};
 
-use gridflow_desktop::{RENDERER_ENV, RendererChoice, renderer_choice, select_backend};
+use gridflow_desktop::bridge::Bridge;
+use gridflow_desktop::controller::Controller;
+use gridflow_desktop::paths::{AppPaths, PathsError};
+use gridflow_desktop::prefs::{Prefs, initial_language, os_locale};
+use gridflow_desktop::{
+    AppWindow, RENDERER_ENV, RendererChoice, RunError, StartupScreen, renderer_choice,
+    select_backend, set_language,
+};
+use tracing_subscriber::EnvFilter;
 
 /// Set on the process that `main` restarts with the software renderer, so that it never
 /// restarts again.
 const RELAUNCHED_ENV: &str = "GRIDFLOW_RENDERER_RELAUNCHED";
 
+/// The log of release builds, in the data folder. It never holds a password or a token.
+const LOG_FILE: &str = "gridflow.log";
+
 fn main() -> ExitCode {
+    let paths = AppPaths::from_os().and_then(|paths| paths.ensure().map(|()| paths));
+    init_tracing(paths.as_ref().ok());
+    let prefs = paths.as_ref().map(Prefs::load).unwrap_or_default();
     let env = std::env::var(RENDERER_ENV).ok();
-    let choice = renderer_choice(false, env.as_deref());
+    let choice = renderer_choice(prefs.software_renderer, env.as_deref());
     if let Err(err) = select_backend(choice) {
+        tracing::error!(%err, "no window system is available");
         eprintln!("gridflow: no window system is available: {err}");
         return ExitCode::FAILURE;
     }
-    match gridflow_desktop::run() {
-        Ok(()) => ExitCode::SUCCESS,
+    match open_and_run(paths, prefs) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
         Err(err)
             if !err.rendered
                 && choice == RendererChoice::FemtoVgThenSoftware
@@ -25,17 +43,95 @@ fn main() -> ExitCode {
             // On Linux and macOS, a missing OpenGL shows only when the window is mapped, inside
             // the event loop, and the backend cannot change renderer any more: start again with
             // the software renderer. Only before the first frame: an error later in the session
-            // is not a renderer problem and must not restart the app.
-            eprintln!(
-                "gridflow: the OpenGL renderer failed ({err}); restarting with the software renderer"
-            );
+            // is not a renderer problem and must not restart the app. By now this process has
+            // released the data folder lock and stopped its local server.
+            tracing::warn!(%err, "the OpenGL renderer failed; restarting with the software renderer");
             relaunch_with_software_renderer()
         }
         Err(err) => {
+            tracing::error!(%err, "the window failed");
             eprintln!("gridflow: {err}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// Logs to stderr in debug builds; release builds have no console, so they append to
+/// `gridflow.log` in the data folder (stderr when it cannot be opened). `RUST_LOG` overrides the
+/// `info` level.
+fn init_tracing(paths: Option<&AppPaths>) {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let builder = tracing_subscriber::fmt().with_env_filter(filter);
+    let file = if cfg!(debug_assertions) {
+        None
+    } else {
+        paths.and_then(|paths| {
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(paths.data_dir.join(LOG_FILE))
+                .ok()
+        })
+    };
+    let _ = match file {
+        Some(file) => builder
+            .with_ansi(false)
+            .with_writer(Mutex::new(file))
+            .try_init(),
+        None => builder.with_writer(std::io::stderr).try_init(),
+    };
+}
+
+/// Opens the window and runs the app until it closes. `Ok(false)` means the app could not work
+/// and said why on screen (the data folder is in use or unusable).
+///
+/// The data folder lock is taken here, in the process that shows the window, and released before
+/// this returns, so a restart with the software renderer can take it.
+fn open_and_run(paths: Result<AppPaths, PathsError>, prefs: Prefs) -> Result<bool, RunError> {
+    let app = AppWindow::new().map_err(|error| RunError {
+        error,
+        rendered: false,
+    })?;
+    let language = prefs
+        .language
+        .clone()
+        .unwrap_or_else(|| initial_language(os_locale().as_deref()).to_owned());
+    set_language(&language);
+    let locked = paths.and_then(|paths| paths.lock().map(|lock| (paths, lock)));
+    let (paths, lock) = match locked {
+        Ok(locked) => locked,
+        Err(error) => {
+            tracing::error!(%error, "the data folder cannot be used");
+            let code = match error {
+                PathsError::AlreadyRunning => "already_running",
+                _ => "paths",
+            };
+            show_fatal(&app, code, &error.to_string());
+            return gridflow_desktop::run(&app).map(|()| false);
+        }
+    };
+    let bridge = match Bridge::new() {
+        Ok(bridge) => Arc::new(bridge),
+        Err(error) => {
+            tracing::error!(%error, "the background runtime could not start");
+            show_fatal(&app, "runtime", &error.to_string());
+            return gridflow_desktop::run(&app).map(|()| false);
+        }
+    };
+    let controller = Controller::install(&app, bridge, paths, prefs, None);
+    let result = gridflow_desktop::run(&app);
+    controller.shutdown();
+    drop(lock);
+    result.map(|()| true)
+}
+
+fn show_fatal(app: &AppWindow, code: &str, detail: &str) {
+    app.set_fatal_code(code.into());
+    app.set_fatal_detail(detail.into());
+    app.set_screen(StartupScreen::Fatal);
+    app.on_quit(|| {
+        let _ = slint::quit_event_loop();
+    });
 }
 
 fn relaunch_with_software_renderer() -> ExitCode {
@@ -53,6 +149,7 @@ fn relaunch_with_software_renderer() -> ExitCode {
             None => ExitCode::FAILURE,
         },
         Err(err) => {
+            tracing::error!(%err, "could not restart");
             eprintln!("gridflow: could not restart: {err}");
             ExitCode::FAILURE
         }

@@ -1,0 +1,102 @@
+import { Button, LineEdit, VerticalBox } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+
+// Where the books live: this computer (the default database or another file) or a server.
+export component ModeScreen inherits VerticalBox {
+    in property <bool> busy;
+    in property <string> default-database;
+    in-out property <string> other-database;
+    in-out property <string> server-url;
+    // An error code from Rust (`Messages.error-text`), empty when there is none.
+    in property <string> error-code;
+    in property <string> error-detail;
+
+    callback choose-local();
+    callback open-database();
+    callback choose-remote();
+
+    alignment: start;
+    spacing: Theme.spacing-l;
+
+    Text {
+        text: @tr("Where are your books?");
+        font-size: Theme.font-size-title;
+        font-weight: 700;
+        color: Theme.text;
+    }
+
+    Text {
+        text: @tr("On this computer");
+        font-weight: 600;
+        color: Theme.text;
+    }
+    Text {
+        text: root.default-database;
+        color: Theme.text-muted;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: start;
+        Button {
+            text: @tr("Use this computer");
+            accessible-label: self.text;
+            enabled: !root.busy;
+            clicked => {
+                root.choose-local();
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.spacing-s;
+        LineEdit {
+            text <=> root.other-database;
+            placeholder-text: @tr("Path of another database file");
+            accessible-label: @tr("Other database file");
+            enabled: !root.busy;
+            accepted => {
+                root.open-database();
+            }
+        }
+        Button {
+            text: @tr("Open another database");
+            accessible-label: self.text;
+            enabled: !root.busy;
+            clicked => {
+                root.open-database();
+            }
+        }
+    }
+
+    Text {
+        text: @tr("On a server");
+        font-weight: 600;
+        color: Theme.text;
+    }
+    HorizontalLayout {
+        spacing: Theme.spacing-s;
+        LineEdit {
+            text <=> root.server-url;
+            placeholder-text: "https://gridflow.example.com";
+            accessible-label: @tr("Server address");
+            enabled: !root.busy;
+            accepted => {
+                root.choose-remote();
+            }
+        }
+        Button {
+            text: @tr("Connect");
+            accessible-label: self.text;
+            enabled: !root.busy;
+            clicked => {
+                root.choose-remote();
+            }
+        }
+    }
+
+    if root.error-code != "": Text {
+        text: Messages.error-text(root.error-code, root.error-detail);
+        color: Theme.cost-or-loss;
+        wrap: word-wrap;
+    }
+}

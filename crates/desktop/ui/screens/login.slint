@@ -1,0 +1,79 @@
+import { Button, LineEdit, VerticalBox } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+
+export component LoginScreen inherits VerticalBox {
+    in property <bool> busy;
+    // `LoginNotice::code` from Rust, empty for none.
+    in property <string> notice;
+    in property <string> error-code;
+    in property <string> error-detail;
+    in-out property <string> username;
+    in-out property <string> password;
+
+    callback submit();
+    callback change-mode();
+
+    alignment: start;
+    spacing: Theme.spacing-m;
+
+    Text {
+        text: @tr("Sign in to GridFlow");
+        font-size: Theme.font-size-title;
+        font-weight: 700;
+        color: Theme.text;
+    }
+    if root.notice != "": Text {
+        text: Messages.notice-text(root.notice);
+        color: Theme.neutral;
+        wrap: word-wrap;
+    }
+    Text {
+        text: @tr("User name");
+        color: Theme.text;
+    }
+    LineEdit {
+        text <=> root.username;
+        enabled: !root.busy;
+        accessible-label: @tr("User name");
+    }
+    Text {
+        text: @tr("Password");
+        color: Theme.text;
+    }
+    LineEdit {
+        text <=> root.password;
+        input-type: InputType.password;
+        enabled: !root.busy;
+        accessible-label: @tr("Password");
+        accepted => {
+            root.submit();
+        }
+    }
+    if root.error-code != "": Text {
+        text: Messages.error-text(root.error-code, root.error-detail);
+        color: Theme.cost-or-loss;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: start;
+        spacing: Theme.spacing-s;
+        Button {
+            text: @tr("Sign in");
+            accessible-label: self.text;
+            enabled: !root.busy;
+            primary: true;
+            clicked => {
+                root.submit();
+            }
+        }
+        Button {
+            text: @tr("Change mode");
+            accessible-label: self.text;
+            enabled: !root.busy;
+            clicked => {
+                root.change-mode();
+            }
+        }
+    }
+}

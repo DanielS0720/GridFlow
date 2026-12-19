@@ -2,6 +2,8 @@
 
 slint::include_modules!();
 
+pub mod bridge;
+pub mod controller;
 pub mod embedded;
 pub mod paths;
 pub mod prefs;
@@ -83,16 +85,12 @@ impl std::fmt::Display for RunError {
 
 impl std::error::Error for RunError {}
 
-/// Opens the main window and runs the event loop until it closes.
-pub fn run() -> Result<(), RunError> {
+/// Shows `app` and runs the event loop until the window closes.
+pub fn run(app: &AppWindow) -> Result<(), RunError> {
     use slint::ComponentHandle;
     use std::cell::Cell;
     use std::rc::Rc;
 
-    let app = AppWindow::new().map_err(|error| RunError {
-        error,
-        rendered: false,
-    })?;
     let rendered = Rc::new(Cell::new(false));
     let seen = rendered.clone();
     // The software renderer has no rendering notifier; it needs no OpenGL, so an error from it is
