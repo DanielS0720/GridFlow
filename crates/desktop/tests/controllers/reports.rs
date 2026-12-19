@@ -6,10 +6,13 @@ use axum::Router;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::IntoResponse;
 use chrono::NaiveDate;
+use gridflow_api::clock::SystemClock;
 use gridflow_api::reports::i18n::Lang;
-use gridflow_api::reports::pdf::{DataTable, RowKind};
+use gridflow_api::reports::pdf::{DataTable, RowKind, Template};
 use gridflow_api::reports::query::{Compare, PeriodKind, ReportKind};
+use gridflow_api::routes::reports::pdf_document;
 use gridflow_api::routes::settings::SettingsDto;
+use gridflow_api::{AppState, RenderLimiter, open_sqlite_file};
 use gridflow_client::{ApiClient, ReportFile, Url};
 use gridflow_core::{CategoryLevel, Currency};
 use gridflow_desktop::controller::UiError;
@@ -28,6 +31,7 @@ use gridflow_desktop::files::{FakePicker, FilePicker};
 use gridflow_desktop::prefs::Mode;
 use gridflow_desktop::secrets::MemoryStore;
 use gridflow_store::{BusinessSettings, ProductKind};
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -41,6 +45,10 @@ struct Books {
 }
 
 impl Books {
+    fn database(&self) -> PathBuf {
+        self._dir.path().join("books.db")
+    }
+
     async fn close(self) {
         if let Some(Backend::Local(api)) = self.backend {
             api.stop().await.unwrap();
@@ -239,6 +247,21 @@ fn period_form_rules() {
         Some("date_range")
     );
     assert_eq!(
+        error_of(
+            &custom("0000-12-31", "2026-03-01"),
+            ReportKind::Flow,
+            "from"
+        )
+        .as_deref(),
+        Some("out_of_range")
+    );
+    let late = custom("9999-12-01", "+10000-01-01");
+    assert_eq!(
+        error_of(&late, ReportKind::Flow, "to").as_deref(),
+        Some("out_of_range")
+    );
+    assert_eq!(error_of(&late, ReportKind::Flow, "from"), None);
+    assert_eq!(
         error_of(&custom("2026-02-30", ""), ReportKind::Flow, "from").as_deref(),
         Some("invalid_date")
     );
@@ -351,21 +374,122 @@ async fn each_report_view_builds() {
                 assert!(all_cells(&view).iter().any(|cell| cell == "Servicios"));
                 assert!(all_cells(&view).iter().any(|cell| cell == "Asesoría"));
             }
-            Report::Receivables => assert_eq!(view.kpis[0].amount, "$10,000.00"),
-            Report::Payables => assert_eq!(view.kpis[0].amount, "$2,310.00"),
-            Report::Inventory | Report::FixedAssets => {
+            Report::Receivables | Report::Payables => {
+                assert_eq!(view.period, "As of March 31, 2026");
+                let owed = if report == Report::Receivables {
+                    "$10,000.00"
+                } else {
+                    "$2,310.00"
+                };
+                assert_eq!(view.kpis[0].amount, owed);
+            }
+            Report::Inventory => {
+                assert_eq!(view.period, "March 2026");
+                assert_eq!(view.tables[0].title, "Stock as of March 31, 2026");
+            }
+            Report::Vat => {
+                assert_eq!(view.tables[1].title, "Pending as of March 31, 2026");
                 assert!(
-                    view.period.starts_with("As of March 31, 2026"),
-                    "{}",
-                    view.period
+                    view.tables[0]
+                        .rows
+                        .iter()
+                        .all(|row| row.kind != RowKind::Informative)
                 );
             }
-            Report::Vat | Report::MoneyAccounts => {}
+            Report::FixedAssets | Report::MoneyAccounts => {
+                assert_eq!(view.period, "March 2026");
+            }
         }
     }
     titles.sort();
     titles.dedup();
     assert_eq!(titles.len(), Report::ALL.len());
+    books.close().await;
+}
+
+fn template(report: Report) -> Template {
+    match report {
+        Report::IncomeStatement => Template::IncomeStatement,
+        Report::Expenses => Template::Expenses,
+        Report::Sales => Template::Sales,
+        Report::Vat => Template::Vat,
+        Report::Inventory => Template::Inventory,
+        Report::Receivables => Template::Receivables,
+        Report::Payables => Template::Payables,
+        Report::MoneyAccounts => Template::MoneyAccounts,
+        Report::FixedAssets => Template::FixedAssets,
+    }
+}
+
+fn pdf_tables(report: Report, data: &Value) -> Value {
+    let keys: &[&str] = match report {
+        Report::IncomeStatement => &[],
+        Report::Expenses => &["levels"],
+        Report::Sales => &["by_category", "by_product"],
+        Report::Vat => &["months", "pending"],
+        Report::Inventory => &["stock", "shrinkage", "unclassified"],
+        Report::Receivables | Report::Payables => &["buckets", "contacts", "items"],
+        Report::MoneyAccounts => &["balances", "movements"],
+        Report::FixedAssets => &["assets"],
+    };
+    let mut tables = Vec::new();
+    for key in keys {
+        match &data[*key] {
+            Value::Null => {}
+            Value::Array(more) => tables.extend(more.iter().cloned()),
+            table => tables.push(table.clone()),
+        }
+    }
+    Value::Array(tables)
+}
+
+fn statement_as_table(view: &ReportView, data: &Value) {
+    let table = &view.tables[0];
+    let header: Vec<&str> = table.columns.iter().map(|c| c.title.as_str()).collect();
+    assert_eq!(json!(header), data["table"]["header"]);
+    let rows: Vec<Value> = table
+        .rows
+        .iter()
+        .map(|row| json!({ "kind": row.kind, "label": row.cells[0], "values": row.cells[1..] }))
+        .collect();
+    assert_eq!(json!(rows), data["table"]["rows"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn app_tables_are_the_pdf_tables() {
+    let books = books().await;
+    let store = open_sqlite_file(&books.database()).await.unwrap();
+    let state = AppState {
+        store,
+        fx: None,
+        clock: Arc::new(SystemClock),
+        render: RenderLimiter::default(),
+    };
+    for form in [PeriodForm::month_of(day("2026-03-01")), march(Lang::En)] {
+        for report in Report::ALL {
+            let query = form
+                .to_query(&books.settings, today(), report.kind())
+                .unwrap();
+            let view = load_report(&books.client, report, &query).await.unwrap();
+            let data = pdf_document(&state, template(report), query.clone())
+                .await
+                .unwrap()
+                .data;
+            let lang = if form.lang.is_none() { "es" } else { "en" };
+            assert_eq!(data["lang"], lang, "{report:?}");
+            assert_eq!(data["title"], view.title.as_str(), "{report:?}");
+            assert_eq!(data["period"], view.period.as_str(), "{report:?}");
+            let kpis = data.get("kpis").cloned().unwrap_or(json!([]));
+            assert_eq!(json!(view.kpis), kpis, "{report:?}");
+            let notes = data.get("notes").cloned().unwrap_or(json!([]));
+            assert_eq!(json!(view.notes), notes, "{report:?}");
+            if report == Report::IncomeStatement {
+                statement_as_table(&view, &data);
+            } else {
+                assert_eq!(json!(view.tables), pdf_tables(report, &data), "{report:?}");
+            }
+        }
+    }
     books.close().await;
 }
 

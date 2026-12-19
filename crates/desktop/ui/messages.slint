@@ -43,6 +43,9 @@ export global Messages {
         if code == "local_database" {
             return @tr("The database file could not be opened or created.");
         }
+        if code == "database_path" {
+            return @tr("GridFlow cannot remember a file whose name or folder has unusual characters ({}). Rename the file or move it to another folder, then try again.", fallback);
+        }
         if code == "local_server" {
             return @tr("GridFlow could not start its local server.");
         }

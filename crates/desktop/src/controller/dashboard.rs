@@ -226,7 +226,7 @@ pub(super) fn today_date() -> NaiveDate {
 }
 
 /// The language of the UI as a report language.
-pub(super) fn ui_lang(app: &AppWindow) -> Lang {
+fn ui_lang(app: &AppWindow) -> Lang {
     if app.get_language() == "es" {
         Lang::Es
     } else {

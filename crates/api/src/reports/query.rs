@@ -124,17 +124,59 @@ fn invalid<T>(message: &str) -> Result<T, ApiError> {
     Err(ApiError::Validation(message.to_owned()))
 }
 
-fn required<T>(value: Option<T>, message: &str) -> Result<T, ApiError> {
-    match value {
-        Some(value) => Ok(value),
-        None => invalid(message),
+/// Why [`ReportQuery::resolve`] refused a query.
+#[derive(Debug)]
+pub enum QueryError {
+    /// The query itself is wrong: a `422 validation_error` with `message`. `field` is the
+    /// parameter to fix (`period`, `year`, `month`, `quarter`, `from`, `to` or `as_of`), `None`
+    /// when no single one is at fault; `code` says what is wrong with it, in a word an app can
+    /// match on: `required`, `out_of_range`, `not_allowed`, `date_range`, `period_too_long`,
+    /// `as_of_outside` or `invalid_period`.
+    Invalid {
+        field: Option<&'static str>,
+        code: &'static str,
+        message: String,
+    },
+    /// The stored settings are broken: a server fault, not the client's.
+    Server(ApiError),
+}
+
+impl From<QueryError> for ApiError {
+    fn from(error: QueryError) -> ApiError {
+        match error {
+            QueryError::Invalid { message, .. } => ApiError::Validation(message),
+            QueryError::Server(error) => error,
+        }
     }
 }
 
-fn year(value: Option<i32>, period: &str) -> Result<i32, ApiError> {
-    let year = required(value, &format!("period={period} requires year"))?;
+fn refuse<T>(
+    field: Option<&'static str>,
+    code: &'static str,
+    message: &str,
+) -> Result<T, QueryError> {
+    Err(QueryError::Invalid {
+        field,
+        code,
+        message: message.to_owned(),
+    })
+}
+
+fn required<T>(value: Option<T>, field: &'static str, message: &str) -> Result<T, QueryError> {
+    match value {
+        Some(value) => Ok(value),
+        None => refuse(Some(field), "required", message),
+    }
+}
+
+fn year(value: Option<i32>, period: &str) -> Result<i32, QueryError> {
+    let year = required(value, "year", &format!("period={period} requires year"))?;
     if !YEARS.contains(&year) {
-        return invalid("year must be between 1 and 9999");
+        return refuse(
+            Some("year"),
+            "out_of_range",
+            "year must be between 1 and 9999",
+        );
     }
     Ok(year)
 }
@@ -152,9 +194,13 @@ pub fn calendar(settings: &BusinessSettings) -> Result<FiscalCalendar, ApiError>
 
 /// The dates of `spec`, a `422` when they cannot be represented.
 pub fn resolve_spec(calendar: &FiscalCalendar, spec: &PeriodSpec) -> Result<DateRange, ApiError> {
+    Ok(dates_of(calendar, spec)?)
+}
+
+fn dates_of(calendar: &FiscalCalendar, spec: &PeriodSpec) -> Result<DateRange, QueryError> {
     calendar
         .resolve(spec)
-        .map_err(|_| ApiError::Validation("the period is not a valid period".to_owned()))
+        .or_else(|_| refuse(None, "invalid_period", "the period is not a valid period"))
 }
 
 impl ReportQuery {
@@ -182,7 +228,7 @@ impl ReportQuery {
 
     /// The period the query names, checked: every field its kind requires, none it does not,
     /// `from <= to` and a custom range of at most five years. Without `period`, `None`.
-    fn spec(&self) -> Result<Option<PeriodSpec>, ApiError> {
+    fn spec(&self) -> Result<Option<PeriodSpec>, QueryError> {
         let Some(kind) = self.period else {
             let any = self.year.is_some()
                 || self.month.is_some()
@@ -190,28 +236,41 @@ impl ReportQuery {
                 || self.from.is_some()
                 || self.to.is_some();
             if any {
-                return invalid("year, month, quarter, from and to need a period");
+                return refuse(
+                    Some("period"),
+                    "required",
+                    "year, month, quarter, from and to need a period",
+                );
             }
             return Ok(None);
         };
         let extra = self.extra_fields(kind);
-        if !extra.is_empty() {
-            return invalid(&format!("this period does not take {}", extra.join(" or ")));
+        if let Some(first) = extra.first() {
+            let message = format!("this period does not take {}", extra.join(" or "));
+            return refuse(Some(first), "not_allowed", &message);
         }
         let spec = match kind {
             PeriodKind::Month => {
                 let year = year(self.year, "month")?;
-                let month = required(self.month, "period=month requires month")?;
+                let month = required(self.month, "month", "period=month requires month")?;
                 if !(1..=12).contains(&month) {
-                    return invalid("month must be between 1 and 12");
+                    return refuse(
+                        Some("month"),
+                        "out_of_range",
+                        "month must be between 1 and 12",
+                    );
                 }
                 PeriodSpec::Month { year, month }
             }
             PeriodKind::Quarter => {
                 let year = year(self.year, "quarter")?;
-                let quarter = required(self.quarter, "period=quarter requires quarter")?;
+                let quarter = required(self.quarter, "quarter", "period=quarter requires quarter")?;
                 if !(1..=4).contains(&quarter) {
-                    return invalid("quarter must be between 1 and 4");
+                    return refuse(
+                        Some("quarter"),
+                        "out_of_range",
+                        "quarter must be between 1 and 4",
+                    );
                 }
                 PeriodSpec::Quarter { year, quarter }
             }
@@ -219,19 +278,27 @@ impl ReportQuery {
                 year: year(self.year, "year")?,
             },
             PeriodKind::Custom => {
-                let from = required(self.from, "period=custom requires from")?;
-                let to = required(self.to, "period=custom requires to")?;
+                let from = required(self.from, "from", "period=custom requires from")?;
+                let to = required(self.to, "to", "period=custom requires to")?;
                 if from > to {
-                    return invalid("from must not be after to");
+                    return refuse(Some("to"), "date_range", "from must not be after to");
                 }
-                for date in [from, to] {
+                for (field, date) in [("from", from), ("to", to)] {
                     if !YEARS.contains(&date.year()) {
-                        return invalid("dates must be in the years 1 to 9999");
+                        return refuse(
+                            Some(field),
+                            "out_of_range",
+                            "dates must be in the years 1 to 9999",
+                        );
                     }
                 }
                 let limit = from.checked_add_months(Months::new(MAX_CUSTOM_MONTHS));
                 if limit.is_none_or(|limit| to >= limit) {
-                    return invalid("a custom period can be at most five years long");
+                    return refuse(
+                        Some("to"),
+                        "period_too_long",
+                        "a custom period can be at most five years long",
+                    );
                 }
                 PeriodSpec::Custom(DateRange { from, to })
             }
@@ -240,7 +307,8 @@ impl ReportQuery {
     }
 
     /// Checks the query and resolves it with the fiscal calendar and report language of
-    /// `settings` and today's date. Every problem is a `422 validation_error`.
+    /// `settings` and today's date. Every problem with the query is a
+    /// [`QueryError::Invalid`] (a `422 validation_error`) that names the field at fault.
     ///
     /// - [`ReportKind::Flow`] (the income statement and the other reports over a span of time):
     ///   `period` is required and `as_of` is refused. `as_of` resolves to `range.to`, or today
@@ -257,8 +325,8 @@ impl ReportQuery {
         settings: &BusinessSettings,
         today: NaiveDate,
         kind: ReportKind,
-    ) -> Result<ResolvedQuery, ApiError> {
-        let calendar = calendar(settings)?;
+    ) -> Result<ResolvedQuery, QueryError> {
+        let calendar = calendar(settings).map_err(QueryError::Server)?;
         let compare = self.compare.unwrap_or_default();
         let lang = self
             .lang
@@ -266,19 +334,29 @@ impl ReportQuery {
             .unwrap_or(Lang::Es);
         let spec = self.spec()?;
         if kind == ReportKind::Flow && self.as_of.is_some() {
-            return invalid("as_of is only for point-in-time reports");
+            return refuse(
+                Some("as_of"),
+                "not_allowed",
+                "as_of is only for point-in-time reports",
+            );
         }
         let (spec, as_of) = match (spec, kind) {
-            (None, ReportKind::Flow) => return invalid("period is required"),
+            (None, ReportKind::Flow) => {
+                return refuse(Some("period"), "required", "period is required");
+            }
             (Some(spec), ReportKind::Flow) => {
-                let range = resolve_spec(&calendar, &spec)?;
+                let range = dates_of(&calendar, &spec)?;
                 (spec, range.to.min(today))
             }
             (Some(spec), ReportKind::PointInTime) => {
-                let range = resolve_spec(&calendar, &spec)?;
+                let range = dates_of(&calendar, &spec)?;
                 match self.as_of {
                     Some(as_of) if as_of < range.from || as_of > range.to => {
-                        return invalid("as_of must be within the period");
+                        return refuse(
+                            Some("as_of"),
+                            "as_of_outside",
+                            "as_of must be within the period",
+                        );
                     }
                     Some(as_of) => (spec, as_of),
                     None => (spec, range.to.min(today)),
@@ -293,7 +371,7 @@ impl ReportQuery {
                 (spec, as_of)
             }
         };
-        let range = resolve_spec(&calendar, &spec)?;
+        let range = dates_of(&calendar, &spec)?;
         Ok(ResolvedQuery {
             spec,
             range,
@@ -472,15 +550,123 @@ mod tests {
     }
 
     fn flow(query: &str) -> Result<ResolvedQuery, ApiError> {
-        parse(query).resolve(&settings(1, "es"), day(2027, 4, 15), ReportKind::Flow)
+        Ok(parse(query).resolve(&settings(1, "es"), day(2027, 4, 15), ReportKind::Flow)?)
     }
 
     fn point(query: &str) -> Result<ResolvedQuery, ApiError> {
-        parse(query).resolve(
+        Ok(parse(query).resolve(
             &settings(1, "es"),
             day(2027, 4, 15),
             ReportKind::PointInTime,
-        )
+        )?)
+    }
+
+    #[test]
+    fn a_refused_query_names_its_field_and_code() {
+        for (query, kind, field, code) in [
+            (
+                "period=month&month=3",
+                ReportKind::Flow,
+                Some("year"),
+                "required",
+            ),
+            (
+                "period=year&year=0",
+                ReportKind::Flow,
+                Some("year"),
+                "out_of_range",
+            ),
+            (
+                "period=month&year=2027",
+                ReportKind::Flow,
+                Some("month"),
+                "required",
+            ),
+            (
+                "period=month&year=2027&month=13",
+                ReportKind::Flow,
+                Some("month"),
+                "out_of_range",
+            ),
+            (
+                "period=quarter&year=2027&quarter=5",
+                ReportKind::Flow,
+                Some("quarter"),
+                "out_of_range",
+            ),
+            (
+                "period=custom&to=2027-03-31",
+                ReportKind::Flow,
+                Some("from"),
+                "required",
+            ),
+            (
+                "period=custom&from=2027-03-01",
+                ReportKind::Flow,
+                Some("to"),
+                "required",
+            ),
+            (
+                "period=custom&from=2027-03-02&to=2027-03-01",
+                ReportKind::Flow,
+                Some("to"),
+                "date_range",
+            ),
+            (
+                "period=custom&from=-0001-12-31&to=2027-03-01",
+                ReportKind::Flow,
+                Some("from"),
+                "out_of_range",
+            ),
+            (
+                "period=custom&from=9999-12-01&to=%2B10000-01-01",
+                ReportKind::Flow,
+                Some("to"),
+                "out_of_range",
+            ),
+            (
+                "period=custom&from=2020-01-01&to=2025-01-01",
+                ReportKind::Flow,
+                Some("to"),
+                "period_too_long",
+            ),
+            (
+                "year=2027",
+                ReportKind::PointInTime,
+                Some("period"),
+                "required",
+            ),
+            (
+                "period=year&year=2027&month=3",
+                ReportKind::Flow,
+                Some("month"),
+                "not_allowed",
+            ),
+            ("year=2027", ReportKind::Flow, Some("period"), "required"),
+            (
+                "as_of=2027-03-31",
+                ReportKind::Flow,
+                Some("as_of"),
+                "not_allowed",
+            ),
+            (
+                "period=month&year=2027&month=3&as_of=2027-04-01",
+                ReportKind::PointInTime,
+                Some("as_of"),
+                "as_of_outside",
+            ),
+        ] {
+            let refused = parse(query).resolve(&settings(1, "es"), day(2027, 4, 15), kind);
+            let Err(QueryError::Invalid {
+                field: got_field,
+                code: got_code,
+                message,
+            }) = refused
+            else {
+                panic!("{query} was not refused as invalid");
+            };
+            assert_eq!((got_field, got_code), (field, code), "{query}: {message}");
+        }
     }
 
     #[test]
@@ -628,7 +814,10 @@ mod tests {
             day(2027, 4, 15),
             ReportKind::Flow,
         );
-        assert!(matches!(result, Err(ApiError::Backend(_))));
+        assert!(matches!(
+            result,
+            Err(QueryError::Server(ApiError::Backend(_)))
+        ));
     }
 
     fn pairs(query: &str) -> Vec<(String, String)> {
@@ -682,7 +871,7 @@ mod tests {
                 split(pairs(query), &["width", "height"]);
             let outcome = svg.and_then(|(report, sizes)| {
                 sizes.size()?;
-                report.resolve(&settings(1, "es"), day(2027, 4, 15), ReportKind::Flow)
+                Ok(report.resolve(&settings(1, "es"), day(2027, 4, 15), ReportKind::Flow)?)
             });
             assert!(matches!(outcome, Err(ApiError::Validation(_))), "{query}");
         }

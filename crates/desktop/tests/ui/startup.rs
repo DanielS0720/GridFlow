@@ -93,6 +93,47 @@ fn browse_opens_the_picked_database() {
     });
 }
 
+#[cfg(windows)]
+fn not_unicode(dir: &std::path::Path) -> std::path::PathBuf {
+    use std::os::windows::ffi::OsStringExt;
+    dir.join(std::ffi::OsString::from_wide(&[
+        0x4C, 0xD800, 0x2E, 0x64, 0x62,
+    ]))
+}
+
+#[cfg(unix)]
+fn not_unicode(dir: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    dir.join(std::ffi::OsStr::from_bytes(b"L\xff.db"))
+}
+
+#[test]
+fn browse_refuses_a_path_that_cannot_be_remembered() {
+    on_ui_thread(|| {
+        let dir = TempDir::new().unwrap();
+        let paths = AppPaths::at(dir.path());
+        let picked = not_unicode(dir.path());
+        let app = AppWindow::new().unwrap();
+        let controller = Controller::install(
+            &app,
+            Arc::new(Bridge::new().unwrap()),
+            paths.clone(),
+            Prefs::default(),
+            Some(Arc::new(MemoryStore::new())),
+        );
+        controller.set_file_picker(Arc::new(FakePicker::new(None, Some(picked.clone()))));
+
+        wait_for(&app, StartupScreen::Mode);
+        press(&app, "Browse for a database file");
+        super::dashboard::wait_until(&app, |app| app.get_mode_error_code() == "database_path");
+        assert_eq!(app.get_screen(), StartupScreen::Mode);
+        assert!(!picked.exists());
+        assert_eq!(Prefs::load(&paths).mode, None);
+
+        controller.shutdown();
+    });
+}
+
 #[test]
 fn shutdown_waits_for_a_connect_in_flight() {
     on_ui_thread(|| {

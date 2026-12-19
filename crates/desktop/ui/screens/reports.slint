@@ -352,7 +352,7 @@ export component ReportScreen inherits VerticalLayout {
         Choice {
             label: @tr("Report language");
             // Each language is named in its own language, so they are not translated.
-            model: [@tr("Same as the app"), "Español", "English"];
+            model: [@tr("Business setting"), "Español", "English"];
             current-index <=> Reports.language-index;
         }
         if Reports.point-in-time: DateField {

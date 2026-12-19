@@ -5,6 +5,7 @@
 //! dialogs of `rfd`: Windows and macOS dialogs, and on Linux the desktop portal over D-Bus (no
 //! GTK). [`FakePicker`] answers with preset paths in tests.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
@@ -94,23 +95,25 @@ impl FilePicker for FakePicker {
     }
 }
 
-/// Writes `bytes` to `path` whole: first to a temporary file beside it, then renamed over it, so
-/// a failed write never leaves half a file under the chosen name.
+/// Writes `bytes` to `path` whole: first to a new temporary file with a unique name beside it,
+/// then moved over it, so a failed write never leaves half a file under the chosen name nor
+/// touches any other file. The temporary file is removed when the write fails.
 pub fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let name = path.file_name().ok_or_else(|| {
-        std::io::Error::new(
+    if path.file_name().is_none() {
+        return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "the path has no file name",
-        )
-    })?;
-    let mut partial = name.to_os_string();
-    partial.push(".part");
-    let partial = path.with_file_name(partial);
-    let written = std::fs::write(&partial, bytes).and_then(|()| std::fs::rename(&partial, path));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&partial);
+        ));
     }
-    written
+    let folder = match path.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    };
+    let mut partial = tempfile::NamedTempFile::new_in(folder)?;
+    partial.write_all(bytes)?;
+    partial.as_file().sync_all()?;
+    partial.persist(path).map_err(|error| error.error)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -129,6 +132,17 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(names, vec![std::ffi::OsString::from("reporte.pdf")]);
+    }
+
+    #[test]
+    fn write_file_leaves_other_files_beside_it_alone() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("reporte.pdf");
+        let neighbour = dir.path().join("reporte.pdf.part");
+        std::fs::write(&neighbour, b"mine").unwrap();
+        write_file(&path, b"%PDF-1.7").unwrap();
+        assert_eq!(std::fs::read(&neighbour).unwrap(), b"mine");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[test]

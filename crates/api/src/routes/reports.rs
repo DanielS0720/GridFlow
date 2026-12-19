@@ -54,9 +54,9 @@ use crate::reports::{
 
 pub mod bundle;
 mod pdfs;
+pub mod views;
 
 use pdfs::PdfPage;
-pub use pdfs::{asset_category_label, operation_kind_label};
 
 /// The dates a report covers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -385,8 +385,7 @@ pub fn kind_key(kind: SankeyNodeKind) -> &'static str {
     }
 }
 
-/// How `current` compares with `other`, the same figure of another period.
-pub fn change(current: i64, other: i64) -> ChangeDto {
+fn change(current: i64, other: i64) -> ChangeDto {
     ChangeDto {
         amount: other,
         change_bp: change_bp(current, other),
@@ -835,7 +834,7 @@ fn signed_percent(bp: i64) -> String {
 }
 
 /// A change as a table cell: the signed percentage, or "—" without a comparable amount.
-pub fn change_cell(change: &ChangeDto) -> String {
+fn change_cell(change: &ChangeDto) -> String {
     change
         .change_bp
         .map_or_else(|| "—".to_owned(), signed_percent)
@@ -871,7 +870,7 @@ pub fn kpi_change(change: &ChangeDto, against: String, better: Better) -> KpiCha
 }
 
 /// The changes of a KPI against the comparison periods that were asked for.
-pub fn kpi_changes(
+fn kpi_changes(
     lang: Lang,
     previous: Option<&ChangeDto>,
     last_year: Option<&ChangeDto>,
@@ -1166,7 +1165,7 @@ pub async fn income_statement_pdf_document(
 /// The figures a report PDF is built from, all read through one snapshot.
 enum Built {
     Income(Box<IncomeBuilt>),
-    Expenses(ExpensesReport, Vec<Note>),
+    Expenses(ExpensesReport),
     Sales(SalesReport),
     Inventory(InventoryReport),
     Vat(VatReport),
@@ -1179,7 +1178,7 @@ enum Built {
 /// The figures of every report of the package.
 struct PackageBuilt {
     income: IncomeBuilt,
-    expenses: (ExpensesReport, Vec<Note>),
+    expenses: ExpensesReport,
     sales: SalesReport,
     inventory: InventoryReport,
     vat: VatReport,
@@ -1220,10 +1219,7 @@ async fn build_report(
         Template::IncomeStatement => {
             Built::Income(Box::new(income_report(reader, prepared).await?))
         }
-        Template::Expenses => {
-            let (report, notes) = expenses_report(reader, prepared).await?;
-            Built::Expenses(report, notes)
-        }
+        Template::Expenses => Built::Expenses(expenses_report(reader, prepared).await?.0),
         Template::Sales => Built::Sales(sales_report(reader, prepared, products).await?),
         Template::Inventory => {
             Built::Inventory(inventory_report(reader, prepared, products).await?)
@@ -1241,7 +1237,7 @@ async fn build_report(
         Template::FixedAssets => Built::Assets(assets_report(reader, prepared).await?),
         Template::Package => Built::Package(Box::new(PackageBuilt {
             income: income_report(reader, prepared).await?,
-            expenses: expenses_report(reader, prepared).await?,
+            expenses: expenses_report(reader, prepared).await?.0,
             sales: sales_report(reader, prepared, products).await?,
             inventory: inventory_report(reader, prepared, products).await?,
             vat: vat_report(reader, prepared).await?,
@@ -1864,6 +1860,9 @@ pub struct VatMonthDto {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct VatReport {
     pub period: PeriodDto,
+    /// The date the pending VAT is read at (end of the day): the period's end, or today when
+    /// the period ends later.
+    pub as_of: NaiveDate,
     #[schema(example = "MXN")]
     pub currency: String,
     #[schema(value_type = String, example = "es")]
@@ -1992,6 +1991,7 @@ async fn vat_report(
     let (net_status, net_label) = status(total.net);
     Ok(VatReport {
         period: prepared.current_period(),
+        as_of: prepared.resolved.as_of,
         currency: prepared.currency(),
         lang,
         output_collected: total.output_collected,

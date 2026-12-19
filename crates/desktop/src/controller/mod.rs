@@ -588,7 +588,9 @@ impl Controller {
         });
     }
 
-    /// Asks for a database file with the native dialog (off the UI thread) and opens it.
+    /// Asks for a database file with the native dialog (off the UI thread) and opens it. The
+    /// picked path is used as it is, not read back from the text field. The preferences keep
+    /// paths as text, so a path that is not valid Unicode is refused (`database_path`).
     fn browse_database(&self) {
         let picker = self.lock().picker.clone();
         self.with_window(|app| app.set_busy(true));
@@ -605,10 +607,12 @@ impl Controller {
                 let Some(path) = path else {
                     return;
                 };
-                this.with_window(|app| {
-                    app.set_other_database(path.display().to_string().into());
-                });
-                this.open_database();
+                let Some(text) = path.to_str() else {
+                    this.show_mode_error("database_path", &path.to_string_lossy());
+                    return;
+                };
+                this.with_window(|app| app.set_other_database(text.into()));
+                this.choose(Mode::Local { database: path });
             },
         );
     }
@@ -988,7 +992,6 @@ impl Controller {
             self.render_opening(app);
             self.render_operations(app);
             self.render_dashboard(app);
-            self.render_reports(app);
         });
         let mut inner = self.lock();
         if inner.prefs.language.as_deref() == Some(code) {

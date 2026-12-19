@@ -97,8 +97,9 @@ export component SankeyView inherits Rectangle {
         // The block of a label is `label-height` tall around its centre, the spacing the layout
         // keeps between labels, so visible labels never overlap. The two lines sit where the
         // SVG puts their baselines (the name 1 px above the centre, the amount 12 px below it),
-        // with Inter's ascent of about 0.97 em. Names are at most 40 characters, so 320 px
-        // holds them.
+        // with Inter's ascent of about 0.97 em. The name line ends where the amount line starts
+        // and the amount line ends at the block's edge, so neither overlaps. Names are at most
+        // 40 characters, so 320 px holds them.
         x: label.end-anchor ? label.x * 1px - self.width : label.x * 1px;
         y: label.y * 1px - self.height / 2;
         width: 320px;
@@ -107,7 +108,7 @@ export component SankeyView inherits Rectangle {
         Text {
             y: parent.height / 2 - 13px;
             width: parent.width;
-            height: 15px;
+            height: 14px;
             text: label.name;
             font-size: 12px;
             font-weight: 600;
@@ -117,7 +118,7 @@ export component SankeyView inherits Rectangle {
         Text {
             y: parent.height / 2 + 1px;
             width: parent.width;
-            height: 14px;
+            height: 13px;
             text: label.amount;
             font-size: 11px;
             color: Theme.brand-secondary;

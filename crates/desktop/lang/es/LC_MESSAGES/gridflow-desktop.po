@@ -64,6 +64,9 @@ msgstr "Esa dirección no responde como un servidor de GridFlow."
 msgid "The database file could not be opened or created."
 msgstr "No se pudo abrir ni crear el archivo de la base de datos."
 
+msgid "GridFlow cannot remember a file whose name or folder has unusual characters ({}). Rename the file or move it to another folder, then try again."
+msgstr "GridFlow no puede recordar un archivo cuyo nombre o carpeta tiene caracteres poco comunes ({}). Cambia el nombre del archivo o muévelo a otra carpeta y vuelve a intentarlo."
+
 msgid "GridFlow could not start its local server."
 msgstr "GridFlow no pudo iniciar su servidor local."
 
@@ -1773,8 +1776,8 @@ msgstr "Sin comparación"
 msgid "Report language"
 msgstr "Idioma del reporte"
 
-msgid "Same as the app"
-msgstr "El mismo de la app"
+msgid "Business setting"
+msgstr "Configuración del negocio"
 
 msgid "As of (optional)"
 msgstr "Fecha de corte (opcional)"
