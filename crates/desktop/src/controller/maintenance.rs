@@ -128,11 +128,13 @@ async fn save_backup(
     picker: &dyn FilePicker,
     lang: Lang,
     today: NaiveDate,
+    picked: impl FnOnce(),
 ) -> Result<Option<(PathBuf, BackupSaved)>, ClientError> {
     let name = backup_file_name(lang, today);
     let Some(path) = startup::off_worker(|| picker.save(&name)) else {
         return Ok(None);
     };
+    picked();
     let saved = client.backup(Some(lang), &path).await?;
     Ok(Some((path, saved)))
 }
@@ -148,7 +150,7 @@ pub async fn backup(
     lang: Lang,
     today: NaiveDate,
 ) -> Result<Option<(PathBuf, BackupSaved)>, UiError> {
-    match save_backup(&session.client, picker, lang, today).await {
+    match save_backup(&session.client, picker, lang, today, || {}).await {
         Ok(saved) => Ok(saved),
         Err(error) => Err(match backup_error(error) {
             Ok(error) => handle_error(&error),
@@ -437,9 +439,15 @@ impl Controller {
         tab.set_move_backup("".into());
     }
 
-    /// Another screen opened: an answer still running is dropped.
+    /// Another screen opened: an answer still running is dropped, and the PostgreSQL address
+    /// (it holds a password) is forgotten.
     pub(super) fn leave_maintenance(&self) {
         self.lock().maintenance.generation += 1;
+        self.with_window(|app| {
+            let tab = app.global::<Maintenance>();
+            tab.set_pg_url("".into());
+            tab.set_understood(false);
+        });
     }
 
     fn maintenance_generation(&self) -> u64 {
@@ -608,16 +616,24 @@ impl Controller {
         };
         let today = super::dashboard::today_date();
         let tab = app.global::<Maintenance>();
-        tab.set_backup_status("saving".into());
+        tab.set_backup_status("".into());
         tab.set_backup_error("".into());
         tab.set_backup_error_detail("".into());
         app.set_busy(true);
         let secrets = self.secrets();
         let used_token = client.token();
+        let window = self.window.clone();
         let this = self.clone();
         self.bridge.spawn_ui(
             async move {
-                let saved = save_backup(&client, picker.as_ref(), lang, today).await;
+                // "Saving" shows once a path is picked, not while the dialog is open.
+                let picked = move || {
+                    let _ = window.upgrade_in_event_loop(|app| {
+                        app.global::<Maintenance>()
+                            .set_backup_status("saving".into());
+                    });
+                };
+                let saved = save_backup(&client, picker.as_ref(), lang, today, picked).await;
                 saved.map_err(|error| match backup_error(error) {
                     Ok(error) => {
                         resolve_error(&error, used_token.as_deref(), secrets.as_ref(), &mode)
@@ -655,19 +671,21 @@ impl Controller {
     /// Moves the business to the PostgreSQL database typed in the tab. Until the move ends,
     /// `busy` and `restarting` keep the navigation, the sign-out and the other actions waiting,
     /// and closing the window waits for it (the work is a connect for
-    /// [`Controller::shutdown`]). The URL field is emptied at once.
+    /// [`Controller::shutdown`]). The URL field is emptied at once, even when the move does not
+    /// start.
     fn move_from_tab(&self) {
         let Some(app) = self.window.upgrade() else {
             return;
         };
-        if app.get_busy() || app.get_restarting() || !app.get_can_administer() {
-            return;
-        }
         let tab = app.global::<Maintenance>();
         let form = MoveForm {
             pg_url: tab.get_pg_url().into(),
             understood: tab.get_understood(),
         };
+        tab.set_pg_url("".into());
+        if app.get_busy() || app.get_restarting() || !app.get_can_administer() {
+            return;
+        }
         clear_move(&app);
         if !form.understood {
             tab.set_move_error("move_not_understood".into());
@@ -691,7 +709,6 @@ impl Controller {
                 inner.banxico_url.clone(),
             )
         };
-        tab.set_pg_url("".into());
         tab.set_move_status("moving".into());
         tab.set_move_step("preparing".into());
         tab.set_moved_tables(ModelRc::default());
@@ -724,8 +741,8 @@ impl Controller {
             },
             move |(moved, running)| {
                 this.with_window(|app| {
-                    app.set_restarting(false);
                     app.set_busy(false);
+                    this.restart_ended(app);
                 });
                 if !this.is_current(shell) {
                     return;
@@ -812,8 +829,8 @@ impl Controller {
             },
             move |result| {
                 this.with_window(|app| {
-                    app.set_restarting(false);
                     app.set_busy(false);
+                    this.restart_ended(app);
                 });
                 match result {
                     Ok(Some(state)) => {

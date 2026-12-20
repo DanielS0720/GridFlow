@@ -52,7 +52,9 @@ const MAX_YEAR: i32 = 9999;
 
 /// The desktop app's local mode has one user: two connections (one can write while the other
 /// reads) are enough. Measured in Phase 4, Task 33 (D9): with the page cache below, about 1 MB
-/// less idle memory than sqlx's default of 10 connections, and less after heavy use.
+/// less idle memory than sqlx's default of 10 connections, and less after heavy use. A third
+/// query that runs while both connections are busy waits for one to be free, up to sqlx's 30 s
+/// acquire timeout, and fails after that.
 const LOCAL_MAX_CONNECTIONS: u32 = 2;
 /// SQLite's page cache per connection in local mode, in KiB as `PRAGMA cache_size` takes it (a
 /// negative number); SQLite's default is 2 000 KiB.

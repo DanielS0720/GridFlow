@@ -229,7 +229,7 @@ export component MaintenanceTab inherits VerticalLayout {
                         enabled: !root.busy && Maintenance.move-status != "done";
                     }
                     Hint {
-                        text: @tr("It holds the database password, so GridFlow hides it, never saves it and empties this field when the move starts.");
+                        text: @tr("It holds the database password, so GridFlow hides it, never saves it and empties this field when the move starts or you leave Settings.");
                     }
                 }
                 CheckBox {

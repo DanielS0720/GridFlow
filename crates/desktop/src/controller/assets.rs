@@ -40,7 +40,7 @@ use super::documents::{
     memo_field, model, operation_rows, parse_quantity, payment_of, rate_text, refusal, serial_line,
     split_serials, suggest_rate, tax_choice, today, warning_notes,
 };
-use super::operations::CorrectionDraft;
+use super::operations::{CorrectionDraft, CorrectionForm};
 use super::settlements::{account_field, rate_field};
 use super::startup::FormErrors;
 use super::{Controller, Screen, UiError, parse_money, resolve_error};
@@ -1872,9 +1872,19 @@ impl Controller {
                                 )
                             });
                             match draft {
-                                Some(CorrectionDraft::Asset(form)) => this.put_asset(app, &form),
+                                Some(CorrectionDraft::Asset(form)) => {
+                                    this.put_asset(app, &form);
+                                    this.correction_on_form(
+                                        CorrectionForm::Asset,
+                                        Screen::FixedAssets,
+                                    );
+                                }
                                 Some(CorrectionDraft::Disposal(form)) => {
                                     this.put_disposal(app, &form);
+                                    this.correction_on_form(
+                                        CorrectionForm::Disposal,
+                                        Screen::FixedAssets,
+                                    );
                                 }
                                 _ => {}
                             }
@@ -2036,6 +2046,7 @@ impl Controller {
     /// Puts a new asset purchase on the form: today, in the base currency, on credit, a
     /// computer at its suggested rate, in service today.
     fn new_asset(&self, app: &AppWindow) {
+        self.correction_left_form(CorrectionForm::Asset);
         self.lock().fixed_assets.rate.invalidate();
         let base = self.base_currency().map(|base| base.code()).unwrap_or("");
         let assets = app.global::<FixedAssets>();
@@ -2063,6 +2074,7 @@ impl Controller {
 
     /// Puts a new disposal on the form: today, sold, no asset chosen yet ("Choose an asset").
     fn new_disposal(&self, app: &AppWindow) {
+        self.correction_left_form(CorrectionForm::Disposal);
         let assets = app.global::<FixedAssets>();
         assets.set_asset_index(0);
         assets.set_disposal_date(today().into());
@@ -2955,7 +2967,7 @@ impl Controller {
                     "amount" => (line.amount, line.amount_error) = (text, "".into()),
                     "rate" => {
                         (line.rate, line.rate_error) = (text, "".into());
-                        line.rate_suggested = false;
+                        (line.rate_suggested, line.rate_typed) = (false, true);
                     }
                     _ => return,
                 }
@@ -2983,7 +2995,7 @@ impl Controller {
                     "amount" => (line.amount, line.amount_error) = (text, "".into()),
                     "rate" => {
                         (line.rate, line.rate_error) = (text, "".into());
-                        line.rate_suggested = false;
+                        (line.rate_suggested, line.rate_typed) = (false, true);
                     }
                     "vat" => (line.vat, line.vat_error) = (text, "".into()),
                     "due_date" => (line.due_date, line.due_date_error) = (text, "".into()),
@@ -3039,8 +3051,8 @@ impl Controller {
                 line.currency = currency.map(|c| c.code()).unwrap_or("").into();
                 line.foreign = currency.is_some() && currency != base;
                 line.account_error = "".into();
-                if line.rate_suggested {
-                    (line.rate, line.rate_suggested) = ("".into(), false);
+                if line.rate_suggested || line.rate.trim().is_empty() {
+                    (line.rate, line.rate_suggested, line.rate_typed) = ("".into(), false, false);
                 }
                 let foreign = line.foreign.then_some(currency).flatten();
                 lines.set_row_data(row, line);
@@ -3092,8 +3104,8 @@ impl Controller {
                 line.currency = currency.code().into();
                 line.foreign = Some(currency) != base;
                 line.currency_error = "".into();
-                if line.rate_suggested {
-                    (line.rate, line.rate_suggested) = ("".into(), false);
+                if line.rate_suggested || line.rate.trim().is_empty() {
+                    (line.rate, line.rate_suggested, line.rate_typed) = ("".into(), false, false);
                 }
                 let foreign = line.foreign;
                 lines.set_row_data(row, line);
@@ -3128,8 +3140,8 @@ impl Controller {
         let mut currencies = Vec::new();
         let money = wizard.get_money();
         for (row, mut line) in money.iter().enumerate() {
-            if line.rate_suggested {
-                (line.rate, line.rate_suggested) = ("".into(), false);
+            if line.rate_suggested || line.rate.trim().is_empty() {
+                (line.rate, line.rate_suggested, line.rate_typed) = ("".into(), false, false);
                 money.set_row_data(row, line.clone());
             }
             if line.foreign {
@@ -3138,8 +3150,8 @@ impl Controller {
         }
         let items = wizard.get_items();
         for (row, mut line) in items.iter().enumerate() {
-            if line.rate_suggested {
-                (line.rate, line.rate_suggested) = ("".into(), false);
+            if line.rate_suggested || line.rate.trim().is_empty() {
+                (line.rate, line.rate_suggested, line.rate_typed) = ("".into(), false, false);
                 items.set_row_data(row, line.clone());
             }
             if line.foreign {
@@ -3152,7 +3164,8 @@ impl Controller {
     /// Asks the FIX of the opening date for each of `currencies` (§7.2): it fills the empty rate
     /// of every money and open item line in that currency, and stays editable. An answer for an
     /// older date, or one that comes back after the user left the screen, is dropped; a rate the
-    /// user typed is never replaced.
+    /// user typed is never replaced, nor filled in again after the user emptied it (until the date
+    /// or the line's currency changes).
     fn ask_for_opening_rates(&self, app: &AppWindow, mut currencies: Vec<Currency>) {
         let wizard = app.global::<OpeningWizard>();
         let Ok(date) = NaiveDate::parse_from_str(wizard.get_date().trim(), "%Y-%m-%d") else {
@@ -3192,7 +3205,10 @@ impl Controller {
                         let code = currency.code();
                         let money = wizard.get_money();
                         for (row, mut line) in money.iter().enumerate() {
-                            if line.foreign && line.currency == code && line.rate.trim().is_empty()
+                            if line.foreign
+                                && line.currency == code
+                                && line.rate.trim().is_empty()
+                                && !line.rate_typed
                             {
                                 (line.rate, line.rate_suggested) = (rate.as_str().into(), true);
                                 money.set_row_data(row, line);
@@ -3200,7 +3216,10 @@ impl Controller {
                         }
                         let items = wizard.get_items();
                         for (row, mut line) in items.iter().enumerate() {
-                            if line.foreign && line.currency == code && line.rate.trim().is_empty()
+                            if line.foreign
+                                && line.currency == code
+                                && line.rate.trim().is_empty()
+                                && !line.rate_typed
                             {
                                 (line.rate, line.rate_suggested) = (rate.as_str().into(), true);
                                 items.set_row_data(row, line);

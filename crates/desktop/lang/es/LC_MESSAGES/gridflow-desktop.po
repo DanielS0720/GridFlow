@@ -1467,6 +1467,15 @@ msgstr "Este tipo de operación no tiene aquí un formulario para corregirla: ca
 msgid "The operation was cancelled. Its corrected form opens the next time you go to {}."
 msgstr "La operación se canceló. Su formulario corregido se abre la próxima vez que entres a {}."
 
+msgid "Wait until it finishes: GridFlow closes on its own once the local server is ready again."
+msgstr "Espera a que termine: GridFlow se cierra solo en cuanto el servidor local esté listo de nuevo."
+
+msgid "A corrected form on {} is not recorded yet. Record it or clear it before you correct another operation: the next corrected form would replace it."
+msgstr "Hay un formulario corregido en {} que aún no se registra. Regístralo o límpialo antes de corregir otra operación: el siguiente formulario corregido lo reemplazaría."
+
+msgid "Go to the corrected form"
+msgstr "Ir al formulario corregido"
+
 msgid "The end date cannot be before the start date."
 msgstr "La fecha final no puede ser anterior a la inicial."
 
@@ -1662,8 +1671,8 @@ msgstr "un documento que liquidó"
 msgid "the asset"
 msgstr "el activo"
 
-msgid "The serial numbers of its units are not kept with the operation: the form asks for them again, so note them down before you go on."
-msgstr "Los números de serie de sus unidades no se guardan con la operación: el formulario los vuelve a pedir, así que anótalos antes de continuar."
+msgid "The serial numbers of its units are not copied to the corrected form: type them again. The operation's detail does not list them; find them in Products, under the product's \"Serial numbers\", or on the original invoice or receipt."
+msgstr "Los números de serie de sus unidades no se copian al formulario corregido: escríbelos de nuevo. El detalle de la operación no los muestra; búscalos en Productos, en \"Números de serie\" del producto, o en la factura o el comprobante original."
 
 msgid "Its period is closed, so the corrected form is dated in the open period but keeps the original exchange rate, {}. Change it on the form if the new date needs another rate."
 msgstr "Su periodo está cerrado, así que el formulario corregido lleva una fecha del periodo abierto pero conserva el tipo de cambio original, {}. Cámbialo en el formulario si la nueva fecha necesita otro."
@@ -2350,8 +2359,8 @@ msgstr "• El servidor local de GridFlow se pausa durante la copia: no se puede
 msgid "PostgreSQL address"
 msgstr "Dirección de PostgreSQL"
 
-msgid "It holds the database password, so GridFlow hides it, never saves it and empties this field when the move starts."
-msgstr "Lleva la contraseña de la base de datos, así que GridFlow la oculta, nunca la guarda y vacía este campo al empezar la mudanza."
+msgid "It holds the database password, so GridFlow hides it, never saves it and empties this field when the move starts or you leave Settings."
+msgstr "Lleva la contraseña de la base de datos, así que GridFlow la oculta, nunca la guarda y vacía este campo al empezar la mudanza o al salir de Configuración."
 
 msgid "I understand"
 msgstr "Entiendo"

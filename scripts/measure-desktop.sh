@@ -8,7 +8,11 @@ seconds=${2:-30}
 max=0
 last=0
 for ((i = 0; i < seconds; i++)); do
-  kb=$(awk '/^VmRSS:/ { print $2 }' "/proc/$pid/status")
+  kb=$(awk '/^VmRSS:/ { print $2 }' "/proc/$pid/status" 2>/dev/null || true)
+  if [[ -z $kb ]]; then
+    echo "measure-desktop: process $pid has no VmRSS (it exited or is a zombie)" >&2
+    exit 1
+  fi
   last=$kb
   ((kb > max)) && max=$kb
   sleep 1

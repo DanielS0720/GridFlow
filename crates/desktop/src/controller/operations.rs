@@ -681,6 +681,23 @@ pub(super) struct OperationsData {
     /// the next time its screen opens, so a cancelled operation never loses its data. Signing
     /// out drops them.
     staged: Vec<Staged>,
+    /// The form that holds a corrected form put there and not recorded yet, and its screen.
+    /// While one is there (or one is staged), no other operation can be corrected: the next
+    /// corrected form would replace it.
+    on_form: Option<(CorrectionForm, Screen)>,
+}
+
+/// A form that can hold a corrected operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CorrectionForm {
+    /// The sale, purchase and expense form.
+    Documents,
+    /// The asset purchase form.
+    Asset,
+    /// The asset disposal form.
+    Disposal,
+    /// The collections, payments and money movements form.
+    Settlements,
 }
 
 /// A corrected form waiting for its screen.
@@ -725,6 +742,8 @@ impl Controller {
         });
         let this = self.clone();
         operations.on_confirm(move || this.confirm_operation_action());
+        let this = self.clone();
+        operations.on_open_pending(move || this.open_pending_correction());
     }
 
     /// The shell opened the screen `key`: the operations screen reads the first page of its
@@ -737,6 +756,11 @@ impl Controller {
         if first {
             self.with_window(|app| self.render_operations(app));
         }
+        let pending = self.pending_correction();
+        self.with_window(|app| {
+            app.global::<Operations>()
+                .set_pending_correction(pending.map(Screen::key).unwrap_or_default().into());
+        });
         self.load_operations(true);
     }
 
@@ -774,6 +798,7 @@ impl Controller {
         operations.set_has_more(false);
         operations.set_confirming("".into());
         operations.set_result("".into());
+        operations.set_pending_correction("".into());
         operations.set_errors(OperationErrors::default());
         operations.set_has_detail(false);
     }
@@ -1277,6 +1302,13 @@ impl Controller {
             return;
         }
         let operations = app.global::<Operations>();
+        if action == "correct" {
+            let pending = self.pending_correction();
+            operations.set_pending_correction(pending.map(Screen::key).unwrap_or_default().into());
+            if pending.is_some() {
+                return;
+            }
+        }
         operations.set_result("".into());
         operations.set_errors(OperationErrors::default());
         operations.set_confirming(action.into());
@@ -1298,6 +1330,9 @@ impl Controller {
             return;
         };
         if app.get_busy() || !app.get_can_write() {
+            return;
+        }
+        if action == Action::Correct && self.pending_correction().is_some() {
             return;
         }
         let Some((client, mode, shell)) = self.signed_in() else {
@@ -1444,6 +1479,46 @@ impl Controller {
                 fallback: title.into(),
             });
         }
+    }
+
+    /// The screen of a corrected form that is not recorded yet: one waiting for its screen, or
+    /// one on its form. `None` when there is none.
+    pub(super) fn pending_correction(&self) -> Option<Screen> {
+        let inner = self.lock();
+        let data = &inner.operations;
+        data.staged
+            .first()
+            .map(|staged| staged.draft.screen())
+            .or(data.on_form.map(|(_, screen)| screen))
+    }
+
+    /// A corrected form was put on `form`, of `screen`.
+    pub(super) fn correction_on_form(&self, form: CorrectionForm, screen: Screen) {
+        self.lock().operations.on_form = Some((form, screen));
+    }
+
+    /// `form` was emptied (cleared, recorded or replaced): it no longer holds a corrected form.
+    pub(super) fn correction_left_form(&self, form: CorrectionForm) {
+        let mut inner = self.lock();
+        if inner.operations.on_form.is_some_and(|(on, _)| on == form) {
+            inner.operations.on_form = None;
+        }
+    }
+
+    /// Opens the screen of the corrected form that is not recorded yet.
+    fn open_pending_correction(&self) {
+        let Some(app) = self.window.upgrade() else {
+            return;
+        };
+        if app.get_busy() {
+            return;
+        }
+        let Some(screen) = self.pending_correction() else {
+            app.global::<Operations>().set_pending_correction("".into());
+            return;
+        };
+        app.set_current_screen(screen.key().into());
+        self.navigate(screen.key());
     }
 
     /// A screen is being opened: every corrected form kept for later may now go on its form.

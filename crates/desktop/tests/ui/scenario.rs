@@ -111,13 +111,18 @@ fn hover_net(app: &AppWindow, diagram: &str) -> (String, String) {
     let origin = view.absolute_position();
     let dashboard = app.global::<Dashboard>();
     for node in dashboard.get_nodes().iter() {
+        dashboard.set_tooltip_visible(false);
+        dashboard.set_tooltip_title("".into());
         app.window().dispatch_event(WindowEvent::PointerMoved {
             position: LogicalPosition::new(
                 origin.x + node.x + node.w / 2.0,
                 origin.y + node.y + node.h / 2.0,
             ),
         });
-        wait_until(app, |app| app.global::<Dashboard>().get_tooltip_visible());
+        wait_until(app, |app| {
+            let dashboard = app.global::<Dashboard>();
+            dashboard.get_tooltip_visible() && !dashboard.get_tooltip_title().is_empty()
+        });
         let title = dashboard.get_tooltip_title().to_string();
         if title == "Utilidad neta" || title == "Pérdida neta" {
             return (title, dashboard.get_tooltip_amount().to_string());

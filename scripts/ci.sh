@@ -16,5 +16,8 @@ if [[ $stage != test ]]; then
   cargo clippy --workspace --all-targets --all-features -- -D warnings
 fi
 if [[ $stage != lint ]]; then
-  cargo test --workspace
+  # The examples are not built here: each links the whole app. Clippy (--all-targets) still checks
+  # them.
+  cargo test --workspace --lib --bins --tests
+  cargo test --workspace --doc
 fi

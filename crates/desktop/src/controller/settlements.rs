@@ -24,7 +24,7 @@ use super::documents::{
     date_field, id_at, index_of, left_behind, memo_field, model, operation_rows, rate_text,
     refusal, suggest_rate, today, warning_notes,
 };
-use super::operations::CorrectionDraft;
+use super::operations::{CorrectionDraft, CorrectionForm};
 use super::startup::FormErrors;
 use super::{Controller, Screen, UiError, parse_money, resolve_error};
 use crate::{AppWindow, Messages, OpenItemLine, PostedWarning, SettlementErrors, Settlements};
@@ -883,6 +883,10 @@ impl Controller {
                                 .take_correction(|draft| draft_movement(draft) == Some(movement));
                             if let Some(draft) = draft {
                                 this.put_settlement(app, &draft);
+                                this.correction_on_form(
+                                    CorrectionForm::Settlements,
+                                    Screen::Settlements,
+                                );
                             }
                             this.ask_for_settlement_rate(app);
                         });
@@ -1037,6 +1041,7 @@ impl Controller {
 
     /// Puts a new, empty form for the movement on screen: today, nothing applied.
     fn new_settlement(&self, app: &AppWindow) {
+        self.correction_left_form(CorrectionForm::Settlements);
         let base = self.base_currency().map(|base| base.code()).unwrap_or("");
         self.lock().settlements.rate.invalidate();
         let settlements = app.global::<Settlements>();

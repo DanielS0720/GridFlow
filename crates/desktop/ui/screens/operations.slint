@@ -90,6 +90,9 @@ export global Operations {
     in-out property <string> cancel-date;
     // The confirmation shown: `cancel`, `correct`, or empty.
     in-out property <string> confirming;
+    // The screen key of a corrected form that is not recorded yet; "" when there is none. While
+    // one is pending, no other operation can be corrected.
+    in-out property <string> pending-correction;
     // The date the last cancellation was recorded on; empty for none.
     in-out property <string> result;
     in-out property <OperationErrors> errors;
@@ -105,6 +108,8 @@ export global Operations {
     callback keep();
     // The confirmation was accepted.
     callback confirm();
+    // Opens the screen of the pending corrected form.
+    callback open-pending();
 }
 
 component FieldError inherits Text {
@@ -566,7 +571,7 @@ export component OperationScreen inherits VerticalLayout {
                             wrap: word-wrap;
                         }
                         if Operations.confirming == "correct" && Operations.serial-tracked: Text {
-                            text: @tr("The serial numbers of its units are not kept with the operation: the form asks for them again, so note them down before you go on.");
+                            text: @tr("The serial numbers of its units are not copied to the corrected form: type them again. The operation's detail does not list them; find them in Products, under the product's \"Serial numbers\", or on the original invoice or receipt.");
                             wrap: word-wrap;
                             font-weight: 700;
                         }
@@ -598,6 +603,23 @@ export component OperationScreen inherits VerticalLayout {
                     }
                 }
 
+                if root.can-write && Operations.confirming == "" && Operations.pending-correction != "": HorizontalLayout {
+                    spacing: Theme.spacing-s;
+                    Text {
+                        text: @tr("A corrected form on {} is not recorded yet. Record it or clear it before you correct another operation: the next corrected form would replace it.", Messages.screen-title(Operations.pending-correction));
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Button {
+                        text: @tr("Go to the corrected form");
+                        accessible-label: self.text;
+                        enabled: !root.busy;
+                        clicked => {
+                            Operations.open-pending();
+                        }
+                    }
+                }
                 if root.can-write && Operations.confirming == "": HorizontalLayout {
                     alignment: end;
                     spacing: Theme.spacing-s;
@@ -616,7 +638,7 @@ export component OperationScreen inherits VerticalLayout {
                         text: @tr("Correct");
                         accessible-label: self.text;
                         primary: true;
-                        enabled: !root.busy && Operations.blocked == "" && Operations.can-correct;
+                        enabled: !root.busy && Operations.blocked == "" && Operations.can-correct && Operations.pending-correction == "";
                         clicked => {
                             Operations.ask("correct");
                         }

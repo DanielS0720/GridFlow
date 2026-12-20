@@ -117,6 +117,9 @@ export global Messages {
         if code == "correction_not_opened" {
             return @tr("The operation was cancelled. Its corrected form opens the next time you go to {}.", fallback);
         }
+        if code == "wait_to_close" {
+            return @tr("Wait until it finishes: GridFlow closes on its own once the local server is ready again.");
+        }
         if code == "unsupported_document" {
             return @tr("This form cannot record that kind of document.");
         }

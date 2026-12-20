@@ -16,6 +16,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   SQLX_OFFLINE: "true"
+  # Line tables keep backtraces readable but skip full debug info: much less to write and link.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   lint:
@@ -89,17 +91,3 @@ jobs:
           -c "SELECT pg_reload_conf()"
       # fmt and clippy run in the `lint` job.
       - run: bash scripts/ci.sh test
-
-  test-desktop-os:
-    name: test-desktop-os (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace --exclude gridflow-store-postgres

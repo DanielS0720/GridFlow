@@ -37,6 +37,7 @@ services:
       CI: "true"
       CARGO_TERM_COLOR: always
       CARGO_TARGET_DIR: /target
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
       SQLX_OFFLINE: "true"
       GRIDFLOW_TEST_PG_URL: postgres://gridflow:gridflow@postgres:5432/postgres
       GRIDFLOW_REQUIRE_PG: "1"

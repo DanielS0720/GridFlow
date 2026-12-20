@@ -957,9 +957,11 @@ impl Controller {
         }
     }
 
-    /// Another screen opened: an answer still running is dropped.
+    /// Another screen opened: an answer still running is dropped, and a Banxico token typed
+    /// but not saved is forgotten.
     pub(super) fn leave_settings(&self) {
         self.lock().settings.generation += 1;
+        self.with_window(|app| app.global::<Settings>().set_token("".into()));
         self.leave_maintenance();
     }
 
@@ -1336,11 +1338,15 @@ impl Controller {
 
     /// Saves the Banxico token (local mode) and restarts the embedded API with it. Until the
     /// restart ends, `busy` and `restarting` keep the other actions and the navigation waiting.
-    /// The field is emptied at once: the token stays on screen no longer than needed.
+    /// The field is emptied at once, even when nothing is saved: the token stays on screen no
+    /// longer than needed.
     fn save_token(&self) {
         let Some(app) = self.window.upgrade() else {
             return;
         };
+        let screen = app.global::<Settings>();
+        let token: String = screen.get_token().into();
+        screen.set_token("".into());
         if app.get_busy() || !app.get_can_administer() {
             return;
         }
@@ -1366,9 +1372,6 @@ impl Controller {
                 inner.banxico_url.clone(),
             )
         };
-        let screen = app.global::<Settings>();
-        let token: String = screen.get_token().into();
-        screen.set_token("".into());
         screen.set_status("".into());
         clear_probe(&app);
         app.set_busy(true);
@@ -1395,8 +1398,8 @@ impl Controller {
             move |(saved, running, stored)| {
                 this.lock().settings.restarting = false;
                 this.with_window(|app| {
-                    app.set_restarting(false);
                     app.set_busy(false);
+                    this.restart_ended(app);
                 });
                 if !this.is_current(shell) {
                     return;

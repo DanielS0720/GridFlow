@@ -1,7 +1,8 @@
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, mpsc};
 
 use gridflow_desktop::controller::Controller;
-use gridflow_desktop::files::FakePicker;
+use gridflow_desktop::files::{FakePicker, FilePicker};
 use gridflow_desktop::prefs::{Mode, Prefs};
 use gridflow_desktop::secrets::{BANXICO_TOKEN_KEY, MemoryStore, SecretStore};
 use gridflow_desktop::{AppWindow, Maintenance, Settings, StartupScreen, Theme};
@@ -243,5 +244,151 @@ fn backup_tab_keeps_its_footer_in_view() {
 
         press(&app, "General");
         in_view(&app, "Save changes");
+    });
+}
+
+struct GatePicker {
+    gate: Mutex<mpsc::Receiver<()>>,
+    path: PathBuf,
+}
+
+impl FilePicker for GatePicker {
+    fn save(&self, _suggested_name: &str) -> Option<PathBuf> {
+        self.gate.lock().unwrap().recv().ok()?;
+        Some(self.path.clone())
+    }
+
+    fn open_image(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn open_database(&self) -> Option<PathBuf> {
+        None
+    }
+}
+
+#[test]
+fn leaving_settings_forgets_the_typed_secrets_and_saving_waits_for_a_path() {
+    on_ui_thread(|| {
+        let (_dir, paths, bridge) = books();
+        let out = TempDir::new().unwrap();
+        let path = out.path().join("copia.db");
+        let (open_gate, gate) = mpsc::channel();
+        let app = AppWindow::new().unwrap();
+        app.show().unwrap();
+        app.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        let prefs = Prefs {
+            mode: Some(Mode::Local {
+                database: paths.default_database(),
+            }),
+            ..Prefs::default()
+        };
+        let controller = Controller::install(
+            &app,
+            bridge,
+            paths,
+            prefs,
+            Some(Arc::new(MemoryStore::new())),
+        );
+        controller.set_file_picker(Arc::new(GatePicker {
+            gate: Mutex::new(gate),
+            path: path.clone(),
+        }));
+        wait_for(&app, StartupScreen::Login);
+        fill(&app, "User name", "daniel");
+        fill(&app, "Password", "correct horse battery");
+        press(&app, "Sign in");
+        wait_for(&app, StartupScreen::Ready);
+
+        press(&app, "Settings");
+        wait_until(&app, |app| app.global::<Settings>().get_loaded());
+        app.window()
+            .set_size(slint::LogicalSize::new(1280.0, 2000.0));
+        let settings = app.global::<Settings>();
+        let tab = app.global::<Maintenance>();
+        tab.set_pg_url("postgres://gridflow:secret@db.example/books".into());
+        tab.invoke_start_move();
+        assert_eq!(tab.get_move_error(), "move_not_understood");
+        assert_eq!(tab.get_pg_url(), "");
+
+        fill(&app, "Banxico token", "typed-token");
+        tab.set_pg_url("postgres://gridflow:secret@db.example/books".into());
+        tab.set_understood(true);
+        press(&app, "Dashboard");
+        assert_eq!(settings.get_token(), "");
+        assert_eq!(tab.get_pg_url(), "");
+        assert!(!tab.get_understood());
+
+        press(&app, "Settings");
+        wait_until(&app, |app| app.global::<Settings>().get_loaded());
+        press(&app, "Backup and sessions");
+        wait_until(&app, |app| {
+            app.global::<Maintenance>().get_sessions_loaded()
+        });
+        press(&app, "Make a backup…");
+        assert!(app.get_busy());
+        assert_eq!(tab.get_backup_status(), "");
+        open_gate.send(()).unwrap();
+        wait_until(&app, |app| {
+            app.global::<Maintenance>().get_backup_status() == "saved"
+        });
+        assert!(path.exists());
+
+        drop(app);
+        controller.shutdown();
+    });
+}
+
+#[test]
+fn closing_while_the_local_server_restarts_waits_then_closes() {
+    on_ui_thread(|| {
+        let (_dir, paths, bridge) = books();
+        let url = bridge.block_on(banxico_stub());
+        let app = AppWindow::new().unwrap();
+        app.show().unwrap();
+        app.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        let prefs = Prefs {
+            mode: Some(Mode::Local {
+                database: paths.default_database(),
+            }),
+            ..Prefs::default()
+        };
+        let controller = Controller::install_with_banxico_url(
+            &app,
+            bridge,
+            paths,
+            prefs,
+            Some(Arc::new(MemoryStore::new())),
+            Some(url),
+        );
+        wait_for(&app, StartupScreen::Login);
+        fill(&app, "User name", "daniel");
+        fill(&app, "Password", "correct horse battery");
+        press(&app, "Sign in");
+        wait_for(&app, StartupScreen::Ready);
+
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::CloseRequested);
+        assert!(!app.window().is_visible());
+        app.show().unwrap();
+
+        press(&app, "Settings");
+        wait_until(&app, |app| app.global::<Settings>().get_loaded());
+        app.window()
+            .set_size(slint::LogicalSize::new(1280.0, 2000.0));
+        fill(&app, "Banxico token", "stub-token");
+        press(&app, "Save token");
+        assert!(app.get_restarting());
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::CloseRequested);
+        assert!(app.window().is_visible());
+        assert_eq!(app.get_toast_code(), "wait_to_close");
+        wait_until(&app, |app| !app.get_restarting());
+        assert!(!app.window().is_visible());
+
+        drop(app);
+        controller.shutdown();
     });
 }
