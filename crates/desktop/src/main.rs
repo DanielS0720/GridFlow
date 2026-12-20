@@ -26,7 +26,7 @@ fn main() -> ExitCode {
     init_tracing(paths.as_ref().ok());
     let prefs = paths.as_ref().map(Prefs::load).unwrap_or_default();
     let env = std::env::var(RENDERER_ENV).ok();
-    let choice = renderer_choice(prefs.software_renderer, env.as_deref());
+    let choice = renderer_choice(prefs.gpu_renderer, env.as_deref());
     if let Err(err) = select_backend(choice) {
         tracing::error!(%err, "no window system is available");
         eprintln!("gridflow: no window system is available: {err}");

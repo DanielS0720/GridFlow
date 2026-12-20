@@ -23,7 +23,7 @@ flowchart LR
 | 1 | **Fundaciones** | Dinero, monedas, tipo de cambio, IVA, libro de partida doble, almacenamiento SQLite + PostgreSQL, API con configuración inicial, login y usuarios, CI | [phase-1-foundations](superpowers/plans/2026-12-16-phase-1-foundations.md) | ✅ 13/13 tareas |
 | 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | [phase-2-buy-sell](superpowers/plans/2026-12-17-phase-2-buy-sell.md) | ✅ 23/23 tareas |
 | 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA, régimen fiscal con ISR estimado, y los pendientes de la Fase 2 (fechas de salidas de inventario, avisos, series reutilizables, paginación) | [phase-3-reports](superpowers/plans/2026-12-17-phase-3-reports.md) | ✅ 25/25 tareas |
-| 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés, respaldo, sesiones de todos los usuarios para el dueño, mudanza de SQLite a PostgreSQL, y los pendientes de la Fase 3 (reportes sin caché, límite de renders, etiquetas del Sankey, `/docs` sin internet) | [phase-4-desktop](superpowers/plans/2026-12-18-phase-4-desktop.md) | 🔄 32/34 tareas |
+| 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés, respaldo, sesiones de todos los usuarios para el dueño, mudanza de SQLite a PostgreSQL, y los pendientes de la Fase 3 (reportes sin caché, límite de renders, etiquetas del Sankey, `/docs` sin internet) | [phase-4-desktop](superpowers/plans/2026-12-18-phase-4-desktop.md) | 🔄 33/34 tareas |
 | 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida | — | 📝 |
 | 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue, README | — | 📝 |
 
@@ -141,13 +141,29 @@ Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no
 | T30 | Configuración I: negocio, marca, logo, moneda, impuestos, régimen y tipo de cambio | [#105](https://github.com/DanielS0720/GridFlow/pull/105) | ✅ |
 | T31 | Configuración II: cierre de periodo, usuarios, contraseña del dueño y el panel "Mi cuenta" (sesiones propias y preferencias de la app, para todos los roles) | [#106](https://github.com/DanielS0720/GridFlow/pull/106) | ✅ |
 | T32 | Respaldo, sesiones y mudanza a un servidor desde la app (Q1, Q2, Q4) | [#107](https://github.com/DanielS0720/GridFlow/pull/107) | ✅ |
-| T33 | Medir memoria, tiempo de dibujo y calidad de las curvas (D1-A, D9-B) | — | 📝 |
+| T33 | Medir memoria, tiempo de dibujo y calidad de las curvas (D1-A, D9-B) | [#108](https://github.com/DanielS0720/GridFlow/pull/108) | ✅ |
 | T34 | Escenario completo, tiempos, documentación y hoja de ruta | — | 📝 |
+
+### Memoria y dibujo de la app (T33, D1-A y D9-B)
+
+Memoria en reposo (RSS) con el tablero abierto, una base de un año de una ferretería (`seed_demo`), compilación *release*, 30 s de muestreo; "antes" es el código de la T32 y "después" el de la T33. En Linux se mide en la imagen del CI con Xvfb, donde OpenGL es Mesa llvmpipe (OpenGL por software, sin tarjeta de video).
+
+| Sistema y renderer | Antes | Después | Meta D9 (≤ 150 MB) |
+|--------------------|-------|---------|--------------------|
+| Windows, FemtoVG (NVIDIA), arranques normales | 107 MB | 105 MB | ✅ |
+| Windows, FemtoVG, primer arranque de un ejecutable nuevo (el driver compila sus shaders) | 170 MB | 167 MB | ❌ |
+| Windows, software | 47 MB | 46 MB | ✅ |
+| Linux (Xvfb, llvmpipe), FemtoVG | 187 MB | 184 MB | ❌ |
+| Linux (Xvfb), software | 60 MB | 60 MB | ✅ |
+| **Predeterminado desde D9-A: software** (Windows / Linux) | — | **46 MB / 60 MB** | ✅ |
+
+Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché cada una (antes 10 y 2 MB): unos 1–2 MB. Probado y descartado: quitar Inter Medium (0 MB), `mimalloc` (+10 a +35 MB). Las curvas del Sankey en pantalla coinciden con el PNG de la API (FemtoVG y software); solo cambia el suavizado de algunas letras y bordes de 1 px. El tablero tarda unos 120 ms del clic al primer cuadro con el Sankey y 100 ms en redibujarse tras cambiar el tamaño (casi todo es la espera de 100 ms). FemtoVG pasaba de 150 MB en Linux con llvmpipe y en el primer arranque en Windows, así que **el dueño decidió (D9-A, 2026-12-19) que el renderer por software sea el predeterminado**; FemtoVG queda como opción en Mi cuenta.
 
 ## Decisiones pendientes del dueño
 
 | Tema | Por qué importa | Cuándo decidir |
 |------|-----------------|----------------|
+| ~~Memoria de la app con FemtoVG (D9, T33)~~ | **Decidido 2026-12-19 (D9-A):** la app dibuja con el procesador (renderer por software) por defecto en todos los sistemas: 46 MB en Windows y 60 MB en Linux en reposo con el tablero abierto. FemtoVG queda como opción "Aceleración por GPU (tarjeta de video)" en Mi cuenta (105–184 MB) | Hecho en la Fase 4 (T33) |
 | ~~Límite de intentos de login~~ | **Decidido (2A):** por IP y por usuario, con bloqueo temporal y respuesta 429 | Se implementa antes del modo servidor (Fase 6) |
 | ~~Documentación `/docs` sin internet~~ | **Decidido (D8-B):** Swagger UI con sus archivos incluidos en el programa, en lugar de Scalar con su CDN; cambia el aspecto de `/docs` | Hecho en la Fase 4 (T5) |
 | ~~Checks obligatorios en `develop`~~ | **Decidido:** `lint` y `test-linux` obligatorios; Windows y macOS corren sin bloquear; el dueño puede saltar la regla (fallback Docker) | Activo desde 2026-12-17 |

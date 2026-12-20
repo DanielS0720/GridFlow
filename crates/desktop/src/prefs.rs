@@ -106,8 +106,10 @@ pub struct Prefs {
     pub mode: Option<Mode>,
     /// `"es"` or `"en"`; `None` until the user picks one (see [`initial_language`]).
     pub language: Option<String>,
-    /// The "graphics compatibility mode": draw with the software renderer.
-    pub software_renderer: bool,
+    /// "GPU acceleration": draw with FemtoVG over OpenGL instead of the software renderer, which
+    /// is the default (owner decision D9-A, 2026-12-19). A `software_renderer` key written by
+    /// earlier builds is ignored like any unknown key, so those files start with the default.
+    pub gpu_renderer: bool,
     /// The user name typed at the last sign-in, to pre-fill the login form. Not a secret.
     pub last_username: Option<String>,
 }
@@ -123,7 +125,7 @@ impl Default for Prefs {
             version: PREFS_VERSION,
             mode: None,
             language: None,
-            software_renderer: false,
+            gpu_renderer: false,
             last_username: None,
         }
     }
@@ -234,7 +236,7 @@ mod tests {
                 url: "https://books.example.com".to_owned(),
             }),
             language: Some("es".to_owned()),
-            software_renderer: true,
+            gpu_renderer: true,
             last_username: Some("ana".to_owned()),
         }
     }
@@ -271,7 +273,7 @@ mod tests {
         assert_eq!(defaults.version, PREFS_VERSION);
         assert_eq!(defaults.mode, None);
         assert_eq!(defaults.language, None);
-        assert!(!defaults.software_renderer);
+        assert!(!defaults.gpu_renderer);
         assert_eq!(defaults.last_username, None);
     }
 
@@ -307,7 +309,7 @@ mod tests {
     #[test]
     fn prefs_of_the_wrong_shape_are_set_aside() {
         let (_tmp, paths) = fresh();
-        fs::write(paths.prefs_file(), r#"{"software_renderer": "yes"}"#).unwrap();
+        fs::write(paths.prefs_file(), r#"{"gpu_renderer": "yes"}"#).unwrap();
         assert_eq!(Prefs::load(&paths), Prefs::default());
         assert!(paths.config_dir.join("prefs.json.bad").exists());
     }
@@ -332,13 +334,15 @@ mod tests {
         ] {
             fs::write(
                 paths.prefs_file(),
-                format!(r#"{{"version": 3, "language": "en", "software_renderer": true, "mode": {mode}}}"#),
+                format!(
+                    r#"{{"version": 3, "language": "en", "gpu_renderer": true, "mode": {mode}}}"#
+                ),
             )
             .unwrap();
             let loaded = Prefs::load(&paths);
             assert_eq!(loaded.mode, None, "{mode}");
             assert_eq!(loaded.language.as_deref(), Some("en"), "{mode}");
-            assert!(loaded.software_renderer, "{mode}");
+            assert!(loaded.gpu_renderer, "{mode}");
             assert_eq!(loaded.version, 3, "{mode}");
             assert!(!paths.config_dir.join("prefs.json.bad").exists(), "{mode}");
         }
@@ -403,6 +407,20 @@ mod tests {
     }
 
     #[test]
+    fn the_old_software_renderer_key_is_ignored() {
+        let (_tmp, paths) = fresh();
+        fs::write(
+            paths.prefs_file(),
+            r#"{"version": 1, "language": "es", "software_renderer": false}"#,
+        )
+        .unwrap();
+        let loaded = Prefs::load(&paths);
+        assert!(!loaded.gpu_renderer);
+        assert_eq!(loaded.language.as_deref(), Some("es"));
+        assert!(!paths.config_dir.join("prefs.json.bad").exists());
+    }
+
+    #[test]
     fn missing_and_unknown_fields_are_tolerated() {
         let (_tmp, paths) = fresh();
         fs::write(
@@ -413,7 +431,7 @@ mod tests {
         let loaded = Prefs::load(&paths);
         assert_eq!(loaded.language.as_deref(), Some("en"));
         assert_eq!(loaded.mode, None);
-        assert!(!loaded.software_renderer);
+        assert!(!loaded.gpu_renderer);
         assert!(!paths.config_dir.join("prefs.json.bad").exists());
     }
 
@@ -432,7 +450,7 @@ mod tests {
         assert_eq!(value["version"], 1);
         assert_eq!(value["mode"]["type"], "local");
         assert_eq!(value["language"], "es");
-        assert_eq!(value["software_renderer"], true);
+        assert_eq!(value["gpu_renderer"], true);
         assert_eq!(value["last_username"], "ana");
         let remote = serde_json::to_value(sample().mode).unwrap();
         assert_eq!(remote["type"], "remote");

@@ -133,6 +133,18 @@ async fn file_backed_sqlite_satisfies_concurrent_contract() {
 }
 
 #[tokio::test]
+async fn local_file_store_satisfies_concurrent_contract() {
+    let dir = scratch_dir();
+    let next = AtomicUsize::new(0);
+    gridflow_store::contract::run_concurrent(|| {
+        let path = dir.join(format!("{}.db", next.fetch_add(1, Ordering::SeqCst)));
+        Box::pin(async move { SqliteStore::open_file(&path).await.unwrap() })
+    })
+    .await;
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
 async fn file_backed_data_survives_reconnect() {
     let dir = scratch_dir();
     let path = dir.join("books.db");

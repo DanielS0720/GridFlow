@@ -16,7 +16,7 @@ export struct SessionItem {
 export global MyAccount {
     in-out property <bool> loaded;
     in-out property <[SessionItem]> sessions;
-    in-out property <bool> software-renderer;
+    in-out property <bool> gpu-renderer;
     in-out property <bool> show-password-note: true;
     // Owners only: the pointer to the users screen.
     in-out property <bool> show-users-link;
@@ -24,7 +24,7 @@ export global MyAccount {
     in-out property <string> status;
 
     callback close-session(int);
-    callback set-software-renderer(bool);
+    callback set-gpu-renderer(bool);
     callback change-mode();
     callback open-users();
 }
@@ -176,16 +176,16 @@ export component MyAccountPanel inherits Rectangle {
                 }
             }
             CheckBox {
-                text: @tr("Graphics compatibility mode");
-                checked: MyAccount.software-renderer;
+                text: @tr("GPU acceleration (graphics card)");
+                checked: MyAccount.gpu-renderer;
                 enabled: !root.busy;
                 accessible-label: self.text;
                 toggled => {
-                    MyAccount.set-software-renderer(self.checked);
+                    MyAccount.set-gpu-renderer(self.checked);
                 }
             }
             Hint {
-                text: @tr("Draws the window without the graphics card's help. Turn it on if the window looks wrong or stays empty. It takes effect the next time GridFlow starts.");
+                text: @tr("Draws the window with the graphics card. It uses more memory; it may help on very large screens. Try it if scrolling feels slow. It takes effect the next time GridFlow starts.");
             }
             if MyAccount.status == "renderer": Hint {
                 text: @tr("Saved. It takes effect the next time GridFlow starts.");

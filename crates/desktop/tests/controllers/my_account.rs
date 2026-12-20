@@ -84,15 +84,15 @@ fn non_owner_has_no_password_option() {
     assert!(owner.show_users_link);
 
     assert_eq!(owner.language, initial_language(os_locale().as_deref()));
-    assert!(!owner.software_renderer);
+    assert!(!owner.gpu_renderer);
     let chosen = Prefs {
         language: Some("en".into()),
-        software_renderer: true,
+        gpu_renderer: true,
         ..Prefs::default()
     };
     let view = MyAccountView::new(Role::Viewer, Vec::new(), &chosen);
     assert_eq!(view.language, "en");
-    assert!(view.software_renderer);
+    assert!(view.gpu_renderer);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
