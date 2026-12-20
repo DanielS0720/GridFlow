@@ -1467,6 +1467,9 @@ msgstr "Este tipo de operación no tiene aquí un formulario para corregirla: ca
 msgid "The operation was cancelled. Its corrected form opens the next time you go to {}."
 msgstr "La operación se canceló. Su formulario corregido se abre la próxima vez que entres a {}."
 
+msgid "Wait until it finishes: GridFlow closes on its own once the local server is ready again."
+msgstr "Espera a que termine: GridFlow se cierra solo en cuanto el servidor local esté listo de nuevo."
+
 msgid "The end date cannot be before the start date."
 msgstr "La fecha final no puede ser anterior a la inicial."
 
@@ -2350,8 +2353,8 @@ msgstr "• El servidor local de GridFlow se pausa durante la copia: no se puede
 msgid "PostgreSQL address"
 msgstr "Dirección de PostgreSQL"
 
-msgid "It holds the database password, so GridFlow hides it, never saves it and empties this field when the move starts."
-msgstr "Lleva la contraseña de la base de datos, así que GridFlow la oculta, nunca la guarda y vacía este campo al empezar la mudanza."
+msgid "It holds the database password, so GridFlow hides it, never saves it and empties this field when the move starts or you leave Settings."
+msgstr "Lleva la contraseña de la base de datos, así que GridFlow la oculta, nunca la guarda y vacía este campo al empezar la mudanza o al salir de Configuración."
 
 msgid "I understand"
 msgstr "Entiendo"

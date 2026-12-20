@@ -348,6 +348,9 @@ struct Inner {
     connecting: Vec<JoinHandle<()>>,
     /// Set by [`Controller::shutdown`]: a connect that finishes afterwards stops its own server.
     closing: bool,
+    /// The user asked to close the window while the local server was restarting: it closes
+    /// when the restart ends.
+    close_pending: bool,
     /// Counts sign-ins and sign-outs; a shell result (refresh, logo) whose number is no longer
     /// current belongs to a session that has ended.
     shell_generation: u64,
@@ -449,6 +452,7 @@ impl Controller {
                 generation: 0,
                 connecting: Vec::new(),
                 closing: false,
+                close_pending: false,
                 shell_generation: 0,
                 catalogs: catalogs::CatalogData::default(),
                 documents: documents::DocumentData::default(),
@@ -513,9 +517,50 @@ impl Controller {
         self.wire_users(app);
         self.wire_my_account(app);
         self.wire_maintenance(app);
-        app.on_quit(|| {
-            let _ = slint::quit_event_loop();
+        let this = self.clone();
+        app.window()
+            .on_close_requested(move || this.close_requested());
+        let this = self.clone();
+        app.on_quit(move || {
+            if !this.hold_close() {
+                let _ = slint::quit_event_loop();
+            }
         });
+    }
+
+    /// The window's close button: the window closes, unless the local server is restarting.
+    fn close_requested(&self) -> slint::CloseRequestResponse {
+        if self.hold_close() {
+            slint::CloseRequestResponse::KeepWindowShown
+        } else {
+            slint::CloseRequestResponse::HideWindow
+        }
+    }
+
+    /// While the local server restarts (a new Banxico token, a move to PostgreSQL, a switch to a
+    /// server), closing would leave the app running without a window until the work ends, still
+    /// holding the data folder. The window stays, says why, and closes once the restart ends.
+    fn hold_close(&self) -> bool {
+        let Some(app) = self.window.upgrade() else {
+            return false;
+        };
+        if !app.get_restarting() {
+            return false;
+        }
+        self.lock().close_pending = true;
+        app.set_toast_detail("".into());
+        app.set_toast_code("wait_to_close".into());
+        true
+    }
+
+    /// The local server's restart ended: the window closes now if the user asked to close it
+    /// during the restart. Closing the window ends the event loop, and the app then shuts down.
+    fn restart_ended(&self, app: &AppWindow) {
+        app.set_restarting(false);
+        let close = std::mem::take(&mut self.lock().close_pending);
+        if close && let Err(error) = app.hide() {
+            tracing::warn!(%error, "the window could not be closed");
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {

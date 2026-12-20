@@ -31,6 +31,7 @@ use gridflow_desktop::secrets::{MemoryStore, SecretStore};
 use gridflow_store::{OperationFilter, OperationKind, ProductKind, Role, Store};
 use gridflow_store_postgres::PgStore;
 use gridflow_store_sqlite::SqliteStore;
+use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
 use tempfile::TempDir;
 
@@ -186,6 +187,10 @@ fn files_in(dir: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+fn sha256(path: &Path) -> Vec<u8> {
+    Sha256::digest(std::fs::read(path).unwrap()).to_vec()
 }
 
 fn no_backup_beside(database: &Path) -> bool {
@@ -470,14 +475,24 @@ async fn migrate_to_postgres_then_switch_to_remote() {
         understood: true,
     };
     let seen = Arc::new(Mutex::new(Vec::new()));
+    let stopped_file = Arc::new(Mutex::new(None));
     let progress = {
         let seen = seen.clone();
-        move |step| seen.lock().unwrap().push(step)
+        let stopped_file = stopped_file.clone();
+        let file = file.clone();
+        move |step| {
+            stopped_file
+                .lock()
+                .unwrap()
+                .get_or_insert_with(|| sha256(&file));
+            seen.lock().unwrap().push(step);
+        }
     };
 
     let summary = move_to_postgres(&mut backend, &owner.client, &file, None, &form, progress)
         .await
         .unwrap();
+    assert_eq!(*stopped_file.lock().unwrap(), Some(sha256(&file)));
     assert!(summary.tables.iter().map(|(_, rows)| rows).sum::<u64>() > 0);
     assert!(summary.source_backup.exists());
     assert!(!summary.target.contains("gridflow:gridflow@"));
