@@ -1,0 +1,70 @@
+# The desktop app on Windows and macOS. Not a required check: `lint` and `test-linux` (ci.yml)
+# gate every PR and test the whole workspace on both engines.
+#
+# These legs test only the crates whose behaviour depends on the OS (paths, file lock, keyring,
+# dialogs, sockets, TLS, SQLite file I/O); the API's HTTP and SQL logic is the same everywhere and
+# already runs on Linux. Doctests also stay on Linux.
+#
+# Windows runners count double and macOS runners ten times against the Actions quota, so a PR runs
+# these legs only when it touches one of the tested crates, the workspace manifest or lock file, or
+# a CI workflow. Every push to develop runs them, which also catches changes that reach the app
+# through the API crate.
+name: Desktop OS
+
+on:
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - "crates/desktop/**"
+      - "crates/client/**"
+      - "crates/store-sqlite/**"
+      - "crates/core/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/desktop-os.yml"
+      - ".github/workflows/ci.yml"
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-os-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  SQLX_OFFLINE: "true"
+  # Line tables keep backtraces readable but skip full debug info (large PDB and dSYM files).
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  TEST_PACKAGES: -p gridflow-desktop -p gridflow-client -p gridflow-store-sqlite -p gridflow-core
+
+jobs:
+  test-desktop-os:
+    name: test-desktop-os (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      # Build and run are separate steps with their own time limits (10 + 3, within the job's 15).
+      # A slow build then fails the step instead of cancelling the job, and the cache is still
+      # saved, so the next run starts warm.
+      - name: Build tests
+        timeout-minutes: 10
+        run: cargo test --no-run $TEST_PACKAGES --lib --bins --tests
+      - name: Run tests
+        timeout-minutes: 3
+        run: cargo test $TEST_PACKAGES --lib --bins --tests
