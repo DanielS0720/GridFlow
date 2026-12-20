@@ -1,8 +1,31 @@
 # GridFlow
 
-GridFlow is an open-source business accounting tool covering sales, purchases, expenses, inventory, production and fixed assets, with corporate-style reports. It is under construction: the REST API for buying and selling and its reports work (see below), but there is no usable desktop app yet, so it is not ready for everyday use. Run the test suite with `cargo test --workspace`.
+GridFlow is an open-source business accounting tool covering sales, purchases, expenses, inventory, production and fixed assets, with corporate-style reports. It is under construction: the desktop app and the REST API cover buying and selling, cash and credit, inventory, fixed assets and the reports (see below); production and installers are still to come. Run the test suite with `cargo test --workspace`.
 
 Leer en español: [README.es.md](README.es.md)
+
+## Desktop app
+
+```sh
+cargo run -p gridflow-desktop --release
+```
+
+The app is in Spanish and English (the system's language on the first start; switch it any time from the header) and needs a window of at least 1280 × 720. On the first start it asks where the books are:
+
+- **On this computer (local mode).** The app starts its own copy of the API inside the same program, listening only on `127.0.0.1`, over a SQLite file; nothing else needs to be installed or running. You set up the business (name, base currency such as MXN, the language of the starting categories) and its first owner, and from then on everything (sales, purchases, expenses, collections and payments, inventory adjustments, fixed assets, the dashboard with its Sankey diagram, the reports and their PDFs) is done from the app, without a terminal. "Browse…" opens another database file instead.
+- **On a server (remote mode).** Type the address of a running `gridflow-api`. It must use `https://` unless it is `localhost`, `127.0.0.1` or `::1`. A server that cannot be reached, or that runs a version of GridFlow that cannot work with this app, is shown with a message saying so, and nothing is changed.
+
+**Where the files live.** The local database (`gridflow.db`) and the preferences (`prefs.json`) are kept in the system's standard folders: `%LOCALAPPDATA%\GridFlow\` on Windows, `~/.local/share/gridflow/` and `~/.config/gridflow/` on Linux, and `~/Library/Application Support/GridFlow/` on macOS. Set `GRIDFLOW_DATA_DIR` to keep both in one folder of your choice (a USB stick, for example). The **About** window shows the exact folders. Only one copy of the app can use a data folder at a time.
+
+**Sessions.** The app keeps your session in the system's secure store (Windows Credential Manager, the macOS Keychain or the Linux Secret Service), so you stay signed in between starts until you sign out or the session expires. On a computer without a secure store (a minimal Linux without a Secret Service, for example) the session is **not saved**: you sign in every time you open the app, and it tells you so once. It is never written to a plain or "encrypted" file next to the app.
+
+**Users, passwords and sessions.** Only an owner changes passwords, their own included, in **Users**; a bookkeeper or a viewer who needs a new password asks an owner. Every role has a **My account** panel in the header with its own sessions (see and close them) and the app's preferences. An owner also sees and closes every user's sessions, and makes backups, in **Settings → Backup and sessions**. If no owner can sign in any more, see [Forgot the owner password](#forgot-the-owner-password).
+
+**Drawing.** The app draws with the processor (Slint's software renderer) by default, which keeps its memory low: about 46 MB on Windows and 60 MB on Linux when idle with the dashboard open. **My account → GPU acceleration (graphics card)** switches to FemtoVG over OpenGL from the next start; it uses more memory, and can help on very large screens or if scrolling feels slow. If OpenGL fails, the app falls back to the software renderer by itself. `GRIDFLOW_RENDERER=software` or `GRIDFLOW_RENDERER=femtovg` overrides the preference.
+
+**Linux packages.** Building the app on Debian or Ubuntu needs `pkg-config` and `libfontconfig1-dev` (`scripts/linux-deps.sh` installs them). At run time the app loads the display libraries (X11 or Wayland, xkbcommon, and OpenGL only with GPU acceleration) that any desktop already has, and a Secret Service (GNOME Keyring or KWallet) to remember the session.
+
+The app is **Made with Slint**: see the **About** window and [Third-party licences](#third-party-licences).
 
 ## Run the API locally
 
@@ -10,7 +33,7 @@ Leer en español: [README.es.md](README.es.md)
 cargo run -p gridflow-api
 ```
 
-Then open <http://127.0.0.1:8080/docs> for the interactive API documentation. By default the API stores its data in `gridflow.db` (SQLite) in the current directory; set `GRIDFLOW_DATABASE_URL` to a `postgres://` URL to use PostgreSQL and `GRIDFLOW_BIND` to change the address.
+Then open <http://127.0.0.1:8080/docs> for the interactive API documentation (Swagger UI, built into the program, so it works without internet). By default the API stores its data in `gridflow.db` (SQLite) in the current directory; set `GRIDFLOW_DATABASE_URL` to a `postgres://` URL to use PostgreSQL and `GRIDFLOW_BIND` to change the address.
 
 ## What the API can do now (Phase 3)
 
@@ -31,7 +54,7 @@ Inventory is valued FIFO, or by the specific unit for serial-numbered products. 
 
 The hardware-store scenario test (`crates/api/tests/scenario_hardware_store.rs`) runs a month of such a business through the HTTP API on both engines and checks that the ledger agrees with the receivables, payables, inventory and money balances. The quarter scenario test (`crates/api/tests/scenario_quarter_reports.rs`) runs a quarter, closes January, cancels a January sale in February, and checks that every report agrees with the ledger to the cent and that the closed month's reports do not change.
 
-Not available yet: a usable desktop app (Phase 4), production (Phase 5) and installers (Phase 6). There is no login-attempt limit yet (planned before server mode), so keep the API on a trusted network.
+Not available yet: production (Phase 5) and installers (Phase 6). There is no login-attempt limit yet (planned before server mode), so keep the API on a trusted network.
 
 ## Reports
 
@@ -70,7 +93,7 @@ Reports are computed from the ledger on every request and never cached. An opera
 
 ## Backups
 
-**SQLite.** An owner can download a complete copy of the database at any time: the desktop app's backup button asks where to save it, and the API serves the same file at `GET /api/v1/backup` (`?lang=es|en` picks the language of the file name, which defaults to the report language). The copy is named `gridflow-respaldo-YYYY-MM-DD.db` / `gridflow-backup-YYYY-MM-DD.db`, is one consistent snapshot even while other users keep recording operations, and opens in GridFlow as it is: to restore it, stop the server and point `GRIDFLOW_DATABASE_URL` at the file (or copy it over the old one). Only owners can download it (others get `403 forbidden`), because it holds every record, user names and password hashes included: keep it somewhere safe. The server writes it to a private temporary directory, streams it and deletes it right away; it is never cached.
+**SQLite.** An owner can download a complete copy of the database at any time: the desktop app's **Settings → Backup and sessions → Make a backup…** button asks where to save it, and the API serves the same file at `GET /api/v1/backup` (`?lang=es|en` picks the language of the file name, which defaults to the report language). The copy is named `gridflow-respaldo-YYYY-MM-DD.db` / `gridflow-backup-YYYY-MM-DD.db`, is one consistent snapshot even while other users keep recording operations, and opens in GridFlow as it is: to restore it, stop the server and point `GRIDFLOW_DATABASE_URL` at the file (or copy it over the old one). Only owners can download it (others get `403 forbidden`), because it holds every record, user names and password hashes included: keep it somewhere safe. The server writes it to a private temporary directory, streams it and deletes it right away; it is never cached.
 
 ```sh
 curl -fH "Authorization: Bearer $TOKEN" -o gridflow-backup.db http://127.0.0.1:8080/api/v1/backup
@@ -80,7 +103,7 @@ curl -fH "Authorization: Bearer $TOKEN" -o gridflow-backup.db http://127.0.0.1:8
 
 ## Moving from local to a server
 
-A business that started in a SQLite file (the desktop app, or the API with the default `GRIDFLOW_DATABASE_URL`) can move to a PostgreSQL server with one command, run on the machine that holds the file:
+A business that started in a SQLite file (the desktop app, or the API with the default `GRIDFLOW_DATABASE_URL`) can move to a PostgreSQL server. In the app, in local mode, an owner uses **Settings → Backup and sessions → Move to a server (PostgreSQL)**: type the address of an empty PostgreSQL database and press **Move to the server**; the app shows each step and runs the same code as the command (the address is not kept). Or run one command on the machine that holds the file:
 
 ```sh
 GRIDFLOW_TARGET_DATABASE_URL=postgres://gridflow:secret@db.example/gridflow \
@@ -108,7 +131,7 @@ cargo run -p gridflow-api -- reset-owner <username>
 
 With an installed binary the command is `gridflow-api reset-owner <username>`. It asks for the new password twice, without showing it, and only for the username of an existing owner. The password follows the API rules (10 to 128 characters). The owner becomes active again if they were inactive, and every session of theirs is closed. The password is never an argument of the command, because other users of the machine could read it in the process list. In a script, pipe it in: `printf '%s\n' "$NEW_PASSWORD" | gridflow-api reset-owner <username>` reads the first line of standard input instead of asking.
 
-The command opens the database of `GRIDFLOW_DATABASE_URL` like the server does, so pending migrations are applied first (a SQLite file is copied to a backup before that), but it never creates a database: a SQLite file that does not exist is reported as `database not found at <url>` and left uncreated, and a database where the business is not set up yet names its URL too, so check `GRIDFLOW_DATABASE_URL` before running the first-run setup. Passwords in the URL are hidden in these messages. An owner who can still sign in does not need it: `PUT /api/v1/users/{id}/password` sets a new password for any user, owners included.
+The command opens the database of `GRIDFLOW_DATABASE_URL` like the server does, so pending migrations are applied first (a SQLite file is copied to a backup before that), but it never creates a database: a SQLite file that does not exist is reported as `database not found at <url>` and left uncreated, and a database where the business is not set up yet names its URL too, so check `GRIDFLOW_DATABASE_URL` before running the first-run setup. Passwords in the URL are hidden in these messages. An owner who can still sign in does not need it: in the app's **Users** screen, or with `PUT /api/v1/users/{id}/password`, an owner sets a new password for any user, owners included. Only owners change passwords, their own included; the other roles ask an owner.
 
 ## Exchange-rate suggestions (Banxico)
 
