@@ -30,7 +30,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, StandardListViewItem,
 use uuid::Uuid;
 
 use super::catalogs::copy;
-use super::operations::CorrectionDraft;
+use super::operations::{CorrectionDraft, CorrectionForm};
 use super::startup::FormErrors;
 use super::{Controller, Screen, UiError, parse_money, resolve_error};
 use crate::help::HelpTopic;
@@ -1994,6 +1994,7 @@ impl Controller {
                             let draft = this.take_correction(|draft| {
                                 shown.is_some() && draft.document_kind() == shown
                             });
+                            let screen = draft.as_ref().map(CorrectionDraft::screen);
                             match draft {
                                 Some(CorrectionDraft::Document(form)) => {
                                     this.put_document(app, &Draft::Document(form));
@@ -2002,6 +2003,9 @@ impl Controller {
                                     this.put_document(app, &Draft::Expense(form));
                                 }
                                 _ => {}
+                            }
+                            if let Some(screen) = screen {
+                                this.correction_on_form(CorrectionForm::Documents, screen);
                             }
                         });
                     }
@@ -2194,6 +2198,7 @@ impl Controller {
 
     /// Puts a new, empty document on the form: today, in the base currency, paid now, one line.
     fn new_document(&self, app: &AppWindow) {
+        self.correction_left_form(CorrectionForm::Documents);
         let base = self.base_currency().map(|base| base.code()).unwrap_or("");
         self.lock().documents.rate.invalidate();
         let documents = app.global::<Documents>();

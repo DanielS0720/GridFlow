@@ -365,3 +365,92 @@ fn correct_a_long_sale_from_a_closed_period_with_the_actions_in_view() {
         controller.shutdown();
     });
 }
+
+#[test]
+fn an_unposted_correction_blocks_the_next_one_until_it_is_recorded_or_cleared() {
+    on_ui_thread(|| {
+        let books = books();
+        let app = AppWindow::new().unwrap();
+        app.show().unwrap();
+        app.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        let prefs = Prefs {
+            mode: Some(Mode::Local {
+                database: books.paths.default_database(),
+            }),
+            ..Prefs::default()
+        };
+        let controller = gridflow_desktop::controller::Controller::install(
+            &app,
+            books.bridge.clone(),
+            books.paths.clone(),
+            prefs,
+            Some(Arc::new(MemoryStore::new())),
+        );
+        wait_for(&app, StartupScreen::Login);
+        fill(&app, "User name", "daniel");
+        fill(&app, "Password", "correct horse battery");
+        press(&app, "Sign in");
+        wait_for(&app, StartupScreen::Ready);
+
+        press(&app, "Operations");
+        wait_until(&app, |app| {
+            app.global::<Operations>().get_rows().row_count() == 4
+        });
+        let operations = app.global::<Operations>();
+        operations.invoke_select_row(row_dated(&app, "2026-04-20"));
+        wait_until(&app, |app| {
+            let operations = app.global::<Operations>();
+            operations.get_has_detail() && operations.get_kind() == "owner_contribution"
+        });
+        assert_eq!(operations.get_pending_correction(), "");
+        press(&app, "Correct");
+        press(&app, "Cancel and open the form");
+        wait_until(&app, |app| {
+            app.get_current_screen() == "settlements"
+                && app.global::<Settlements>().get_memo() == "Aporte"
+        });
+        let settlements = app.global::<Settlements>();
+        settlements.set_memo("Aporte corregido".into());
+
+        press(&app, "Operations");
+        wait_until(&app, |app| {
+            app.global::<Operations>().get_rows().row_count() == 5
+        });
+        operations.invoke_select_row(row_dated(&app, "2026-04-15"));
+        wait_until(&app, |app| {
+            let operations = app.global::<Operations>();
+            operations.get_has_detail() && operations.get_kind() == "sale"
+        });
+        assert_eq!(operations.get_pending_correction(), "settlements");
+        assert_eq!(
+            find(&app, AccessibleRole::Button, "Correct").accessible_enabled(),
+            Some(false)
+        );
+        operations.invoke_ask("correct".into());
+        assert_eq!(operations.get_confirming(), "");
+        in_view(&app, "Go to the corrected form");
+
+        press(&app, "Go to the corrected form");
+        wait_until(&app, |app| app.get_current_screen() == "settlements");
+        assert_eq!(settlements.get_memo(), "Aporte corregido");
+        assert_eq!(settlements.get_mode(), "owner_contribution");
+        press(&app, "Clear");
+        assert_eq!(settlements.get_memo(), "");
+
+        press(&app, "Operations");
+        wait_until(&app, |app| {
+            app.global::<Operations>().get_rows().row_count() == 5
+        });
+        operations.invoke_select_row(row_dated(&app, "2026-04-15"));
+        wait_until(&app, |app| {
+            let operations = app.global::<Operations>();
+            operations.get_has_detail() && operations.get_kind() == "sale"
+        });
+        assert_eq!(operations.get_pending_correction(), "");
+        press(&app, "Correct");
+        assert_eq!(operations.get_confirming(), "correct");
+
+        controller.shutdown();
+    });
+}

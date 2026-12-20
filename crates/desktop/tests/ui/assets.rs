@@ -418,3 +418,58 @@ fn foreign_asset_and_opening_rates_suggest_the_fix() {
         controller.shutdown();
     });
 }
+
+#[test]
+fn an_opening_rate_typed_then_cleared_is_never_filled_by_a_suggestion() {
+    on_ui_thread(|| {
+        let books = books(false);
+        let url = fix_stub(&books);
+        let (app, controller) = signed_in_with(&books, Some(url));
+
+        press(&app, "Opening balances");
+        wait_until(&app, |app| {
+            app.global::<OpeningWizard>()
+                .get_currency_names()
+                .row_count()
+                == 11
+        });
+        let wizard = app.global::<OpeningWizard>();
+        wizard.invoke_go(2);
+        wizard.invoke_choose_line("items".into(), 0, "currency".into(), 1);
+        wait_until(&app, |app| {
+            app.global::<OpeningWizard>()
+                .get_items()
+                .row_data(0)
+                .unwrap()
+                .rate
+                == "17.123400"
+        });
+        wizard.invoke_edit_line("items".into(), 0, "rate".into(), "18.00".into());
+        wizard.invoke_edit_line("items".into(), 0, "rate".into(), "".into());
+
+        wizard.invoke_add_line("items".into());
+        wizard.invoke_choose_line("items".into(), 1, "currency".into(), 1);
+        wait_until(&app, |app| {
+            app.global::<OpeningWizard>()
+                .get_items()
+                .row_data(1)
+                .unwrap()
+                .rate
+                == "17.123400"
+        });
+        assert_eq!(wizard.get_items().row_data(0).unwrap().rate, "");
+
+        wizard.set_date("2026-02-28".into());
+        wizard.invoke_edited("date".into());
+        wait_until(&app, |app| {
+            app.global::<OpeningWizard>()
+                .get_items()
+                .row_data(0)
+                .unwrap()
+                .rate
+                == "17.123400"
+        });
+
+        controller.shutdown();
+    });
+}
