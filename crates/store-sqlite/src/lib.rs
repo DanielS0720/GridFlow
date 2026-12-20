@@ -50,6 +50,14 @@ const DATE_FORMAT: &str = gridflow_store::transfer::DATE_TEXT_FORMAT;
 /// The fixed width only holds for four-digit years.
 const MAX_YEAR: i32 = 9999;
 
+/// The desktop app's local mode has one user: two connections (one can write while the other
+/// reads) are enough. Measured in Phase 4, Task 33 (D9): with the page cache below, about 1 MB
+/// less idle memory than sqlx's default of 10 connections, and less after heavy use.
+const LOCAL_MAX_CONNECTIONS: u32 = 2;
+/// SQLite's page cache per connection in local mode, in KiB as `PRAGMA cache_size` takes it (a
+/// negative number); SQLite's default is 2 000 KiB.
+const LOCAL_CACHE_SIZE: &str = "-512";
+
 /// The SQLite implementation of [`Store`].
 #[derive(Debug, Clone)]
 pub struct SqliteStore {
@@ -65,7 +73,7 @@ impl SqliteStore {
     /// with [`StoreError::Conflict`]`("database_too_new")` before anything is written to it.
     pub async fn connect(url: &str) -> Result<SqliteStore, StoreError> {
         let options = SqliteConnectOptions::from_str(url).map_err(backend)?;
-        SqliteStore::open(options, true).await
+        SqliteStore::open(options, true, false).await
     }
 
     /// Opens the database file at `url` as [`SqliteStore::connect`] does, but never creates it:
@@ -73,15 +81,16 @@ impl SqliteStore {
     /// such as a password reset, that must act on an existing database only.
     pub async fn connect_existing(url: &str) -> Result<SqliteStore, StoreError> {
         let options = SqliteConnectOptions::from_str(url).map_err(backend)?;
-        SqliteStore::open(options, false).await
+        SqliteStore::open(options, false, false).await
     }
 
     /// Opens (creating it if missing) the database file at `path` exactly as
     /// [`SqliteStore::connect`] does, with the same pragmas, pre-migration backup, migrations and
     /// refusal of a newer database. The path is never written into a URL, so spaces, accents and
-    /// `?` or `#` in it are safe. For the desktop app's local mode.
+    /// `?` or `#` in it are safe. For the desktop app's local mode, so with a smaller pool and
+    /// page cache ([`LOCAL_MAX_CONNECTIONS`], [`LOCAL_CACHE_SIZE`]).
     pub async fn open_file(path: &Path) -> Result<SqliteStore, StoreError> {
-        SqliteStore::open(SqliteConnectOptions::new().filename(path), true).await
+        SqliteStore::open(SqliteConnectOptions::new().filename(path), true, true).await
     }
 
     /// Opens the existing database file at `path` read-only, with foreign keys on: no migration
@@ -100,7 +109,11 @@ impl SqliteStore {
         Ok(SqliteStore { pool })
     }
 
-    async fn open(options: SqliteConnectOptions, create: bool) -> Result<SqliteStore, StoreError> {
+    async fn open(
+        options: SqliteConnectOptions,
+        create: bool,
+        local: bool,
+    ) -> Result<SqliteStore, StoreError> {
         let filename = options.get_filename().to_owned();
         if filename.is_file() {
             // Before any write pragma: switching a rollback-mode file to WAL already rewrites
@@ -109,10 +122,13 @@ impl SqliteStore {
         } else if !create {
             return Err(StoreError::NotFound);
         }
-        let pool = SqlitePoolOptions::new()
-            .connect_with(file_options(options, Access::Write { create }))
-            .await
-            .map_err(backend)?;
+        let mut options = file_options(options, Access::Write { create });
+        let mut pool = SqlitePoolOptions::new();
+        if local {
+            options = options.pragma("cache_size", LOCAL_CACHE_SIZE);
+            pool = pool.max_connections(LOCAL_MAX_CONNECTIONS);
+        }
+        let pool = pool.connect_with(options).await.map_err(backend)?;
         let prepared = async {
             backup::backup_before_migrating(&pool, &filename).await?;
             migrate(&pool).await
@@ -1615,5 +1631,37 @@ impl Store for SqliteStore {
 
     async fn backup_to(&self, target: &Path) -> Result<(), StoreError> {
         backup::vacuum_into(&self.pool, target).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn cache_size(store: &SqliteStore) -> i64 {
+        sqlx::query_scalar("PRAGMA cache_size")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_local_file_keeps_a_small_pool_and_page_cache() {
+        let dir = std::env::temp_dir().join(format!("gridflow-local-pool-{}", Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let local = SqliteStore::open_file(&dir.join("local.db")).await.unwrap();
+        assert_eq!(local.pool.options().get_max_connections(), 2);
+        assert_eq!(cache_size(&local).await, -512);
+        local.close().await;
+
+        let url = format!(
+            "sqlite://{}",
+            dir.join("server.db").to_string_lossy().replace('\\', "/")
+        );
+        let server = SqliteStore::connect(&url).await.unwrap();
+        assert_eq!(server.pool.options().get_max_connections(), 10);
+        assert_eq!(cache_size(&server).await, -2000);
+        server.close().await;
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

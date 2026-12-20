@@ -88,6 +88,13 @@ impl std::fmt::Display for RunError {
 
 impl std::error::Error for RunError {}
 
+static FRAMES_OBSERVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether [`run`] is told when a frame was drawn (FemtoVG is; the software renderer is not).
+pub(crate) fn frames_observed() -> bool {
+    FRAMES_OBSERVED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Shows `app` and runs the event loop until the window closes.
 pub fn run(app: &AppWindow) -> Result<(), RunError> {
     use slint::ComponentHandle;
@@ -105,10 +112,14 @@ pub fn run(app: &AppWindow) -> Result<(), RunError> {
         ) {
             seen.set(true);
         }
+        if matches!(state, slint::RenderingState::AfterRendering) {
+            controller::dashboard::frame_rendered();
+        }
     });
     if notifier.is_err() {
         rendered.set(true);
     }
+    FRAMES_OBSERVED.store(notifier.is_ok(), std::sync::atomic::Ordering::Relaxed);
     app.run().map_err(|error| RunError {
         error,
         rendered: rendered.get(),

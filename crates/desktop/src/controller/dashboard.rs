@@ -3,7 +3,9 @@
 //! widget's size and redrawn (debounced) when it changes, with the hover text of what lies under
 //! the pointer.
 
+use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use chrono::{Datelike, NaiveDate};
@@ -22,6 +24,38 @@ use crate::{AppWindow, BandItem, Dashboard, KpiCard, LabelItem, MemberRow, NodeI
 
 /// How long the Sankey waits after the last size change before it is laid out again.
 pub const RESIZE_DEBOUNCE: Duration = Duration::from_millis(100);
+
+/// With `GRIDFLOW_TRACE_TIMING=1`, the dashboard prints to stderr how long it took from opening
+/// the screen to the first frame with the Sankey (`dashboard_ready_ms=<n>`) and from the last
+/// size change to the first frame with the Sankey laid out again (`dashboard_resize_ms=<n>`).
+pub const TRACE_TIMING_ENV: &str = "GRIDFLOW_TRACE_TIMING";
+
+fn trace_timing() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var(TRACE_TIMING_ENV).is_ok_and(|value| value.trim() == "1"))
+}
+
+thread_local! {
+    /// The timing that the next frame completes: its name and when it started (UI thread).
+    static PENDING_FRAME: Cell<Option<(&'static str, Instant)>> = const { Cell::new(None) };
+}
+
+/// A frame was drawn: prints the timing it completes, if any (see [`TRACE_TIMING_ENV`]).
+pub(crate) fn frame_rendered() {
+    if let Some((name, started)) = PENDING_FRAME.take() {
+        eprintln!("{name}={}", started.elapsed().as_millis());
+    }
+}
+
+/// The Sankey is on screen: the timing `name` that began at `started` ends with the next frame,
+/// or now when the renderer does not report frames (the software renderer).
+fn trace_frame(name: &'static str, started: Instant) {
+    if crate::frames_observed() {
+        PENDING_FRAME.set(Some((name, started)));
+    } else {
+        eprintln!("{name}={}", started.elapsed().as_millis());
+    }
+}
 
 /// A KPI card, ready to print.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,6 +197,10 @@ pub(super) struct DashboardData {
     /// The size of the Sankey widget, in whole pixels.
     size: (u32, u32),
     scene: Option<SankeyScene>,
+    /// With [`TRACE_TIMING_ENV`]: when the screen was opened, until its Sankey is on screen.
+    opened_at: Option<Instant>,
+    /// With [`TRACE_TIMING_ENV`]: the last size change, until the Sankey is laid out again.
+    resized_at: Option<Instant>,
 }
 
 fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
@@ -253,6 +291,9 @@ impl Controller {
         let this = self.clone();
         dashboard.on_resized(move |width, height| {
             let size = (whole_px(width), whole_px(height));
+            if trace_timing() {
+                this.lock().dashboard.resized_at = Some(Instant::now());
+            }
             let this = this.clone();
             timer.start(slint::TimerMode::SingleShot, RESIZE_DEBOUNCE, move || {
                 this.resize_dashboard(size);
@@ -266,7 +307,13 @@ impl Controller {
         if Screen::from_key(key) != Some(Screen::Dashboard) {
             return;
         }
-        self.lock().dashboard.shown = true;
+        {
+            let mut inner = self.lock();
+            inner.dashboard.shown = true;
+            if trace_timing() {
+                inner.dashboard.opened_at = Some(Instant::now());
+            }
+        }
         self.load_dashboard();
     }
 
@@ -387,6 +434,7 @@ impl Controller {
         {
             let mut inner = self.lock();
             if inner.dashboard.size == size {
+                inner.dashboard.resized_at = None;
                 return;
             }
             inner.dashboard.size = size;
@@ -426,6 +474,20 @@ impl Controller {
         tracing::debug!(elapsed = ?started.elapsed(), "Sankey scene built");
         app.global::<Dashboard>().set_message(message.into());
         self.render_scene(app);
+        if trace_timing() {
+            let mut inner = self.lock();
+            let data = &mut inner.dashboard;
+            if data.scene.is_some() {
+                let opened = data.opened_at.take();
+                let resized = data.resized_at.take();
+                drop(inner);
+                match (opened, resized) {
+                    (Some(opened), _) => trace_frame("dashboard_ready_ms", opened),
+                    (None, Some(resized)) => trace_frame("dashboard_resize_ms", resized),
+                    (None, None) => {}
+                }
+            }
+        }
     }
 
     /// Puts the scene (or nothing) on screen and hides the tooltip.
@@ -475,5 +537,26 @@ impl Controller {
             dashboard.set_tooltip_y(y);
             dashboard.set_tooltip_visible(true);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pending_timing_ends_with_the_next_frame_only() {
+        PENDING_FRAME.set(Some(("dashboard_ready_ms", Instant::now())));
+        frame_rendered();
+        assert!(PENDING_FRAME.take().is_none());
+        frame_rendered();
+        assert!(PENDING_FRAME.take().is_none());
+    }
+
+    #[test]
+    fn without_frame_reports_a_timing_ends_at_once() {
+        assert!(!crate::frames_observed());
+        trace_frame("dashboard_resize_ms", Instant::now());
+        assert!(PENDING_FRAME.take().is_none());
     }
 }
