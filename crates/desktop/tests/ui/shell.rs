@@ -576,10 +576,10 @@ fn users_footer_and_my_account_panel_fit_the_smallest_window() {
         find(
             &app,
             AccessibleRole::Checkbox,
-            "Graphics compatibility mode",
+            "GPU acceleration (graphics card)",
         )
         .invoke_accessible_default_action();
-        assert!(Prefs::load(&books.paths).software_renderer);
+        assert!(Prefs::load(&books.paths).gpu_renderer);
         assert!(store.get(&key).unwrap().is_some());
         in_view(&app, "Close and sign out");
         press(&app, "Close and sign out");

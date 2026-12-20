@@ -12,26 +12,32 @@ pub mod prefs;
 pub mod sankey_view;
 pub mod secrets;
 
-/// The environment variable that forces the software renderer (`GRIDFLOW_RENDERER=software`).
+/// The environment variable that forces a renderer: `GRIDFLOW_RENDERER=software` or `=femtovg`.
 pub const RENDERER_ENV: &str = "GRIDFLOW_RENDERER";
 
-/// Which renderer draws the window (owner decision D1-A).
+/// Which renderer draws the window (owner decisions D1-A and D9-A).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RendererChoice {
-    /// FemtoVG over OpenGL, and the software renderer when OpenGL is missing.
+    /// FemtoVG over OpenGL ("GPU acceleration"), and the software renderer when OpenGL is
+    /// missing.
     FemtoVgThenSoftware,
-    /// The software renderer only ("graphics compatibility mode").
+    /// The software renderer: the default.
     Software,
 }
 
-/// The renderer to use: the software one when the user chose the compatibility mode in the
-/// preferences or `GRIDFLOW_RENDERER=software` is set, FemtoVG with a fallback otherwise.
-pub fn renderer_choice(software_pref: bool, env: Option<&str>) -> RendererChoice {
-    let env_software = env.is_some_and(|value| value.trim().eq_ignore_ascii_case("software"));
-    if software_pref || env_software {
+/// The renderer to use. `GRIDFLOW_RENDERER=software` or `=femtovg` wins; otherwise FemtoVG (with
+/// its fallback) when the user turned GPU acceleration on in the preferences, and the software
+/// renderer by default. The owner chose software by default (D9-A, 2026-12-19): idle memory with
+/// the dashboard open measured 46 MB (Windows) and 60 MB (Linux), against 105 to 184 MB with
+/// FemtoVG, most of it the OpenGL driver's (Task 33).
+pub fn renderer_choice(gpu_pref: bool, env: Option<&str>) -> RendererChoice {
+    let env = env.map(str::trim);
+    if env.is_some_and(|value| value.eq_ignore_ascii_case("software")) {
         RendererChoice::Software
-    } else {
+    } else if env.is_some_and(|value| value.eq_ignore_ascii_case("femtovg")) || gpu_pref {
         RendererChoice::FemtoVgThenSoftware
+    } else {
+        RendererChoice::Software
     }
 }
 
@@ -132,30 +138,25 @@ mod tests {
 
     #[test]
     fn renderer_choice_rules() {
+        use RendererChoice::{FemtoVgThenSoftware as Gpu, Software};
+        assert_eq!(renderer_choice(false, None), Software);
+        assert_eq!(renderer_choice(true, None), Gpu);
+        assert_eq!(renderer_choice(false, Some("")), Software);
+        assert_eq!(renderer_choice(true, Some("")), Gpu);
+        assert_eq!(renderer_choice(false, Some("femtovg")), Gpu);
+        assert_eq!(renderer_choice(false, Some(" FemtoVG ")), Gpu);
+        assert_eq!(renderer_choice(true, Some("software")), Software);
+        assert_eq!(renderer_choice(true, Some(" Software ")), Software);
+        assert_eq!(renderer_choice(false, Some("vulkan")), Software);
+    }
+
+    #[test]
+    fn default_prefs_draw_with_the_software_renderer() {
+        let prefs = crate::prefs::Prefs::default();
+        assert!(!prefs.gpu_renderer);
         assert_eq!(
-            renderer_choice(false, None),
-            RendererChoice::FemtoVgThenSoftware
-        );
-        assert_eq!(renderer_choice(true, None), RendererChoice::Software);
-        assert_eq!(
-            renderer_choice(false, Some("software")),
+            renderer_choice(prefs.gpu_renderer, None),
             RendererChoice::Software
-        );
-        assert_eq!(
-            renderer_choice(false, Some(" Software ")),
-            RendererChoice::Software
-        );
-        assert_eq!(
-            renderer_choice(true, Some("femtovg")),
-            RendererChoice::Software
-        );
-        assert_eq!(
-            renderer_choice(false, Some("femtovg")),
-            RendererChoice::FemtoVgThenSoftware
-        );
-        assert_eq!(
-            renderer_choice(false, Some("")),
-            RendererChoice::FemtoVgThenSoftware
         );
     }
 }

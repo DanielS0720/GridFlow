@@ -155,14 +155,15 @@ Memoria en reposo (RSS) con el tablero abierto, una base de un año de una ferre
 | Windows, software | 47 MB | 46 MB | ✅ |
 | Linux (Xvfb, llvmpipe), FemtoVG | 187 MB | 184 MB | ❌ |
 | Linux (Xvfb), software | 60 MB | 60 MB | ✅ |
+| **Predeterminado desde D9-A: software** (Windows / Linux) | — | **46 MB / 60 MB** | ✅ |
 
-Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché cada una (antes 10 y 2 MB): unos 1–2 MB. Probado y descartado: quitar Inter Medium (0 MB), `mimalloc` (+10 a +35 MB). Las curvas del Sankey en pantalla coinciden con el PNG de la API (FemtoVG y software); solo cambia el suavizado de algunas letras y bordes de 1 px. El tablero tarda unos 120 ms del clic al primer cuadro con el Sankey y 100 ms en redibujarse tras cambiar el tamaño (casi todo es la espera de 100 ms). **Punto de paro:** FemtoVG pasa de 150 MB en Linux con llvmpipe y en el primer arranque en Windows; la decisión es del dueño (ver "Decisiones pendientes").
+Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché cada una (antes 10 y 2 MB): unos 1–2 MB. Probado y descartado: quitar Inter Medium (0 MB), `mimalloc` (+10 a +35 MB). Las curvas del Sankey en pantalla coinciden con el PNG de la API (FemtoVG y software); solo cambia el suavizado de algunas letras y bordes de 1 px. El tablero tarda unos 120 ms del clic al primer cuadro con el Sankey y 100 ms en redibujarse tras cambiar el tamaño (casi todo es la espera de 100 ms). FemtoVG pasaba de 150 MB en Linux con llvmpipe y en el primer arranque en Windows, así que **el dueño decidió (D9-A, 2026-12-19) que el renderer por software sea el predeterminado**; FemtoVG queda como opción en Mi cuenta.
 
 ## Decisiones pendientes del dueño
 
 | Tema | Por qué importa | Cuándo decidir |
 |------|-----------------|----------------|
-| Memoria de la app con FemtoVG (D9, T33) | Con el tablero abierto la app usa 46 MB (software) o 105 MB (FemtoVG) en Windows, pero FemtoVG llega a 167 MB en el primer arranque tras instalar o actualizar y a 184 MB en Linux sin tarjeta de video (llvmpipe); casi todo es memoria del driver de OpenGL, no de GridFlow. Opciones: aceptar la medida, usar el renderer por software por defecto (o cuando el OpenGL sea llvmpipe), o subir la meta | Antes de cerrar la Fase 4 (T34) |
+| ~~Memoria de la app con FemtoVG (D9, T33)~~ | **Decidido 2026-12-19 (D9-A):** la app dibuja con el procesador (renderer por software) por defecto en todos los sistemas: 46 MB en Windows y 60 MB en Linux en reposo con el tablero abierto. FemtoVG queda como opción "Aceleración por GPU (tarjeta de video)" en Mi cuenta (105–184 MB) | Hecho en la Fase 4 (T33) |
 | ~~Límite de intentos de login~~ | **Decidido (2A):** por IP y por usuario, con bloqueo temporal y respuesta 429 | Se implementa antes del modo servidor (Fase 6) |
 | ~~Documentación `/docs` sin internet~~ | **Decidido (D8-B):** Swagger UI con sus archivos incluidos en el programa, en lugar de Scalar con su CDN; cambia el aspecto de `/docs` | Hecho en la Fase 4 (T5) |
 | ~~Checks obligatorios en `develop`~~ | **Decidido:** `lint` y `test-linux` obligatorios; Windows y macOS corren sin bloquear; el dueño puede saltar la regla (fallback Docker) | Activo desde 2026-12-17 |

@@ -40,6 +40,8 @@ El *renderer* es la pieza que convierte la interfaz en píxeles. Algunos usan la
 
 **Decisión del dueño: A** (FemtoVG y, si falla, software).
 
+**Cambio del dueño 2026-12-19 (D9-A, tras la Tarea 33):** el renderer por software es el predeterminado en todos los sistemas y FemtoVG pasa a ser opcional ("Aceleración por GPU (tarjeta de video)" en Mi cuenta, apagada por defecto; si falla, sigue el cambio automático a software). Motivo medido: con FemtoVG la app pasaba de 150 MB (167 MB en el primer arranque en Windows, 184 MB en Linux con llvmpipe); con software usa 46 MB (Windows) y 60 MB (Linux) con las mismas curvas. Ver §18 punto 37 del diseño.
+
 ### D2 · Cómo habla la app con la API (Tareas 7 y 11–13)
 
 La app manda y recibe JSON. Hay que decidir quién escribe ese código y cómo se mantiene igual a la API.
@@ -177,6 +179,8 @@ Hoy la página `/docs` (la documentación interactiva de la API) descarga su có
 **Recomendación: B**, medida en Windows y en Linux. Generar un PDF sube la memoria un momento; la meta se mide en reposo.
 
 **Decisión del dueño: B** (≤ 150 MB en reposo). Comentario del dueño: optimizar lo más posible para intentar quedar por debajo; 150 MB sigue siendo el límite para detenerse y reportar (Tarea 33).
+
+**Resultado y decisión del dueño 2026-12-19 (D9-A):** la Tarea 33 se detuvo porque FemtoVG pasaba de 150 MB; el dueño eligió dibujar con el procesador por defecto (ver D1). Memoria en reposo con el predeterminado: 46 MB en Windows y 60 MB en Linux.
 
 ### Decisiones del agente (puedes vetarlas)
 
@@ -970,6 +974,7 @@ Each screen task: a controller with plain Rust view data and form types, its `.s
 - [x] **Step 4:** Screenshot the dashboard Sankey at 1200 × 600 and put it next to `sankey.png` of the same month in the PR; note any visible difference in curves or text (D1).
 - [x] **Step 5:** Record the before and after numbers in the ROADMAP. 150 MB idle (D9-B) is still the stop line: if idle RSS after the reductions exceeds it on either system, or the curves differ visibly, stop and report to the owner with the measurements and the breakdown of Step 2.
 - [x] **Step 6:** Commit `perf(desktop): measure and reduce memory against the d9 target`.
+- As built: `examples/seed_demo.rs` and `examples/measure_idle.rs` (dev-only driver: signs in and opens the dashboard through the controller, `--stage`, `--sankey-size`, `--screenshot` in debug builds); `scripts/measure-desktop.{sh,ps1}`; `GRIDFLOW_TRACE_TIMING=1` prints `dashboard_ready_ms` and `dashboard_resize_ms`. Kept reduction: the local mode's SQLite pool has 2 connections with a 512 KiB page cache (`SqliteStore::open_file`); Inter Medium removal and `mimalloc` were measured and rejected. Idle with the dashboard open: FemtoVG 105 MB on Windows (167 MB on the first launch of a new executable) and 184 MB on Linux with llvmpipe, which hit the stop line; software 46 MB (Windows) and 60 MB (Linux); curves match the API PNG on both renderers. **Owner decision D9-A (2026-12-19):** the software renderer is the default on every OS; `Prefs.software_renderer` became `Prefs.gpu_renderer` (false by default; an old `software_renderer` key is ignored), shown in Mi cuenta as "Aceleración por GPU (tarjeta de video)" and applied at the next start; `GRIDFLOW_RENDERER=femtovg|software` still overrides; FemtoVG keeps its fallback to software.
 
 ---
 

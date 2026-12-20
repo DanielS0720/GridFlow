@@ -2,7 +2,7 @@
 //!
 //! `measure_idle <dir> <password> [--stage start|login|dashboard] [--sankey-size WxH]
 //! [--screenshot <png>]` opens the app over `<dir>` (made by `seed_demo`) with the renderer
-//! `main` would pick (`GRIDFLOW_RENDERER=software` forces the software one), signs in as `demo`
+//! `main` would pick (`GRIDFLOW_RENDERER=femtovg|software` overrides it), signs in as `demo`
 //! through the controller, opens the dashboard as a click in the menu would, and then stays
 //! idle until the window is closed, so a script can sample its memory. It prints `pid=<n>` and
 //! `stage=<name>` lines to stdout as it goes; with `GRIDFLOW_TRACE_TIMING=1` the dashboard prints
@@ -112,7 +112,7 @@ fn main() -> ExitCode {
     };
     let prefs = Prefs::load(&paths);
     let env = std::env::var(RENDERER_ENV).ok();
-    if let Err(error) = select_backend(renderer_choice(prefs.software_renderer, env.as_deref())) {
+    if let Err(error) = select_backend(renderer_choice(prefs.gpu_renderer, env.as_deref())) {
         eprintln!("measure_idle: {error}");
         return ExitCode::FAILURE;
     }

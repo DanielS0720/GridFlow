@@ -1,5 +1,5 @@
 //! The "My account" panel (agent decision 18, spec §18 item 36), for every role: one's own
-//! sessions (see and close them), the app's preferences (language, graphics compatibility mode,
+//! sessions (see and close them), the app's preferences (language, GPU acceleration,
 //! change of mode) and the note that only an owner changes passwords (Q3). There is no password
 //! action here for any role; owners also get a pointer to the users screen. Every user's
 //! sessions are the owner's, in Settings (Task 32).
@@ -67,8 +67,8 @@ pub struct MyAccountView {
     pub sessions: Vec<SessionRow>,
     /// `es` or `en`: the language of the app.
     pub language: String,
-    /// The graphics compatibility mode is on (applied at the next start, D1).
-    pub software_renderer: bool,
+    /// GPU acceleration is on (applied at the next start, D1 and D9-A).
+    pub gpu_renderer: bool,
     /// "Only an owner changes passwords": shown to every role.
     pub show_password_note: bool,
     /// Owners only: a pointer to the users screen.
@@ -86,7 +86,7 @@ impl MyAccountView {
         MyAccountView {
             sessions,
             language,
-            software_renderer: prefs.software_renderer,
+            gpu_renderer: prefs.gpu_renderer,
             show_password_note: true,
             show_users_link: role == Role::Owner,
         }
@@ -199,7 +199,7 @@ impl Controller {
         let this = self.clone();
         panel.on_close_session(move |row| this.close_session_row(row));
         let this = self.clone();
-        panel.on_set_software_renderer(move |on| this.set_software_renderer(on));
+        panel.on_set_gpu_renderer(move |on| this.set_gpu_renderer(on));
         let this = self.clone();
         panel.on_change_mode(move || this.change_mode_from_panel());
         let this = self.clone();
@@ -288,7 +288,7 @@ impl Controller {
         self.with_window(|app| {
             let panel = app.global::<MyAccount>();
             panel.set_sessions(ModelRc::new(VecModel::from(items)));
-            panel.set_software_renderer(view.software_renderer);
+            panel.set_gpu_renderer(view.gpu_renderer);
             panel.set_show_password_note(view.show_password_note);
             panel.set_show_users_link(view.show_users_link);
             panel.set_loaded(true);
@@ -358,17 +358,17 @@ impl Controller {
         );
     }
 
-    /// Saves the graphics compatibility mode; it takes effect at the next start (D1).
-    fn set_software_renderer(&self, on: bool) {
+    /// Saves the GPU acceleration choice; it takes effect at the next start (D1, D9-A).
+    fn set_gpu_renderer(&self, on: bool) {
         // While busy (a change of mode saving the preferences), nothing else saves them.
         if self.window.upgrade().is_none_or(|app| app.get_busy()) {
             return;
         }
         let mut inner = self.lock();
-        if inner.prefs.software_renderer == on {
+        if inner.prefs.gpu_renderer == on {
             return;
         }
-        inner.prefs.software_renderer = on;
+        inner.prefs.gpu_renderer = on;
         let saved = inner.prefs.save(&self.paths);
         drop(inner);
         self.with_window(|app| {

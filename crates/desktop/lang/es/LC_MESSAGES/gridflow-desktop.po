@@ -2076,11 +2076,11 @@ msgstr "Preferencias"
 msgid "Language"
 msgstr "Idioma"
 
-msgid "Graphics compatibility mode"
-msgstr "Modo de compatibilidad gráfica"
+msgid "GPU acceleration (graphics card)"
+msgstr "Aceleración por GPU (tarjeta de video)"
 
-msgid "Draws the window without the graphics card's help. Turn it on if the window looks wrong or stays empty. It takes effect the next time GridFlow starts."
-msgstr "Dibuja la ventana sin ayuda de la tarjeta gráfica. Actívalo si la ventana se ve mal o se queda vacía. Se aplica la próxima vez que abras GridFlow."
+msgid "Draws the window with the graphics card. It uses more memory; it may help on very large screens. Try it if scrolling feels slow. It takes effect the next time GridFlow starts."
+msgstr "Dibuja la ventana con la tarjeta de video. Usa más memoria; puede ayudar en pantallas muy grandes. Pruébalo si el desplazamiento se siente lento. Se aplica la próxima vez que abras GridFlow."
 
 msgid "Saved. It takes effect the next time GridFlow starts."
 msgstr "Guardado. Se aplica la próxima vez que abras GridFlow."

@@ -64,8 +64,8 @@ impl AppPaths {
     /// not empty, the standard folders of the system otherwise.
     ///
     /// The standard folders are the per-computer ones (`AppData\Local` on Windows), not the
-    /// roaming ones: the database, its lock and the preferences (a database path, the graphics
-    /// compatibility switch) belong to one PC and must not travel with a roaming profile.
+    /// roaming ones: the database, its lock and the preferences (a database path, the GPU
+    /// acceleration switch) belong to one PC and must not travel with a roaming profile.
     pub fn from_os() -> Result<AppPaths, PathsError> {
         AppPaths::resolve(std::env::var_os(DATA_DIR_ENV))
     }
