@@ -987,7 +987,7 @@ Each screen task: a controller with plain Rust view data and form types, its `.s
 **Interfaces:**
 - Consumes: everything above.
 
-- [ ] **Step 1: Write the scenario UI test** (testing backend, embedded API on a temp dir, no comments). It runs these steps through the screens:
+- [x] **Step 1: Write the scenario UI test** (testing backend, embedded API on a temp dir, no comments). It runs these steps through the screens:
   1. First start in local mode, setup (MXN, Spanish), login.
   2. Create two products (one serial), a customer, a supplier and a bank account.
   3. A USD credit purchase with a typed rate; a cash sale; a credit sale; a partial collection.
@@ -998,10 +998,10 @@ Each screen task: a controller with plain Rust view data and form types, its `.s
   8. Cancel the shrinkage through "Corregir" and post the corrected one.
   9. Download a backup from "Respaldo y sesiones" with a `FakePicker` (the file starts with `SQLite format 3\0`).
   10. Log out; start again with the same `MemoryStore`: lands on the shell without the login screen.
-- [ ] **Step 2:** `cargo test --workspace` (PG URL set) → pass.
-- [ ] **Step 3:** Docker CI `docker compose -f docker-compose.ci.yml run --rm ci` → exit 0. Note in the PR the warm run time (under 15 minutes, target 10), the desktop tests' share of it, and the GitHub `lint` / `test-linux` / `test-desktop-os` times.
-- [ ] **Step 4:** READMEs (es/en): how to run the app (`cargo run -p gridflow-desktop --release`), local vs remote mode, where files live, the Linux packages, the D3-B behaviour without a secret store, "Made with Slint", Swagger UI at `/docs`; backups (the app button and `GET /api/v1/backup` for SQLite, `pg_dump` for PostgreSQL, owners only); moving from local to a server (`gridflow-api migrate-to-postgres --sqlite <file>` with `GRIDFLOW_TARGET_DATABASE_URL`, or the app action; the target must be an empty database, the SQLite file is left as it is, everyone signs in again); only owners change passwords and see every session. Check that the Task 8 and Task 10 README sections and these agree. ROADMAP: Phase 4 ✅ when merged.
-- [ ] **Step 5:** Commit `test(desktop): end-to-end scenario and phase 4 docs`.
+- [x] **Step 2:** `cargo test --workspace` (PG URL set) → pass.
+- [x] **Step 3:** Docker CI `docker compose -f docker-compose.ci.yml run --rm ci` → exit 0. Note in the PR the warm run time (under 15 minutes, target 10), the desktop tests' share of it, and the GitHub `lint` / `test-linux` / `test-desktop-os` times.
+- [x] **Step 4:** READMEs (es/en): how to run the app (`cargo run -p gridflow-desktop --release`), local vs remote mode, where files live, the Linux packages, the D3-B behaviour without a secret store, "Made with Slint", Swagger UI at `/docs`; backups (the app button and `GET /api/v1/backup` for SQLite, `pg_dump` for PostgreSQL, owners only); moving from local to a server (`gridflow-api migrate-to-postgres --sqlite <file>` with `GRIDFLOW_TARGET_DATABASE_URL`, or the app action; the target must be an empty database, the SQLite file is left as it is, everyone signs in again); only owners change passwords and see every session. Check that the Task 8 and Task 10 README sections and these agree. ROADMAP: Phase 4 ✅ when merged.
+- [x] **Step 5:** Commit `test(desktop): end-to-end scenario and phase 4 docs`.
 
 ---
 

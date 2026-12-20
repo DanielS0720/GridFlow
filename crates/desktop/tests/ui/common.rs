@@ -44,6 +44,7 @@ fn ui_thread() -> &'static mpsc::Sender<Job> {
 pub fn on_ui_thread<R: Send + 'static>(test: impl FnOnce() -> R + Send + 'static) -> R {
     let (sender, answer) = mpsc::channel();
     let job: Job = Box::new(move || {
+        gridflow_desktop::set_language("en");
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(test));
         let _ = sender.send(outcome);
     });

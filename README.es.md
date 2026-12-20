@@ -1,8 +1,31 @@
 # GridFlow
 
-GridFlow es una herramienta de contabilidad empresarial de código abierto que cubre ventas, compras, gastos, inventario, producción y activos fijos, con reportes de estilo corporativo. Está en construcción: la API REST de compra-venta y sus reportes ya funcionan (ver abajo), pero todavía no hay una app de escritorio utilizable, así que aún no está lista para el uso diario. Ejecuta las pruebas con `cargo test --workspace`.
+GridFlow es una herramienta de contabilidad empresarial de código abierto que cubre ventas, compras, gastos, inventario, producción y activos fijos, con reportes de estilo corporativo. Está en construcción: la app de escritorio y la API REST ya cubren la compra-venta, cobros y pagos, inventario, activos fijos y los reportes (ver abajo); faltan la producción y los instaladores. Ejecuta las pruebas con `cargo test --workspace`.
 
 Read in English: [README.md](README.md)
+
+## App de escritorio
+
+```sh
+cargo run -p gridflow-desktop --release
+```
+
+La app está en español y en inglés (en el primer arranque usa el idioma del sistema; se cambia cuando quieras desde el encabezado) y necesita una ventana de al menos 1280 × 720. En el primer arranque pregunta dónde están los libros:
+
+- **En esta computadora (modo local).** La app arranca su propia copia de la API dentro del mismo programa, escuchando solo en `127.0.0.1`, sobre un archivo SQLite; no hay que instalar ni dejar corriendo nada más. Configuras el negocio (nombre, moneda principal como MXN, idioma de las categorías iniciales) y su primer dueño, y desde ahí todo (ventas, compras, gastos, cobros y pagos, ajustes de inventario, activos fijos, el tablero con su diagrama de Sankey, los reportes y sus PDF) se hace desde la app, sin terminal. "Buscar…" abre otro archivo de base de datos.
+- **En un servidor (modo remoto).** Escribe la dirección de un `gridflow-api` en marcha. Debe usar `https://`, salvo que sea `localhost`, `127.0.0.1` o `::1`. Si el servidor no responde, o tiene una versión de GridFlow que no puede trabajar con esta app, se muestra un mensaje que lo dice y no se cambia nada.
+
+**Dónde se guardan los archivos.** La base local (`gridflow.db`) y las preferencias (`prefs.json`) viven en las carpetas estándar del sistema: `%LOCALAPPDATA%\GridFlow\` en Windows, `~/.local/share/gridflow/` y `~/.config/gridflow/` en Linux, y `~/Library/Application Support/GridFlow/` en macOS. Define `GRIDFLOW_DATA_DIR` para guardar ambas en una carpeta que elijas (una memoria USB, por ejemplo). La ventana **Acerca de** muestra las carpetas exactas. Solo una copia de la app puede usar una carpeta de datos a la vez.
+
+**Sesiones.** La app guarda tu sesión en el almacén seguro del sistema (Administrador de credenciales de Windows, Llavero de macOS o Secret Service de Linux), así que sigues dentro entre arranques hasta que cierres sesión o la sesión venza. En una computadora sin almacén seguro (por ejemplo, un Linux mínimo sin Secret Service) la sesión **no se guarda**: inicias sesión cada vez que abres la app, y la app lo avisa una vez. Nunca se escribe en un archivo simple ni "cifrado" junto a la app.
+
+**Usuarios, contraseñas y sesiones.** Solo un dueño cambia contraseñas, incluida la suya, en **Usuarios**; un capturista o un lector que necesite una contraseña nueva se la pide a un dueño. Todos los roles tienen en el encabezado el panel **Mi cuenta**, con sus propias sesiones (verlas y cerrarlas) y las preferencias de la app. Un dueño además ve y cierra las sesiones de todos los usuarios, y hace respaldos, en **Configuración → Respaldo y sesiones**. Si ningún dueño puede iniciar sesión, consulta [Olvidé la contraseña del dueño](#olvidé-la-contraseña-del-dueño).
+
+**Cómo dibuja.** La app dibuja con el procesador (el renderer por software de Slint) por defecto, lo que mantiene baja su memoria: unos 46 MB en Windows y 60 MB en Linux en reposo con el tablero abierto. **Mi cuenta → Aceleración por GPU (tarjeta de video)** cambia a FemtoVG sobre OpenGL desde el siguiente arranque; usa más memoria y puede ayudar en pantallas muy grandes o si el desplazamiento se siente lento. Si OpenGL falla, la app vuelve sola al renderer por software. `GRIDFLOW_RENDERER=software` o `GRIDFLOW_RENDERER=femtovg` manda sobre la preferencia.
+
+**Paquetes de Linux.** Para compilar la app en Debian o Ubuntu hacen falta `pkg-config` y `libfontconfig1-dev` (`scripts/linux-deps.sh` los instala). Al ejecutarse, la app carga las bibliotecas de pantalla (X11 o Wayland, xkbcommon, y OpenGL solo con la aceleración por GPU) que cualquier escritorio ya tiene, y un Secret Service (GNOME Keyring o KWallet) para recordar la sesión.
+
+La app está **hecha con Slint** ("Made with Slint"): consulta la ventana **Acerca de** y [Licencias de terceros](#licencias-de-terceros).
 
 ## Ejecutar la API en local
 
@@ -10,7 +33,7 @@ Read in English: [README.md](README.md)
 cargo run -p gridflow-api
 ```
 
-Después abre <http://127.0.0.1:8080/docs> para ver la documentación interactiva de la API. Por defecto la API guarda sus datos en `gridflow.db` (SQLite) dentro del directorio actual; define `GRIDFLOW_DATABASE_URL` con una URL `postgres://` para usar PostgreSQL y `GRIDFLOW_BIND` para cambiar la dirección.
+Después abre <http://127.0.0.1:8080/docs> para ver la documentación interactiva de la API (Swagger UI, incluida en el programa, así que funciona sin internet). Por defecto la API guarda sus datos en `gridflow.db` (SQLite) dentro del directorio actual; define `GRIDFLOW_DATABASE_URL` con una URL `postgres://` para usar PostgreSQL y `GRIDFLOW_BIND` para cambiar la dirección.
 
 ## Qué puede hacer la API hoy (Fase 3)
 
@@ -31,7 +54,7 @@ El inventario se valúa PEPS, o por unidad identificada en los productos con nú
 
 La prueba del escenario de la ferretería (`crates/api/tests/scenario_hardware_store.rs`) recorre un mes de un negocio así por la API HTTP, en ambos motores, y comprueba que el libro coincida con las cuentas por cobrar, las cuentas por pagar, el inventario y los saldos de dinero. La prueba del escenario de un trimestre (`crates/api/tests/scenario_quarter_reports.rs`) recorre un trimestre, cierra enero, cancela en febrero una venta de enero, y comprueba que cada reporte coincida con el libro al centavo y que los reportes del mes cerrado no cambien.
 
-Todavía no existe: una app de escritorio utilizable (Fase 4), producción (Fase 5) e instaladores (Fase 6). Aún no hay límite de intentos de inicio de sesión (está planeado antes del modo servidor), así que mantén la API en una red de confianza.
+Todavía no existe: producción (Fase 5) e instaladores (Fase 6). Aún no hay límite de intentos de inicio de sesión (está planeado antes del modo servidor), así que mantén la API en una red de confianza.
 
 ## Reportes
 
@@ -70,7 +93,7 @@ Los reportes se calculan desde el libro en cada petición y nunca se guardan en 
 
 ## Respaldos
 
-**SQLite.** Un dueño puede descargar una copia completa de la base de datos cuando quiera: el botón de respaldo de la app de escritorio pregunta dónde guardarla, y la API entrega el mismo archivo en `GET /api/v1/backup` (`?lang=es|en` elige el idioma del nombre del archivo, que por omisión es el idioma de los reportes). La copia se llama `gridflow-respaldo-AAAA-MM-DD.db` / `gridflow-backup-AAAA-MM-DD.db`, es una sola foto consistente aunque otros usuarios sigan registrando operaciones, y GridFlow la abre tal cual: para restaurarla, detén el servidor y apunta `GRIDFLOW_DATABASE_URL` al archivo (o cópialo sobre el anterior). Solo los dueños pueden descargarla (los demás reciben `403 forbidden`), porque contiene todos los registros, incluidos los nombres de usuario y los hashes de las contraseñas: guárdala en un lugar seguro. El servidor la escribe en una carpeta temporal privada, la envía y la borra en seguida; nunca se guarda en caché.
+**SQLite.** Un dueño puede descargar una copia completa de la base de datos cuando quiera: el botón **Configuración → Respaldo y sesiones → Hacer un respaldo…** de la app de escritorio pregunta dónde guardarla, y la API entrega el mismo archivo en `GET /api/v1/backup` (`?lang=es|en` elige el idioma del nombre del archivo, que por omisión es el idioma de los reportes). La copia se llama `gridflow-respaldo-AAAA-MM-DD.db` / `gridflow-backup-AAAA-MM-DD.db`, es una sola foto consistente aunque otros usuarios sigan registrando operaciones, y GridFlow la abre tal cual: para restaurarla, detén el servidor y apunta `GRIDFLOW_DATABASE_URL` al archivo (o cópialo sobre el anterior). Solo los dueños pueden descargarla (los demás reciben `403 forbidden`), porque contiene todos los registros, incluidos los nombres de usuario y los hashes de las contraseñas: guárdala en un lugar seguro. El servidor la escribe en una carpeta temporal privada, la envía y la borra en seguida; nunca se guarda en caché.
 
 ```sh
 curl -fH "Authorization: Bearer $TOKEN" -o gridflow-respaldo.db http://127.0.0.1:8080/api/v1/backup
@@ -80,7 +103,7 @@ curl -fH "Authorization: Bearer $TOKEN" -o gridflow-respaldo.db http://127.0.0.1
 
 ## Pasar de local a un servidor
 
-Un negocio que empezó en un archivo SQLite (la app de escritorio, o la API con la `GRIDFLOW_DATABASE_URL` por defecto) puede pasarse a un servidor PostgreSQL con un comando, ejecutado en la máquina que tiene el archivo:
+Un negocio que empezó en un archivo SQLite (la app de escritorio, o la API con la `GRIDFLOW_DATABASE_URL` por defecto) puede pasarse a un servidor PostgreSQL. En la app, en modo local, un dueño usa **Configuración → Respaldo y sesiones → Mudar a servidor (PostgreSQL)**: escribe la dirección de una base PostgreSQL vacía y presiona **Mudar al servidor**; la app muestra cada paso y ejecuta el mismo código que el comando (la dirección no se guarda). O ejecuta un comando en la máquina que tiene el archivo:
 
 ```sh
 GRIDFLOW_TARGET_DATABASE_URL=postgres://gridflow:secreto@db.ejemplo/gridflow \
@@ -108,7 +131,7 @@ cargo run -p gridflow-api -- reset-owner <usuario>
 
 Con un binario instalado el comando es `gridflow-api reset-owner <usuario>`. Pide la contraseña nueva dos veces, sin mostrarla, y solo acepta el usuario de un dueño que exista. La contraseña sigue las reglas de la API (de 10 a 128 caracteres). El dueño vuelve a estar activo si estaba inactivo y se cierran todas sus sesiones. La contraseña nunca es un argumento del comando, porque otros usuarios de la máquina podrían leerla en la lista de procesos. En un script, envíala por la entrada estándar: `printf '%s\n' "$NUEVA_CONTRASENA" | gridflow-api reset-owner <usuario>` lee la primera línea de la entrada estándar en lugar de preguntarla.
 
-El comando abre la base de datos de `GRIDFLOW_DATABASE_URL` como lo hace el servidor, así que primero aplica las migraciones pendientes (un archivo SQLite se copia a un respaldo antes), pero nunca crea una base de datos: un archivo SQLite que no existe se informa como `database not found at <url>` y no se crea, y una base de datos donde el negocio aún no está configurado también muestra su URL, así que revisa `GRIDFLOW_DATABASE_URL` antes de hacer la configuración inicial. Las contraseñas de la URL se ocultan en estos mensajes. Un dueño que todavía puede iniciar sesión no lo necesita: `PUT /api/v1/users/{id}/password` pone una contraseña nueva a cualquier usuario, dueños incluidos.
+El comando abre la base de datos de `GRIDFLOW_DATABASE_URL` como lo hace el servidor, así que primero aplica las migraciones pendientes (un archivo SQLite se copia a un respaldo antes), pero nunca crea una base de datos: un archivo SQLite que no existe se informa como `database not found at <url>` y no se crea, y una base de datos donde el negocio aún no está configurado también muestra su URL, así que revisa `GRIDFLOW_DATABASE_URL` antes de hacer la configuración inicial. Las contraseñas de la URL se ocultan en estos mensajes. Un dueño que todavía puede iniciar sesión no lo necesita: en la pantalla **Usuarios** de la app, o con `PUT /api/v1/users/{id}/password`, un dueño pone una contraseña nueva a cualquier usuario, dueños incluidos. Solo los dueños cambian contraseñas, incluida la suya; los demás roles se la piden a un dueño.
 
 ## Sugerencia de tipo de cambio (Banxico)
 
