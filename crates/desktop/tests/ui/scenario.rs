@@ -23,14 +23,6 @@ use super::dashboard::wait_until;
 const BUSINESS: &str = "Ferretería López";
 const PASSWORD: &str = "correct horse battery";
 
-struct English;
-
-impl Drop for English {
-    fn drop(&mut self) {
-        set_language("en");
-    }
-}
-
 fn start(
     bridge: &Arc<Bridge>,
     paths: &AppPaths,
@@ -155,7 +147,6 @@ fn count(bridge: &Bridge, controller: &Controller, status: OperationStatus) -> u
 #[test]
 fn first_start_to_backup_and_back() {
     on_ui_thread(|| {
-        let _english = English;
         let dir = TempDir::new().unwrap();
         let saved = TempDir::new().unwrap();
         let pdf = saved.path().join("estado.pdf");
