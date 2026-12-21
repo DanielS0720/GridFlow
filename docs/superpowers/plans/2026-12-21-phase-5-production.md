@@ -19,7 +19,7 @@
 
 ## Decisiones del dueño (aprobadas el 2026-12-21)
 
-Cada decisión trae opciones con ventajas (✅) y desventajas (❌), una recomendación y un ejemplo de la pastelería. Las tareas afectadas llevan "(D#)". Si eliges otra opción, cada tarea dice en una línea qué cambia. La Tarea 1 anota tus respuestas en el §18 del diseño.
+Cada decisión trae opciones con ventajas (✅) y desventajas (❌), una recomendación y un ejemplo de la pastelería. Las tareas afectadas llevan "(D#)". Las respuestas están en el §18 del diseño (puntos 38 a 49).
 
 **Lo que ya existe y no hay que decidir** (revisado en el código):
 - Las cantidades **ya** aceptan decimales sin flotantes desde la Fase 2: `Quantity` guarda milésimas en un entero (`1.5` se guarda como `1500`). Las cantidades existentes no cambian.
