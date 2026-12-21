@@ -163,7 +163,7 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 
 | Tarea | Qué hace | PR | Estado |
 |-------|----------|----|--------|
-| T1 | Decisiones del dueño (D1–D11) y hoja de ruta de la Fase 5 | — | ✅ |
+| T1 | Decisiones del dueño (D1–D11) y hoja de ruta de la Fase 5 | [#112](https://github.com/DanielS0720/GridFlow/pull/112) | ✅ |
 | T2 | Línea exacta en los errores de existencia y serie (`details.line`) y código `before_source_date` | — | ⬜ |
 | T3 | Capacidades en `/health` (respaldo solo en SQLite) y fecha del documento en las cuentas pendientes | — | ⬜ |
 | T4 | Sankey: ocultar etiquetas largas que cruzan la siguiente columna, calculado en `core` (M9) | — | ⬜ |
