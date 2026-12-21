@@ -27,6 +27,8 @@ export global Maintenance {
     // The tab of Settings on screen: 0 the business settings, 1 backup and sessions.
     in-out property <int> tab;
     in-out property <bool> show-backup;
+    // The server can save a backup; otherwise the section says how to make one instead.
+    in-out property <bool> can-backup;
     in-out property <bool> show-all-sessions;
     in-out property <bool> show-move;
 
@@ -106,7 +108,7 @@ component Failure inherits Text {
 }
 
 // The owner's backup, every user's sessions and the move to a server. The sections scroll;
-// "Make a backup…" stays in view.
+// "Make a backup…", when the server offers it, stays in view.
 export component MaintenanceTab inherits VerticalLayout {
     in property <bool> busy;
     in property <bool> restarting;
@@ -126,7 +128,10 @@ export component MaintenanceTab inherits VerticalLayout {
                 Section {
                     title: @tr("Backup");
                 }
-                Hint {
+                if !Maintenance.can-backup: Body {
+                    text: Messages.error-text("backup_not_supported", "");
+                }
+                if Maintenance.can-backup: Hint {
                     text: @tr("Saves a complete copy of the business's database to a file you choose. It holds every record, user names and password hashes included: keep it somewhere safe. To restore it, open that file with GridFlow.");
                 }
                 if Maintenance.backup-status == "saved": Body {
@@ -353,7 +358,7 @@ export component MaintenanceTab inherits VerticalLayout {
             overflow: elide;
             horizontal-stretch: 1;
         }
-        if Maintenance.show-backup: Button {
+        if Maintenance.show-backup && Maintenance.can-backup: Button {
             text: @tr("Make a backup…");
             accessible-label: self.text;
             primary: true;

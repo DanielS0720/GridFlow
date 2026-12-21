@@ -336,13 +336,14 @@ pub trait Store: Send + Sync {
     /// `limit` as it is: the caller bounds it.
     async fn list_operations(&self, filter: OperationFilter) -> Result<Vec<Operation>, StoreError>;
 
-    /// The open items of `kind`, by due date (those without one last) and then id. With
-    /// `only_open` set, only active items with something outstanding are returned.
+    /// The open items of `kind`, each with the date of the operation that created it, by due date
+    /// (those without one last) and then id. With `only_open` set, only active items with
+    /// something outstanding are returned.
     async fn list_open_items(
         &self,
         kind: OpenItemKind,
         only_open: bool,
-    ) -> Result<Vec<OpenItem>, StoreError>;
+    ) -> Result<Vec<(OpenItem, NaiveDate)>, StoreError>;
 
     /// For every money account, inactive ones included, the sum of its movements' `amount` and
     /// of their `amount_base`, as `(account id, amount, amount_base)`. An account without
@@ -377,6 +378,12 @@ pub trait Store: Send + Sync {
     /// Every fixed asset, disposed and cancelled ones included, by ascending id (the order they
     /// were bought in, as ids are time-ordered).
     async fn list_fixed_assets(&self) -> Result<Vec<FixedAsset>, StoreError>;
+
+    /// Whether [`Store::backup_to`] can copy this engine's database to a file. `false` unless the
+    /// engine says otherwise.
+    fn supports_backup(&self) -> bool {
+        false
+    }
 
     /// Writes a complete copy of the database to `target`, a file that must not exist yet, as
     /// one consistent snapshot even while other connections write. An engine that cannot copy

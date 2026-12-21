@@ -346,9 +346,11 @@ crates/api/tests/{production,recipes,scenario_pastry}.rs
   - `OpenItemDto.document_date: NaiveDate`.
   - Desktop: `open_item_rows` reads `document_date` and no longer pages through operations (the T25 two-page fallback and its `—` are removed). The backup tab shows the `pg_dump` text instead of the button when the connected server's `capabilities` lacks `"backup"` (read once from `health()` at sign-in; kept in the shell state).
 
-- [ ] **Step 1: Write the failing tests:** contract `open_items_carry_their_document_date`; API `health_lists_backup_only_on_sqlite` (`engines()`), `open_items_have_document_date`; desktop `open_items_show_document_dates_beyond_two_pages` (600 operations, the oldest invoice still shows its date) and `backup_button_hidden_without_capability` (a PostgreSQL embedded test server, `tests/controllers/pg.rs` helper).
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` (PG URL set) → pass; `bash scripts/sqlx-check.sh`.
-- [ ] **Step 5:** Commit `feat(api): health capabilities and open item document dates`.
+- [x] **Step 1: Write the failing tests:** contract `open_items_carry_their_document_date`; API `health_lists_backup_only_on_sqlite` (`engines()`), `open_items_have_document_date`; desktop `open_items_show_document_dates_beyond_two_pages` (600 operations, the oldest invoice still shows its date) and `backup_button_hidden_without_capability` (a PostgreSQL embedded test server, `tests/controllers/pg.rs` helper).
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` (PG URL set) → pass; `bash scripts/sqlx-check.sh`.
+- [x] **Step 5:** Commit `feat(api): health capabilities and open item document dates`.
+
+- As built: `HealthResponse.capabilities` is `Option<Vec<String>>` in Rust, so the app can tell an older server that does not send the field (`None`: the button stays and the API's refusal explains itself) from one without backup (`[]`). On the wire and in OpenAPI it is always a required array. The desktop keeps it in `Session.capabilities`, read by `load_session` (sign-in, and again when the user refreshes). The dates test seeds 1,000 operations after the invoice, not 600: a page held 500, so 600 fitted in the two pages of the old fallback and would not have failed.
 
 ---
 

@@ -82,6 +82,7 @@ mod tests {
             initialized: true,
             version: version.into(),
             schema_version,
+            capabilities: Some(Vec::new()),
         }
     }
 
@@ -115,6 +116,17 @@ mod tests {
         assert_eq!(check("1.2.0", "1.5.0"), Compatibility::Compatible);
         assert_eq!(check("1.2.0", "1.1.0"), update_server("1.1.0", "1.2.0"));
         assert_eq!(check("1.2.0", "2.0.0"), update_app("2.0.0", "1.2.0"));
+    }
+
+    #[test]
+    fn an_older_server_without_capabilities_still_parses() {
+        let old = r#"{"status":"ok","initialized":true,"version":"0.3.0","schema_version":11}"#;
+        let health: HealthResponse = serde_json::from_str(old).unwrap();
+        assert_eq!(health.capabilities, None);
+        assert_eq!(
+            check_compatibility("0.3.1", &health),
+            Compatibility::Compatible
+        );
     }
 
     #[test]

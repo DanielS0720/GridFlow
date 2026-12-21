@@ -25,6 +25,8 @@ pub struct OpenItemDto {
     pub contact_id: Option<Uuid>,
     #[schema(value_type = String, example = "MXN")]
     pub currency: String,
+    /// The date of the operation that created it.
+    pub document_date: NaiveDate,
     pub due_date: Option<NaiveDate>,
     /// What was owed at the start, in minor units of `currency`.
     pub original: i64,
@@ -38,14 +40,15 @@ pub struct OpenItemDto {
     pub active: bool,
 }
 
-impl From<OpenItem> for OpenItemDto {
-    fn from(item: OpenItem) -> Self {
+impl From<(OpenItem, NaiveDate)> for OpenItemDto {
+    fn from((item, document_date): (OpenItem, NaiveDate)) -> Self {
         OpenItemDto {
             id: item.id,
             operation_id: item.operation_id,
             kind: item.kind,
             contact_id: item.contact_id,
             currency: item.currency.code().to_owned(),
+            document_date,
             due_date: item.due_date,
             original: item.original,
             outstanding: item.outstanding,

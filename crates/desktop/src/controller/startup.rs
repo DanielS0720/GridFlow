@@ -36,6 +36,8 @@ pub struct Session {
     pub user: UserDto,
     pub settings: SettingsDto,
     pub profile: BusinessProfileDto,
+    /// The server's `/health` capabilities; `None` when an older server does not list them.
+    pub capabilities: Option<Vec<String>>,
 }
 
 /// A message shown above the login form.
@@ -320,15 +322,20 @@ fn forget_token(secrets: &dyn SecretStore, key: &str) {
     }
 }
 
-/// The user, settings and business profile behind the client's token.
+/// The user, settings and business profile behind the client's token, and what the server offers.
 pub async fn load_session(client: &ApiClient) -> Result<Session, ClientError> {
-    let (me, settings, profile) =
-        tokio::try_join!(client.me(), client.settings(), client.business_profile())?;
+    let (me, settings, profile, health) = tokio::try_join!(
+        client.me(),
+        client.settings(),
+        client.business_profile(),
+        client.health()
+    )?;
     Ok(Session {
         client: client.clone(),
         user: me.user,
         settings,
         profile,
+        capabilities: health.capabilities,
     })
 }
 

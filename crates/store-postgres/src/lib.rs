@@ -1331,7 +1331,7 @@ impl Store for PgStore {
         &self,
         kind: OpenItemKind,
         only_open: bool,
-    ) -> Result<Vec<OpenItem>, StoreError> {
+    ) -> Result<Vec<(OpenItem, NaiveDate)>, StoreError> {
         operations::list_open_items(&self.pool, kind, only_open).await
     }
 

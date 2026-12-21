@@ -519,26 +519,42 @@ pub(crate) async fn list_open_items<'e>(
     executor: impl Executor<'e, Database = Sqlite>,
     kind: OpenItemKind,
     only_open: bool,
-) -> Result<Vec<OpenItem>, StoreError> {
-    sqlx::query_as!(
-        OpenItemRow,
-        r#"SELECT id AS "id!: Hyphenated", operation_id AS "operation_id!: Hyphenated",
-                  kind AS "kind!", contact_id AS "contact_id?: Hyphenated",
-                  currency AS "currency!", due_date AS "due_date?",
-                  original AS "original!: i64", outstanding AS "outstanding!: i64",
-                  outstanding_base AS "outstanding_base!: i64",
-                  vat_pending_base AS "vat_pending_base!: i64", active AS "active!: bool"
-           FROM open_items
-           WHERE kind = ?1 AND (NOT ?2 OR (active = 1 AND outstanding > 0))
-           ORDER BY due_date IS NULL, due_date, id"#,
-        kind.key(),
+) -> Result<Vec<(OpenItem, NaiveDate)>, StoreError> {
+    let kind = kind.key();
+    sqlx::query!(
+        r#"SELECT i.id AS "id!: Hyphenated", i.operation_id AS "operation_id!: Hyphenated",
+                  i.kind AS "kind!", i.contact_id AS "contact_id?: Hyphenated",
+                  i.currency AS "currency!", i.due_date AS "due_date?",
+                  i.original AS "original!: i64", i.outstanding AS "outstanding!: i64",
+                  i.outstanding_base AS "outstanding_base!: i64",
+                  i.vat_pending_base AS "vat_pending_base!: i64", i.active AS "active!: bool",
+                  o.op_date AS "document_date!"
+           FROM open_items i JOIN operations o ON o.id = i.operation_id
+           WHERE i.kind = ?1 AND (NOT ?2 OR (i.active = 1 AND i.outstanding > 0))
+           ORDER BY i.due_date IS NULL, i.due_date, i.id"#,
+        kind,
         only_open
     )
     .fetch_all(executor)
     .await
     .map_err(backend)?
     .into_iter()
-    .map(OpenItemRow::into_open_item)
+    .map(|row| {
+        let item = OpenItemRow {
+            id: row.id,
+            operation_id: row.operation_id,
+            kind: row.kind,
+            contact_id: row.contact_id,
+            currency: row.currency,
+            due_date: row.due_date,
+            original: row.original,
+            outstanding: row.outstanding,
+            outstanding_base: row.outstanding_base,
+            vat_pending_base: row.vat_pending_base,
+            active: row.active,
+        };
+        Ok((item.into_open_item()?, decode_date(&row.document_date)?))
+    })
     .collect()
 }
 

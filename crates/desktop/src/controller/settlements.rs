@@ -14,15 +14,15 @@ use gridflow_api::routes::open_items::OpenItemsQuery;
 use gridflow_api::routes::operations::{OperationDetailDto, OperationDto, OperationsQuery};
 use gridflow_client::{ApiClient, ClientError};
 use gridflow_core::{Currency, ExchangeRate, Sign, format_amount};
-use gridflow_store::{OpenItemKind, OperationKind, OperationStatus};
+use gridflow_store::{OpenItemKind, OperationKind};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, StandardListViewItem};
 use uuid::Uuid;
 
 use super::catalogs::copy;
 use super::documents::{
-    PAGE_LIMIT, PostError, PostedDocument, RECENT_LIMIT, RateGuard, amount_text, contact_name,
-    date_field, id_at, index_of, left_behind, memo_field, model, operation_rows, rate_text,
-    refusal, suggest_rate, today, warning_notes,
+    PostError, PostedDocument, RECENT_LIMIT, RateGuard, amount_text, contact_name, date_field,
+    id_at, index_of, left_behind, memo_field, model, operation_rows, rate_text, refusal,
+    suggest_rate, today, warning_notes,
 };
 use super::operations::{CorrectionDraft, CorrectionForm};
 use super::startup::FormErrors;
@@ -95,9 +95,8 @@ impl Movement {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenItemRow {
     pub id: Uuid,
-    /// The date of the sale, purchase, expense or opening that left it owing; `None` when that
-    /// operation was not found among the active ones.
-    pub document_date: Option<NaiveDate>,
+    /// The date of the sale, purchase, expense or opening that left it owing.
+    pub document_date: NaiveDate,
     /// The contact's name; empty when there is none.
     pub contact: String,
     pub currency: Currency,
@@ -611,50 +610,6 @@ pub async fn post_owner_movement(
         .map_err(|error| refusal(error, |_, _| None))
 }
 
-/// The most pages of operations read to find the dates of the open items' documents: a document
-/// older than the latest `DATE_PAGES × PAGE_LIMIT` active operations shows no date (its due date
-/// still shows), so one old open document never makes every load read the whole book.
-pub const DATE_PAGES: usize = 2;
-
-/// The dates of the operations `ids`, read from the list of active operations `page_size` at a
-/// time, newest first, until every one is found or `max_pages` were read. The list is not
-/// filtered by kind: payables come from purchases, expenses, fixed assets and the opening, and
-/// the API filters by one kind only.
-async fn operation_dates(
-    client: &ApiClient,
-    ids: &HashSet<Uuid>,
-    page_size: u32,
-    max_pages: usize,
-) -> Result<HashMap<Uuid, NaiveDate>, ClientError> {
-    let mut dates = HashMap::with_capacity(ids.len());
-    let mut cursor = None;
-    let mut pages = 0;
-    while dates.len() < ids.len() && pages < max_pages {
-        pages += 1;
-        let query = OperationsQuery {
-            kind: None,
-            from: None,
-            to: None,
-            status: Some(OperationStatus::Active),
-            contact_id: None,
-            limit: Some(page_size),
-            cursor,
-        };
-        let page = client.operations(&query).await?;
-        dates.extend(
-            page.operations
-                .iter()
-                .filter(|operation| ids.contains(&operation.id))
-                .map(|operation| (operation.id, operation.date)),
-        );
-        match page.next_cursor {
-            Some(next) => cursor = Some(next),
-            None => break,
-        }
-    }
-    Ok(dates)
-}
-
 /// The open receivables or payables (`kind`), by due date as the API lists them, with the date of
 /// their document and the name of their contact.
 pub async fn open_item_rows(
@@ -662,28 +617,24 @@ pub async fn open_item_rows(
     kind: OpenItemKind,
 ) -> Result<Vec<OpenItemRow>, ClientError> {
     let contacts = client.contacts().await?.contacts;
-    rows_with(client, kind, &contacts, PAGE_LIMIT).await
+    rows_with(client, kind, &contacts).await
 }
 
-/// [`open_item_rows`] with the contacts already loaded, reading the document dates `page_size`
-/// operations at a time, at most [`DATE_PAGES`] pages.
+/// [`open_item_rows`] with the contacts already loaded.
 async fn rows_with(
     client: &ApiClient,
     kind: OpenItemKind,
     contacts: &[ContactDto],
-    page_size: u32,
 ) -> Result<Vec<OpenItemRow>, ClientError> {
     let query = OpenItemsQuery { kind, open: true };
     let items = client.open_items(&query).await?.open_items;
-    let documents: HashSet<Uuid> = items.iter().map(|item| item.operation_id).collect();
-    let dates = operation_dates(client, &documents, page_size, DATE_PAGES).await?;
     Ok(items
         .iter()
         .filter_map(|item| {
             let currency = Currency::parse(&item.currency).ok()?;
             Some(OpenItemRow {
                 id: item.id,
-                document_date: dates.get(&item.operation_id).copied(),
+                document_date: item.document_date,
                 contact: contact_name(contacts, item.contact_id),
                 currency,
                 outstanding: item.outstanding,
@@ -852,9 +803,7 @@ impl Controller {
                         recent_movements(&client, movement),
                     )?;
                     let rows = match movement.item_kind() {
-                        Some(kind) => {
-                            rows_with(&client, kind, &contacts.contacts, PAGE_LIMIT).await?
-                        }
+                        Some(kind) => rows_with(&client, kind, &contacts.contacts).await?,
                         None => Vec::new(),
                     };
                     Ok((accounts, contacts, rows, recent))
@@ -1093,11 +1042,7 @@ impl Controller {
             .rows
             .iter()
             .map(|row| OpenItemLine {
-                document_date: row
-                    .document_date
-                    .map(|date| date.to_string())
-                    .unwrap_or_else(|| "—".to_owned())
-                    .into(),
+                document_date: row.document_date.to_string().into(),
                 due_date: row
                     .due_date
                     .map(|date| date.to_string())
@@ -1639,117 +1584,6 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::controller::catalogs::{
-        MoneyAccountForm, ProductForm, create_money_account, create_product,
-    };
-    use crate::controller::documents::{
-        DocumentForm, DocumentKind, LineForm, PaymentForm, TaxChoice, post_document,
-    };
-    use crate::controller::startup::{Backend, SetupForm, connect, setup};
-    use crate::prefs::Mode;
-    use crate::secrets::MemoryStore;
-    use gridflow_store::MoneyAccountKind;
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn document_dates_stop_after_the_page_cap() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let mode = Mode::Local {
-            database: dir.path().join("books.db"),
-        };
-        let (backend, client, _) = connect(&mode, &MemoryStore::new(), None).await;
-        let form = SetupForm {
-            business_name: "Ferretería López".into(),
-            base_currency: "MXN".into(),
-            locale: "es".into(),
-            username: "daniel".into(),
-            display_name: "Daniel Suárez".into(),
-            password: "correct horse battery".into(),
-            password_again: "correct horse battery".into(),
-        };
-        let client = setup(&client, &form).await.unwrap().client;
-        let mxn = Currency::parse("MXN").unwrap();
-        let drill = create_product(
-            &client,
-            &ProductForm {
-                name: "Taladro".into(),
-                unit: "pza".into(),
-                ..ProductForm::default()
-            },
-        )
-        .await
-        .unwrap();
-        let till = create_money_account(
-            &client,
-            &MoneyAccountForm {
-                name: "Caja".into(),
-                kind: MoneyAccountKind::Cash,
-                currency: "MXN".into(),
-                active: true,
-            },
-        )
-        .await
-        .unwrap();
-        let purchase = DocumentForm {
-            kind: DocumentKind::Purchase,
-            date: "2026-03-01".into(),
-            contact_id: None,
-            currency: "MXN".into(),
-            rate: String::new(),
-            memo: String::new(),
-            payment: PaymentForm::Credit {
-                due_date: String::new(),
-            },
-            lines: vec![LineForm {
-                product_id: Some(drill),
-                quantity: "1".into(),
-                unit_price: "100.00".into(),
-                tax: TaxChoice::Rate(1600),
-                serials: Vec::new(),
-            }],
-        };
-        let products = client.products().await.unwrap().products;
-        let bought = post_document(&client, &purchase, mxn, &products, &[])
-            .await
-            .unwrap();
-        let accounts = client.money_accounts().await.unwrap().money_accounts;
-        for day in ["2026-03-02", "2026-03-03"] {
-            let contribution = OwnerMovementForm {
-                direction: OwnerDirection::Contribution,
-                date: day.into(),
-                money_account_id: Some(till),
-                amount: "10.00".into(),
-                rate: String::new(),
-                memo: String::new(),
-            };
-            post_owner_movement(&client, &contribution, mxn, &accounts)
-                .await
-                .unwrap();
-        }
-
-        let rows = rows_with(&client, OpenItemKind::Payable, &[], 1)
-            .await
-            .unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].document_date, None);
-        assert_eq!(rows[0].outstanding, 11_600);
-
-        let ids = HashSet::from([bought.operation_id]);
-        let found = operation_dates(&client, &ids, 1, DATE_PAGES + 1)
-            .await
-            .unwrap();
-        assert_eq!(
-            found.get(&bought.operation_id),
-            NaiveDate::from_ymd_opt(2026, 3, 1).as_ref()
-        );
-        let rows = rows_with(&client, OpenItemKind::Payable, &[], PAGE_LIMIT)
-            .await
-            .unwrap();
-        assert_eq!(rows[0].document_date, NaiveDate::from_ymd_opt(2026, 3, 1));
-
-        if let Some(Backend::Local(api)) = backend {
-            api.stop().await.unwrap();
-        }
-    }
 
     #[test]
     fn movements_map_to_drop_down_indices_and_keys() {

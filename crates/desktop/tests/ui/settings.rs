@@ -10,7 +10,7 @@ use i_slint_backend_testing::AccessibleRole;
 use slint::{Color, ComponentHandle, Model};
 use tempfile::TempDir;
 
-use super::common::{fill, find, on_ui_thread, press, wait_for};
+use super::common::{fill, find, has, on_ui_thread, press, visible_text, wait_for};
 use super::dashboard::{books, wait_until};
 
 async fn banxico_stub() -> String {
@@ -241,6 +241,13 @@ fn backup_tab_keeps_its_footer_in_view() {
                 .starts_with(b"SQLite format 3\0")
         );
         assert_eq!(tab.get_backup_path(), path.display().to_string().as_str());
+
+        let use_pg_dump =
+            "This server keeps its data in PostgreSQL; back it up with `pg_dump` (see the README)";
+        assert!(!visible_text(&app, use_pg_dump));
+        tab.set_can_backup(false);
+        assert!(visible_text(&app, use_pg_dump));
+        assert!(!has(&app, AccessibleRole::Button, "Make a backup…"));
 
         press(&app, "General");
         in_view(&app, "Save changes");

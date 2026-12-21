@@ -1,9 +1,9 @@
 mod common;
 
-use common::spawn_app;
+use common::{engines, spawn_app};
 use gridflow_store::Store;
 use gridflow_store_sqlite::SqliteStore;
-use serde_json::Value;
+use serde_json::{Value, json};
 use url::Url;
 
 #[tokio::test]
@@ -28,6 +28,25 @@ async fn health_reports_a_fresh_store_as_uninitialized() {
         .unwrap();
     assert!(expected >= 1);
     assert_eq!(body["schema_version"], expected);
+}
+
+#[tokio::test]
+async fn health_lists_backup_only_on_sqlite() {
+    for app in engines().await {
+        let response = app
+            .client
+            .get(app.url("/api/v1/health"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200, "{}", app.engine);
+        let body: Value = response.json().await.unwrap();
+        let expected = match app.engine {
+            "postgres" => json!([]),
+            _ => json!(["backup"]),
+        };
+        assert_eq!(body["capabilities"], expected, "{}", app.engine);
+    }
 }
 
 #[tokio::test]
@@ -143,6 +162,14 @@ async fn openapi_document_lists_the_health_path() {
     assert_eq!(response.status(), 200);
     let spec: Value = response.json().await.unwrap();
     assert!(spec["paths"]["/api/v1/health"]["get"].is_object());
+    let health = &spec["components"]["schemas"]["HealthResponse"];
+    assert_eq!(health["properties"]["capabilities"]["type"], "array");
+    assert!(
+        health["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("capabilities"))
+    );
 }
 
 #[tokio::test]
