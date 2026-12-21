@@ -17,7 +17,7 @@
 - One shared "restart the embedded API" helper (M7) and an unposted corrected form that survives switching the document kind (Task 5).
 - The `Desktop OS` workflow path filter also covers `crates/api/**` and `crates/store*/**`; `slint` pinned like the testing backend; shared UI-test helpers (M14) (Task 6).
 
-## Decisiones del dueño (pendientes)
+## Decisiones del dueño (aprobadas el 2026-12-21)
 
 Cada decisión trae opciones con ventajas (✅) y desventajas (❌), una recomendación y un ejemplo de la pastelería. Las tareas afectadas llevan "(D#)". Si eliges otra opción, cada tarea dice en una línea qué cambia. La Tarea 1 anota tus respuestas en el §18 del diseño.
 
@@ -44,6 +44,8 @@ Hoy cada producto tiene una unidad de texto libre que no cambia nunca ("pza", "m
 
 **Recomendación: A.** Es exactamente lo que propone el §7.6 y no toca datos existentes. Si eliges B: se agregan una tabla `units` y una pantalla en Catálogos (Tareas 7, 8, 16). Si eliges C: la Tarea 7 se reduce a comparar el texto de la unidad.
 
+**Decisión del dueño: A (tal como se recomendó).**
+
 ### D2 · La "presentación de compra" (el bulto de 25 kg) (Tareas 7, 16)
 
 El diseño dice "la materia prima se compra en una unidad (bulto de 25 kg) y la receta usa otra (500 g)". Hoy una compra se registra en la unidad del producto con un precio entero en centavos por unidad.
@@ -57,6 +59,8 @@ El diseño dice "la materia prima se compra en una unidad (bulto de 25 kg) y la 
   - ❌ Columnas nuevas en productos, más pantalla en Catálogos y en Compras; si $450 no se divide exacto entre 25 kg, el precio por kg no cabe en centavos enteros.
 
 **Recomendación: A** en esta fase. La conversión que de verdad importa (receta en g, inventario en kg) la resuelve D1. Si eliges B: Tarea 16 gana el campo "presentación de compra" y la pantalla de compras un selector de presentación.
+
+**Decisión del dueño: A (tal como se recomendó).**
 
 ### D3 · Decimales de las cantidades (Tareas 7, 10, 11)
 
@@ -75,6 +79,8 @@ El diseño dice "la materia prima se compra en una unidad (bulto de 25 kg) y la 
 
 **Recomendación: A.** Si eliges B: se agrega una migración de cantidades y el formato de texto de `Quantity` admite 6 decimales (Tarea 8 crece mucho; el plan se reescribe en esa parte).
 
+**Decisión del dueño: A (tal como se recomendó).**
+
 ### D4 · La receta: rendimiento, cambios y órdenes viejas (Tareas 9, 10, 16)
 
 *Ejemplo:* la receta de pastel de vainilla rinde 2 pasteles. En marzo tu hermana cambia la mantequilla de 250 g a 300 g. ¿Qué pasa con los pasteles que hizo en febrero?
@@ -89,6 +95,8 @@ El diseño dice "la materia prima se compra en una unidad (bulto de 25 kg) y la 
   - ❌ Contradice §7.6.
 
 **Recomendación: A.** Si eliges B: Tarea 8 agrega `recipe_versions`, Tarea 10 crea una versión en cada `PUT` y Tarea 11 guarda el id de la versión en la orden.
+
+**Decisión del dueño: A (tal como se recomendó).**
 
 ### D5 · Qué productos pueden tener receta y cuáles se consumen (Tareas 10, 11)
 
@@ -105,6 +113,8 @@ El diseño dice "la materia prima se compra en una unidad (bulto de 25 kg) y la 
 
 **Recomendación: A.** Si eliges B: la regla de las Tareas 10 y 11 acepta solo `raw_material`.
 
+**Decisión del dueño: A (tal como se recomendó).**
+
 ### D6 · Qué consume una orden y cómo se calcula su costo (Tareas 7, 11, 17)
 
 *Ejemplo:* la receta pide 1 kg de harina para 4 pasteles, pero hoy se usaron 1.1 kg porque se cayó un poco al cernir.
@@ -119,6 +129,8 @@ El diseño dice "la materia prima se compra en una unidad (bulto de 25 kg) y la 
 
 **Recomendación: A.** Si eliges B: Tarea 11 ignora cantidades distintas a la receta escalada y Tarea 17 no permite editarlas.
 
+**Decisión del dueño: A (tal como se recomendó).**
+
 ### D7 · Falta materia prima (Tarea 11)
 
 *Ejemplo:* quedan 0.8 kg de harina y la orden pide 1 kg.
@@ -131,6 +143,8 @@ El diseño dice "la materia prima se compra en una unidad (bulto de 25 kg) y la 
 
 **Recomendación: A.**
 
+**Decisión del dueño: A (tal como se recomendó).**
+
 ### D8 · Cancelar o corregir una orden (Tareas 12, 18)
 
 *Ejemplo:* se capturaron 10 pasteles y eran 8. Caso 1: todavía no se vende ninguno. Caso 2: ya se vendieron 3.
@@ -142,6 +156,8 @@ El diseño dice "la materia prima se compra en una unidad (bulto de 25 kg) y la 
   - ❌ Cambia reportes ya entregados (§4).
 
 **Recomendación: A.**
+
+**Decisión del dueño: A (tal como se recomendó).**
 
 ### D9 · Mermas: normales, anormales y dónde se ven (Tareas 11, 13, 15, 17)
 
@@ -159,6 +175,8 @@ La NIF C-4 (párrafo 44.3.10 a) pide que los **importes anormales de desperdicio
 
 **Recomendación: A.** La merma de materia prima y la de producto terminado se registran igual (salen del inventario a su costo PEPS y van a Mermas); la diferencia solo se ve en qué producto aparece. Nota fiscal para tu contador (no la implementa GridFlow): para deducir mercancía destruida la LISR art. 27 fr. XX pide un aviso previo al SAT (RLISR art. 107).
 
+**Decisión del dueño: A (tal como se recomendó).**
+
 ### D10 · Productos con número de serie en producción (Tarea 11)
 
 *Ejemplo (tu ferretería):* armar una PC con piezas que tienen número de serie.
@@ -171,6 +189,8 @@ La NIF C-4 (párrafo 44.3.10 a) pide que los **importes anormales de desperdicio
 
 **Recomendación: A** para la pastelería. Si eliges B: Tarea 8 agrega el estado `consumed` a `serial_items` y Tareas 11, 12 y 17 aceptan series.
 
+**Decisión del dueño: A (tal como se recomendó).**
+
 ### D11 · Pendientes de la Fase 4 (Tareas 2–6)
 
 - **Incluir en la Fase 5** (pequeños y útiles para Producción): línea exacta en los errores de existencia (`details.line`), código `before_source_date`, `capabilities` en `/health` (la app oculta el botón de respaldo en un servidor PostgreSQL), `document_date` en las cuentas pendientes, ancho de etiquetas del Sankey en `core` (M9), un solo ayudante para reiniciar la API incrustada (M7), no perder una corrección sin registrar al cambiar de tipo de documento, filtro de rutas del CI de Windows/macOS y limpieza de pruebas (M14).
@@ -179,6 +199,8 @@ La NIF C-4 (párrafo 44.3.10 a) pide que los **importes anormales de desperdicio
 - **Pregunta para un contador (no se toca el §7.2):** el CFF art. 20 usa el FIX publicado el día anterior.
 
 **Recomendación:** así como está. Si quieres mover algo de lista, dime cuál y ajusto las Tareas 2–6.
+
+**Decisión del dueño: como se recomendó.**
 
 ### Decisiones del agente (puedes vetarlas)
 
@@ -279,10 +301,10 @@ crates/api/tests/{production,recipes,scenario_pastry}.rs
 
 **Interfaces:** none (docs).
 
-- [ ] **Step 1:** Append to spec §18 a block headed `**<fecha>, al aprobar el plan de la Fase 5** [Decisión del dueño]:`, numbered from 38, in Spanish: one item per D1–D11 with the owner's choice and one line on what was discarded and why; one item listing the agent decisions 1–15 the owner did not veto. In §7.6, the `[Propuesta]` mark of "Unidades de medida" becomes `[Decisión del dueño: Fase 5, §18 punto N]`.
-- [ ] **Step 2:** In this plan, write each D's "Decisión del dueño: X" line under its recommendation; if a D differs from the recommendation, apply the one-line change noted in that D to the affected tasks before Task 2 starts.
-- [ ] **Step 3:** ROADMAP: Phase 5 row → plan link, 🔄, `0/19 tareas`; "Decisiones pendientes del dueño": the Phase 5 row becomes decided.
-- [ ] **Step 4:** Commit `docs: record owner decisions for phase 5`.
+- [x] **Step 1:** Append to spec §18 a block headed `**<fecha>, al aprobar el plan de la Fase 5** [Decisión del dueño]:`, numbered from 38, in Spanish: one item per D1–D11 with the owner's choice and one line on what was discarded and why; one item listing the agent decisions 1–15 the owner did not veto. In §7.6, the `[Propuesta]` mark of "Unidades de medida" becomes `[Decisión del dueño: Fase 5, §18 punto N]`.
+- [x] **Step 2:** In this plan, write each D's "Decisión del dueño: X" line under its recommendation; if a D differs from the recommendation, apply the one-line change noted in that D to the affected tasks before Task 2 starts.
+- [x] **Step 3:** ROADMAP: Phase 5 row → plan link, 🔄, `0/19 tareas`; "Decisiones pendientes del dueño": the Phase 5 row becomes decided.
+- [x] **Step 4:** Commit `docs: record owner decisions for phase 5`.
 
 ---
 
