@@ -205,7 +205,7 @@ impl Controller {
         let this = self.clone();
         panel.on_open_users(move || {
             this.with_window(|app| {
-                if !app.get_can_administer() || app.get_correcting() || app.get_restarting() {
+                if !app.get_can_administer() || app.get_correcting() || this.restarting() {
                     return;
                 }
                 let key = super::Screen::Users.key();
@@ -390,43 +390,40 @@ impl Controller {
         let Some(app) = self.window.upgrade() else {
             return;
         };
-        if app.get_busy() || app.get_restarting() {
+        if app.get_busy() || self.restarting() {
             return;
         }
-        let (session, backend, connecting, prefs) = {
+        let (session, prefs) = {
             let mut inner = self.lock();
+            if inner.closing || inner.backend.is_none() {
+                return;
+            }
             let Some(session) = inner.session.take() else {
                 return;
             };
             inner.shell_generation += 1;
-            inner.generation += 1;
-            inner.client = None;
             let mut prefs = inner.prefs.clone();
             prefs.mode = inner.mode.clone().or(prefs.mode);
-            (
-                session,
-                inner.backend.take(),
-                std::mem::take(&mut inner.connecting),
-                prefs,
-            )
+            (session, prefs)
         };
         let secrets = self.secrets();
         let paths = self.paths.clone();
-        app.set_busy(true);
-        let this = self.clone();
-        let handle = self.bridge.spawn_ui(
-            async move {
-                for running in connecting {
-                    if let Err(error) = running.await {
-                        tracing::warn!(%error, "a connect ended abnormally");
-                    }
+        self.with_backend(
+            |backend, _| {
+                {
+                    // The connection ends on purpose: no backend afterwards is no lost server.
+                    let mut inner = self.lock();
+                    inner.generation += 1;
+                    inner.client = None;
                 }
-                let mut prefs = prefs;
-                let changed = change_mode(session, &mut prefs, &paths, secrets.as_ref()).await;
-                super::stop_backend(backend).await;
-                changed
+                async move {
+                    let mut prefs = prefs;
+                    let changed = change_mode(session, &mut prefs, &paths, secrets.as_ref()).await;
+                    super::stop_backend(Some(backend)).await;
+                    (None, changed)
+                }
             },
-            move |changed| {
+            |this, changed| {
                 this.lock().prefs.mode = None;
                 this.with_window(|app| {
                     app.set_busy(false);
@@ -442,9 +439,6 @@ impl Controller {
                 }
             },
         );
-        let mut inner = self.lock();
-        inner.connecting.retain(|running| !running.is_finished());
-        inner.connecting.push(handle);
     }
 }
 

@@ -780,8 +780,6 @@ pub async fn close_period(
 pub(super) struct SettingsData {
     /// Counts loads, saves and probes: an older answer is dropped.
     generation: u64,
-    /// The embedded API is restarting: navigation and other actions wait.
-    restarting: bool,
 }
 
 fn settings_errors(errors: &FormErrors) -> SettingsErrors {
@@ -1118,7 +1116,7 @@ impl Controller {
         let Some(app) = self.window.upgrade() else {
             return;
         };
-        if app.get_busy() || !app.get_can_administer() || self.lock().settings.restarting {
+        if app.get_busy() || !app.get_can_administer() || self.restarting() {
             return;
         }
         let Some((client, mode, shell)) = self.signed_in() else {
@@ -1243,7 +1241,7 @@ impl Controller {
         let Some(app) = self.window.upgrade() else {
             return;
         };
-        if app.get_busy() || !app.get_can_administer() || self.lock().settings.restarting {
+        if app.get_busy() || !app.get_can_administer() || self.restarting() {
             return;
         }
         let Some((client, mode, shell)) = self.signed_in() else {
@@ -1290,7 +1288,7 @@ impl Controller {
         let Some(app) = self.window.upgrade() else {
             return;
         };
-        if app.get_busy() || !app.get_can_administer() || self.lock().settings.restarting {
+        if app.get_busy() || !app.get_can_administer() || self.restarting() {
             return;
         }
         let Some((client, mode, shell)) = self.signed_in() else {
@@ -1336,9 +1334,8 @@ impl Controller {
         }
     }
 
-    /// Saves the Banxico token (local mode) and restarts the embedded API with it. Until the
-    /// restart ends, `busy` and `restarting` keep the other actions and the navigation waiting.
-    /// The field is emptied at once, even when nothing is saved: the token stays on screen no
+    /// Saves the Banxico token (local mode) and restarts the embedded API with it
+    /// ([`Controller::with_backend`]). The field is emptied at once, even when nothing is saved: the token stays on screen no
     /// longer than needed.
     fn save_token(&self) {
         let Some(app) = self.window.upgrade() else {
@@ -1347,41 +1344,25 @@ impl Controller {
         let screen = app.global::<Settings>();
         let token: String = screen.get_token().into();
         screen.set_token("".into());
-        if app.get_busy() || !app.get_can_administer() {
+        if app.get_busy() || !app.get_can_administer() || self.restarting() {
             return;
         }
-        let Some((client, _, shell)) = self.signed_in() else {
+        let Some((_, Mode::Local { database }, shell)) = self.signed_in() else {
             return;
         };
-        let (database, backend, generation, banxico_url) = {
-            let mut inner = self.lock();
-            let Some(Mode::Local { database }) = inner.mode.clone() else {
-                return;
-            };
-            if inner.closing
-                || inner.settings.restarting
-                || !matches!(inner.backend, Some(Backend::Local(_)))
-            {
+        let banxico_url = {
+            let inner = self.lock();
+            if !matches!(inner.backend, Some(Backend::Local(_))) {
                 return;
             }
-            inner.settings.restarting = true;
-            (
-                database,
-                inner.backend.take(),
-                inner.generation,
-                inner.banxico_url.clone(),
-            )
+            inner.banxico_url.clone()
         };
         screen.set_status("".into());
         clear_probe(&app);
-        app.set_busy(true);
-        app.set_restarting(true);
         let secrets = self.secrets();
-        let worker = self.clone();
-        let this = self.clone();
-        let handle = self.bridge.spawn_ui(
-            async move {
-                let mut backend = backend;
+        self.with_backend(
+            |backend, client| async move {
+                let mut backend = Some(backend);
                 let saved = apply_banxico_token(
                     secrets.clone(),
                     &token,
@@ -1391,21 +1372,10 @@ impl Controller {
                     &client,
                 )
                 .await;
-                let running = backend.is_some();
-                worker.store_backend(generation, backend, client).await;
-                (saved, running, token_in_store(secrets).await)
+                (backend, (saved, token_in_store(secrets).await))
             },
-            move |(saved, running, stored)| {
-                this.lock().settings.restarting = false;
-                this.with_window(|app| {
-                    app.set_busy(false);
-                    this.restart_ended(app);
-                });
+            move |this, (saved, stored)| {
                 if !this.is_current(shell) {
-                    return;
-                }
-                if !running {
-                    this.server_lost();
                     return;
                 }
                 this.with_window(|app| {
@@ -1422,9 +1392,6 @@ impl Controller {
                 }
             },
         );
-        let mut inner = self.lock();
-        inner.connecting.retain(|running| !running.is_finished());
-        inner.connecting.push(handle);
     }
 
     /// Closes the periods through the month typed, once its name is typed to confirm. The name
@@ -1433,7 +1400,7 @@ impl Controller {
         let Some(app) = self.window.upgrade() else {
             return;
         };
-        if app.get_busy() || !app.get_can_administer() || self.lock().settings.restarting {
+        if app.get_busy() || !app.get_can_administer() || self.restarting() {
             return;
         }
         let Some((client, mode, shell)) = self.signed_in() else {
@@ -1530,7 +1497,7 @@ impl Controller {
         let Some(app) = self.window.upgrade() else {
             return;
         };
-        if self.lock().settings.restarting {
+        if self.restarting() {
             return;
         }
         let Some((client, mode, shell)) = self.signed_in() else {

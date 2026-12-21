@@ -522,11 +522,7 @@ impl CorrectionDraft {
     /// The screen whose form records it.
     pub fn screen(&self) -> Screen {
         match self {
-            CorrectionDraft::Document(form) => match form.kind {
-                DocumentKind::Sale => Screen::Sales,
-                DocumentKind::Purchase => Screen::Purchases,
-                DocumentKind::Expense => Screen::Expenses,
-            },
+            CorrectionDraft::Document(form) => form.kind.screen(),
             CorrectionDraft::Expense(_) => Screen::Expenses,
             CorrectionDraft::Asset(_) | CorrectionDraft::Disposal(_) => Screen::FixedAssets,
             CorrectionDraft::Settlement(_)
@@ -1482,8 +1478,9 @@ impl Controller {
         }
     }
 
-    /// The screen of a corrected form that is not recorded yet: one waiting for its screen, or
-    /// one on its form. `None` when there is none.
+    /// The screen of a corrected form that is not recorded yet: one waiting for its screen, one
+    /// on its form, or one parked while another document kind is on that form. `None` when there
+    /// is none.
     pub(super) fn pending_correction(&self) -> Option<Screen> {
         let inner = self.lock();
         let data = &inner.operations;
@@ -1491,11 +1488,20 @@ impl Controller {
             .first()
             .map(|staged| staged.draft.screen())
             .or(data.on_form.map(|(_, screen)| screen))
+            .or_else(|| inner.documents.parked_screen())
     }
 
     /// A corrected form was put on `form`, of `screen`.
     pub(super) fn correction_on_form(&self, form: CorrectionForm, screen: Screen) {
         self.lock().operations.on_form = Some((form, screen));
+    }
+
+    /// Whether `form` holds a corrected form.
+    pub(super) fn holds_correction(&self, form: CorrectionForm) -> bool {
+        self.lock()
+            .operations
+            .on_form
+            .is_some_and(|(on, _)| on == form)
     }
 
     /// `form` was emptied (cleared, recorded or replaced): it no longer holds a corrected form.
