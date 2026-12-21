@@ -2,7 +2,7 @@
 
 Vista rápida del avance. El diseño completo está en [`specs/2026-12-16-gridflow-design.md`](superpowers/specs/2026-12-16-gridflow-design.md) (§14 Fases) y cada fase tiene su plan en [`superpowers/plans/`](superpowers/plans/).
 
-**Leyenda:** ✅ terminada · 🔄 en curso · 📝 plan por escribir
+**Leyenda:** ✅ terminada · 🔄 en curso · 📝 plan por escribir o por aprobar · ⬜ tarea pendiente
 
 ```mermaid
 flowchart LR
@@ -24,7 +24,7 @@ flowchart LR
 | 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | [phase-2-buy-sell](superpowers/plans/2026-12-17-phase-2-buy-sell.md) | ✅ 23/23 tareas |
 | 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA, régimen fiscal con ISR estimado, y los pendientes de la Fase 2 (fechas de salidas de inventario, avisos, series reutilizables, paginación) | [phase-3-reports](superpowers/plans/2026-12-17-phase-3-reports.md) | ✅ 25/25 tareas |
 | 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés, respaldo, sesiones de todos los usuarios para el dueño, mudanza de SQLite a PostgreSQL, y los pendientes de la Fase 3 (reportes sin caché, límite de renders, etiquetas del Sankey, `/docs` sin internet) | [phase-4-desktop](superpowers/plans/2026-12-18-phase-4-desktop.md) | ✅ 34/34 tareas |
-| 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida | — | 📝 |
+| 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida, y los pendientes de la Fase 4 (línea exacta en errores de existencia, código `before_source_date`, capacidades en `/health`, fechas de cuentas pendientes, ancho de etiquetas del Sankey, ayudante de reinicio, CI) | [phase-5-production](superpowers/plans/2026-12-21-phase-5-production.md) | 📝 plan escrito, esperando la aprobación del dueño (0/19 tareas) |
 | 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue, README | — | 📝 |
 
 Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no lo ejecuta hasta que el dueño lo aprueba.
@@ -159,10 +159,35 @@ Memoria en reposo (RSS) con el tablero abierto, una base de un año de una ferre
 
 Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché cada una (antes 10 y 2 MB): unos 1–2 MB. Probado y descartado: quitar Inter Medium (0 MB), `mimalloc` (+9 a +36 MB). Las curvas del Sankey en pantalla coinciden con el PNG de la API (FemtoVG y software); solo cambia el suavizado de algunas letras y bordes de 1 px. El tablero tarda unos 120 ms del clic al primer cuadro con el Sankey y 100 ms en redibujarse tras cambiar el tamaño (casi todo es la espera de 100 ms). FemtoVG pasaba de 150 MB en Linux con llvmpipe y en el primer arranque en Windows, así que **el dueño decidió (D9-A, 2026-12-19) que el renderer por software sea el predeterminado**; FemtoVG queda como opción en Mi cuenta.
 
+## Fase 5 — detalle
+
+| Tarea | Qué hace | PR | Estado |
+|-------|----------|----|--------|
+| T1 | Decisiones del dueño (D1–D11) y hoja de ruta de la Fase 5 | — | ⬜ |
+| T2 | Línea exacta en los errores de existencia y serie (`details.line`) y código `before_source_date` | — | ⬜ |
+| T3 | Capacidades en `/health` (respaldo solo en SQLite) y fecha del documento en las cuentas pendientes | — | ⬜ |
+| T4 | Sankey: ocultar etiquetas largas que cruzan la siguiente columna, calculado en `core` (M9) | — | ⬜ |
+| T5 | App: un solo ayudante para reiniciar la API incrustada (M7) y correcciones que sobreviven al cambiar de tipo de documento | — | ⬜ |
+| T6 | CI de Windows/macOS también con cambios de la API y del almacenamiento; limpieza de pruebas (M14) | — | ⬜ |
+| T7 | Unidades de medida (kg ↔ g, L ↔ mL, pza) y escalado de recetas en `core` (D1, D3) | — | ⬜ |
+| T8 | Migración 0012: tipo de operación "producción", recetas y papel de cada línea | — | ⬜ |
+| T9 | Almacenamiento de recetas | — | ⬜ |
+| T10 | API de recetas (D4, D5) | — | ⬜ |
+| T11 | Órdenes de producción: PEPS, capa del producto terminado a su costo exacto (D6, D7, D9, D10) | — | ⬜ |
+| T12 | Cancelar una orden de producción y verla en la lista de operaciones (D8) | — | ⬜ |
+| T13 | Reporte de inventario con unidades, tipos y subtotales | — | ⬜ |
+| T14 | Cliente de la API: recetas, producción y esquema 12 | — | ⬜ |
+| T15 | Ayuda de producción y unidades estándar en el formulario de productos | — | ⬜ |
+| T16 | Pantalla Producción I: recetas | — | ⬜ |
+| T17 | Pantalla Producción II: órdenes de producción | — | ⬜ |
+| T18 | Operaciones: producción en la lista, detalle, cancelar y "Corregir" | — | ⬜ |
+| T19 | Escenario completo de la pastelería, tiempos y documentación | — | ⬜ |
+
 ## Decisiones pendientes del dueño
 
 | Tema | Por qué importa | Cuándo decidir |
 |------|-----------------|----------------|
+| Plan de la Fase 5 (Producción) y decisiones D1–D11 | Antes de empezar el loop de la Fase 5. Recomendaciones: D1-A (kg ↔ g, L ↔ mL, pza con conversión), D2-A (se compra en la unidad del producto), D3-A (3 decimales; una conversión no exacta se rechaza), D4-A (una receta editable por producto terminado; las órdenes guardan lo que consumieron), D5-A (insumos: materias primas y productos terminados), D6-A (la orden consume lo realmente usado: la merma normal es costo, NIF C-4), D7-A (sin existencia se rechaza), D8-A (cancelar solo si los pasteles siguen completos), D9-A (merma anormal con el ajuste de merma que ya existe), D10-A (sin productos con número de serie en producción), D11 (qué pendientes de la Fase 4 entran, cuáles pasan a la Fase 6 y cuáles no se hacen). También 15 decisiones del agente que puedes vetar | Al aprobar el plan (Tarea 1 las anota en el §18) |
 | ~~Memoria de la app con FemtoVG (D9, T33)~~ | **Decidido 2026-12-19 (D9-A):** la app dibuja con el procesador (renderer por software) por defecto en todos los sistemas: 46 MB en Windows y 60 MB en Linux en reposo con el tablero abierto. FemtoVG queda como opción "Aceleración por GPU (tarjeta de video)" en Mi cuenta (105–184 MB) | Hecho en la Fase 4 (T33) |
 | ~~Límite de intentos de login~~ | **Decidido (2A):** por IP y por usuario, con bloqueo temporal y respuesta 429 | Se implementa antes del modo servidor (Fase 6) |
 | ~~Documentación `/docs` sin internet~~ | **Decidido (D8-B):** Swagger UI con sus archivos incluidos en el programa, en lugar de Scalar con su CDN; cambia el aspecto de `/docs` | Hecho en la Fase 4 (T5) |
