@@ -20,7 +20,7 @@ use gridflow_api::routes::money_accounts::MoneyAccountDto;
 use gridflow_api::routes::operations::{OperationDetailDto, OperationDto, OperationsQuery};
 use gridflow_api::routes::products::ProductDto;
 use gridflow_api::routes::purchases::PostedOperationResponse;
-use gridflow_client::{ApiClient, ClientError};
+use gridflow_client::{ApiClient, ClientError, ErrorDetails};
 use gridflow_core::{
     Currency, ExchangeRate, Money, Quantity, Sign, TaxLine, TaxTreatment, format_amount,
     format_percent_bp,
@@ -55,8 +55,6 @@ pub const RECENT_LIMIT: u32 = 20;
 pub(super) const PAGE_LIMIT: u32 = 500;
 /// The `Messages.label-text` keys of the ways to pay, in the order of the payment drop-down.
 const PAYMENT_KEYS: [&str; 2] = ["paid_now", "on_credit"];
-/// How the API's `422` about a return or discount dated before its document starts.
-const BEFORE_SOURCE: &str = "date must not be before the date of the ";
 
 /// What a document records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -265,7 +263,12 @@ struct Checked {
 }
 
 pub(super) fn line_key(index: usize, field: &str) -> String {
-    format!("lines[{index}].{field}")
+    list_key("lines", index, field)
+}
+
+/// The key of a field of line `index` of the form's `list`.
+pub(super) fn list_key(list: &str, index: usize, field: &str) -> String {
+    format!("{list}[{index}].{field}")
 }
 
 /// A date typed as `YYYY-MM-DD`; blank is `None` (and `required` when `required` is set).
@@ -1095,7 +1098,7 @@ impl ReturnForm {
         let mut seen = HashSet::new();
         let mut lines = Vec::new();
         for (index, line) in self.lines.iter().enumerate() {
-            if line.quantity.trim().is_empty() {
+            if line.is_blank() {
                 continue;
             }
             let quantity = match parse_quantity(&line.quantity) {
@@ -1158,6 +1161,13 @@ impl ReturnForm {
             memo,
             lines,
         })
+    }
+}
+
+impl ReturnLineForm {
+    /// A line without a quantity does not come back: it is left out of the request.
+    fn is_blank(&self) -> bool {
+        self.quantity.trim().is_empty()
     }
 }
 
@@ -1312,10 +1322,35 @@ pub(super) fn is_serial_code(code: &str) -> bool {
     )
 }
 
-/// An API refusal shown on the form: on the line `line_of(code, message)` finds (its quantity
-/// for a stock error, its serial numbers otherwise), on the date of a closed period or of a
-/// return or discount dated before its document, and always as the form's message.
+/// `error` with the request line it names turned into the line of the form: `sent` are the form
+/// indexes of the lines that were sent, for a form that leaves its blank lines out.
+pub(super) fn on_form_line(
+    mut error: ClientError,
+    mut sent: impl Iterator<Item = usize>,
+) -> ClientError {
+    if let ClientError::Api { details, .. } = &mut error {
+        *details = details
+            .take()
+            .and_then(|details| sent.nth(details.line))
+            .map(|line| ErrorDetails { line });
+    }
+    error
+}
+
+/// An API refusal shown on the form: on the line the error names or, for a server that names
+/// none, the one `line_of(code, message)` finds (its quantity for a stock error, its serial
+/// numbers otherwise), on the date of a closed period or of an operation dated before its
+/// document, and always as the form's message.
 pub(super) fn refusal(
+    error: ClientError,
+    line_of: impl Fn(&str, &str) -> Option<usize>,
+) -> PostError {
+    refusal_in("lines", error, line_of)
+}
+
+/// [`refusal`] for a form whose lines are keyed `list[i].<field>`.
+pub(super) fn refusal_in(
+    list: &str,
     error: ClientError,
     line_of: impl Fn(&str, &str) -> Option<usize>,
 ) -> PostError {
@@ -1323,20 +1358,22 @@ pub(super) fn refusal(
         status: 409 | 422,
         code,
         message,
+        details,
     } = &error
     else {
         return PostError::Failed(error);
     };
     let mut errors = FormErrors::default();
-    match (code.as_str(), line_of(code, message)) {
-        ("insufficient_stock" | "insufficient_stock_at_date", Some(index)) => {
-            errors.add(line_key(index, "quantity"), code);
+    let line = match details {
+        Some(details) => Some(details.line),
+        None => line_of(code, message),
+    };
+    match (code.as_str(), line) {
+        ("insufficient_stock" | "insufficient_stock_at_date" | "layer_consumed", Some(index)) => {
+            errors.add(list_key(list, index, "quantity"), code);
         }
-        (_, Some(index)) => errors.add(line_key(index, "serials"), code),
-        ("period_closed", None) => errors.add("date", code),
-        ("validation_error", None) if message.starts_with(BEFORE_SOURCE) => {
-            errors.add("date", "before_source_date");
-        }
+        (_, Some(index)) => errors.add(list_key(list, index, "serials"), code),
+        ("period_closed" | "before_source_date", None) => errors.add("date", code),
         _ => {}
     }
     errors.add("form", code);
@@ -1428,7 +1465,8 @@ pub async fn post_return(
         DocumentKind::Expense => return Err(wrong_kind()),
     };
     response.map(PostedDocument::from).map_err(|error| {
-        refusal(error, |code, message| {
+        let sent = (0..form.lines.len()).filter(|&index| !form.lines[index].is_blank());
+        refusal(on_form_line(error, sent), |code, message| {
             is_serial_code(code)
                 .then(|| {
                     serial_line(
@@ -1463,6 +1501,7 @@ fn not_a_document() -> ClientError {
         status: 422,
         code: "validation_error".to_owned(),
         message: "the operation is not a sale or a purchase".to_owned(),
+        details: None,
     }
 }
 
@@ -1473,6 +1512,7 @@ fn quantity_overflow() -> ClientError {
         status: 422,
         code: "quantity_overflow".to_owned(),
         message: "the quantities already returned are too large to add up".to_owned(),
+        details: None,
     }
 }
 

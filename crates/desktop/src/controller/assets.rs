@@ -37,8 +37,9 @@ use super::documents::{
     CheckedHeader, HeaderText, MAX_LINES, PaymentForm, PostError, PostedDocument, RECENT_LIMIT,
     RateGuard, TaxChoice, amount_text, check_header, check_serials, clean_serials, date_field,
     description_field, id_at, index_of, is_serial_code, left_behind, line_count, line_key,
-    memo_field, model, operation_rows, parse_quantity, payment_of, rate_text, refusal, serial_line,
-    split_serials, suggest_rate, tax_choice, today, warning_notes,
+    list_key, memo_field, model, on_form_line, operation_rows, parse_quantity, payment_of,
+    rate_text, refusal, refusal_in, serial_line, split_serials, suggest_rate, tax_choice, today,
+    warning_notes,
 };
 use super::operations::{CorrectionDraft, CorrectionForm};
 use super::settlements::{account_field, rate_field};
@@ -62,10 +63,6 @@ const DIRECTIONS: [AdjustmentDirection; 2] = [AdjustmentDirection::Out, Adjustme
 const ITEM_KINDS: [OpenItemKind; 2] = [OpenItemKind::Receivable, OpenItemKind::Payable];
 /// The last step of the opening wizard: the summary.
 const SUMMARY_STEP: i32 = 4;
-
-fn list_key(list: &str, index: usize, field: &str) -> String {
-    format!("{list}[{index}].{field}")
-}
 
 fn at<T: Copy>(items: &[T], index: i32) -> Option<T> {
     usize::try_from(index)
@@ -1173,7 +1170,10 @@ pub async fn post_opening(
         .opening(&request)
         .await
         .map(PostedDocument::from)
-        .map_err(|error| refusal(error, |_, _| None))
+        .map_err(|error| {
+            let sent = (0..form.stock.len()).filter(|&index| !form.stock[index].is_blank());
+            refusal_in("stock", on_form_line(error, sent), |_, _| None)
+        })
 }
 
 /// The latest operations of `kind`, newest first.

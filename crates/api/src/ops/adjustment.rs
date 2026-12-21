@@ -17,7 +17,7 @@ use crate::error::ApiError;
 use crate::ops::document::{
     check_active, check_memo_and_lines, check_serials, distinct_serials, invalid,
 };
-use crate::ops::stock::{StockOut, add_stock, holds, moves_stock, read_units};
+use crate::ops::stock::{StockOut, add_stock, check_free, moves_stock, read_units};
 use crate::ops::{PostingContext, checked_sum, referenced};
 
 /// Why stock changes. The request-side mirror of [`gridflow_store::AdjustmentKind`], which the
@@ -120,7 +120,7 @@ fn check_request(request: &AdjustmentRequest) -> Result<(String, Vec<CheckedLine
     )?;
     let mut seen = HashSet::new();
     let mut lines = Vec::with_capacity(request.lines.len());
-    for line in &request.lines {
+    for (index, line) in request.lines.iter().enumerate() {
         if !line.quantity.is_positive() {
             return invalid("each line's quantity must be positive");
         }
@@ -147,18 +147,19 @@ fn check_request(request: &AdjustmentRequest) -> Result<(String, Vec<CheckedLine
             product_id: line.product_id,
             quantity: line.quantity,
             change,
-            serials: distinct_serials(&mut seen, line.product_id, line.serials.as_deref())?,
+            serials: distinct_serials(&mut seen, line.product_id, line.serials.as_deref())
+                .map_err(|error| error.at_line(index))?,
         });
     }
     Ok((memo, lines))
 }
 
-fn check_product(product: &Product, line: &CheckedLine) -> Result<(), ApiError> {
+fn check_product(index: usize, product: &Product, line: &CheckedLine) -> Result<(), ApiError> {
     check_active(product)?;
     if !moves_stock(product) {
         return invalid("services have no stock to adjust");
     }
-    check_serials(product, line.quantity, &line.serials)
+    check_serials(product, line.quantity, &line.serials).map_err(|error| error.at_line(index))
 }
 
 /// Records an inventory adjustment: validate → begin → lock products, read serial items and
@@ -186,8 +187,8 @@ pub async fn adjust(
             .map(|product| (product.id, product))
             .collect();
     let mut serials_by_product: BTreeMap<Uuid, Vec<String>> = BTreeMap::new();
-    for line in &lines {
-        check_product(&products[&line.product_id], line)?;
+    for (index, line) in lines.iter().enumerate() {
+        check_product(index, &products[&line.product_id], line)?;
         serials_by_product
             .entry(line.product_id)
             .or_default()
@@ -213,19 +214,21 @@ pub async fn adjust(
     let mut entry = EntryBuilder::new(request.date, memo);
     let mut op_lines = Vec::with_capacity(lines.len());
     let mut moved = Vec::with_capacity(lines.len());
-    for (line_no, line) in lines.iter().enumerate() {
+    for (index, line) in lines.iter().enumerate() {
         let product = &products[&line.product_id];
-        let line_no = i32::try_from(line_no).expect("at most 200 lines");
+        let line_no = i32::try_from(index).expect("at most 200 lines");
         let (value, cost) = match line.change {
             Change::Shrinkage | Change::CountShortage => {
-                let cost = out.take(
-                    &units,
-                    op.id,
-                    line_no,
-                    product,
-                    line.quantity,
-                    &line.serials,
-                )?;
+                let cost = out
+                    .take(
+                        &units,
+                        op.id,
+                        line_no,
+                        product,
+                        line.quantity,
+                        &line.serials,
+                    )
+                    .map_err(|error| error.at_line(index))?;
                 let loss = match line.change {
                     Change::Shrinkage => SystemAccount::Shrinkage,
                     _ => SystemAccount::OtherExpenses,
@@ -238,13 +241,8 @@ pub async fn adjust(
                 (0, cost)
             }
             Change::CountSurplus { value_base } => {
-                if line
-                    .serials
-                    .iter()
-                    .any(|serial| holds(&units, product.id, serial))
-                {
-                    return Err(ApiError::Conflict("serial_taken"));
-                }
+                check_free(&units, product.id, &line.serials)
+                    .map_err(|error| error.at_line(index))?;
                 entry
                     .add(
                         AccountRef::System(SystemAccount::Inventory),

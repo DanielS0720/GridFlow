@@ -18,7 +18,7 @@ use crate::ops::document::{
     check_document, check_serials, due_date, invalid, parse_currency, plan_full_settlement,
 };
 use crate::ops::settlement::write_settlement;
-use crate::ops::stock::{add_stock, any_live, read_units};
+use crate::ops::stock::{add_stock, check_free, read_units};
 use crate::ops::{LineMoney, PaymentTerms, Posted, PostingContext, Warning, referenced};
 
 /// A purchase of goods for stock.
@@ -79,12 +79,12 @@ impl<'a> From<&'a PurchaseLine> for LineInput<'a> {
     }
 }
 
-fn check_product(product: &Product, line: &CheckedLine) -> Result<(), ApiError> {
+fn check_product(index: usize, product: &Product, line: &CheckedLine) -> Result<(), ApiError> {
     check_active(product)?;
     if product.kind == ProductKind::Service {
         return invalid("services cannot be purchased for stock");
     }
-    check_serials(product, line.quantity, &line.serials)
+    check_serials(product, line.quantity, &line.serials).map_err(|error| error.at_line(index))
 }
 
 /// Whether the unit cost `subtotal_base / quantity` is above `threshold`, compared exactly.
@@ -121,16 +121,16 @@ pub async fn purchase(
             .map(|product| (product.id, product))
             .collect();
     let mut serials_by_product: BTreeMap<Uuid, Vec<String>> = BTreeMap::new();
-    for line in &lines {
-        check_product(&products[&line.product_id], line)?;
+    for (index, line) in lines.iter().enumerate() {
+        check_product(index, &products[&line.product_id], line)?;
         serials_by_product
             .entry(line.product_id)
             .or_default()
             .extend(line.serials.iter().cloned());
     }
     let units = read_units(&mut ctx, &serials_by_product).await?;
-    if any_live(&units) {
-        return Err(ApiError::Conflict("serial_taken"));
+    for (index, line) in lines.iter().enumerate() {
+        check_free(&units, line.product_id, &line.serials).map_err(|error| error.at_line(index))?;
     }
     let cash_account = cash_account(&mut ctx, &request.payment).await?;
 

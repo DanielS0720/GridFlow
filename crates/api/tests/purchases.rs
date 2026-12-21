@@ -646,3 +646,19 @@ async fn serial_suggested_warning_keeps_product_id() {
         );
     }
 }
+
+#[tokio::test]
+async fn purchase_serial_taken_names_its_line() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let laptop = product(&app, &token, "Laptop", true).await;
+        buy(&app, &token, &laptop, "2027-01-05", "SN1").await;
+        let body = purchase(json!([
+            serial_line(&laptop, "1", json!(["SN2"])),
+            serial_line(&laptop, "1", json!(["SN1"])),
+        ]));
+        let response = post(&app, "/purchases", &token, &body).await;
+        assert_eq!(response.1["details"]["line"], 1, "{}", app.engine);
+        assert_error(&app, response, 409, "serial_taken");
+    }
+}

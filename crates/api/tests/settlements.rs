@@ -783,6 +783,12 @@ async fn payment_within_balance_has_no_warning() {
 
 const BEFORE_DOCUMENT: &str = "date must not be before the date of the document it settles";
 
+fn assert_before_document(app: &TestApp, (status, body): (u16, Value)) {
+    assert_eq!(status, 422, "{}: {body}", app.engine);
+    assert_eq!(body["code"], "before_source_date", "{}", app.engine);
+    assert_eq!(body["message"], BEFORE_DOCUMENT, "{}", app.engine);
+}
+
 async fn credit_sale_on(app: &TestApp, token: &str, service_id: &str, date: &str) -> Value {
     let body = json!({
         "date": date,
@@ -810,11 +816,7 @@ async fn collection_before_invoice_rejected() {
 
         let before = snapshot(&app, &token).await;
         let early = dated(body.clone(), "2027-02-09");
-        assert_message(
-            &app,
-            post(&app, "/collections", &token, &early).await,
-            BEFORE_DOCUMENT,
-        );
+        assert_before_document(&app, post(&app, "/collections", &token, &early).await);
         assert_eq!(snapshot(&app, &token).await, before, "{}", app.engine);
 
         let same_day = dated(body, "2027-02-10");
@@ -844,11 +846,7 @@ async fn payment_before_purchase_rejected() {
 
         let before = snapshot(&app, &token).await;
         let early = dated(body.clone(), "2027-02-09");
-        assert_message(
-            &app,
-            post(&app, "/payments", &token, &early).await,
-            BEFORE_DOCUMENT,
-        );
+        assert_before_document(&app, post(&app, "/payments", &token, &early).await);
         assert_eq!(snapshot(&app, &token).await, before, "{}", app.engine);
 
         let same_day = dated(body, "2027-02-10");
@@ -879,11 +877,7 @@ async fn collection_is_checked_against_every_invoice_it_settles() {
 
         let before = snapshot(&app, &token).await;
         let early = dated(both.clone(), "2027-02-11");
-        assert_message(
-            &app,
-            post(&app, "/collections", &token, &early).await,
-            BEFORE_DOCUMENT,
-        );
+        assert_before_document(&app, post(&app, "/collections", &token, &early).await);
         assert_eq!(snapshot(&app, &token).await, before, "{}", app.engine);
 
         let only_first = dated(
@@ -1088,5 +1082,27 @@ async fn returns_do_not_become_the_reference_rate() {
         let (status, response) = post(&app, "/payments", &token, &body).await;
         assert_eq!(status, 201, "{}: {response}", app.engine);
         assert_eq!(response["warnings"], json!([]), "{}", app.engine);
+    }
+}
+
+#[tokio::test]
+async fn payment_before_invoice_is_before_source_date() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cable = product(&app, &token, "Cable", false).await;
+        let bank = account(&app, &token, "Banco", "MXN").await;
+        let purchase = json!({
+            "date": "2027-02-10",
+            "currency": "MXN",
+            "payment": { "type": "credit" },
+            "lines": [{ "product_id": cable, "quantity": "1", "unit_price": 10_000, "tax": "exempt" }],
+        });
+        let bought = created(&app, "/purchases", &token, "operation", &purchase).await;
+        let item = item_of(&app, &token, "payable", &bought).await;
+        let body = settlement(&bank, 10_000, None, &[(id(&item), 10_000)]);
+        let early = dated(body, "2027-02-09");
+        let response = post(&app, "/payments", &token, &early).await;
+        assert!(response.1.get("details").is_none(), "{}", app.engine);
+        assert_before_document(&app, response);
     }
 }

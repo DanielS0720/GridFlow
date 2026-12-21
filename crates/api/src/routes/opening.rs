@@ -37,8 +37,8 @@ use crate::routes::purchases::PostedOperationResponse;
         (status = 201, description = "The opening balance was recorded", body = PostedOperationResponse),
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is not an owner (`forbidden`)", body = ErrorBody),
-        (status = 409, description = "An opening is already active or another operation was recorded first (`opening_exists`), the date is in a closed period (`period_closed`), a unit in stock or sold already has a serial number (`serial_taken`), or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
-        (status = 422, description = "A field is invalid: no balance at all, amounts, quantities, costs, serial numbers, currencies and rates, pending VAT above the amount, asset rates and dates, an unknown or inactive money account, contact or product, a service in stock, or a body that is not the expected JSON (`validation_error`)", body = ErrorBody),
+        (status = 409, description = "An opening is already active or another operation was recorded first (`opening_exists`), the date is in a closed period (`period_closed`), a unit in stock or sold already has a serial number (`serial_taken`), or the business has not been set up yet (`not_initialized`). A stock or serial number error names its line in `details.line`", body = ErrorBody),
+        (status = 422, description = "A field is invalid: no balance at all, amounts, quantities, costs, serial numbers, currencies and rates, pending VAT above the amount, asset rates and dates, an unknown or inactive money account, contact or product, a service in stock, or a body that is not the expected JSON (`validation_error`). A serial number error names its line in `details.line`", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )
 )]

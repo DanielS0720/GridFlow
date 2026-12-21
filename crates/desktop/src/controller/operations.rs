@@ -561,6 +561,7 @@ fn cancel_refusal(error: ClientError) -> PostError {
         status: 409 | 422,
         code,
         message,
+        ..
     } = &error
     else {
         return PostError::Failed(error);
@@ -1638,6 +1639,7 @@ mod tests {
                 status,
                 code: code.to_owned(),
                 message: message.to_owned(),
+                details: None,
             }) {
                 PostError::Invalid(errors) => errors,
                 PostError::Failed(error) => panic!("{error:?}"),
@@ -1656,6 +1658,7 @@ mod tests {
                 status: 403,
                 code: "forbidden".to_owned(),
                 message: String::new(),
+                details: None,
             }),
             PostError::Failed(_)
         ));

@@ -396,7 +396,7 @@ async fn payment_before_invoice_date_422_on_date() {
 
     let errors = invalid(books.settle(&form, &rows).await);
     assert_eq!(errors.get("date"), Some("before_source_date"));
-    assert_eq!(errors.get("form"), Some("validation_error"));
+    assert_eq!(errors.get("form"), Some("before_source_date"));
     assert_eq!(
         errors.get("form_detail"),
         Some("date must not be before the date of the document it settles")

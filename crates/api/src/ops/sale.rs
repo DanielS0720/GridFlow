@@ -108,9 +108,9 @@ pub async fn sale(
             .map(|product| (product.id, product))
             .collect();
     let mut serials_by_product: BTreeMap<Uuid, Vec<String>> = BTreeMap::new();
-    for line in &lines {
+    for (index, line) in lines.iter().enumerate() {
         let product = &products[&line.product_id];
-        check_product(product, line)?;
+        check_product(index, product, line)?;
         serials_by_product
             .entry(line.product_id)
             .or_default()
@@ -138,22 +138,24 @@ pub async fn sale(
     let mut entry = EntryBuilder::new(request.date, memo);
     let mut op_lines = Vec::with_capacity(lines.len());
     let mut money = Vec::with_capacity(lines.len());
-    for (line_no, line) in lines.iter().enumerate() {
+    for (index, line) in lines.iter().enumerate() {
         let product = &products[&line.product_id];
-        let line_no = i32::try_from(line_no).expect("at most 200 lines");
+        let line_no = i32::try_from(index).expect("at most 200 lines");
         let subtotal = line.quantity.times_price(line.unit_price)?;
         if subtotal <= 0 {
             return invalid("each line's quantity times unit_price must be positive");
         }
         let amounts: LineMoney = ctx.money_line(Money::new(subtotal, currency), line.tax, rate)?;
-        let cost = out.take(
-            &units,
-            op.id,
-            line_no,
-            product,
-            line.quantity,
-            &line.serials,
-        )?;
+        let cost = out
+            .take(
+                &units,
+                op.id,
+                line_no,
+                product,
+                line.quantity,
+                &line.serials,
+            )
+            .map_err(|error| error.at_line(index))?;
         entry
             .add(
                 AccountRef::System(SystemAccount::Revenue),
@@ -232,7 +234,7 @@ pub async fn sale(
     ctx.finish(op.id).await
 }
 
-fn check_product(product: &Product, line: &CheckedLine) -> Result<(), ApiError> {
+fn check_product(index: usize, product: &Product, line: &CheckedLine) -> Result<(), ApiError> {
     check_active(product)?;
-    check_serials(product, line.quantity, &line.serials)
+    check_serials(product, line.quantity, &line.serials).map_err(|error| error.at_line(index))
 }

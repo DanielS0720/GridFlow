@@ -89,14 +89,15 @@ pub fn check_document(
     let memo = check_header(what, memo, date, payment, lines.len())?;
     let mut seen = HashSet::new();
     let mut checked = Vec::with_capacity(lines.len());
-    for line in lines {
+    for (index, line) in lines.iter().enumerate() {
         if !line.quantity.is_positive() {
             return invalid("each line's quantity must be positive");
         }
         if line.unit_price < 0 {
             return invalid("unit_price must not be negative");
         }
-        let serials = distinct_serials(&mut seen, line.product_id, line.serials)?;
+        let serials = distinct_serials(&mut seen, line.product_id, line.serials)
+            .map_err(|error| error.at_line(index))?;
         checked.push(CheckedLine {
             product_id: line.product_id,
             quantity: line.quantity,

@@ -864,3 +864,27 @@ async fn serial_sold_before_it_arrived_rejected() {
         assert_eq!(status, 201, "{}: {body}", app.engine);
     }
 }
+
+#[tokio::test]
+async fn second_sale_line_short_names_line_1() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cable = product(&app, &token, "Cable", false).await;
+        let bolt = product(&app, &token, "Bolt", false).await;
+        buy(&app, &token, &cable, "3", 500, "2027-01-05").await;
+        buy(&app, &token, &bolt, "3", 500, "2027-01-05").await;
+
+        let body = sale(json!([
+            sale_line(&cable, "1", 2000),
+            sale_line(&bolt, "5", 2000),
+        ]));
+        let response = post(&app, "/sales", &token, &body).await;
+        assert_eq!(
+            response.1["details"],
+            json!({ "line": 1 }),
+            "{}",
+            app.engine
+        );
+        assert_error(&app, response, 409, "insufficient_stock");
+    }
+}

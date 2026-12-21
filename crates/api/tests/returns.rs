@@ -961,7 +961,7 @@ async fn return_before_sale_rejected() {
         let early = customer_return("2027-02-09", &sold, json!([returned(0, "1")]));
         let (status, body) = post(&app, "/customer-returns", &token, &early).await;
         assert_eq!(status, 422, "{}: {body}", app.engine);
-        assert_eq!(body["code"], "validation_error", "{}", app.engine);
+        assert_eq!(body["code"], "before_source_date", "{}", app.engine);
         assert_eq!(
             body["message"], "date must not be before the date of the sale",
             "{}",
@@ -998,7 +998,7 @@ async fn supplier_return_before_purchase_rejected() {
         let early = supplier_return("2027-02-09", &bought, json!([returned(0, "1")]));
         let (status, body) = post(&app, "/supplier-returns", &token, &early).await;
         assert_eq!(status, 422, "{}: {body}", app.engine);
-        assert_eq!(body["code"], "validation_error", "{}", app.engine);
+        assert_eq!(body["code"], "before_source_date", "{}", app.engine);
         assert_eq!(
             body["message"], "date must not be before the date of the purchase",
             "{}",
@@ -1039,7 +1039,7 @@ async fn supplier_return_dated_before_purchase_rejected() {
         let early = supplier_return("2027-01-05", &newer, json!([returned(0, "1")]));
         let (status, body) = post(&app, "/supplier-returns", &token, &early).await;
         assert_eq!(status, 422, "{}: {body}", app.engine);
-        assert_eq!(body["code"], "validation_error", "{}", app.engine);
+        assert_eq!(body["code"], "before_source_date", "{}", app.engine);
         assert_eq!(
             body["message"], "date must not be before the date of the purchase",
             "{}",
@@ -1117,5 +1117,67 @@ async fn supplier_return_of_a_unit_back_only_later_rejected() {
             serial_statuses(&app, &token, &laptop).await,
             vec![("SN1".to_owned(), "returned".to_owned())]
         );
+    }
+}
+
+#[tokio::test]
+async fn return_before_sale_is_before_source_date() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let category = revenue_category(&app, &token).await;
+        let cable = cable(&app, &token, &category).await;
+        let lines = json!([line(&cable, "2", 10_000, json!("exempt"))]);
+        purchase(&app, &token, "2027-01-10", credit(), lines.clone()).await;
+        let sold = sale(&app, &token, "2027-02-10", credit(), lines).await;
+
+        let early = customer_return("2027-02-09", &sold, json!([returned(0, "1")]));
+        let (status, body) = post(&app, "/customer-returns", &token, &early).await;
+        assert_eq!(status, 422, "{}: {body}", app.engine);
+        assert_eq!(
+            body,
+            json!({
+                "code": "before_source_date",
+                "message": "date must not be before the date of the sale",
+            }),
+            "{}",
+            app.engine
+        );
+    }
+}
+
+#[tokio::test]
+async fn supplier_return_of_used_stock_names_its_line() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let category = revenue_category(&app, &token).await;
+        let cable = cable(&app, &token, &category).await;
+        let bought = purchase(
+            &app,
+            &token,
+            "2027-01-10",
+            credit(),
+            json!([
+                line(&cable, "2", 10_000, json!("exempt")),
+                line(&cable, "2", 10_000, json!("exempt")),
+            ]),
+        )
+        .await;
+        sale(
+            &app,
+            &token,
+            "2027-01-11",
+            credit(),
+            json!([line(&cable, "2", 20_000, json!("exempt"))]),
+        )
+        .await;
+
+        let body = supplier_return(
+            "2027-01-12",
+            &bought,
+            json!([returned(1, "1"), returned(0, "1")]),
+        );
+        let response = post(&app, "/supplier-returns", &token, &body).await;
+        assert_eq!(response.1["details"]["line"], 1, "{}", app.engine);
+        assert_error(&app, response, 409, "layer_consumed");
     }
 }
