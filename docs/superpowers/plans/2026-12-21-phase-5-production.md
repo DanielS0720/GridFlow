@@ -406,10 +406,12 @@ As built:
 **Interfaces:**
 - Produces: `pub fn wait_until(condition: impl FnMut() -> bool, timeout: Duration) -> bool` and `pub fn rect(…)` (the existing signatures, moved) in `ui/common.rs`.
 
-- [ ] **Step 1:** Move the helpers; delete the copies.
-- [ ] **Step 2:** `cargo test -p gridflow-desktop --test ui` → pass; `cargo tree -i slint` shows exactly 1.19.1.
+- [x] **Step 1:** Move the helpers; delete the copies.
+- [x] **Step 2:** `cargo test -p gridflow-desktop --test ui` → pass; `cargo tree -i slint` shows exactly 1.19.1.
 - [ ] **Step 3:** Push and confirm the PR triggers `Desktop OS` only through the new paths when a test commit touches `crates/api/` (note the run in the PR). No `timeout-minutes` changes.
-- [ ] **Step 4:** Commit `ci: run the os legs for api and store changes`.
+- [x] **Step 4:** Commit `ci: run the os legs for api and store changes`.
+- As built: `wait_until(app, test)` and `rect(element)` keep the signatures the six files already had, not the `(condition, timeout) -> bool` form above. The `slint` pins are in `crates/desktop/Cargo.toml`, the only manifest that names them. Step 3 stays open: this task's PR edits `desktop-os.yml`, itself in the filter, so the new paths show only on the first later PR that touches just `crates/api/` or a store crate.
+- Also in this task: the "Run tests" step kept hitting its 3-minute limit on Windows with every test passing. The `ui` target now runs next to the other targets, and the Windows temporary files are on the runner's work drive. No limit changed.
 
 ---
 

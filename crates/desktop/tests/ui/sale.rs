@@ -21,7 +21,9 @@ use tempfile::TempDir;
 
 use i_slint_backend_testing::AccessibleRole;
 
-use super::common::{WAIT, fill, find, on_ui_thread, press, run_until, visible_text, wait_for};
+use super::common::{
+    WAIT, fill, find, on_ui_thread, press, rect, run_until, visible_text, wait_for, wait_until,
+};
 
 struct Books {
     _dir: TempDir,
@@ -103,11 +105,6 @@ fn books() -> Books {
         paths,
         bridge,
     }
-}
-
-fn wait_until(app: &AppWindow, test: impl Fn(&AppWindow) -> bool + 'static) {
-    let weak = app.as_weak();
-    run_until(move || weak.upgrade().is_some_and(|app| test(&app)), WAIT);
 }
 
 fn sign_in(books: &Books) -> (AppWindow, Controller) {
@@ -245,17 +242,6 @@ fn refusal_after_leaving_is_a_toast() {
         assert_eq!(app.get_current_screen(), "purchases");
         controller.shutdown();
     });
-}
-
-fn rect(element: &ElementHandle) -> (f32, f32, f32, f32) {
-    let position = element.absolute_position();
-    let size = element.size();
-    (
-        position.x,
-        position.y,
-        position.x + size.width,
-        position.y + size.height,
-    )
 }
 
 fn overlaps(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {

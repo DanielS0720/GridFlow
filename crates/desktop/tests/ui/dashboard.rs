@@ -18,7 +18,7 @@ use slint::platform::WindowEvent;
 use slint::{Color, ComponentHandle, LogicalPosition, Model};
 use tempfile::TempDir;
 
-use super::common::{WAIT, fill, on_ui_thread, press, run_until, wait_for};
+use super::common::{fill, on_ui_thread, press, wait_for, wait_until};
 
 const GREEN: Color = Color::from_rgb_u8(0x2E, 0x7D, 0x32);
 
@@ -91,11 +91,6 @@ pub(super) fn books() -> (TempDir, AppPaths, Arc<Bridge>) {
         }
     });
     (dir, paths, bridge)
-}
-
-pub(super) fn wait_until(app: &AppWindow, test: impl Fn(&AppWindow) -> bool + 'static) {
-    let weak = app.as_weak();
-    run_until(move || weak.upgrade().is_some_and(|app| test(&app)), WAIT);
 }
 
 #[test]

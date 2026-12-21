@@ -6,9 +6,8 @@
 # already runs on Linux. Doctests also stay on Linux.
 #
 # Windows runners count double and macOS runners ten times against the Actions quota, so a PR runs
-# these legs only when it touches one of the tested crates, the workspace manifest or lock file, or
-# a CI workflow. Every push to develop runs them, which also catches changes that reach the app
-# through the API crate.
+# these legs only when it touches one of the tested crates, the API or store crates that the app
+# embeds, the workspace manifest or lock file, or a CI workflow. Every push to develop runs them.
 name: Desktop OS
 
 on:
@@ -17,7 +16,10 @@ on:
     paths:
       - "crates/desktop/**"
       - "crates/client/**"
+      - "crates/api/**"
+      - "crates/store/**"
       - "crates/store-sqlite/**"
+      - "crates/store-postgres/**"
       - "crates/core/**"
       - "Cargo.toml"
       - "Cargo.lock"

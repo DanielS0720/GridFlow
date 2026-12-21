@@ -14,11 +14,11 @@ use gridflow_desktop::prefs::{Mode, Prefs};
 use gridflow_desktop::secrets::MemoryStore;
 use gridflow_desktop::{AppWindow, Settlements, StartupScreen};
 use gridflow_store::MoneyAccountKind;
-use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use i_slint_backend_testing::AccessibleRole;
 use slint::{ComponentHandle, Model};
 use tempfile::TempDir;
 
-use super::common::{WAIT, fill, find, on_ui_thread, press, run_until, wait_for};
+use super::common::{fill, find, on_ui_thread, press, rect, wait_for, wait_until};
 
 const PAYABLES: usize = 12;
 
@@ -104,22 +104,6 @@ fn books() -> Books {
         paths,
         bridge,
     }
-}
-
-fn wait_until(app: &AppWindow, test: impl Fn(&AppWindow) -> bool + 'static) {
-    let weak = app.as_weak();
-    run_until(move || weak.upgrade().is_some_and(|app| test(&app)), WAIT);
-}
-
-fn rect(element: &ElementHandle) -> (f32, f32, f32, f32) {
-    let position = element.absolute_position();
-    let size = element.size();
-    (
-        position.x,
-        position.y,
-        position.x + size.width,
-        position.y + size.height,
-    )
 }
 
 fn in_view(app: &AppWindow, label: &str) {

@@ -145,6 +145,22 @@ pub fn wait_for(app: &AppWindow, screen: StartupScreen) {
     );
 }
 
+pub fn wait_until(app: &AppWindow, test: impl Fn(&AppWindow) -> bool + 'static) {
+    let weak = app.as_weak();
+    run_until(move || weak.upgrade().is_some_and(|app| test(&app)), WAIT);
+}
+
+pub fn rect(element: &ElementHandle) -> (f32, f32, f32, f32) {
+    let position = element.absolute_position();
+    let size = element.size();
+    (
+        position.x,
+        position.y,
+        position.x + size.width,
+        position.y + size.height,
+    )
+}
+
 pub fn visible_text(app: &AppWindow, text: &str) -> bool {
     ElementHandle::find_by_accessible_label(app, text)
         .next()
