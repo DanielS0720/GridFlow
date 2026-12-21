@@ -229,16 +229,16 @@ fn capturista_has_no_backup_button() {
     };
     for role in [Role::Bookkeeper, Role::Viewer] {
         for mode in [&local, &remote] {
-            let view = MaintenanceView::new(role, mode);
-            assert!(!view.show_backup, "{role:?}");
+            let view = MaintenanceView::new(role, mode, None);
+            assert!(!view.show_backup && !view.can_backup, "{role:?}");
             assert!(!view.show_all_sessions, "{role:?}");
             assert!(!view.show_move_to_server, "{role:?}");
         }
     }
-    let owner = MaintenanceView::new(Role::Owner, &local);
+    let owner = MaintenanceView::new(Role::Owner, &local, None);
     assert!(owner.show_backup && owner.show_all_sessions && owner.show_move_to_server);
-    let owner = MaintenanceView::new(Role::Owner, &remote);
-    assert!(owner.show_backup && owner.show_all_sessions);
+    let owner = MaintenanceView::new(Role::Owner, &remote, None);
+    assert!(owner.show_backup && owner.can_backup && owner.show_all_sessions);
     assert!(!owner.show_move_to_server);
 }
 
@@ -442,6 +442,34 @@ async fn remote_postgres_backup_shows_pg_dump_message() {
         "{error:?}"
     );
     assert!(files_in(out.path()).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn backup_button_hidden_without_capability() {
+    let books = books().await;
+    let view = MaintenanceView::new(
+        Role::Owner,
+        &books.mode,
+        books.owner.capabilities.as_deref(),
+    );
+    assert_eq!(books.owner.capabilities, Some(vec!["backup".to_owned()]));
+    assert!(view.show_backup && view.can_backup);
+    books.close().await;
+
+    let Some(database) = fresh_pg_database().await else {
+        return;
+    };
+    let mode = Mode::Remote {
+        url: serve_postgres(&database.url).await,
+    };
+    let (_backend, client, _) = connect(&mode, &MemoryStore::new(), None).await;
+    setup(&client, &owner_form()).await.unwrap();
+    let owner = login(&client, &MemoryStore::new(), &mode, "daniel", PASSWORD)
+        .await
+        .unwrap();
+    assert_eq!(owner.capabilities, Some(Vec::new()));
+    let view = MaintenanceView::new(Role::Owner, &mode, owner.capabilities.as_deref());
+    assert!(view.show_backup && !view.can_backup);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

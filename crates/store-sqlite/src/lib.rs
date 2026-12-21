@@ -1591,7 +1591,7 @@ impl Store for SqliteStore {
         &self,
         kind: OpenItemKind,
         only_open: bool,
-    ) -> Result<Vec<OpenItem>, StoreError> {
+    ) -> Result<Vec<(OpenItem, NaiveDate)>, StoreError> {
         operations::list_open_items(&self.pool, kind, only_open).await
     }
 
@@ -1629,6 +1629,10 @@ impl Store for SqliteStore {
     /// Closes the pool and waits for its connections, so the file is released.
     async fn close(&self) {
         self.pool.close().await;
+    }
+
+    fn supports_backup(&self) -> bool {
+        true
     }
 
     async fn backup_to(&self, target: &Path) -> Result<(), StoreError> {

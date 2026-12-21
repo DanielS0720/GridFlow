@@ -1,12 +1,12 @@
 {
-  "db_name": "PostgreSQL",
-  "query": "SELECT id, operation_id, kind, contact_id, currency, due_date, original, outstanding,\n                outstanding_base, vat_pending_base, active\n         FROM open_items\n         WHERE kind = $1 AND (NOT $2 OR (active AND outstanding > 0))\n         ORDER BY due_date NULLS LAST, id",
+  "db_name": "SQLite",
+  "query": "SELECT i.id AS \"id!: Hyphenated\", i.operation_id AS \"operation_id!: Hyphenated\",\n                  i.kind AS \"kind!\", i.contact_id AS \"contact_id?: Hyphenated\",\n                  i.currency AS \"currency!\", i.due_date AS \"due_date?\",\n                  i.original AS \"original!: i64\", i.outstanding AS \"outstanding!: i64\",\n                  i.outstanding_base AS \"outstanding_base!: i64\",\n                  i.vat_pending_base AS \"vat_pending_base!: i64\", i.active AS \"active!: bool\",\n                  o.op_date AS \"document_date!\"\n           FROM open_items i JOIN operations o ON o.id = i.operation_id\n           WHERE i.kind = ?1 AND (NOT ?2 OR (i.active = 1 AND i.outstanding > 0))\n           ORDER BY i.due_date IS NULL, i.due_date, i.id",
   "describe": {
     "columns": [
       {
+        "name": "id!: Hyphenated",
         "ordinal": 0,
-        "name": "id",
-        "type_info": "Uuid",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "open_items",
@@ -15,9 +15,9 @@
         }
       },
       {
+        "name": "operation_id!: Hyphenated",
         "ordinal": 1,
-        "name": "operation_id",
-        "type_info": "Uuid",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "open_items",
@@ -26,8 +26,8 @@
         }
       },
       {
+        "name": "kind!",
         "ordinal": 2,
-        "name": "kind",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -37,9 +37,9 @@
         }
       },
       {
+        "name": "contact_id?: Hyphenated",
         "ordinal": 3,
-        "name": "contact_id",
-        "type_info": "Uuid",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "open_items",
@@ -48,8 +48,8 @@
         }
       },
       {
+        "name": "currency!",
         "ordinal": 4,
-        "name": "currency",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -59,9 +59,9 @@
         }
       },
       {
+        "name": "due_date?",
         "ordinal": 5,
-        "name": "due_date",
-        "type_info": "Date",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "open_items",
@@ -70,9 +70,9 @@
         }
       },
       {
+        "name": "original!: i64",
         "ordinal": 6,
-        "name": "original",
-        "type_info": "Int8",
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "open_items",
@@ -81,9 +81,9 @@
         }
       },
       {
+        "name": "outstanding!: i64",
         "ordinal": 7,
-        "name": "outstanding",
-        "type_info": "Int8",
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "open_items",
@@ -92,9 +92,9 @@
         }
       },
       {
+        "name": "outstanding_base!: i64",
         "ordinal": 8,
-        "name": "outstanding_base",
-        "type_info": "Int8",
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "open_items",
@@ -103,9 +103,9 @@
         }
       },
       {
+        "name": "vat_pending_base!: i64",
         "ordinal": 9,
-        "name": "vat_pending_base",
-        "type_info": "Int8",
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "open_items",
@@ -114,22 +114,30 @@
         }
       },
       {
+        "name": "active!: bool",
         "ordinal": 10,
-        "name": "active",
-        "type_info": "Bool",
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "open_items",
             "name": "active"
           }
         }
+      },
+      {
+        "name": "document_date!",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "op_date"
+          }
+        }
       }
     ],
     "parameters": {
-      "Left": [
-        "Text",
-        "Bool"
-      ]
+      "Right": 2
     },
     "nullable": [
       false,
@@ -142,8 +150,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "84d757c7f3c9f727408fee253c8e96fa81747bf555c7a40967541140cd378f35"
+  "hash": "2dd05ee63105d2bf99d9d9fb07131ff57c07b1b982998d60b5d10791164c3008"
 }

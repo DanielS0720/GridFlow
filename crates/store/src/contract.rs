@@ -82,6 +82,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(profile_and_logo_round_trip);
     run_check!(operations_round_trip);
     run_check!(open_item_settlement_round_trip);
+    run_check!(open_items_carry_their_document_date);
     run_check!(money_balances_sum_movements);
     run_check!(money_account_balance_sees_own_writes);
     run_check!(uncommitted_operation_leaves_nothing);
@@ -3028,6 +3029,65 @@ async fn operations_round_trip<S: Store>(store: &S) {
     );
 }
 
+/// Each open item comes with the date of its own operation, neither the latest one nor its due
+/// date, in the usual order: by due date, those without one last, then id.
+async fn open_items_carry_their_document_date<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let mut expected = Vec::new();
+    for (n, on, due, kind) in [
+        (1, date(2026, 12, 20), None, OpenItemKind::Payable),
+        (
+            2,
+            date(2026, 12, 10),
+            Some(date(2027, 1, 31)),
+            OpenItemKind::Payable,
+        ),
+        (
+            3,
+            date(2027, 1, 5),
+            Some(date(2027, 1, 15)),
+            OpenItemKind::Payable,
+        ),
+        (4, date(2026, 11, 2), None, OpenItemKind::Receivable),
+    ] {
+        let operation_kind = match kind {
+            OpenItemKind::Payable => OperationKind::Purchase,
+            OpenItemKind::Receivable => OperationKind::Sale,
+        };
+        let (posted, operation) = drafted(&owner, n, operation_kind, on);
+        let item = OpenItem {
+            due_date: due,
+            ..open_item(n, operation.id, kind, 1_000)
+        };
+        let mut tx = begin(store).await;
+        tx.post_journal_entry(&posted)
+            .await
+            .expect("post_journal_entry");
+        tx.insert_operation(&operation)
+            .await
+            .expect("insert_operation");
+        tx.insert_open_item(&item).await.expect("insert_open_item");
+        tx.commit().await.expect("commit");
+        expected.push((item, on));
+    }
+    let receivable = expected.pop().expect("four items");
+    expected.reverse();
+    for only_open in [true, false] {
+        assert_eq!(
+            store
+                .list_open_items(OpenItemKind::Payable, only_open)
+                .await,
+            Ok(expected.clone())
+        );
+        assert_eq!(
+            store
+                .list_open_items(OpenItemKind::Receivable, only_open)
+                .await,
+            Ok(vec![receivable.clone()])
+        );
+    }
+}
+
 async fn open_item_settlement_round_trip<S: Store>(store: &S) {
     let owner = init_owner(store).await;
     let supplier = contact_named(store, "Supplies SA", ContactKind::Supplier).await;
@@ -3162,7 +3222,10 @@ async fn open_item_settlement_round_trip<S: Store>(store: &S) {
 
     assert_eq!(
         store.list_open_items(OpenItemKind::Payable, true).await,
-        Ok(vec![after_first.clone(), extra.clone()]),
+        Ok(vec![
+            (after_first.clone(), purchase.date),
+            (extra.clone(), purchase.date)
+        ]),
         "by due date, items without one last"
     );
     assert_eq!(
@@ -3210,7 +3273,7 @@ async fn open_item_settlement_round_trip<S: Store>(store: &S) {
     );
     assert_eq!(
         store.list_open_items(OpenItemKind::Payable, false).await,
-        Ok(vec![settled, deactivated])
+        Ok(vec![(settled, purchase.date), (deactivated, purchase.date)])
     );
 
     let mut tx = begin(store).await;
@@ -7757,7 +7820,7 @@ const SQLITE_HEADER: &[u8] = b"SQLite format 3\0";
 
 /// `backup_to` either writes a non-empty SQLite database file or, for an engine that cannot copy
 /// itself to a file, fails with `Unsupported("backup")` and writes nothing. It never overwrites an
-/// existing file. Each engine's own tests pin which of the two it does.
+/// existing file. `supports_backup` says which of the two it does.
 async fn backup_to_copies_or_is_unsupported<S: Store>(store: &S) {
     init_owner(store).await;
     let dir = std::env::temp_dir().join(format!("gridflow-contract-backup-{}", Uuid::now_v7()));
@@ -7771,6 +7834,11 @@ async fn backup_to_copies_or_is_unsupported<S: Store>(store: &S) {
     let kept = std::fs::read(&existing).expect("the existing file is still there");
     std::fs::remove_dir_all(&dir).ok();
 
+    assert_eq!(
+        store.supports_backup(),
+        outcome.is_ok(),
+        "supports_backup tells what backup_to does"
+    );
     match outcome {
         Ok(()) => {
             let bytes = written.expect("a successful backup writes the target file");

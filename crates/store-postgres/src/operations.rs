@@ -462,14 +462,14 @@ pub(crate) async fn list_open_items<'e>(
     executor: impl Executor<'e, Database = Postgres>,
     kind: OpenItemKind,
     only_open: bool,
-) -> Result<Vec<OpenItem>, StoreError> {
-    sqlx::query_as!(
-        OpenItemRow,
-        "SELECT id, operation_id, kind, contact_id, currency, due_date, original, outstanding,
-                outstanding_base, vat_pending_base, active
-         FROM open_items
-         WHERE kind = $1 AND (NOT $2 OR (active AND outstanding > 0))
-         ORDER BY due_date NULLS LAST, id",
+) -> Result<Vec<(OpenItem, NaiveDate)>, StoreError> {
+    sqlx::query!(
+        "SELECT i.id, i.operation_id, i.kind, i.contact_id, i.currency, i.due_date, i.original,
+                i.outstanding, i.outstanding_base, i.vat_pending_base, i.active,
+                o.op_date AS document_date
+         FROM open_items i JOIN operations o ON o.id = i.operation_id
+         WHERE i.kind = $1 AND (NOT $2 OR (i.active AND i.outstanding > 0))
+         ORDER BY i.due_date NULLS LAST, i.id",
         kind.key(),
         only_open
     )
@@ -477,7 +477,22 @@ pub(crate) async fn list_open_items<'e>(
     .await
     .map_err(backend)?
     .into_iter()
-    .map(OpenItemRow::into_open_item)
+    .map(|row| {
+        let item = OpenItemRow {
+            id: row.id,
+            operation_id: row.operation_id,
+            kind: row.kind,
+            contact_id: row.contact_id,
+            currency: row.currency,
+            due_date: row.due_date,
+            original: row.original,
+            outstanding: row.outstanding,
+            outstanding_base: row.outstanding_base,
+            vat_pending_base: row.vat_pending_base,
+            active: row.active,
+        };
+        Ok((item.into_open_item()?, row.document_date))
+    })
     .collect()
 }
 

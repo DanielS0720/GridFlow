@@ -15,6 +15,7 @@ use chrono::NaiveDate;
 use gridflow_api::backup_file_name;
 use gridflow_api::migrate::{MigrateError, MigrateProgress, MigrationSummary, sqlite_to_postgres};
 use gridflow_api::reports::i18n::Lang;
+use gridflow_api::routes::health::BACKUP_CAPABILITY;
 use gridflow_api::routes::sessions::UserSessionDto;
 use gridflow_client::{ApiClient, BackupSaved, ClientError, Compatibility};
 use gridflow_store::Role;
@@ -31,21 +32,27 @@ use crate::prefs::{Mode, Prefs};
 use crate::secrets::SecretStore;
 use crate::{AnySessionItem, AppWindow, Maintenance, TableCount};
 
-/// What the tab shows to a user with a given role and mode.
+/// What the tab shows to a user with a given role and mode, on a given server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MaintenanceView {
     pub show_backup: bool,
+    /// The backup button; without it the section says to use `pg_dump`.
+    pub can_backup: bool,
     pub show_all_sessions: bool,
     pub show_move_to_server: bool,
 }
 
 impl MaintenanceView {
     /// Backup and every user's sessions: owners only. The move to a server: owners in local mode
-    /// only.
-    pub fn new(role: Role, mode: &Mode) -> MaintenanceView {
+    /// only. A server whose `capabilities` lack `backup` gets no backup button; one that does
+    /// not list them (`None`, an older server) keeps it, and its refusal explains itself.
+    pub fn new(role: Role, mode: &Mode, capabilities: Option<&[String]>) -> MaintenanceView {
         let owner = role == Role::Owner;
+        let supported =
+            capabilities.is_none_or(|all| all.iter().any(|name| name == BACKUP_CAPABILITY));
         MaintenanceView {
             show_backup: owner,
+            can_backup: owner && supported,
             show_all_sessions: owner,
             show_move_to_server: owner && matches!(mode, Mode::Local { .. }),
         }
@@ -421,6 +428,7 @@ impl Controller {
         let tab = app.global::<Maintenance>();
         tab.set_tab(0);
         tab.set_show_backup(false);
+        tab.set_can_backup(false);
         tab.set_show_all_sessions(false);
         tab.set_show_move(false);
         tab.set_backup_status("".into());
@@ -462,16 +470,16 @@ impl Controller {
         let Some(app) = self.window.upgrade() else {
             return;
         };
-        let (role, mode) = {
+        let view = {
             let inner = self.lock();
             let (Some(session), Some(mode)) = (inner.session.as_ref(), inner.mode.as_ref()) else {
                 return;
             };
-            (session.user.role, mode.clone())
+            MaintenanceView::new(session.user.role, mode, session.capabilities.as_deref())
         };
-        let view = MaintenanceView::new(role, &mode);
         let tab = app.global::<Maintenance>();
         tab.set_show_backup(view.show_backup);
+        tab.set_can_backup(view.can_backup);
         tab.set_show_all_sessions(view.show_all_sessions);
         tab.set_show_move(view.show_move_to_server);
         if view.show_all_sessions && tab.get_tab() == 1 {

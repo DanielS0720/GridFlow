@@ -21,7 +21,15 @@ pub struct HealthResponse {
     /// The highest applied database migration number, for app/server compatibility checks.
     #[schema(example = 1)]
     pub schema_version: i64,
+    /// The optional features this server offers: `backup` when `GET /backup` works (SQLite only).
+    /// Always sent; `None` only when a client reads the answer of an older server without it.
+    #[serde(default)]
+    #[schema(value_type = Vec<String>, required = true, example = json!(["backup"]))]
+    pub capabilities: Option<Vec<String>>,
 }
+
+/// The [`HealthResponse::capabilities`] entry of a server that can save a backup.
+pub const BACKUP_CAPABILITY: &str = "backup";
 
 /// Reports that the server is up, whether it has been set up, and its version.
 #[utoipa::path(
@@ -36,10 +44,15 @@ pub struct HealthResponse {
 pub async fn health(State(state): State<AppState>) -> Result<Json<HealthResponse>, ApiError> {
     let initialized = state.store.is_initialized().await?;
     let schema_version = state.store.schema_version().await?;
+    let mut capabilities = Vec::new();
+    if state.store.supports_backup() {
+        capabilities.push(BACKUP_CAPABILITY.to_owned());
+    }
     Ok(Json(HealthResponse {
         status: "ok".into(),
         initialized,
         version: env!("CARGO_PKG_VERSION").into(),
         schema_version,
+        capabilities: Some(capabilities),
     }))
 }

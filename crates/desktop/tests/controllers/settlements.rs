@@ -1,8 +1,8 @@
-use chrono::NaiveDate;
+use chrono::{NaiveDate, Utc};
 use gridflow_api::routes::money_accounts::MoneyAccountDto;
 use gridflow_api::routes::open_items::OpenItemsQuery;
 use gridflow_client::ApiClient;
-use gridflow_core::Currency;
+use gridflow_core::{AccountRef, Currency, JournalEntry, JournalLine, SystemAccount};
 use gridflow_desktop::controller::catalogs::{
     ContactForm, MoneyAccountForm, ProductForm, create_contact, create_money_account,
     create_product,
@@ -19,7 +19,10 @@ use gridflow_desktop::controller::startup::{Backend, FormErrors, SetupForm, conn
 use gridflow_desktop::help::HelpTopic;
 use gridflow_desktop::prefs::Mode;
 use gridflow_desktop::secrets::MemoryStore;
-use gridflow_store::{ContactKind, MoneyAccountKind, OpenItemKind};
+use gridflow_store::{
+    ContactKind, MoneyAccountKind, OpenItemKind, Operation, OperationKind, OperationStatus, Store,
+};
+use gridflow_store_sqlite::SqliteStore;
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -30,6 +33,51 @@ struct Books {
 }
 
 impl Books {
+    async fn record_contributions(&self, account_id: Uuid, date: &str, count: usize) {
+        let store = SqliteStore::open_file(&self._dir.path().join("books.db"))
+            .await
+            .unwrap();
+        let owner = store.list_users().await.unwrap()[0].id;
+        let mut tx = store.begin().await.unwrap();
+        for _ in 0..count {
+            let line = |account, debit, credit| JournalLine {
+                account,
+                debit,
+                credit,
+                category_id: None,
+            };
+            let entry = JournalEntry::new(
+                day(date),
+                String::new(),
+                vec![
+                    line(AccountRef::Money(account_id), 100, 0),
+                    line(AccountRef::System(SystemAccount::OwnerEquity), 0, 100),
+                ],
+            )
+            .unwrap();
+            tx.post_journal_entry(&entry).await.unwrap();
+            tx.insert_operation(&Operation {
+                id: Uuid::now_v7(),
+                kind: OperationKind::OwnerContribution,
+                date: day(date),
+                contact_id: None,
+                currency: mxn(),
+                rate: None,
+                memo: String::new(),
+                status: OperationStatus::Active,
+                related_id: None,
+                cancels_id: None,
+                journal_entry_id: entry.id,
+                created_by: owner,
+                created_at: Utc::now(),
+            })
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+        store.close().await;
+    }
+
     async fn close(self) {
         if let Some(Backend::Local(api)) = self.backend {
             api.stop().await.unwrap();
@@ -239,8 +287,8 @@ async fn collect_two_invoices_partially() {
         .unwrap();
     rows.sort_by_key(|row| row.document_date);
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].document_date, Some(day("2026-03-10")));
-    assert_eq!(rows[1].document_date, Some(day("2026-03-12")));
+    assert_eq!(rows[0].document_date, day("2026-03-10"));
+    assert_eq!(rows[1].document_date, day("2026-03-12"));
     assert_eq!(rows[0].contact, "Constructora Ruiz");
     assert_eq!(rows[0].currency, mxn());
     assert_eq!(rows[0].outstanding, 116_000);
@@ -308,6 +356,32 @@ async fn collect_two_invoices_partially() {
         vec![66_000, 202_000]
     );
     assert_eq!(books.balance(bank).await, 80_000);
+
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn open_items_show_document_dates_beyond_two_pages() {
+    let books = books().await;
+    let client = &books.client;
+    let drill = product(client, "Taladro").await;
+    let bank = account(client, "Banco", "MXN").await;
+    books
+        .document(&on_credit(
+            DocumentKind::Purchase,
+            "2026-03-01",
+            None,
+            drill,
+            "1",
+            "100.00",
+        ))
+        .await;
+    books.record_contributions(bank, "2026-03-02", 1_000).await;
+
+    let rows = open_item_rows(client, OpenItemKind::Payable).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].outstanding, 11_600);
+    assert_eq!(rows[0].document_date, day("2026-03-01"));
 
     books.close().await;
 }
@@ -390,7 +464,7 @@ async fn payment_before_invoice_date_422_on_date() {
         ))
         .await;
     let rows = open_item_rows(client, OpenItemKind::Payable).await.unwrap();
-    assert_eq!(rows[0].document_date, Some(day("2026-03-10")));
+    assert_eq!(rows[0].document_date, day("2026-03-10"));
     let mut form = settlement(OpenItemKind::Payable, "2026-03-01", bank);
     form.allocations = allocate(&rows, &["1,000.00"]);
 

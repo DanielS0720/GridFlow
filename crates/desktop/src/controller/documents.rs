@@ -52,7 +52,7 @@ const UNIT_MILLI: i64 = 1_000;
 /// How many of the latest documents the screen lists.
 pub const RECENT_LIMIT: u32 = 20;
 /// The most operations the API lists at once.
-pub(super) const PAGE_LIMIT: u32 = 500;
+const PAGE_LIMIT: u32 = 500;
 /// The `Messages.label-text` keys of the ways to pay, in the order of the payment drop-down.
 const PAYMENT_KEYS: [&str; 2] = ["paid_now", "on_credit"];
 

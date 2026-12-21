@@ -1106,3 +1106,31 @@ async fn payment_before_invoice_is_before_source_date() {
         assert_before_document(&app, response);
     }
 }
+
+#[tokio::test]
+async fn open_items_have_document_date() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cable = product(&app, &token, "Cable", false).await;
+        for (path, date) in [("/purchases", "2027-01-10"), ("/sales", "2027-01-15")] {
+            let body = json!({
+                "date": date,
+                "currency": "MXN",
+                "payment": { "type": "credit", "due_date": "2027-02-10" },
+                "lines": [{ "product_id": cable, "quantity": "1", "unit_price": 50000, "tax": vat16() }],
+            });
+            created(&app, path, &token, "operation", &body).await;
+        }
+        let payables = open_items(&app, &token, "payable").await;
+        assert_eq!(payables.len(), 1, "{}", app.engine);
+        assert_eq!(payables[0]["document_date"], "2027-01-10", "{}", app.engine);
+        assert_eq!(payables[0]["due_date"], "2027-02-10");
+        let receivables = open_items(&app, &token, "receivable").await;
+        assert_eq!(receivables.len(), 1, "{}", app.engine);
+        assert_eq!(
+            receivables[0]["document_date"], "2027-01-15",
+            "{}",
+            app.engine
+        );
+    }
+}
