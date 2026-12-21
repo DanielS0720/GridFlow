@@ -583,7 +583,8 @@ async fn hostile_names_render() {
         sell(&app, &token, "2027-03-06", &products[1], 4_000).await;
         rent(&app, &token, "2027-03-15", 3_000).await;
 
-        let image = svg(&app, &token, MARCH).await;
+        let wide = format!("{MARCH}&width=2400");
+        let image = svg(&app, &token, &wide).await;
         let text = image.text();
         assert!(!text.contains("<script"), "{}: {text}", app.engine);
         assert!(text.contains(
@@ -592,6 +593,8 @@ async fn hostile_names_render() {
         assert!(text.contains(&format!("{}…", "Ñ".repeat(39))));
         assert!(!text.contains(&"Ñ".repeat(41)));
 
+        let picture = png(&app, &token, &format!("{wide}&scale=1")).await;
+        assert_eq!(dimensions(&picture.body), (2400, 600));
         let picture = png(&app, &token, MARCH).await;
         assert_eq!(dimensions(&picture.body), (2400, 1200));
         let (x, y) = node_centre(&app, &token, "net_profit", 2).await;

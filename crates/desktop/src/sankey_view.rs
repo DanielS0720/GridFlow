@@ -11,8 +11,8 @@ use gridflow_api::reports::query::ImageSize;
 use gridflow_api::reports::svg::{LINK_OPACITY, cut, kind_colour};
 use gridflow_api::routes::reports::{IncomeStatementReport, kind_key};
 use gridflow_core::sankey::{
-    HitTarget, LabelAnchor, SankeyGeometry, SankeyGroup, SankeyLink, SankeyModel, SankeyNode,
-    SankeyNodeId, SankeyNodeKind, layout,
+    HitTarget, LABEL_CHAR_WIDTH, LabelAnchor, SankeyGeometry, SankeyGroup, SankeyLink, SankeyModel,
+    SankeyNode, SankeyNodeId, SankeyNodeKind, fit_label_widths, label_width, layout,
 };
 use gridflow_core::{CoreError, Currency, margin_bp};
 use slint::Color;
@@ -56,7 +56,7 @@ pub struct NodeItem {
 
 /// A node's label: `x` is where the text starts (or ends, with `end_anchor`), `y` the centre of
 /// the block of its two lines, in pixels. A label that is not `visible` would collide with its
-/// neighbours: it is only shown on hover (D7-C).
+/// neighbours or run into the next column: it is only shown on hover (D7-C).
 #[derive(Debug, Clone, PartialEq)]
 pub struct LabelItem {
     pub x: f32,
@@ -217,8 +217,19 @@ impl SankeyScene {
         if model.largest_column() > options.max_column_nodes() {
             return Err(ViewError::TooManyCategories { height: height_px });
         }
-        let geometry = layout(&model, &options)?;
+        let mut geometry = layout(&model, &options)?;
         let lang = report.lang;
+        let texts: Vec<(String, String)> = model
+            .nodes
+            .iter()
+            .zip(&names)
+            .map(|(node, name)| (cut(name), format::money(node.value, currency, lang)))
+            .collect();
+        let widths: Vec<i64> = texts
+            .iter()
+            .map(|(name, amount)| label_width(&[name, amount], LABEL_CHAR_WIDTH))
+            .collect();
+        fit_label_widths(&mut geometry, &widths, &options)?;
         let opacity = LINK_OPACITY.parse().unwrap_or(1.0);
         let bands = model
             .links
@@ -245,12 +256,13 @@ impl SankeyScene {
         let labels = geometry
             .labels
             .iter()
-            .map(|label| LabelItem {
+            .zip(texts)
+            .map(|(label, (name, amount))| LabelItem {
                 x: px(label.x),
                 y: px(label.y),
                 end_anchor: label.anchor == LabelAnchor::End,
-                name: cut(&names[label.node]),
-                amount: format::money(model.nodes[label.node].value, currency, lang),
+                name,
+                amount,
                 visible: label.visible,
             })
             .collect();

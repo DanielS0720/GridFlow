@@ -536,3 +536,37 @@ async fn long_names_are_cut() {
 
     books.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn app_and_svg_hide_the_same_labels() {
+    let books = books().await;
+    let wide = books
+        .new_expense_category("Mantenimiento de maquinaria y equipo")
+        .await;
+    let short = books.category("Renta").await;
+    books.sale(MARCH, "100,000.00").await;
+    books
+        .expense(MARCH, &[(wide, "20,000.00"), (short, "30,000.00")])
+        .await;
+    let view = books.view("2026-03-20").await;
+    for (width, wide_visible) in [(1200, false), (2400, true)] {
+        let scene = SankeyScene::build(&view.scene_report, width, 600).unwrap();
+        let svg = books
+            .svg(&format!(
+                "period=month&year=2026&month=3&lang=en&width={width}&height=600"
+            ))
+            .await;
+        let in_app: Vec<bool> = scene.labels.iter().map(|label| label.visible).collect();
+        let in_svg: Vec<bool> = scene
+            .labels
+            .iter()
+            .map(|label| svg.contains(&format!(">{}</text>", label.name)))
+            .collect();
+        assert_eq!(in_app, in_svg, "{width}");
+        let wide = index(&view, &format!("opex_category:{wide}"));
+        let short = index(&view, &format!("opex_category:{short}"));
+        assert_eq!((in_app[wide], in_app[short]), (wide_visible, true));
+    }
+
+    books.close().await;
+}
