@@ -164,7 +164,9 @@ async fn settle_items(
             ApiError::Backend("operation_dates skipped the document of an open item".into())
         })?;
         if request.date < *dated {
-            return invalid("date must not be before the date of the document it settles");
+            return Err(ApiError::BeforeSourceDate(
+                "date must not be before the date of the document it settles",
+            ));
         }
     }
     let document = items[0].0.currency;

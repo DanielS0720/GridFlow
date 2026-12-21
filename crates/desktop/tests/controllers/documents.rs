@@ -706,7 +706,7 @@ async fn return_dated_before_the_sale_is_refused() {
 
     let errors = invalid(books.post_return(&form).await);
     assert_eq!(errors.get("date"), Some("before_source_date"));
-    assert_eq!(errors.get("form"), Some("validation_error"));
+    assert_eq!(errors.get("form"), Some("before_source_date"));
     assert_eq!(
         errors.get("form_detail"),
         Some("date must not be before the date of the sale")
@@ -926,6 +926,85 @@ async fn stale_suggested_rate_never_overwrites_input() {
     guard.invalidate();
     assert!(!guard.accept(next.ticket, ""));
     assert!(!guard.ask().clear_suggestion);
+
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stock_error_lands_on_the_line_from_details() {
+    let books = books().await;
+    let drill = stock(&books, "Taladro", "3").await;
+    let sale = document(
+        DocumentKind::Sale,
+        credit(),
+        vec![
+            line(drill, "2", "1,500.00", IVA16),
+            line(drill, "5", "1,500.00", IVA16),
+        ],
+    );
+    let errors = invalid(books.post(&sale).await);
+    assert_eq!(errors.get("lines[1].quantity"), Some("insufficient_stock"));
+    assert_eq!(errors.get("lines[0].quantity"), None);
+
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn return_error_line_counts_the_blank_lines() {
+    let books = books().await;
+    let client = &books.client;
+    let drill = product(client, "Taladro", false).await;
+    let saw = product(client, "Sierra", false).await;
+    let purchase = document(
+        DocumentKind::Purchase,
+        credit(),
+        vec![
+            line(drill, "1", "1,000.00", IVA16),
+            line(saw, "1", "500.00", IVA16),
+        ],
+    );
+    let bought = books.post(&purchase).await.unwrap();
+    let sale = document(
+        DocumentKind::Sale,
+        credit(),
+        vec![line(saw, "1", "800.00", IVA16)],
+    );
+    books.post(&sale).await.unwrap();
+    let products = books.products().await;
+    let mut form = prefill_return(client, bought.operation_id, &products, "2026-03-12")
+        .await
+        .unwrap();
+    form.lines[0].quantity = String::new();
+
+    let errors = invalid(books.post_return(&form).await);
+    assert_eq!(errors.get("lines[1].quantity"), Some("layer_consumed"));
+    assert_eq!(errors.get("lines[0].quantity"), None);
+
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn before_source_date_lands_on_the_date() {
+    let books = books().await;
+    let client = &books.client;
+    let drill = stock(&books, "Taladro", "5").await;
+    let sale = document(
+        DocumentKind::Sale,
+        credit(),
+        vec![line(drill, "2", "1,500.00", IVA16)],
+    );
+    let sold = books.post(&sale).await.unwrap();
+    let mut form = prefill_discount(client, sold.operation_id, "2026-03-01")
+        .await
+        .unwrap();
+    form.lines[0].subtotal = "100.00".into();
+
+    let errors = match post_discount(client, &form).await {
+        Err(PostError::Invalid(errors)) => errors,
+        other => panic!("expected form errors, got {other:?}"),
+    };
+    assert_eq!(errors.get("date"), Some("before_source_date"));
+    assert_eq!(errors.get("form"), Some("before_source_date"));
 
     books.close().await;
 }

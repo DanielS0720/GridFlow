@@ -34,7 +34,7 @@ use crate::error::ApiError;
 use crate::ops::asset::annual_rate;
 use crate::ops::document::{check_active, check_serials, invalid, parse_currency};
 use crate::ops::money::base_value;
-use crate::ops::stock::{any_live, read_units};
+use crate::ops::stock::{check_free, read_units};
 use crate::ops::{Posted, PostingContext, checked_sum, referenced};
 use crate::validate;
 
@@ -222,7 +222,7 @@ fn check_request(
 
     let mut seen: HashSet<(Uuid, String)> = HashSet::new();
     let mut stock = Vec::with_capacity(request.inventory.len());
-    for line in &request.inventory {
+    for (index, line) in request.inventory.iter().enumerate() {
         if !line.quantity.is_positive() {
             return invalid("inventory.quantity must be positive");
         }
@@ -231,9 +231,11 @@ fn check_request(
         }
         let mut serials = Vec::new();
         for unit in line.serials.iter().flatten() {
-            let serial = validate::serial(&unit.serial)?;
+            let serial = validate::serial(&unit.serial).map_err(|error| error.at_line(index))?;
             if !seen.insert((line.product_id, serial.clone())) {
-                return invalid("a serial number is repeated");
+                return Err(
+                    ApiError::Validation("a serial number is repeated".into()).at_line(index)
+                );
             }
             if unit.cost_base < 0 {
                 return invalid("inventory.serials.cost_base must not be negative");
@@ -443,7 +445,7 @@ pub async fn opening(
         .collect()
     };
     let mut serials_by_product: BTreeMap<Uuid, Vec<String>> = BTreeMap::new();
-    for line in &stock {
+    for (index, line) in stock.iter().enumerate() {
         let product = &products[&line.product_id];
         check_active(product)?;
         if product.kind == ProductKind::Service {
@@ -454,7 +456,7 @@ pub async fn opening(
             .iter()
             .map(|(serial, _)| serial.clone())
             .collect();
-        check_serials(product, line.quantity, &serials)?;
+        check_serials(product, line.quantity, &serials).map_err(|error| error.at_line(index))?;
         serials_by_product
             .entry(line.product_id)
             .or_default()
@@ -463,8 +465,9 @@ pub async fn opening(
     let units = read_units(&mut ctx, &serials_by_product).await?;
     // Defensive: a live serial item belongs to an active operation, which already made this
     // request `409 opening_exists`, so this cannot be reached through the API.
-    if any_live(&units) {
-        return Err(ApiError::Conflict("serial_taken"));
+    for (index, line) in stock.iter().enumerate() {
+        let serials = line.serials.iter().map(|(serial, _)| serial);
+        check_free(&units, line.product_id, serials).map_err(|error| error.at_line(index))?;
     }
     let depreciated_through = month_end(request.date)?;
 

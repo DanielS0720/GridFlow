@@ -1,5 +1,6 @@
 //! The client error type.
 
+use gridflow_api::error::ErrorDetails;
 use thiserror::Error;
 
 /// Every way a client call can fail.
@@ -12,6 +13,8 @@ pub enum ClientError {
         status: u16,
         code: String,
         message: String,
+        /// Which line of the request the error is about, when the server names one.
+        details: Option<ErrorDetails>,
     },
     /// The token is missing, expired or revoked: the user must log in again.
     #[error("authentication is required")]
@@ -68,6 +71,7 @@ mod tests {
             status: 404,
             code: "not_found".into(),
             message: "not found".into(),
+            details: None,
         };
         assert_eq!(api.code(), "not_found");
         assert_eq!(ClientError::Unauthenticated.code(), "unauthenticated");

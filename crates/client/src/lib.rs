@@ -25,6 +25,7 @@ pub use admin::{BackupSaved, LogoFile};
 pub use disposition::safe_file_name;
 pub use error::ClientError;
 pub use gridflow_api as api;
+pub use gridflow_api::error::ErrorDetails;
 pub use reports::{Download, ReportFile};
 pub use url::parse_server_url;
 pub use version::{Compatibility, MIN_SCHEMA_VERSION, check_compatibility};
@@ -159,6 +160,7 @@ impl ApiClient {
             status: status.as_u16(),
             code: body.code,
             message: body.message,
+            details: body.details,
         })
     }
 

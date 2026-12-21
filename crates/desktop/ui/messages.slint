@@ -93,6 +93,9 @@ export global Messages {
         if code == "period_closed" {
             return @tr("That date is in a closed period. Use a later date.");
         }
+        if code == "before_source_date" {
+            return @tr("The date cannot be before the date of the original document.");
+        }
         if code == "not_found" {
             return @tr("This item no longer exists. Refresh the list.");
         }
@@ -298,7 +301,7 @@ export global Messages {
         if code == "serial_too_long" {
             return @tr("Each serial number takes at most {} characters.", 64);
         }
-        if code == "insufficient_stock" || code == "insufficient_stock_at_date" {
+        if code == "insufficient_stock" || code == "insufficient_stock_at_date" || code == "layer_consumed" {
             return @tr("There is not enough stock for this quantity.");
         }
         if code == "serial_taken" || code == "serial_unavailable" || code == "serial_unavailable_at_date" {

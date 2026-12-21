@@ -911,3 +911,34 @@ async fn out_adjustment_before_stock_rejected() {
         assert_eq!(stock(&app, &token, &laptop).await, ("0".to_owned(), 0));
     }
 }
+
+#[tokio::test]
+async fn adjustment_serial_unavailable_names_its_line() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let laptop = product(&app, &token, "Laptop", true).await;
+        buy_serials(&app, &token, &laptop, 1000, json!(["SN-1", "SN-2"])).await;
+        let cases = [
+            (
+                serial_out(&laptop, "count", json!(["SN-9"])),
+                409,
+                "serial_unavailable",
+            ),
+            (
+                serial_in(&laptop, json!(["SN-2"]), 500),
+                409,
+                "serial_taken",
+            ),
+            (out_line(&laptop, "count", "1"), 422, "validation_error"),
+        ];
+        for (second, status, code) in cases {
+            let body = adjustment(json!([
+                serial_out(&laptop, "count", json!(["SN-1"])),
+                second
+            ]));
+            let response = post(&app, "/inventory-adjustments", &token, &body).await;
+            assert_eq!(response.1["details"]["line"], 1, "{}: {code}", app.engine);
+            assert_error(&app, response, status, code);
+        }
+    }
+}

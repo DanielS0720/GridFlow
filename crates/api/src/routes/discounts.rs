@@ -36,7 +36,7 @@ use crate::routes::purchases::PostedOperationResponse;
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
         (status = 409, description = "The date is in a closed period (`period_closed`), the sale is cancelled (`already_cancelled`), or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
-        (status = 422, description = "A field is invalid: lines, subtotals that are not positive or exceed what earlier discounts and returns left of the line, an unknown sale or one that is not a sale, an unknown, inactive or other-currency refund account or a missing one when a refund is due, a date before the opening balance or before the sale, or a body that is not the expected JSON (`validation_error`)", body = ErrorBody),
+        (status = 422, description = "A field is invalid: lines, subtotals that are not positive or exceed what earlier discounts and returns left of the line, an unknown sale or one that is not a sale, an unknown, inactive or other-currency refund account or a missing one when a refund is due, a date before the opening balance, or a body that is not the expected JSON (`validation_error`); or the date is before the sale (`before_source_date`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )
 )]
@@ -78,7 +78,7 @@ pub async fn create_sale_discount(
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
         (status = 409, description = "The date is in a closed period (`period_closed`), the purchase is cancelled (`already_cancelled`), or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
-        (status = 422, description = "A field is invalid: lines, subtotals that are not positive or exceed what earlier discounts and returns left of the line, an unknown purchase or one that is not a purchase, an unknown, inactive or other-currency refund account or a missing one when a refund is due, a date before the opening balance or before the purchase, or a body that is not the expected JSON (`validation_error`)", body = ErrorBody),
+        (status = 422, description = "A field is invalid: lines, subtotals that are not positive or exceed what earlier discounts and returns left of the line, an unknown purchase or one that is not a purchase, an unknown, inactive or other-currency refund account or a missing one when a refund is due, a date before the opening balance, or a body that is not the expected JSON (`validation_error`); or the date is before the purchase (`before_source_date`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )
 )]

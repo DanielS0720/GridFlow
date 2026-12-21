@@ -168,6 +168,14 @@ impl Side {
         }
     }
 
+    /// The refusal of an operation dated before the document it is about.
+    pub(crate) fn before_source(self) -> ApiError {
+        ApiError::BeforeSourceDate(match self {
+            Side::Customer => "date must not be before the date of the sale",
+            Side::Supplier => "date must not be before the date of the purchase",
+        })
+    }
+
     pub(crate) fn item_kind(self) -> OpenItemKind {
         match self {
             Side::Customer => OpenItemKind::Receivable,
@@ -296,7 +304,7 @@ async fn record_return(
 ) -> Result<Posted, ApiError> {
     let memo = check_memo_and_lines("return", header.memo.as_deref(), lines.len())?;
     let mut seen_lines = HashSet::with_capacity(lines.len());
-    for line in &lines {
+    for (index, line) in lines.iter().enumerate() {
         if !line.quantity.is_positive() {
             return invalid("each line's quantity must be positive");
         }
@@ -304,7 +312,7 @@ async fn record_return(
             return invalid("each source line may be returned once per request");
         }
         for serial in line.serials.iter().flatten() {
-            validate::serial(serial)?;
+            validate::serial(serial).map_err(|error| error.at_line(index))?;
         }
     }
 
@@ -318,10 +326,7 @@ async fn record_return(
         return Err(ApiError::Conflict("already_cancelled"));
     }
     if header.date < source.date {
-        return invalid(&format!(
-            "date must not be before the date of the {}",
-            side.document()
-        ));
+        return Err(side.before_source());
     }
     let source_lines = ctx.tx.operation_lines(source.id).await?;
     let previous = ctx
@@ -337,7 +342,7 @@ async fn record_return(
 
     let mut seen_serials = HashSet::new();
     let mut matched = Vec::with_capacity(lines.len());
-    for line in lines {
+    for (index, line) in lines.into_iter().enumerate() {
         let Some(source_line) = source_lines
             .iter()
             .find(|candidate| candidate.line_no == line.source_line_no)
@@ -360,7 +365,8 @@ async fn record_return(
                 side.document()
             ));
         }
-        let serials = distinct_serials(&mut seen_serials, product_id, line.serials.as_deref())?;
+        let serials = distinct_serials(&mut seen_serials, product_id, line.serials.as_deref())
+            .map_err(|error| error.at_line(index))?;
         matched.push(Matched {
             source: source_line.clone(),
             product_id,
@@ -382,9 +388,10 @@ async fn record_return(
         .into_iter()
         .map(|product| (product.id, product))
         .collect();
-    for line in &matched {
+    for (index, line) in matched.iter().enumerate() {
         let product = product_of(&products, line.product_id)?;
-        check_serials(product, line.quantity, &line.serials)?;
+        check_serials(product, line.quantity, &line.serials)
+            .map_err(|error| error.at_line(index))?;
     }
     let source_units = source_units(&mut ctx, side, &source, &previous).await?;
     let units = lock_line_units(&mut ctx, &source_units, &matched).await?;
@@ -440,8 +447,8 @@ async fn record_return(
     let mut entry = EntryBuilder::new(header.date, memo);
     let mut op_lines = Vec::with_capacity(matched.len());
     let mut goods = Goods::default();
-    for (line_no, line) in matched.iter().enumerate() {
-        let line_no = i32::try_from(line_no).expect("at most 200 lines");
+    for (index, line) in matched.iter().enumerate() {
+        let line_no = i32::try_from(index).expect("at most 200 lines");
         let product = product_of(&products, line.product_id)?;
         let src = &line.source;
         let whole = src.quantity.unwrap_or(Quantity::ZERO);
@@ -468,7 +475,9 @@ async fn record_return(
         let cost = match side {
             Side::Customer => {
                 let cost = if product.serial_tracked {
-                    goods.serials_back(&units, &source_units, op.id, line_no, product, line)?
+                    goods
+                        .serials_back(&units, &source_units, op.id, line_no, product, line)
+                        .map_err(|error| error.at_line(index))?
                 } else {
                     part(src.cost_base, taken.cost_base, 0)?
                 };
@@ -490,12 +499,16 @@ async fn record_return(
             Side::Supplier => {
                 let cost = if product.serial_tracked {
                     let unit = (&units, &arrivals, header.date);
-                    goods.serials_out(unit, &source_units, op.id, line_no, product, line)?
+                    goods
+                        .serials_out(unit, &source_units, op.id, line_no, product, line)
+                        .map_err(|error| error.at_line(index))?
                 } else {
                     let layer = layers.get_mut(&src.line_no).ok_or_else(|| {
                         ApiError::Backend("a purchase line without its layer".into())
                     })?;
-                    goods.take_from_layer(layer, op.id, line_no, line.quantity)?
+                    goods
+                        .take_from_layer(layer, op.id, line_no, line.quantity)
+                        .map_err(|error| error.at_line(index))?
                 };
                 let difference = cost
                     .checked_sub(subtotal_base)

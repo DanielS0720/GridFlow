@@ -17,6 +17,16 @@ pub struct ErrorBody {
     pub code: String,
     /// A human-readable description in English.
     pub message: String,
+    /// Where in the request the error is; absent when the error is not about one line.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub details: Option<ErrorDetails>,
+}
+
+/// Which part of the request an error is about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ErrorDetails {
+    /// The 0-based index of the line in the request's list of lines (an opening's `inventory`).
+    pub line: usize,
 }
 
 /// Every way a request can fail, with a fixed HTTP status and error code.
@@ -77,6 +87,14 @@ pub enum ApiError {
     SerialUnavailableAtDate { serial: String, date: NaiveDate },
     #[error("{0}")]
     Validation(String),
+    /// `422 before_source_date`: a return, discount or settlement is dated before the document
+    /// it is about. The message says which kind of document.
+    #[error("{0}")]
+    BeforeSourceDate(&'static str),
+    /// `error`, which is about one line of the request: its status, code and message, plus
+    /// `details.line`. Built with [`ApiError::at_line`].
+    #[error("{error}")]
+    AtLine { line: usize, error: Box<ApiError> },
     /// `413 payload_too_large`: a raw upload, such as the business logo, is over its size limit.
     /// JSON bodies that are too large stay `422 validation_error` (see [`crate::extract::ApiJson`]).
     #[error("the request body is too large")]
@@ -154,6 +172,18 @@ impl From<CoreError> for ApiError {
 }
 
 impl ApiError {
+    /// This error, naming the request line (0-based) it is about. An error that already names
+    /// one keeps it.
+    pub fn at_line(self, line: usize) -> ApiError {
+        match self {
+            ApiError::AtLine { .. } => self,
+            error => ApiError::AtLine {
+                line,
+                error: Box::new(error),
+            },
+        }
+    }
+
     fn status_and_code(&self) -> (StatusCode, &'static str) {
         match self {
             ApiError::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid_credentials"),
@@ -173,6 +203,10 @@ impl ApiError {
                 (StatusCode::CONFLICT, "serial_unavailable_at_date")
             }
             ApiError::Validation(_) => (StatusCode::UNPROCESSABLE_ENTITY, "validation_error"),
+            ApiError::BeforeSourceDate(_) => {
+                (StatusCode::UNPROCESSABLE_ENTITY, "before_source_date")
+            }
+            ApiError::AtLine { error, .. } => error.status_and_code(),
             ApiError::PayloadTooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large"),
             ApiError::NotInitialized => (StatusCode::CONFLICT, "not_initialized"),
             ApiError::FxSourceDisabled => (StatusCode::CONFLICT, "fx_source_disabled"),
@@ -186,15 +220,20 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        if let ApiError::Backend(detail) = &self {
+        let (error, details) = match self {
+            ApiError::AtLine { line, error } => (*error, Some(ErrorDetails { line })),
+            error => (error, None),
+        };
+        if let ApiError::Backend(detail) = &error {
             tracing::error!(%detail, "storage backend error");
         }
-        let (status, code) = self.status_and_code();
-        let challenge = matches!(self, ApiError::Unauthenticated);
-        let busy = matches!(self, ApiError::Busy);
+        let (status, code) = error.status_and_code();
+        let challenge = matches!(error, ApiError::Unauthenticated);
+        let busy = matches!(error, ApiError::Busy);
         let body = ErrorBody {
             code: code.to_owned(),
-            message: self.to_string(),
+            message: error.to_string(),
+            details,
         };
         let mut response = (status, Json(body)).into_response();
         if challenge {
@@ -289,6 +328,51 @@ mod tests {
             body["message"],
             "insufficient stock for USB cable: 1.5 available"
         );
+    }
+
+    #[tokio::test]
+    async fn at_line_adds_details() {
+        let error = ApiError::InsufficientStock {
+            product: "USB cable".into(),
+            available: Quantity::from_milli(1500),
+        };
+        let (status, body) = render(error.at_line(1)).await;
+        assert_eq!(status.as_u16(), 409);
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "code": "insufficient_stock",
+                "message": "insufficient stock for USB cable: 1.5 available",
+                "details": { "line": 1 },
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn at_line_does_not_nest() {
+        let error = ApiError::Conflict("serial_taken").at_line(2).at_line(5);
+        assert!(matches!(
+            &error,
+            ApiError::AtLine { line: 2, error } if matches!(**error, ApiError::Conflict(_))
+        ));
+        let (_, body) = render(error).await;
+        assert_eq!(body["details"]["line"], 2);
+    }
+
+    #[tokio::test]
+    async fn before_source_date_is_422() {
+        let message = "date must not be before the date of the sale";
+        let (status, body) = render(ApiError::BeforeSourceDate(message)).await;
+        assert_eq!(status.as_u16(), 422);
+        assert_eq!(body["code"], "before_source_date");
+        assert_eq!(body["message"], message);
+    }
+
+    #[tokio::test]
+    async fn errors_without_line_have_no_details_key() {
+        let (_, body) = render(ApiError::NotFound).await;
+        let keys: Vec<&String> = body.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["code", "message"]);
     }
 
     #[tokio::test]

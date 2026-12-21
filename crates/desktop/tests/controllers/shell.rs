@@ -70,6 +70,7 @@ fn api_errors_become_messages() {
         status: 403,
         code: "forbidden".into(),
         message: "your role does not allow this".into(),
+        details: None,
     };
     assert_eq!(
         handle_error(&forbidden),

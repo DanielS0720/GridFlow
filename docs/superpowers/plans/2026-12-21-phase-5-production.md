@@ -322,11 +322,13 @@ crates/api/tests/{production,recipes,scenario_pastry}.rs
   - `ClientError::Api` gains `details: Option<ErrorDetails>` (re-exported from `gridflow_api`). Existing destructures add `..`.
   - Desktop `refusal`: the line comes from `details.line` when present (the message match stays as a fallback for an older server); `before_source_date` lands on the date field with `Messages.error-text("before_source_date")`; the `BEFORE_SOURCE` message prefix is removed.
 
-- [ ] **Step 1: Write the failing tests:** unit `at_line_adds_details` (`InsufficientStock` at line 1 → 409, `insufficient_stock`, body `details.line == 1`); `at_line_does_not_nest`; `before_source_date_is_422`; `errors_without_line_have_no_details_key` (the JSON of `NotFound` has exactly `code` and `message`). API (`engines()`): `second_sale_line_short_names_line_1` (two lines, the second asks 5 of 3 on hand → `details.line == 1`); `adjustment_serial_unavailable_names_its_line`; `return_before_sale_is_before_source_date`; `payment_before_invoice_is_before_source_date`. Client `details_reach_the_caller`. Desktop `stock_error_lands_on_the_line_from_details` and `before_source_date_lands_on_the_date`.
-- [ ] **Step 2:** `cargo test -p gridflow-api -p gridflow-client -p gridflow-desktop` → the new tests fail.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** `cargo test --workspace` (PG URL set) → pass; existing tests that asserted `validation_error` for a before-date refusal now assert `before_source_date` (list them in the PR).
-- [ ] **Step 5:** Commit `feat(api): line details on stock errors and a before_source_date code`.
+- [x] **Step 1: Write the failing tests:** unit `at_line_adds_details` (`InsufficientStock` at line 1 → 409, `insufficient_stock`, body `details.line == 1`); `at_line_does_not_nest`; `before_source_date_is_422`; `errors_without_line_have_no_details_key` (the JSON of `NotFound` has exactly `code` and `message`). API (`engines()`): `second_sale_line_short_names_line_1` (two lines, the second asks 5 of 3 on hand → `details.line == 1`); `adjustment_serial_unavailable_names_its_line`; `return_before_sale_is_before_source_date`; `payment_before_invoice_is_before_source_date`. Client `details_reach_the_caller`. Desktop `stock_error_lands_on_the_line_from_details` and `before_source_date_lands_on_the_date`.
+- [x] **Step 2:** `cargo test -p gridflow-api -p gridflow-client -p gridflow-desktop` → the new tests fail.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** `cargo test --workspace` (PG URL set) → pass; existing tests that asserted `validation_error` for a before-date refusal now assert `before_source_date` (list them in the PR).
+- [x] **Step 5:** Commit `feat(api): line details on stock errors and a before_source_date code`.
+
+- As built: repeated or malformed serial numbers and a supplier return's `layer_consumed` also carry `details.line`; the line is wrapped for customer returns too (one shared function). `any_live` in `ops/stock.rs` became the per-line `check_free`. In the desktop, returns and openings leave blank lines out of the request, so `on_form_line` turns the request index into the form's, and `refusal_in` keys an opening's lines `stock[i]`; `layer_consumed` lands on the line's quantity. No `.po` change was needed: `before_source_date` in `error-text` reuses a message already translated.
 
 ---
 

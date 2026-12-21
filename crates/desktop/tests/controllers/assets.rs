@@ -549,3 +549,29 @@ async fn second_opening_shows_opening_exists() {
 
     books.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opening_serial_error_lands_on_its_stock_line() {
+    let books = books().await;
+    let phone = product(&books.client, "Celular", true).await;
+    let mut stale = books.products().await;
+    stale[0].serial_tracked = false;
+    let form = OpeningForm {
+        stock: vec![
+            OpeningStockForm::default(),
+            OpeningStockForm {
+                product_id: Some(phone),
+                quantity: "1".into(),
+                cost: "3,000.00".into(),
+                serials: Vec::new(),
+            },
+        ],
+        money: Vec::new(),
+        ..money_only(phone, "")
+    };
+    let errors = invalid(post_opening(&books.client, &form, mxn(), &[], &stale).await);
+    assert_eq!(errors.get("stock[1].serials"), Some("validation_error"));
+    assert_eq!(errors.get("lines[0].serials"), None);
+
+    books.close().await;
+}

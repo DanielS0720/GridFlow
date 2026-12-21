@@ -703,7 +703,7 @@ async fn discount_before_purchase_rejected() {
         let early = discount("2027-02-09", &bought, json!([discounted(0, 1_000)]));
         let (status, body) = post(&app, "/purchase-discounts", &token, &early).await;
         assert_eq!(status, 422, "{}: {body}", app.engine);
-        assert_eq!(body["code"], "validation_error", "{}", app.engine);
+        assert_eq!(body["code"], "before_source_date", "{}", app.engine);
         assert_eq!(
             body["message"], "date must not be before the date of the purchase",
             "{}",
@@ -748,7 +748,7 @@ async fn sale_discount_before_sale_rejected() {
         let early = discount("2027-02-09", &sold, json!([discounted(0, 1_000)]));
         let (status, body) = post(&app, "/sale-discounts", &token, &early).await;
         assert_eq!(status, 422, "{}: {body}", app.engine);
-        assert_eq!(body["code"], "validation_error", "{}", app.engine);
+        assert_eq!(body["code"], "before_source_date", "{}", app.engine);
         assert_eq!(
             body["message"], "date must not be before the date of the sale",
             "{}",

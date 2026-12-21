@@ -118,10 +118,7 @@ async fn record_discount(
         return Err(ApiError::Conflict("already_cancelled"));
     }
     if request.date < source.date {
-        return invalid(&format!(
-            "date must not be before the date of the {}",
-            side.document()
-        ));
+        return Err(side.before_source());
     }
     let source_lines = ctx.tx.operation_lines(source.id).await?;
     let returned = taken_by_line(

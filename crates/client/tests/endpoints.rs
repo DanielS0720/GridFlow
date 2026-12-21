@@ -9,7 +9,7 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use common::{TestServer, owner, req, spawn_api};
 use gridflow_api::clock::{Clock, SystemClock};
-use gridflow_client::{ApiClient, ClientError};
+use gridflow_client::{ApiClient, ClientError, ErrorDetails};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use url::Url;
@@ -489,4 +489,31 @@ async fn an_oversized_logo_is_refused() {
     let client = fake_backup(fits).await;
     let logo = client.logo().await.unwrap().unwrap();
     assert_eq!(logo.bytes.len(), limit);
+}
+
+#[tokio::test]
+async fn details_reach_the_caller() {
+    let server = spawn_api().await;
+    let client = owner(&server).await;
+    let cable = product(&client, "Cable").await;
+    buy(&client, cable, "2026-12-01").await;
+    let line = |quantity: &str| json!({ "product_id": cable, "quantity": quantity, "unit_price": 100000, "tax": "exempt" });
+    let error = client
+        .sale(&req(json!({
+            "date": "2026-12-02",
+            "currency": "MXN",
+            "payment": { "type": "credit" },
+            "lines": [line("1"), line("5")],
+        })))
+        .await
+        .unwrap_err();
+    match error {
+        ClientError::Api { code, details, .. } => {
+            assert_eq!(code, "insufficient_stock");
+            assert_eq!(details, Some(ErrorDetails { line: 1 }));
+        }
+        other => panic!("{other:?}"),
+    }
+    let missing = client.operation(Uuid::now_v7()).await.unwrap_err();
+    assert!(matches!(missing, ClientError::Api { details: None, .. }));
 }

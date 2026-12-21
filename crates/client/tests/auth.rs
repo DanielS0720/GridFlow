@@ -76,6 +76,7 @@ async fn wrong_password_is_invalid_credentials() {
             status,
             code,
             message,
+            ..
         } => {
             assert_eq!(*status, 401);
             assert_eq!(code, "invalid_credentials");
