@@ -14,6 +14,7 @@ pub mod settlements;
 pub mod startup;
 pub mod users;
 
+use std::future::Future;
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -544,13 +545,21 @@ impl Controller {
         let Some(app) = self.window.upgrade() else {
             return false;
         };
-        if !app.get_restarting() {
+        if !self.restarting() {
             return false;
         }
         self.lock().close_pending = true;
         app.set_toast_detail("".into());
         app.set_toast_code("wait_to_close".into());
         true
+    }
+
+    /// Whether the embedded API is restarting (or stopping for good): navigation and the other
+    /// actions wait. The window's `restarting` property is the only flag.
+    fn restarting(&self) -> bool {
+        self.window
+            .upgrade()
+            .is_some_and(|app| app.get_restarting())
     }
 
     /// The local server's restart ended: the window closes now if the user asked to close it
@@ -755,6 +764,76 @@ impl Controller {
         let mut inner = self.lock();
         inner.connecting.retain(|running| !running.is_finished());
         inner.connecting.push(handle);
+    }
+
+    /// Runs `work` with the backend taken out: the one way to restart, move or stop the embedded
+    /// API under a signed-in user. Does nothing while another one runs, without a connection or
+    /// once the app is closing.
+    ///
+    /// Until it ends, `busy` and [`Controller::restarting`] keep the navigation and the other
+    /// actions waiting, and closing the window waits too (the work counts as a connect for
+    /// [`Controller::shutdown`]). `work` is called at once, on the UI thread; its future runs once
+    /// the connects before it have ended, and gives back the backend that runs afterwards.
+    ///
+    /// That backend is kept while the connection is still the one it was taken from (`generation`
+    /// did not move); otherwise it is stopped. `None` on the same connection means that the
+    /// server is lost, even when the session ended meanwhile; work that leaves the connection on
+    /// purpose moves `generation` itself. `done` always follows, on the UI thread, and checks for
+    /// itself whether its session is still current.
+    fn with_backend<T, F, Fut>(&self, work: F, done: impl FnOnce(&Controller, T) + Send + 'static)
+    where
+        T: Send + 'static,
+        F: FnOnce(Backend, ApiClient) -> Fut,
+        Fut: Future<Output = (Option<Backend>, T)> + Send + 'static,
+    {
+        if self.restarting() {
+            return;
+        }
+        let (backend, client, generation, connecting) = {
+            let mut inner = self.lock();
+            if inner.closing {
+                return;
+            }
+            let Some(client) = inner.client.clone() else {
+                return;
+            };
+            let Some(backend) = inner.backend.take() else {
+                return;
+            };
+            let connecting = std::mem::take(&mut inner.connecting);
+            (backend, client, inner.generation, connecting)
+        };
+        self.with_window(|app| {
+            app.set_busy(true);
+            app.set_restarting(true);
+        });
+        let work = work(backend, client.clone());
+        let worker = self.clone();
+        let this = self.clone();
+        let handle = self.bridge.spawn_ui(
+            async move {
+                wait_for_connects(connecting).await;
+                let (backend, value) = work.await;
+                let running = backend.is_some();
+                worker.store_backend(generation, backend, client).await;
+                (running, value)
+            },
+            move |(running, value)| {
+                let same = {
+                    let inner = this.lock();
+                    !inner.closing && inner.generation == generation
+                };
+                if same {
+                    this.with_window(|app| app.set_busy(false));
+                    if !running {
+                        this.server_lost();
+                    }
+                }
+                this.with_window(|app| this.restart_ended(app));
+                done(&this, value);
+            },
+        );
+        self.lock().connecting.push(handle);
     }
 
     /// Keeps what a connect produced, unless that connect is stale or the app is closing; then
@@ -1243,13 +1322,7 @@ impl Controller {
             inner.closing = true;
             std::mem::take(&mut inner.connecting)
         };
-        self.bridge.block_on(async {
-            for running in connecting {
-                if let Err(error) = running.await {
-                    tracing::warn!(%error, "a connect ended abnormally");
-                }
-            }
-        });
+        self.bridge.block_on(wait_for_connects(connecting));
         let backend = {
             let mut inner = self.lock();
             inner.session = None;
@@ -1257,6 +1330,15 @@ impl Controller {
             inner.backend.take()
         };
         self.bridge.block_on(stop_backend(backend));
+    }
+}
+
+/// Waits until every connect in `connecting` has ended.
+async fn wait_for_connects(connecting: Vec<JoinHandle<()>>) {
+    for running in connecting {
+        if let Err(error) = running.await {
+            tracing::warn!(%error, "a connect ended abnormally");
+        }
     }
 }
 
@@ -1327,6 +1409,200 @@ fn setup_errors(errors: &FormErrors) -> SetupErrors {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::sync::Condvar;
+
+    use crate::secrets::{MemoryStore, SecretError};
+    use crate::ui_common::{WAIT, on_ui_thread, run_until, wait_for};
+    use crate::{Maintenance, Settings};
+
+    /// A secret store whose calls wait while the gate is closed, which holds a restart.
+    struct GateStore {
+        store: MemoryStore,
+        open: Mutex<bool>,
+        opened: Condvar,
+    }
+
+    impl GateStore {
+        fn new() -> Arc<GateStore> {
+            Arc::new(GateStore {
+                store: MemoryStore::new(),
+                open: Mutex::new(true),
+                opened: Condvar::new(),
+            })
+        }
+
+        fn set_open(&self, open: bool) {
+            *self.open.lock().unwrap() = open;
+            self.opened.notify_all();
+        }
+
+        fn pass(&self) -> &MemoryStore {
+            let open = self.open.lock().unwrap();
+            drop(self.opened.wait_while(open, |open| !*open).unwrap());
+            &self.store
+        }
+    }
+
+    impl SecretStore for GateStore {
+        fn get(&self, key: &str) -> Result<Option<String>, SecretError> {
+            self.pass().get(key)
+        }
+
+        fn set(&self, key: &str, value: &str) -> Result<(), SecretError> {
+            self.pass().set(key, value)
+        }
+
+        fn delete(&self, key: &str) -> Result<(), SecretError> {
+            self.pass().delete(key)
+        }
+
+        fn persistent(&self) -> bool {
+            true
+        }
+    }
+
+    /// The app on a new local database, on the first-run setup screen.
+    fn open_app(secrets: Arc<GateStore>) -> (tempfile::TempDir, AppWindow, Controller) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let paths = AppPaths::at(dir.path());
+        let app = AppWindow::new().unwrap();
+        let prefs = Prefs {
+            mode: Some(Mode::Local {
+                database: paths.default_database(),
+            }),
+            ..Prefs::default()
+        };
+        let bridge = Arc::new(Bridge::new().unwrap());
+        let controller = Controller::install(&app, bridge, paths, prefs, Some(secrets));
+        wait_for(&app, StartupScreen::Setup);
+        (dir, app, controller)
+    }
+
+    /// [`open_app`], with the business set up and its owner signed in.
+    fn signed_in_app(secrets: Arc<GateStore>) -> (tempfile::TempDir, AppWindow, Controller) {
+        let (dir, app, controller) = open_app(secrets);
+        app.set_setup_business_name("Ferretería López".into());
+        app.set_setup_base_currency("MXN".into());
+        app.set_setup_username("daniel".into());
+        app.set_setup_display_name("Daniel Suárez".into());
+        app.set_setup_password("correct horse battery".into());
+        app.set_setup_password_again("correct horse battery".into());
+        controller.submit_setup();
+        wait_for(&app, StartupScreen::Ready);
+        (dir, app, controller)
+    }
+
+    fn wait_restarted(controller: &Controller) {
+        let controller = controller.clone();
+        run_until(move || !controller.restarting(), WAIT);
+    }
+
+    #[test]
+    fn every_restart_sets_and_clears_one_flag() {
+        on_ui_thread(|| {
+            let secrets = GateStore::new();
+            let (_dir, app, controller) = signed_in_app(secrets.clone());
+            let held = |action: &dyn Fn()| {
+                assert!(!controller.restarting());
+                secrets.set_open(false);
+                action();
+                assert!(controller.restarting() && app.get_busy());
+                assert!(controller.hold_close());
+                controller.lock().close_pending = false;
+                secrets.set_open(true);
+                wait_restarted(&controller);
+                assert!(!app.get_busy());
+            };
+
+            held(&|| {
+                app.global::<Settings>().set_token("a-token".into());
+                app.global::<Settings>().invoke_save_token();
+            });
+            assert_eq!(app.global::<Settings>().get_status(), "token");
+
+            let tab = app.global::<Maintenance>();
+            held(&|| {
+                tab.set_pg_url("not-a-postgres-url".into());
+                tab.set_understood(true);
+                tab.invoke_start_move();
+            });
+            assert_eq!(tab.get_move_error(), "not_postgres");
+
+            // A server that accepts the connection and never answers, until it is dropped.
+            let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            tab.set_server_url(format!("http://{}", silent.local_addr().unwrap()).into());
+            tab.invoke_switch_to_remote();
+            assert!(controller.restarting() && app.get_busy());
+            drop(silent);
+            wait_restarted(&controller);
+            assert!(!app.get_busy());
+            assert_ne!(tab.get_switch_error(), "");
+            assert_eq!(app.get_screen(), StartupScreen::Ready);
+            assert!(controller.signed_in().is_some());
+            assert!(matches!(controller.lock().backend, Some(Backend::Local(_))));
+
+            held(&|| app.global::<crate::MyAccount>().invoke_change_mode());
+            assert_eq!(app.get_screen(), StartupScreen::Mode);
+            assert_eq!(app.get_unreachable_code(), "");
+            assert!(controller.lock().backend.is_none());
+
+            controller.shutdown();
+        });
+    }
+
+    #[test]
+    fn restart_of_a_replaced_connection_stops_its_server() {
+        on_ui_thread(|| {
+            let (_dir, app, controller) = open_app(GateStore::new());
+            let (release, released) = tokio::sync::oneshot::channel::<()>();
+            let (sender, address) = std::sync::mpsc::channel();
+            controller.with_backend(
+                |backend, _| async move {
+                    if let Backend::Local(api) = &backend {
+                        sender.send(api.addr()).unwrap();
+                    }
+                    let _ = released.await;
+                    (Some(backend), ())
+                },
+                |_, ()| {},
+            );
+            assert!(controller.restarting());
+            controller.lock().generation += 1;
+            release.send(()).unwrap();
+            wait_restarted(&controller);
+            assert!(controller.lock().backend.is_none());
+            assert_eq!(app.get_screen(), StartupScreen::Setup);
+            assert!(std::net::TcpStream::connect(address.recv().unwrap()).is_err());
+            controller.shutdown();
+        });
+    }
+
+    #[test]
+    fn failed_restart_after_session_end_reports_server_lost() {
+        on_ui_thread(|| {
+            let secrets = GateStore::new();
+            let (dir, app, controller) = signed_in_app(secrets.clone());
+            // A folder is no database: neither start works.
+            controller.lock().mode = Some(Mode::Local {
+                database: dir.path().to_path_buf(),
+            });
+            let before = controller.lock().generation;
+            secrets.set_open(false);
+            app.global::<Settings>().set_token("a-token".into());
+            app.global::<Settings>().invoke_save_token();
+            assert!(controller.restarting());
+            controller.end_session();
+            assert_eq!(app.get_screen(), StartupScreen::Login);
+            assert_eq!(controller.lock().generation, before);
+            secrets.set_open(true);
+            wait_restarted(&controller);
+            assert_eq!(app.get_screen(), StartupScreen::Unreachable);
+            assert_eq!(app.get_unreachable_code(), "local_server");
+            assert!(controller.client().is_none());
+            controller.shutdown();
+        });
+    }
 
     fn pixels(logo: LogoData) -> SharedPixelBuffer<Rgba8Pixel> {
         match logo {

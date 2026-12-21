@@ -12,6 +12,14 @@ pub mod prefs;
 pub mod sankey_view;
 pub mod secrets;
 
+// The UI tests' event loop helpers, for the unit tests that drive a private part of a `Controller`.
+#[cfg(test)]
+extern crate self as gridflow_desktop;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../tests/ui/common.rs"]
+mod ui_common;
+
 /// The environment variable that forces a renderer: `GRIDFLOW_RENDERER=software` or `=femtovg`.
 pub const RENDERER_ENV: &str = "GRIDFLOW_RENDERER";
 

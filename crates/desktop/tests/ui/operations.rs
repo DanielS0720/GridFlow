@@ -9,7 +9,8 @@ use gridflow_desktop::controller::catalogs::{
     create_product,
 };
 use gridflow_desktop::controller::documents::{
-    DocumentForm, DocumentKind, LineForm, PaymentForm, TaxChoice, post_document,
+    DocumentForm, DocumentKind, ExpenseForm, ExpenseLineForm, LineForm, PaymentForm, TaxChoice,
+    expense_categories, post_document, post_expense,
 };
 use gridflow_desktop::controller::settlements::{
     OwnerDirection, OwnerMovementForm, post_owner_movement,
@@ -451,6 +452,134 @@ fn an_unposted_correction_blocks_the_next_one_until_it_is_recorded_or_cleared() 
         press(&app, "Correct");
         assert_eq!(operations.get_confirming(), "correct");
 
+        controller.shutdown();
+    });
+}
+
+fn correct_dated(app: &AppWindow, date: &str, kind: &'static str) {
+    press(app, "Operations");
+    let from = date.to_owned();
+    wait_until(app, move |app| {
+        let rows = app.global::<Operations>().get_rows();
+        (0..rows.row_count()).any(|row| {
+            rows.row_data(row)
+                .and_then(|cells| cells.row_data(0))
+                .is_some_and(|cell| cell.text == from.as_str())
+        })
+    });
+    app.global::<Operations>()
+        .invoke_select_row(row_dated(app, date));
+    wait_until(app, move |app| {
+        let operations = app.global::<Operations>();
+        operations.get_has_detail() && operations.get_kind() == kind
+    });
+    press(app, "Correct");
+    press(app, "Cancel and open the form");
+}
+
+#[test]
+fn switching_kind_keeps_the_unposted_correction() {
+    on_ui_thread(|| {
+        let books = books();
+        let app = AppWindow::new().unwrap();
+        app.show().unwrap();
+        app.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        let prefs = Prefs {
+            mode: Some(Mode::Local {
+                database: books.paths.default_database(),
+            }),
+            ..Prefs::default()
+        };
+        let controller = gridflow_desktop::controller::Controller::install(
+            &app,
+            books.bridge.clone(),
+            books.paths.clone(),
+            prefs,
+            Some(Arc::new(MemoryStore::new())),
+        );
+        wait_for(&app, StartupScreen::Login);
+        fill(&app, "User name", "daniel");
+        fill(&app, "Password", "correct horse battery");
+        press(&app, "Sign in");
+        wait_for(&app, StartupScreen::Ready);
+        let client = controller.client().unwrap();
+        books.bridge.block_on(async {
+            let categories = client.categories().await.unwrap().categories;
+            let expense = ExpenseForm {
+                date: "2026-04-18".into(),
+                contact_id: None,
+                currency: "MXN".into(),
+                rate: String::new(),
+                memo: "Luz".into(),
+                payment: PaymentForm::Credit {
+                    due_date: String::new(),
+                },
+                lines: vec![ExpenseLineForm {
+                    category_id: Some(expense_categories(&categories)[0].id),
+                    description: "Recibo".into(),
+                    subtotal: "100.00".into(),
+                    tax: TaxChoice::Rate(1600),
+                }],
+            };
+            post_expense(&client, &expense, Currency::parse("MXN").unwrap(), &[])
+                .await
+                .unwrap();
+        });
+        let documents = app.global::<Documents>();
+        let operations = app.global::<Operations>();
+
+        correct_dated(&app, "2026-04-15", "sale");
+        wait_until(&app, |app| {
+            app.get_current_screen() == "sales"
+                && app.global::<Documents>().get_total_text() == "1,740.00"
+        });
+        documents.set_memo("Venta corregida".into());
+        documents.invoke_edit_line(0, "quantity".into(), "2".into());
+        documents.invoke_add_line();
+        assert_eq!(documents.get_lines().row_count(), 2);
+        press(&app, "Purchases");
+        assert_eq!(documents.get_memo(), "");
+        assert_eq!(documents.get_lines().row_count(), 1);
+        press(&app, "Operations");
+        assert_eq!(operations.get_pending_correction(), "sales");
+        press(&app, "Go to the corrected form");
+        wait_until(&app, |app| {
+            app.global::<Documents>().get_memo() == "Venta corregida"
+        });
+        assert_eq!(app.get_current_screen(), "sales");
+        assert_eq!(documents.get_lines().row_count(), 2);
+        let line = documents.get_lines().row_data(0).unwrap();
+        assert_eq!(line.quantity, "2");
+        assert_eq!(line.product_index, 1);
+        assert!(!documents.get_cash());
+        documents.invoke_remove_line(1);
+        assert_eq!(documents.get_total_text(), "3,480.00");
+
+        press(&app, "Post sale");
+        assert!(app.get_busy());
+        press(&app, "Purchases");
+        wait_until(&app, |app| !app.get_busy());
+        press(&app, "Operations");
+        assert_eq!(operations.get_pending_correction(), "");
+
+        correct_dated(&app, "2026-04-18", "expense");
+        wait_until(&app, |app| app.global::<Documents>().get_memo() == "Luz");
+        documents.set_memo("Luz corregida".into());
+        press(&app, "Sales");
+        assert_eq!(documents.get_memo(), "");
+        press(&app, "Expenses");
+        wait_until(&app, |app| {
+            app.global::<Documents>().get_memo() == "Luz corregida"
+        });
+        let line = documents.get_lines().row_data(0).unwrap();
+        assert_eq!(line.description, "Recibo");
+        assert_eq!(line.category_index, 1);
+        press(&app, "Clear");
+        press(&app, "Operations");
+        assert_eq!(operations.get_pending_correction(), "");
+
+        drop(app);
         controller.shutdown();
     });
 }

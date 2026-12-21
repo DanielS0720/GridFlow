@@ -65,6 +65,15 @@ pub enum DocumentKind {
 }
 
 impl DocumentKind {
+    /// The screen that records it.
+    pub fn screen(self) -> Screen {
+        match self {
+            DocumentKind::Sale => Screen::Sales,
+            DocumentKind::Purchase => Screen::Purchases,
+            DocumentKind::Expense => Screen::Expenses,
+        }
+    }
+
     /// The document recorded on `screen`, if it records one.
     pub fn of(screen: Screen) -> Option<DocumentKind> {
         match screen {
@@ -1806,6 +1815,16 @@ pub(super) struct DocumentData {
     /// Drops a suggested rate asked for before the last change of the currency, the date or the
     /// rate, so it never overwrites what the user typed.
     rate: RateGuard,
+    /// A corrected form (§7.7) not recorded yet, taken off the form when a document of another
+    /// kind was opened: it goes back the next time its kind opens. Signing out drops it.
+    parked: Option<(DocumentKind, Draft)>,
+}
+
+impl DocumentData {
+    /// The screen of the parked corrected form, if there is one.
+    pub(super) fn parked_screen(&self) -> Option<Screen> {
+        self.parked.as_ref().map(|(kind, _)| kind.screen())
+    }
 }
 
 /// What the form's drop-downs point at, by id, so it survives a reload or a language change.
@@ -1957,8 +1976,9 @@ impl Controller {
     }
 
     /// The shell opened the screen `key`: a sale, purchase or expense screen loads its catalogs
-    /// and its latest documents. Opening another one starts a new document; coming back to the
-    /// same one keeps the document (and any return or discount) being typed.
+    /// and its latest documents. Opening another one starts a new document, but a corrected form
+    /// not recorded yet is parked until its kind opens again; coming back to the same one keeps
+    /// the document (and any return or discount) being typed.
     pub(super) fn open_documents(&self, key: &str) {
         let Some(kind) = Screen::from_key(key).and_then(DocumentKind::of) else {
             return;
@@ -1966,6 +1986,7 @@ impl Controller {
         let Some((client, mode, shell)) = self.signed_in() else {
             return;
         };
+        self.with_window(|app| self.park_correction(app, kind));
         let (generation, switching) = {
             let mut inner = self.lock();
             let data = &mut inner.documents;
@@ -1978,6 +1999,7 @@ impl Controller {
                     shown: Some(kind),
                     generation: data.generation,
                     rate,
+                    parked: data.parked.take(),
                     ..DocumentData::default()
                 };
             }
@@ -2030,22 +2052,9 @@ impl Controller {
                             );
                             documents.set_row_selected(false);
                             this.render_documents(app);
-                            let shown = this.lock().documents.shown;
-                            let draft = this.take_correction(|draft| {
-                                shown.is_some() && draft.document_kind() == shown
-                            });
-                            let screen = draft.as_ref().map(CorrectionDraft::screen);
-                            match draft {
-                                Some(CorrectionDraft::Document(form)) => {
-                                    this.put_document(app, &Draft::Document(form));
-                                }
-                                Some(CorrectionDraft::Expense(form)) => {
-                                    this.put_document(app, &Draft::Expense(form));
-                                }
-                                _ => {}
-                            }
-                            if let Some(screen) = screen {
-                                this.correction_on_form(CorrectionForm::Documents, screen);
+                            if let Some(draft) = this.take_document_correction(kind) {
+                                this.put_document(app, &draft);
+                                this.correction_on_form(CorrectionForm::Documents, kind.screen());
                             }
                         });
                     }
@@ -2053,6 +2062,42 @@ impl Controller {
                 }
             },
         );
+    }
+
+    /// Before a document of kind `next` takes the form: a corrected form of another kind on it,
+    /// not recorded yet, is parked with what was typed in it.
+    fn park_correction(&self, app: &AppWindow, next: DocumentKind) {
+        let shown = self.lock().documents.shown;
+        let Some(kind) = shown.filter(|kind| *kind != next) else {
+            return;
+        };
+        if !self.holds_correction(CorrectionForm::Documents) {
+            return;
+        }
+        if let Some(draft) = self.read_draft(app) {
+            self.lock().documents.parked = Some((kind, draft));
+        }
+    }
+
+    /// Takes the corrected form of `kind` waiting to go on the form: one that comes from the
+    /// operations screen, or the parked one.
+    fn take_document_correction(&self, kind: DocumentKind) -> Option<Draft> {
+        match self.take_correction(|draft| draft.document_kind() == Some(kind)) {
+            Some(CorrectionDraft::Document(form)) => return Some(Draft::Document(form)),
+            Some(CorrectionDraft::Expense(form)) => return Some(Draft::Expense(form)),
+            _ => {}
+        }
+        let parked = &mut self.lock().documents.parked;
+        parked
+            .take_if(|(of, _)| *of == kind)
+            .map(|(_, draft)| draft)
+    }
+
+    /// The sale, purchase or expense on the form, if one is shown.
+    fn read_draft(&self, app: &AppWindow) -> Option<Draft> {
+        self.read_expense(app)
+            .map(Draft::Expense)
+            .or_else(|| self.read_document(app).map(Draft::Document))
     }
 
     /// Puts `draft`, a corrected document (§7.7), on the form of the screen on view, if it is
@@ -2744,13 +2789,10 @@ impl Controller {
         let Some(base) = self.base_currency() else {
             return;
         };
-        let draft = match self.read_expense(&app) {
-            Some(form) => Draft::Expense(form),
-            None => match self.read_document(&app) {
-                Some(form) => Draft::Document(form),
-                None => return,
-            },
+        let Some(draft) = self.read_draft(&app) else {
+            return;
         };
+        let corrected = self.holds_correction(CorrectionForm::Documents);
         let kind = match &draft {
             Draft::Document(form) => form.kind,
             Draft::Expense(_) => DocumentKind::Expense,
@@ -2800,6 +2842,10 @@ impl Controller {
                 match result {
                     Ok(posted) => {
                         this.show_warnings(&app, &posted.warnings);
+                        if corrected {
+                            // Parked while it was being recorded: it must not be recorded twice.
+                            this.lock().documents.parked = None;
+                        }
                         if still_shown {
                             this.new_document(&app);
                             this.render_documents(&app);

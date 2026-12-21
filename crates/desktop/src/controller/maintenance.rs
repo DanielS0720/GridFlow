@@ -547,7 +547,7 @@ impl Controller {
         let Some(app) = self.window.upgrade() else {
             return;
         };
-        if app.get_busy() || app.get_restarting() || !app.get_can_administer() {
+        if app.get_busy() || self.restarting() || !app.get_can_administer() {
             return;
         }
         let target = usize::try_from(row)
@@ -610,7 +610,7 @@ impl Controller {
         let Some(app) = self.window.upgrade() else {
             return;
         };
-        if app.get_busy() || app.get_restarting() || !app.get_can_administer() {
+        if app.get_busy() || self.restarting() || !app.get_can_administer() {
             return;
         }
         let Some((client, mode, shell)) = self.signed_in() else {
@@ -676,10 +676,8 @@ impl Controller {
         );
     }
 
-    /// Moves the business to the PostgreSQL database typed in the tab. Until the move ends,
-    /// `busy` and `restarting` keep the navigation, the sign-out and the other actions waiting,
-    /// and closing the window waits for it (the work is a connect for
-    /// [`Controller::shutdown`]). The URL field is emptied at once, even when the move does not
+    /// Moves the business to the PostgreSQL database typed in the tab
+    /// ([`Controller::with_backend`]). The URL field is emptied at once, even when the move does not
     /// start.
     fn move_from_tab(&self) {
         let Some(app) = self.window.upgrade() else {
@@ -691,7 +689,7 @@ impl Controller {
             understood: tab.get_understood(),
         };
         tab.set_pg_url("".into());
-        if app.get_busy() || app.get_restarting() || !app.get_can_administer() {
+        if app.get_busy() || self.restarting() || !app.get_can_administer() {
             return;
         }
         clear_move(&app);
@@ -699,29 +697,19 @@ impl Controller {
             tab.set_move_error("move_not_understood".into());
             return;
         }
-        let Some((client, _, shell)) = self.signed_in() else {
+        let Some((_, Mode::Local { database }, shell)) = self.signed_in() else {
             return;
         };
-        let (database, backend, generation, banxico_url) = {
-            let mut inner = self.lock();
-            let Some(Mode::Local { database }) = inner.mode.clone() else {
-                return;
-            };
-            if inner.closing || !matches!(inner.backend, Some(Backend::Local(_))) {
+        let banxico_url = {
+            let inner = self.lock();
+            if !matches!(inner.backend, Some(Backend::Local(_))) {
                 return;
             }
-            (
-                database,
-                inner.backend.take(),
-                inner.generation,
-                inner.banxico_url.clone(),
-            )
+            inner.banxico_url.clone()
         };
         tab.set_move_status("moving".into());
         tab.set_move_step("preparing".into());
         tab.set_moved_tables(ModelRc::default());
-        app.set_busy(true);
-        app.set_restarting(true);
         let window = self.window.clone();
         let progress = move |progress: MigrateProgress| {
             let (code, table, share) = step(progress);
@@ -733,36 +721,26 @@ impl Controller {
             });
         };
         let secrets = self.secrets();
-        let worker = self.clone();
-        let this = self.clone();
-        let handle = self.bridge.spawn_ui(
-            async move {
+        self.with_backend(
+            |backend, client| async move {
                 let banxico = super::read_banxico_token(secrets, banxico_url).await;
-                let mut backend = backend;
+                let mut backend = Some(backend);
                 let moved =
                     move_to_postgres(&mut backend, &client, &database, banxico, &form, progress)
                         .await;
                 drop(form);
-                let running = backend.is_some();
-                worker.store_backend(generation, backend, client).await;
-                (moved, running)
-            },
-            move |(moved, running)| {
-                this.with_window(|app| {
-                    app.set_busy(false);
-                    this.restart_ended(app);
-                });
-                if !this.is_current(shell) {
-                    return;
+                if backend.is_none()
+                    && let Ok(summary) = &moved
+                {
+                    tracing::warn!(
+                        backup = %summary.source_backup.display(),
+                        "the business was copied, but the local server did not start again"
+                    );
                 }
-                if !running {
-                    if let Ok(summary) = &moved {
-                        tracing::warn!(
-                            backup = %summary.source_backup.display(),
-                            "the business was copied, but the local server did not start again"
-                        );
-                    }
-                    this.server_lost();
+                (backend, moved)
+            },
+            move |this, moved| {
+                if !this.is_current(shell) {
                     return;
                 }
                 match moved {
@@ -777,9 +755,6 @@ impl Controller {
                 }
             },
         );
-        let mut inner = self.lock();
-        inner.connecting.retain(|running| !running.is_finished());
-        inner.connecting.push(handle);
     }
 
     /// Switches the app to the server typed in the tab once it answers as a usable GridFlow
@@ -788,57 +763,49 @@ impl Controller {
         let Some(app) = self.window.upgrade() else {
             return;
         };
-        if app.get_busy() || app.get_restarting() || !app.get_can_administer() {
+        if app.get_busy() || self.restarting() || !app.get_can_administer() {
             return;
         }
         let url: String = app.global::<Maintenance>().get_server_url().into();
-        let (session, backend, prefs) = {
+        let (session, prefs) = {
             let mut inner = self.lock();
-            if inner.closing
-                || inner.session.is_none()
-                || !matches!(inner.backend, Some(Backend::Local(_)))
-            {
+            if inner.closing || !matches!(inner.backend, Some(Backend::Local(_))) {
                 return;
             }
             let mut prefs = inner.prefs.clone();
             prefs.mode = inner.mode.clone().or(prefs.mode);
-            let (Some(session), Some(backend)) = (inner.session.take(), inner.backend.take())
-            else {
+            let Some(session) = inner.session.take() else {
                 return;
             };
-            (session, backend, prefs)
+            (session, prefs)
         };
         let tab = app.global::<Maintenance>();
         tab.set_switch_error("".into());
         tab.set_switch_error_detail("".into());
-        app.set_busy(true);
-        app.set_restarting(true);
         let secrets = self.secrets();
         let paths = self.paths.clone();
         let worker = self.clone();
-        let this = self.clone();
-        let handle = self.bridge.spawn_ui(
-            async move {
+        self.with_backend(
+            |backend, _| async move {
                 let mut prefs = prefs;
                 match switch_to_remote(&url, &mut prefs, &paths, secrets.as_ref(), session, backend)
                     .await
                 {
-                    Ok(switched) => Ok(worker.keep_switch(switched, prefs).await),
+                    Ok(switched) => (None, Ok(worker.keep_switch(switched, prefs).await)),
                     Err(refused) => {
                         let SwitchRefused {
                             error,
                             session,
                             backend,
                         } = *refused;
-                        worker.hand_back(session, backend).await;
-                        Err(error)
+                        (Some(backend), Err((error, session)))
                     }
                 }
             },
-            move |result| {
-                this.with_window(|app| {
-                    app.set_busy(false);
-                    this.restart_ended(app);
+            move |this, result| {
+                let result = result.map_err(|(error, session)| {
+                    this.lock().session = Some(session);
+                    error
                 });
                 match result {
                     Ok(Some(state)) => {
@@ -855,12 +822,10 @@ impl Controller {
                 }
             },
         );
-        let mut inner = self.lock();
-        inner.connecting.retain(|running| !running.is_finished());
-        inner.connecting.push(handle);
     }
 
-    /// Keeps the server a switch reached, unless the app is closing. Returns the state to show.
+    /// Keeps the server a switch reached, unless the app is closing. The connection moves on
+    /// (`generation`), so [`Controller::with_backend`] leaves it alone. Returns the state to show.
     async fn keep_switch(&self, switched: RemoteSwitch, prefs: Prefs) -> Option<StartupState> {
         let unused = {
             let mut inner = self.lock();
@@ -883,22 +848,6 @@ impl Controller {
             }
             None => Some(switched.state),
         }
-    }
-
-    /// A refused switch: the session and the embedded API go back where they were, unless the
-    /// app is closing; then the embedded API stops here.
-    async fn hand_back(&self, session: Session, backend: Backend) {
-        let unused = {
-            let mut inner = self.lock();
-            if inner.closing {
-                Some(backend)
-            } else {
-                inner.session = Some(session);
-                inner.backend = Some(backend);
-                None
-            }
-        };
-        super::stop_backend(unused).await;
     }
 }
 
