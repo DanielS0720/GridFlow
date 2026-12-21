@@ -102,8 +102,8 @@ pub enum LabelAnchor {
 
 /// Where the label of a node is drawn, in centi-pixels. `node` is its index in
 /// [`SankeyModel::nodes`]; `y` is the centre of the label block. A label with `visible: false`
-/// would collide with its neighbours: it is left out of the drawing and shown only on hover
-/// (owner decision D7-C).
+/// would collide with its neighbours, or run into the next column ([`fit_label_widths`]): it is
+/// left out of the drawing and shown only on hover (owner decision D7-C).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LabelBox {
     pub node: usize,
@@ -574,6 +574,66 @@ fn px(centi: i64) -> String {
     let sign = if centi < 0 { "-" } else { "" };
     let magnitude = centi.unsigned_abs();
     format!("{sign}{}.{:02}", magnitude / 100, magnitude % 100)
+}
+
+/// The estimated width of one character of a label, in centi-pixels: the average advance of the
+/// bundled Inter at the label sizes (names in 12 px SemiBold, amounts in 11 px Regular) over
+/// typical category names, statement lines and amounts, rounded up to 0.1 px. It is an average: a
+/// label in capitals can be about a quarter wider than estimated.
+pub const LABEL_CHAR_WIDTH: i64 = 620;
+
+/// The estimated width of a label of `lines`: the characters of the longest line times
+/// `char_width` (see [`LABEL_CHAR_WIDTH`]), or `i64::MAX` when that does not fit.
+pub fn label_width(lines: &[&str], char_width: i64) -> i64 {
+    let longest = lines.iter().map(|line| line.chars().count()).max();
+    i64::try_from(longest.unwrap_or(0))
+        .unwrap_or(i64::MAX)
+        .saturating_mul(char_width)
+}
+
+/// Hides the labels of `geometry` that are too wide for the space beside their node. `widths`
+/// has the width of each node's label, in node order, in centi-pixels; `options` are those the
+/// geometry was laid out with.
+///
+/// A [`LabelAnchor::Start`] label may run up to `label_gap` before the next column that has
+/// nodes, an [`LabelAnchor::End`] label back to `label_gap` after the previous one; with no such
+/// column the edge of the canvas takes its place. A visible label that runs further gets
+/// `visible: false`. Nothing moves and a hidden label is never shown again, so the choice
+/// [`layout`] made between crowded labels (breakdown lines give way before totals) stands. Each
+/// label is judged by its own width alone, so a total is hidden only when it does not fit itself.
+///
+/// As many widths as nodes are needed, otherwise it is [`CoreError::InvalidAmount`] and the
+/// geometry is left as it was.
+pub fn fit_label_widths(
+    geometry: &mut SankeyGeometry,
+    widths: &[i64],
+    options: &LayoutOptions,
+) -> Result<(), CoreError> {
+    let nodes = &geometry.nodes;
+    if widths.len() != nodes.len() || geometry.labels.len() != nodes.len() {
+        return Err(CoreError::InvalidAmount);
+    }
+    let gap = i128::from(options.label_gap);
+    // `labels[i].node == i`, so the three lists run in step.
+    for ((label, own), &width) in geometry.labels.iter_mut().zip(nodes).zip(widths) {
+        let (x, width) = (i128::from(label.x), i128::from(width));
+        let fits = match label.anchor {
+            LabelAnchor::Start => {
+                let next = nodes.iter().map(|n| n.x).filter(|&x| x > own.x).min();
+                x + width <= i128::from(next.unwrap_or(geometry.width)) - gap
+            }
+            LabelAnchor::End => {
+                let previous = nodes
+                    .iter()
+                    .filter(|n| n.x < own.x)
+                    .map(|n| i128::from(n.x) + i128::from(n.w))
+                    .max();
+                x - width >= previous.unwrap_or(0) + gap
+            }
+        };
+        label.visible &= fits;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1292,6 +1352,95 @@ mod tests {
                 .unwrap()
                 .labels
         );
+    }
+
+    /// The labels of the reference model with every width 0 except those given, by node id.
+    fn fitted(widths: &[(SankeyNodeId, i64)]) -> (SankeyModel, SankeyGeometry) {
+        let options = LayoutOptions::default();
+        let m = reference_model();
+        let mut g = layout(&m, &options).unwrap();
+        let mut all = vec![0; m.nodes.len()];
+        for &(id, width) in widths {
+            all[m.nodes.iter().position(|n| n.id == id).unwrap()] = width;
+        }
+        fit_label_widths(&mut g, &all, &options).unwrap();
+        (m, g)
+    }
+
+    fn hidden(m: &SankeyModel, g: &SankeyGeometry) -> Vec<SankeyNodeId> {
+        g.labels
+            .iter()
+            .filter(|l| !l.visible)
+            .map(|l| m.nodes[l.node].id)
+            .collect()
+    }
+
+    #[test]
+    fn label_width_is_the_longest_line_in_characters() {
+        assert_eq!(label_width(&["Mermas", "$1,234.50"], 100), 900);
+        assert_eq!(label_width(&["ñandú", "$1"], 100), 500);
+        assert_eq!(label_width(&[], 100), 0);
+        assert_eq!(label_width(&["ab"], i64::MAX), i64::MAX);
+    }
+
+    #[test]
+    fn long_label_crossing_the_next_column_is_hidden() {
+        let long = label_width(&[&"n".repeat(40), "$7,000.00"], LABEL_CHAR_WIDTH);
+        let short = label_width(&["Plomería", "$300.00"], LABEL_CHAR_WIDTH);
+        let m = reference_model();
+        let (first, second) = (m.nodes[0].id, m.nodes[1].id);
+        let (m, g) = fitted(&[(first, long), (second, short)]);
+        assert_eq!(hidden(&m, &g), vec![first]);
+
+        // The text may end exactly `label_gap` before the next column, and no further.
+        let room = 24_600 - 600 - 4_000;
+        assert_eq!((g.labels[0].x, g.nodes[2].x), (4_000, 24_600));
+        let (m, g) = fitted(&[(first, room), (second, room + 1)]);
+        assert_eq!(hidden(&m, &g), vec![second]);
+    }
+
+    #[test]
+    fn end_labels_check_the_previous_column() {
+        // The last column starts at 1166 px and the one before it ends at 954 px.
+        let room = (116_600 - 600) - (95_400 + 600);
+        let (tax, net) = (SankeyNodeId::IncomeTax, SankeyNodeId::NetProfit);
+        let (m, g) = fitted(&[(tax, room + 1), (net, room)]);
+        assert_eq!(hidden(&m, &g), vec![tax]);
+    }
+
+    #[test]
+    fn a_lone_column_checks_the_canvas_edge() {
+        let options = small_options();
+        let mut g = layout(&model(&[(0, 10), (0, 5)], &[]), &options).unwrap();
+        let room = 100_000 - 600 - 2_600;
+        fit_label_widths(&mut g, &[room, room + 1], &options).unwrap();
+        assert_eq!((g.labels[0].visible, g.labels[1].visible), (true, false));
+    }
+
+    #[test]
+    fn widths_must_match_nodes() {
+        let options = LayoutOptions::default();
+        let mut g = layout(&reference_model(), &options).unwrap();
+        let before = g.clone();
+        for count in [0, g.nodes.len() - 1, g.nodes.len() + 1] {
+            assert_eq!(
+                fit_label_widths(&mut g, &vec![i64::MAX; count], &options),
+                Err(CoreError::InvalidAmount)
+            );
+        }
+        assert_eq!(g, before);
+    }
+
+    #[test]
+    fn fitting_never_shows_a_hidden_label() {
+        let options = LayoutOptions::default();
+        let before = layout(&crowded_model(), &options).unwrap();
+        assert!(before.labels.iter().any(|l| !l.visible));
+        let mut g = before.clone();
+        fit_label_widths(&mut g, &vec![0; before.nodes.len()], &options).unwrap();
+        assert_eq!(g, before);
+        fit_label_widths(&mut g, &vec![i64::MAX; before.nodes.len()], &options).unwrap();
+        assert!(g.labels.iter().all(|l| !l.visible));
     }
 
     #[test]

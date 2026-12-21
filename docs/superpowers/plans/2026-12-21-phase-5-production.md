@@ -368,9 +368,10 @@ crates/api/tests/{production,recipes,scenario_pastry}.rs
   - `pub const LABEL_CHAR_WIDTH: i64` in `sankey` (layout units per character, shared by the SVG and the app so both hide the same labels; value measured from Inter at the label size in the PR).
   - `svg.rs` and `sankey_view.rs` call `fit_label_widths` with `label_width(&[name, amount], LABEL_CHAR_WIDTH)` right after `layout`.
 
-- [ ] **Step 1: Write the failing tests:** `long_label_crossing_the_next_column_is_hidden` (a 40-character category name at width 1200 px-equivalent → hidden; an 8-character one stays); `end_labels_check_the_previous_column`; `widths_must_match_nodes`; `fitting_never_shows_a_hidden_label`; svg `hidden_wide_labels_are_not_drawn`; desktop `app_and_svg_hide_the_same_labels` (same model, same size → same `visible` vector).
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` → pass (re-bless the golden SVG with `GRIDFLOW_BLESS=1` only if the reference model's labels change, and show the diff in the PR).
-- [ ] **Step 5:** Commit `feat(core): hide sankey labels that run into the next column`.
+- [x] **Step 1: Write the failing tests:** `long_label_crossing_the_next_column_is_hidden` (a 40-character category name at width 1200 px-equivalent → hidden; an 8-character one stays); `end_labels_check_the_previous_column`; `widths_must_match_nodes`; `fitting_never_shows_a_hidden_label`; svg `hidden_wide_labels_are_not_drawn`; desktop `app_and_svg_hide_the_same_labels` (same model, same size → same `visible` vector).
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` → pass (re-bless the golden SVG with `GRIDFLOW_BLESS=1` only if the reference model's labels change, and show the diff in the PR).
+- [x] **Step 5:** Commit `feat(core): hide sankey labels that run into the next column`.
+- As built: `LABEL_CHAR_WIDTH` is 620 (6.2 px; Inter averages 6.1 px over Spanish names and amounts). Each label is judged by its own width against the columns' edges, so no label's result depends on another's: the "totals last" order has nothing to decide, and `fit_label_widths` does not look at which labels are totals. The Phase 4 priority stays in `layout`; a total is hidden only when it does not fit itself. The golden SVG did not change. The tests `long_names_are_cut` (SVG) and `hostile_names_render` (API) now draw at 2400 px, because a 40-character name does not fit between two columns at 1200 px.
 
 ---
 

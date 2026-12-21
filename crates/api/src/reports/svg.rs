@@ -6,7 +6,8 @@ use std::fmt::Write as _;
 
 use gridflow_core::Currency;
 use gridflow_core::sankey::{
-    LabelAnchor, LayoutOptions, SankeyModel, SankeyNodeId, SankeyNodeKind, layout,
+    LABEL_CHAR_WIDTH, LabelAnchor, LayoutOptions, SankeyModel, SankeyNodeId, SankeyNodeKind,
+    fit_label_widths, label_width, layout,
 };
 
 use super::BrandColours;
@@ -198,9 +199,10 @@ pub fn sankey_unavailable_svg(
 /// in Inter: the node's name (from `names`, cut to 40 characters) in the brand's primary colour
 /// and its amount in the brand's secondary colour. Labels are drawn where the layout placed them
 /// (left of the node in the last column, right of it elsewhere, never overlapping); a label the
-/// layout hid is left out. All text is XML-escaped. A model with no nodes shows a
-/// centred "Sin datos para este periodo" / "No data for this period". For a Sankey that cannot
-/// be drawn at all see [`sankey_unavailable_svg`].
+/// layout hid, or too wide for the space up to the next column
+/// ([`gridflow_core::sankey::fit_label_widths`]), is left out. All text is XML-escaped. A model
+/// with no nodes shows a centred "Sin datos para este periodo" / "No data for this period". For
+/// a Sankey that cannot be drawn at all see [`sankey_unavailable_svg`].
 ///
 /// Unusable options or a broken model are [`gridflow_core::CoreError::InvalidAmount`] from the
 /// layout, which is `422 validation_error`.
@@ -210,7 +212,7 @@ pub fn sankey_svg(
     style: &SankeyStyle,
     options: &LayoutOptions,
 ) -> Result<String, ApiError> {
-    let geometry = layout(model, options)?;
+    let mut geometry = layout(model, options)?;
     if model.nodes.is_empty() {
         let message = text(style.lang, Label::NoData).to_owned();
         return Ok(message_svg(
@@ -220,6 +222,21 @@ pub fn sankey_svg(
             style,
         ));
     }
+    let labels: Vec<(String, String)> = model
+        .nodes
+        .iter()
+        .map(|node| {
+            (
+                cut(&names(&node.id)),
+                format::money(node.value, style.currency, style.lang),
+            )
+        })
+        .collect();
+    let widths: Vec<i64> = labels
+        .iter()
+        .map(|(name, amount)| label_width(&[name, amount], LABEL_CHAR_WIDTH))
+        .collect();
+    fit_label_widths(&mut geometry, &widths, options)?;
     let (width, height) = (size(geometry.width), size(geometry.height));
     let primary = escape(&style.brand.primary);
     let secondary = escape(&style.brand.secondary);
@@ -246,16 +263,15 @@ pub fn sankey_svg(
         svg,
         "</g>\n<g font-family=\"{FONT_FAMILY}\" font-size=\"12\">"
     );
-    // Only the labels the layout left visible: a hidden one is shown on hover in the app.
+    // Only the labels left visible: a hidden one is shown on hover in the app.
     for label in geometry.labels.iter().filter(|label| label.visible) {
-        let node = &model.nodes[label.node];
+        let (name, amount) = &labels[label.node];
         let anchor = match label.anchor {
             LabelAnchor::Start => "start",
             LabelAnchor::End => "end",
         };
         let (x, centre) = (label.x, label.y);
-        let name = escape(&cut(&names(&node.id)));
-        let amount = escape(&format::money(node.value, style.currency, style.lang));
+        let (name, amount) = (escape(name), escape(amount));
         let _ = writeln!(
             svg,
             "<text x=\"{}\" y=\"{}\" text-anchor=\"{anchor}\" font-weight=\"600\" \
@@ -517,7 +533,13 @@ mod tests {
         let long = "ñ".repeat(41);
         let exact = "é".repeat(40);
         let categories = names(&[(CAT_A, &long), (CAT_B, &exact)]);
-        let svg = render(&model, &categories, Lang::Es);
+        let names = |id: &SankeyNodeId| node_label(&model, *id, &categories, Lang::Es);
+        // Wide enough for 40 characters between two columns.
+        let options = LayoutOptions {
+            width: 240_000,
+            ..LayoutOptions::default()
+        };
+        let svg = sankey_svg(&model, &names, &style(Lang::Es), &options).unwrap();
         let cut = format!("{}…", "ñ".repeat(39));
         assert_eq!(cut.chars().count(), 40);
         assert_eq!(texts_of(&svg, &cut).len(), 1);
@@ -644,6 +666,18 @@ mod tests {
                 assert!(drawn.is_empty(), "{name}");
             }
         }
+    }
+
+    #[test]
+    fn hidden_wide_labels_are_not_drawn() {
+        let model = reference_model();
+        let wide = "n".repeat(40);
+        let categories = names(&[(CAT_A, &wide), (CAT_B, "Plomería")]);
+        let svg = render(&model, &categories, Lang::Es);
+        assert!(texts_of(&svg, &wide).is_empty());
+        assert!(texts_of(&svg, "$7,000.00").is_empty());
+        assert_eq!(texts_of(&svg, "Plomería").len(), 1);
+        assert_eq!(svg.matches("<text ").count(), 2 * (model.nodes.len() - 1));
     }
 
     #[test]
