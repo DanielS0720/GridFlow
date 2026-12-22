@@ -11,9 +11,9 @@ use chrono::NaiveDate;
 use gridflow_core::{Currency, ExchangeRate, JournalEntry, Quantity};
 use gridflow_store::{
     AssetStatus, BusinessSettings, Category, Consumption, Contact, CostAdjustment, FixedAsset,
-    InventoryLayer, MoneyAccount, MoneyMovement, OpenItem, Operation, OperationKind, OperationLine,
-    OperationStatus, Product, REVERSED_ENTRY_NOT_FOUND, Recipe, SerialItem, SerialMovement,
-    SerialStatus, SettlementRow, StoreError, StoreTx, validate_entry,
+    InventoryLayer, LaterConsumption, MoneyAccount, MoneyMovement, OpenItem, Operation,
+    OperationKind, OperationLine, OperationStatus, Product, REVERSED_ENTRY_NOT_FOUND, Recipe,
+    SerialItem, SerialMovement, SerialStatus, SettlementRow, StoreError, StoreTx, validate_entry,
 };
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
@@ -317,6 +317,14 @@ impl StoreTx for PgTx {
         operation_id: Uuid,
     ) -> Result<Vec<Consumption>, StoreError> {
         inventory::consumptions_for_operation(&mut *self.tx, operation_id).await
+    }
+
+    async fn later_consumptions(
+        &mut self,
+        product_id: Uuid,
+        date: NaiveDate,
+    ) -> Result<Vec<LaterConsumption>, StoreError> {
+        inventory::later_consumptions(&mut *self.tx, product_id, date).await
     }
 
     async fn serial_items(

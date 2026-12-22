@@ -18,8 +18,8 @@ use std::collections::{BTreeMap, HashMap};
 use chrono::NaiveDate;
 use gridflow_core::Quantity;
 use gridflow_store::{
-    Consumption, CostAdjustment, CostTarget, Direction, InventoryLayer, SerialItem, SerialMovement,
-    SerialStatus, StockRow, StoreError,
+    Consumption, CostAdjustment, CostTarget, Direction, InventoryLayer, LaterConsumption,
+    SerialItem, SerialMovement, SerialStatus, StockRow, StoreError,
 };
 use sqlx::error::ErrorKind;
 use sqlx::{Executor, PgConnection, PgPool, Postgres};
@@ -282,6 +282,38 @@ pub(crate) async fn consumptions_for_operation<'e>(
     .collect())
 }
 
+pub(crate) async fn later_consumptions<'e>(
+    executor: impl Executor<'e, Database = Postgres>,
+    product_id: Uuid,
+    date: NaiveDate,
+) -> Result<Vec<LaterConsumption>, StoreError> {
+    Ok(sqlx::query!(
+        r#"SELECT c.layer_id, o.op_date AS used_on, back.op_date AS "back_on?", c.quantity, c.cost
+         FROM inventory_layers l
+         JOIN inventory_consumptions c ON c.layer_id = l.id
+         JOIN operations o ON o.id = c.operation_id
+         LEFT JOIN operations back ON back.cancels_id = o.id
+         WHERE l.product_id = $1 AND l.active AND l.qty_remaining > 0
+               AND ((o.status = 'active' AND o.op_date > $2)
+                    OR (back.op_date > $2 AND back.op_date > o.op_date))
+         ORDER BY c.layer_id, o.op_date, c.operation_id, c.line_no"#,
+        product_id,
+        date
+    )
+    .fetch_all(executor)
+    .await
+    .map_err(backend)?
+    .into_iter()
+    .map(|row| LaterConsumption {
+        layer_id: row.layer_id,
+        used_on: row.used_on,
+        back_on: row.back_on,
+        quantity: Quantity::from_milli(row.quantity),
+        cost: row.cost,
+    })
+    .collect())
+}
+
 /// The items of a product whose serial is in `serials`, in that order, once each: for each serial
 /// the live item (`in_stock` or `sold`) if there is one, else the newest item by id that is not
 /// cancelled. Every item of those serials that is not cancelled is taken `FOR UPDATE` in
@@ -463,9 +495,14 @@ pub(crate) async fn serial_stock_dates(
         return Ok(BTreeMap::new());
     }
     let rows = sqlx::query!(
-        r#"SELECT m.serial_item_id, MAX(o.op_date) AS "op_date!"
+        r#"SELECT m.serial_item_id,
+                  MAX(CASE m.direction WHEN 'in' THEN o.op_date ELSE back.op_date END)
+                      AS "op_date!"
            FROM serial_movements m JOIN operations o ON o.id = m.operation_id
-           WHERE m.serial_item_id = ANY($1) AND m.direction = 'in' AND o.status = 'active'
+           LEFT JOIN operations back ON back.cancels_id = o.id
+           WHERE m.serial_item_id = ANY($1)
+                 AND ((m.direction = 'in' AND o.status = 'active')
+                      OR (m.direction = 'out' AND back.op_date > o.op_date))
            GROUP BY m.serial_item_id"#,
         ids
     )

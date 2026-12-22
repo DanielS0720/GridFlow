@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use chrono::NaiveDate;
 use gridflow_core::Quantity;
 use gridflow_store::{
-    Consumption, CostAdjustment, CostTarget, Direction, InventoryLayer, SerialItem, SerialMovement,
-    SerialStatus, StockRow, StoreError,
+    Consumption, CostAdjustment, CostTarget, Direction, InventoryLayer, LaterConsumption,
+    SerialItem, SerialMovement, SerialStatus, StockRow, StoreError,
 };
 use sqlx::error::ErrorKind;
 use sqlx::{Executor, Sqlite, SqliteConnection, SqlitePool};
@@ -292,6 +292,46 @@ pub(crate) async fn consumptions_for_operation<'e>(
         .collect()
 }
 
+/// `date` beyond the last storable day reads nothing, as no operation is dated after that day.
+pub(crate) async fn later_consumptions<'e>(
+    executor: impl Executor<'e, Database = Sqlite>,
+    product_id: Uuid,
+    date: NaiveDate,
+) -> Result<Vec<LaterConsumption>, StoreError> {
+    let last_day = NaiveDate::from_ymd_opt(MAX_YEAR, 12, 31).expect("a valid last day");
+    let date = encode_date(date.min(last_day))?;
+    sqlx::query!(
+        r#"SELECT c.layer_id AS "layer_id!: Hyphenated", o.op_date AS "used_on!",
+                  back.op_date AS "back_on?", c.quantity AS "quantity!: i64",
+                  c.cost AS "cost!: i64"
+           FROM inventory_layers l
+           JOIN inventory_consumptions c ON c.layer_id = l.id
+           JOIN operations o ON o.id = c.operation_id
+           LEFT JOIN operations back ON back.cancels_id = o.id
+           WHERE l.product_id = ? AND l.active = 1 AND l.qty_remaining > 0
+                 AND ((o.status = 'active' AND o.op_date > ?)
+                      OR (back.op_date > ? AND back.op_date > o.op_date))
+           ORDER BY c.layer_id, o.op_date, c.operation_id, c.line_no"#,
+        product_id.hyphenated(),
+        date,
+        date
+    )
+    .fetch_all(executor)
+    .await
+    .map_err(backend)?
+    .into_iter()
+    .map(|row| {
+        Ok(LaterConsumption {
+            layer_id: row.layer_id.into_uuid(),
+            used_on: decode_date(&row.used_on)?,
+            back_on: row.back_on.as_deref().map(decode_date).transpose()?,
+            quantity: Quantity::from_milli(row.quantity),
+            cost: row.cost,
+        })
+    })
+    .collect()
+}
+
 /// The items of a product whose serial is in `serials`, in that order, once each: for each serial
 /// the live item (`in_stock` or `sold`) if there is one, else the newest item by id that is not
 /// cancelled. Looked up one serial at a time, which keeps the order and the exact (byte for
@@ -470,9 +510,13 @@ pub(crate) async fn serial_stock_dates(
     let mut dates = BTreeMap::new();
     for id in ids {
         let latest = sqlx::query_scalar!(
-            r#"SELECT MAX(o.op_date) AS "op_date?: String"
+            r#"SELECT MAX(CASE m.direction WHEN 'in' THEN o.op_date ELSE back.op_date END)
+                          AS "op_date?: String"
                FROM serial_movements m JOIN operations o ON o.id = m.operation_id
-               WHERE m.serial_item_id = ? AND m.direction = 'in' AND o.status = 'active'"#,
+               LEFT JOIN operations back ON back.cancels_id = o.id
+               WHERE m.serial_item_id = ?
+                     AND ((m.direction = 'in' AND o.status = 'active')
+                          OR (m.direction = 'out' AND back.op_date > o.op_date))"#,
             id.hyphenated()
         )
         .fetch_one(&mut *conn)

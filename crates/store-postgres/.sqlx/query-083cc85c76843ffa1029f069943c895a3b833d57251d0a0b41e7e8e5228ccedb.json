@@ -1,0 +1,77 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.layer_id, o.op_date AS used_on, back.op_date AS \"back_on?\", c.quantity, c.cost\n         FROM inventory_layers l\n         JOIN inventory_consumptions c ON c.layer_id = l.id\n         JOIN operations o ON o.id = c.operation_id\n         LEFT JOIN operations back ON back.cancels_id = o.id\n         WHERE l.product_id = $1 AND l.active AND l.qty_remaining > 0\n               AND ((o.status = 'active' AND o.op_date > $2)\n                    OR (back.op_date > $2 AND back.op_date > o.op_date))\n         ORDER BY c.layer_id, o.op_date, c.operation_id, c.line_no",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "layer_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "inventory_consumptions",
+            "name": "layer_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "used_on",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "op_date"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "back_on?",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "op_date"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "quantity",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "inventory_consumptions",
+            "name": "quantity"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "cost",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "inventory_consumptions",
+            "name": "cost"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Date"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "083cc85c76843ffa1029f069943c895a3b833d57251d0a0b41e7e8e5228ccedb"
+}

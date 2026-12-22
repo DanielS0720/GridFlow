@@ -22,12 +22,13 @@ use uuid::Uuid;
 use crate::{
     AdjustmentKind, AssetStatus, BusinessProfile, BusinessSettings, Category, Consumption, Contact,
     ContactKind, CostAdjustment, CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD, Direction, FixedAsset,
-    FixedAssetAt, InventoryLayer, Logo, MoneyAccount, MoneyAccountKind, MoneyMovement,
-    MoneyMovementRow, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewRecipe, NewUser,
-    OpenItem, OpenItemAt, OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind,
-    OperationLine, OperationStatus, Product, ProductKind, ProductionRole, REVERSED_ENTRY_NOT_FOUND,
-    Recipe, RecipeLine, ReportLine, ReportReader, Role, SerialItem, SerialMovement, SerialStatus,
-    Session, SettlementRow, StockRow, Store, StoreError, StoreTx, User,
+    FixedAssetAt, InventoryLayer, LaterConsumption, Logo, MoneyAccount, MoneyAccountKind,
+    MoneyMovement, MoneyMovementRow, NewCategory, NewContact, NewMoneyAccount, NewProduct,
+    NewRecipe, NewUser, OpenItem, OpenItemAt, OpenItemKind, Operation, OperationDetail,
+    OperationFilter, OperationKind, OperationLine, OperationStatus, Product, ProductKind,
+    ProductionRole, REVERSED_ENTRY_NOT_FOUND, Recipe, RecipeLine, ReportLine, ReportReader, Role,
+    SerialItem, SerialMovement, SerialStatus, Session, SettlementRow, StockRow, Store, StoreError,
+    StoreTx, User,
 };
 
 /// Runs every contract check, each against a fresh empty store from `make`.
@@ -107,6 +108,8 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(returned_and_written_off_serials_are_free);
     run_check!(serial_movements_round_trip);
     run_check!(serial_stock_dates_follow_the_latest_active_arrival);
+    run_check!(serial_stock_dates_count_later_cancellations);
+    run_check!(later_consumptions_follow_dates_and_cancellations);
     run_check!(tx_serial_item_locks_serialize);
     run_check!(stock_sums_layers_and_serials);
     run_check!(stock_layer_cost_overflow_fails_loudly);
@@ -5543,6 +5546,163 @@ async fn serial_stock_dates_follow_the_latest_active_arrival<S: Store>(store: &S
          without movements and unknown ids do not count"
     );
     assert_eq!(tx.serial_stock_dates(&[]).await, Ok(BTreeMap::new()));
+}
+
+async fn serial_stock_dates_count_later_cancellations<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let phones = stocked_product(store, "PHONE", true).await;
+    let purchase = drafted(&owner, 1, OperationKind::Purchase, date(2026, 12, 1));
+    write_operation(store, &purchase, &[]).await;
+    let late = drafted(&owner, 2, OperationKind::Sale, date(2026, 12, 5));
+    let same_day = drafted(&owner, 3, OperationKind::Sale, date(2026, 12, 6));
+    let comeback = drafted(&owner, 4, OperationKind::CustomerReturn, date(2026, 12, 7));
+    let active = drafted(&owner, 5, OperationKind::Sale, date(2026, 12, 8));
+    for operation in [&late, &same_day, &comeback, &active] {
+        write_operation(store, operation, &[]).await;
+    }
+    let items = [
+        serial_item(0x10, phones.id, "SN-1", 100, SerialStatus::InStock),
+        serial_item(0x20, phones.id, "SN-2", 200, SerialStatus::InStock),
+        serial_item(0x30, phones.id, "SN-3", 300, SerialStatus::InStock),
+        serial_item(0x40, phones.id, "SN-4", 400, SerialStatus::InStock),
+    ];
+    commit_serial_items(store, &items).await;
+    let mut tx = begin(store).await;
+    let mut rows: Vec<SerialMovement> = items
+        .iter()
+        .map(|item| serial_move(item.id, purchase.1.id, Direction::In, item.cost))
+        .collect();
+    rows.extend([
+        serial_move(items[0].id, late.1.id, Direction::Out, 100),
+        serial_move(items[1].id, same_day.1.id, Direction::Out, 200),
+        serial_move(items[2].id, comeback.1.id, Direction::In, 300),
+        serial_move(items[3].id, active.1.id, Direction::Out, 400),
+    ]);
+    tx.insert_serial_movements(&rows)
+        .await
+        .expect("insert_serial_movements");
+    tx.commit().await.expect("commit");
+    for (n, cancelled, on) in [
+        (11, &late, date(2027, 1, 20)),
+        (12, &same_day, date(2026, 12, 6)),
+        (13, &comeback, date(2027, 1, 21)),
+    ] {
+        let tx = cancelling(store, &owner, n, cancelled, on).await;
+        tx.commit().await.expect("commit");
+    }
+
+    let ids: Vec<Uuid> = items.iter().map(|item| item.id).collect();
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.serial_stock_dates(&ids).await,
+        Ok(BTreeMap::from([
+            (items[0].id, date(2027, 1, 20)),
+            (items[1].id, date(2026, 12, 1)),
+            (items[2].id, date(2026, 12, 1)),
+            (items[3].id, date(2026, 12, 1)),
+        ])),
+        "the later cancellation of an `out` brings the unit back; one on the same day, the \
+         cancellation of an `in` and an active `out` do not"
+    );
+}
+
+async fn later_consumptions_follow_dates_and_cancellations<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let bolts = stocked_product(store, "BOLT", false).await;
+    let nuts = stocked_product(store, "NUT", false).await;
+    let purchase = drafted(&owner, 1, OperationKind::Purchase, date(2026, 12, 1));
+    let late = drafted(&owner, 2, OperationKind::Sale, date(2026, 12, 5));
+    let later = drafted(&owner, 3, OperationKind::Sale, date(2026, 12, 6));
+    let same_day = drafted(&owner, 4, OperationKind::Sale, date(2026, 12, 7));
+    let active = drafted(&owner, 5, OperationKind::Sale, date(2026, 12, 8));
+    for operation in [&purchase, &late, &later, &same_day, &active] {
+        write_operation(store, operation, &[]).await;
+    }
+    let on = date(2026, 12, 1);
+    let open = layer(0x10, bolts.id, purchase.1.id, 0, on, 10_000, 5_000);
+    let second = layer(0x20, bolts.id, purchase.1.id, 1, on, 4_000, 3_000);
+    let empty = InventoryLayer {
+        qty_remaining: Quantity::ZERO,
+        cost_remaining: 0,
+        ..layer(0x30, bolts.id, purchase.1.id, 2, on, 4_000, 3_000)
+    };
+    let retired = InventoryLayer {
+        active: false,
+        ..layer(0x40, bolts.id, purchase.1.id, 3, on, 4_000, 3_000)
+    };
+    let other = layer(0x50, nuts.id, purchase.1.id, 4, on, 4_000, 3_000);
+    let layers = [&open, &second, &empty, &retired, &other].map(Clone::clone);
+    commit_layers(store, &layers).await;
+    let mut tx = begin(store).await;
+    let mut rows: Vec<Consumption> = layers
+        .iter()
+        .map(|layer| consumption(late.1.id, layer.id, 1_000, 500))
+        .collect();
+    rows.extend([
+        consumption(later.1.id, open.id, 2_000, 1_000),
+        consumption(same_day.1.id, open.id, 3_000, 1_500),
+        consumption(active.1.id, open.id, 4_000, 2_000),
+    ]);
+    tx.insert_consumptions(&rows)
+        .await
+        .expect("insert_consumptions");
+    tx.commit().await.expect("commit");
+    for (n, cancelled, on) in [
+        (11, &late, date(2027, 1, 20)),
+        (12, &later, date(2027, 1, 25)),
+        (13, &same_day, date(2026, 12, 7)),
+    ] {
+        let tx = cancelling(store, &owner, n, cancelled, on).await;
+        tx.commit().await.expect("commit");
+    }
+
+    let later_row = |layer: &InventoryLayer, used_on, back_on, quantity, cost| LaterConsumption {
+        layer_id: layer.id,
+        used_on,
+        back_on,
+        quantity: milli(quantity),
+        cost,
+    };
+    let back = Some(date(2027, 1, 20));
+    let first = later_row(&open, date(2026, 12, 5), back, 1_000, 500);
+    let back = Some(date(2027, 1, 25));
+    let last = later_row(&open, date(2026, 12, 6), back, 2_000, 1_000);
+    let ahead = later_row(&open, date(2026, 12, 8), None, 4_000, 2_000);
+    let beside = LaterConsumption {
+        layer_id: second.id,
+        ..first.clone()
+    };
+    let mut tx = begin(store).await;
+    for (on, expected, why) in [
+        (
+            date(2026, 12, 7),
+            vec![first.clone(), last.clone(), ahead, beside.clone()],
+            "open layers of the product only; not the one cancelled on its own day",
+        ),
+        (
+            date(2026, 12, 8),
+            vec![first.clone(), last.clone(), beside.clone()],
+            "an active operation dated on the day is not after it",
+        ),
+        (
+            date(2027, 1, 19),
+            vec![first, last.clone(), beside],
+            "until the day before the cancellation",
+        ),
+        (
+            date(2027, 1, 20),
+            vec![last],
+            "goods are back on the day of the cancellation",
+        ),
+        (date(2027, 1, 25), Vec::new(), "everything is back"),
+        (NaiveDate::MAX, Vec::new(), "nothing is dated after it"),
+    ] {
+        assert_eq!(
+            tx.later_consumptions(bolts.id, on).await,
+            Ok(expected),
+            "{on}: {why}"
+        );
+    }
 }
 
 async fn tx_serial_item_locks_serialize<S: Store>(store: &S) {

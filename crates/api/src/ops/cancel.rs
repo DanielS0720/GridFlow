@@ -7,7 +7,13 @@
 //!   in stock and become `cancelled` (a customer return's go back to `sold`);
 //! - what it took from layers goes back on them; serial units it took out are back in stock,
 //!   unless a unit returned to the supplier or written off would then share its serial number
-//!   with another live unit (`409 serial_taken`: the serial was bought or counted in again);
+//!   with another live unit (`409 serial_taken`: the serial was bought or counted in again).
+//!   They are available again from the date of the cancellation, not from the date of the
+//!   original: see [`Reserved`] and [`gridflow_store::StoreTx::serial_stock_dates`];
+//! - for the same reason, a cancellation that takes goods out of stock is refused when it posts
+//!   before the date on which another cancellation brought some of them back
+//!   (`409 insufficient_stock_at_date`, `409 serial_unavailable_at_date`): until that date they
+//!   were not there to take out;
 //! - cost it took off layers or serial units (a purchase discount) is added back, while they are
 //!   untouched or in stock;
 //! - its own open items become inactive with nothing outstanding; what it settled of other open
@@ -38,6 +44,7 @@ use uuid::Uuid;
 
 use crate::error::ApiError;
 use crate::ops::opening::month_end;
+use crate::ops::stock::{Reserved, check_arrival};
 use crate::ops::{Posted, PostingContext};
 use crate::validate;
 
@@ -151,9 +158,11 @@ pub async fn cancel(
         .filter_map(|line| line.product_id)
         .chain(created.iter().map(|layer| layer.product_id))
         .collect();
-    if !products.is_empty() {
-        ctx.tx.lock_products(&products).await?;
-    }
+    let products = if products.is_empty() {
+        Vec::new()
+    } else {
+        ctx.tx.lock_products(&products).await?
+    };
     // Read the created layers again now that their products are locked: a sale, adjustment or
     // supplier return that took from one of them may have committed while this waited for the
     // lock, and the copy read before it would still look untouched. A layer's product never
@@ -322,6 +331,29 @@ pub async fn cancel(
             return consumed();
         }
     }
+    let layered: BTreeSet<Uuid> = created.iter().map(|layer| layer.product_id).collect();
+    let reserved = Reserved::read(&mut ctx, &layered, date).await?;
+    for layer in &created {
+        let available = reserved.free(layer)?.qty_remaining;
+        if available == layer.qty_remaining {
+            continue;
+        }
+        let product = products
+            .iter()
+            .find(|product| product.id == layer.product_id)
+            .ok_or_else(|| ApiError::Backend("lock_products skipped a product".into()))?;
+        return Err(ApiError::InsufficientStockAtDate {
+            product: product.name.clone(),
+            date,
+            available,
+        });
+    }
+    let brought_in: Vec<Uuid> = movements
+        .iter()
+        .filter(|movement| movement.direction == Direction::In)
+        .map(|movement| movement.serial_item_id)
+        .collect();
+    let arrivals = ctx.tx.serial_stock_dates(&brought_in).await?;
     let mut unit_status: BTreeMap<Uuid, SerialStatus> = BTreeMap::new();
     for movement in &movements {
         let unit = units
@@ -332,6 +364,7 @@ pub async fn cancel(
                 if unit.status != SerialStatus::InStock {
                     return consumed();
                 }
+                check_arrival(&arrivals, unit, date)?;
                 if target.kind == OperationKind::CustomerReturn {
                     SerialStatus::Sold
                 } else {

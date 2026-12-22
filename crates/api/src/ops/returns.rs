@@ -3,7 +3,7 @@
 //! and reduces the document's open item, refunding whatever exceeds what is still owed
 //! ([`plan_reduction`]).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use chrono::NaiveDate;
@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::error::ApiError;
 use crate::ops::document::{check_memo_and_lines, check_serials, distinct_serials, invalid};
 use crate::ops::settlement::{plan_reduction, write_settlement};
-use crate::ops::stock::{Units, check_arrival, moves_stock};
+use crate::ops::stock::{Reserved, Units, check_arrival, moves_stock};
 use crate::ops::{Posted, PostingContext, checked_sum, referenced};
 use crate::validate;
 
@@ -434,6 +434,17 @@ async fn record_return(
             layers.insert(layer.line_no, layer);
         }
     }
+    let reserved = match side {
+        Side::Customer => Reserved::default(),
+        Side::Supplier => {
+            let layered: BTreeSet<Uuid> = products
+                .values()
+                .filter(|product| moves_stock(product) && !product.serial_tracked)
+                .map(|product| product.id)
+                .collect();
+            Reserved::read(&mut ctx, &layered, header.date).await?
+        }
+    };
 
     let mut op = ctx.new_operation(
         side.return_kind(),
@@ -507,7 +518,13 @@ async fn record_return(
                         ApiError::Backend("a purchase line without its layer".into())
                     })?;
                     goods
-                        .take_from_layer(layer, op.id, line_no, line.quantity)
+                        .take_from_layer(
+                            (layer, &reserved),
+                            (product, header.date),
+                            op.id,
+                            line_no,
+                            line.quantity,
+                        )
                         .map_err(|error| error.at_line(index))?
                 };
                 let difference = cost
@@ -710,8 +727,8 @@ impl Goods {
     /// The named units of a purchase line go back to the supplier at their cost. A serial that is
     /// unknown or was not bought on that line is a `422`; one that is not in stock is
     /// `409 serial_unavailable`; one that came back into stock only after the return's date
-    /// (a customer returned it later) is `409 serial_unavailable_at_date`. `unit` is the units
-    /// read, the dates they last came in and the return's date.
+    /// (a customer returned it later, or a later cancellation brought it back) is
+    /// `409 serial_unavailable_at_date`. `unit` is the units read, the dates they last came in and the return's date.
     fn serials_out(
         &mut self,
         (units, arrivals, date): (&Units, &BTreeMap<Uuid, NaiveDate>, NaiveDate),
@@ -743,10 +760,13 @@ impl Goods {
     }
 
     /// Takes `quantity` from the purchase line's own layer at its remaining unit cost; a layer
-    /// with less left is `409 layer_consumed`.
+    /// with less left is `409 layer_consumed`. A layer that has enough now but had less on
+    /// some day from the return's `date` on, because a later cancellation brought goods back, is
+    /// `409 insufficient_stock_at_date`, about `product`.
     fn take_from_layer(
         &mut self,
-        layer: &mut InventoryLayer,
+        (layer, reserved): (&mut InventoryLayer, &Reserved),
+        (product, date): (&Product, NaiveDate),
         op_id: Uuid,
         line_no: i32,
         quantity: Quantity,
@@ -754,7 +774,15 @@ impl Goods {
         if !layer.active || layer.qty_remaining < quantity {
             return Err(ApiError::Conflict("layer_consumed"));
         }
-        let cost = share(layer.cost_remaining, quantity, layer.qty_remaining)?;
+        let free = reserved.free(layer)?;
+        if free.qty_remaining < quantity {
+            return Err(ApiError::InsufficientStockAtDate {
+                product: product.name.clone(),
+                date,
+                available: free.qty_remaining,
+            });
+        }
+        let cost = share(free.cost_remaining, quantity, free.qty_remaining)?;
         layer.qty_remaining = layer.qty_remaining.checked_sub(quantity)?;
         layer.cost_remaining = layer
             .cost_remaining
