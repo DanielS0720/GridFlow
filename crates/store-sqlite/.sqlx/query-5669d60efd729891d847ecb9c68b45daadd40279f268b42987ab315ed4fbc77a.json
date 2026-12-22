@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT user_id AS \"user_id!: Hyphenated\", request_hash AS \"request_hash!\",\n                  operation_id AS \"operation_id!: Hyphenated\", warnings AS \"warnings!\"\n           FROM idempotency_keys WHERE key = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "user_id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "idempotency_keys",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "name": "request_hash!",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "idempotency_keys",
+            "name": "request_hash"
+          }
+        }
+      },
+      {
+        "name": "operation_id!: Hyphenated",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "idempotency_keys",
+            "name": "operation_id"
+          }
+        }
+      },
+      {
+        "name": "warnings!",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "idempotency_keys",
+            "name": "warnings"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "5669d60efd729891d847ecb9c68b45daadd40279f268b42987ab315ed4fbc77a"
+}

@@ -79,11 +79,12 @@ fn untouched(layer: &InventoryLayer) -> bool {
 }
 
 /// The kinds that cannot be cancelled: a cancellation itself and depreciation, which follows
-/// from the asset and the calendar rather than from a document.
+/// from the asset and the calendar rather than from a document. Nothing records a cost correction
+/// yet, and the rules to undo one come with the endpoint that will, so it is refused too.
 fn cancellable(kind: OperationKind) -> bool {
     !matches!(
         kind,
-        OperationKind::Cancellation | OperationKind::Depreciation
+        OperationKind::Cancellation | OperationKind::Depreciation | OperationKind::CostCorrection
     )
 }
 
@@ -549,7 +550,7 @@ mod tests {
             .filter(|kind| !cancellable(**kind))
             .map(OperationKind::key)
             .collect();
-        assert_eq!(refused, ["depreciation", "cancellation"]);
+        assert_eq!(refused, ["depreciation", "cancellation", "cost_correction"]);
     }
 
     #[test]

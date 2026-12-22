@@ -28,7 +28,7 @@ const LAYER_RANGE: &str = "a layer needs a positive quantity in, a quantity rema
 const CONSUMPTION_RANGE: &str =
     "a consumption needs a positive quantity and a cost that is not negative";
 const SERIAL_COST: &str = "a serial item's cost cannot be negative";
-const ADJUSTMENT_AMOUNT: &str = "a cost adjustment needs a positive amount";
+const ADJUSTMENT_AMOUNT: &str = "a cost adjustment needs an amount other than zero";
 
 /// A write to a table with range checks fails with `Invalid(message)` when one is broken.
 fn range_write_error(message: &'static str) -> impl Fn(sqlx::Error) -> StoreError {
@@ -329,6 +329,48 @@ pub(crate) async fn later_consumptions<'e>(
             cost: row.cost,
         })
     })
+    .collect()
+}
+
+pub(crate) async fn layer_last_moved<'e>(
+    executor: impl Executor<'e, Database = Sqlite>,
+    layer_id: Uuid,
+) -> Result<Option<NaiveDate>, StoreError> {
+    sqlx::query_scalar!(
+        r#"SELECT MAX(CASE o.status WHEN 'active' THEN o.op_date ELSE back.op_date END)
+                      AS "op_date?: String"
+           FROM inventory_consumptions c JOIN operations o ON o.id = c.operation_id
+           LEFT JOIN operations back ON back.cancels_id = o.id
+           WHERE c.layer_id = ? AND (o.status = 'active' OR back.op_date > o.op_date)"#,
+        layer_id.hyphenated()
+    )
+    .fetch_one(executor)
+    .await
+    .map_err(backend)?
+    .as_deref()
+    .map(decode_date)
+    .transpose()
+}
+
+pub(crate) async fn layers_raised_on<'e>(
+    executor: impl Executor<'e, Database = Sqlite>,
+    product_id: Uuid,
+) -> Result<Vec<(Uuid, NaiveDate)>, StoreError> {
+    sqlx::query!(
+        r#"SELECT l.id AS "id!: Hyphenated", MAX(o.op_date) AS "raised_on!: String"
+           FROM inventory_layers l
+           JOIN cost_adjustments a ON a.layer_id = l.id
+           JOIN operations o ON o.id = a.operation_id
+           WHERE l.product_id = ? AND l.active = 1 AND l.qty_remaining > 0
+                 AND a.amount < 0 AND o.status = 'active'
+           GROUP BY l.id ORDER BY l.id"#,
+        product_id.hyphenated()
+    )
+    .fetch_all(executor)
+    .await
+    .map_err(backend)?
+    .into_iter()
+    .map(|row| Ok((row.id.into_uuid(), decode_date(&row.raised_on)?)))
     .collect()
 }
 

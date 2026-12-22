@@ -1,5 +1,6 @@
 mod common;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -15,7 +16,7 @@ use gridflow_store::Store;
 use gridflow_store::transfer::TABLES;
 use gridflow_store_postgres::transfer::{TargetState, probe};
 use gridflow_store_sqlite::SqliteStore;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -50,6 +51,30 @@ const RECIPE: &str = "
     FROM products p, users u WHERE p.name = 'Laptop';
     INSERT INTO recipe_lines (product_id, line_no, input_product_id, quantity, unit)
     SELECT r.product_id, 0, p.id, 1500, 'm' FROM recipes r, products p WHERE p.name = 'Cable';
+";
+
+const CORRECTION: &str = "
+    INSERT INTO journal_entries (id, entry_date, memo, reverses_id, created_at)
+    VALUES ('00000000-0000-7000-8000-00000000c0e1', '2027-04-10', 'Cost of the cable', NULL,
+            '2027-04-10T10:00:00.000000Z');
+    INSERT INTO journal_lines (entry_id, line_no, account_kind, account_key, debit, credit)
+    VALUES ('00000000-0000-7000-8000-00000000c0e1', 0, 'system', 'inventory', 700, 0),
+           ('00000000-0000-7000-8000-00000000c0e1', 1, 'system', 'opening_balance_equity', 0, 700);
+    INSERT INTO operations (id, kind, op_date, currency, memo, status, related_id,
+                            journal_entry_id, created_by, created_at)
+    SELECT '00000000-0000-7000-8000-00000000c0e2', 'cost_correction', '2027-04-10', o.currency,
+           'Cost of the cable', 'active', o.id, '00000000-0000-7000-8000-00000000c0e1',
+           o.created_by, '2027-04-10T10:00:00.000000Z'
+    FROM operations o WHERE o.kind = 'opening';
+    INSERT INTO cost_adjustments (operation_id, layer_id, serial_item_id, amount)
+    SELECT '00000000-0000-7000-8000-00000000c0e2', MIN(l.id), NULL, -700
+    FROM inventory_layers l JOIN products p ON p.id = l.product_id
+    WHERE p.name = 'Cable' AND l.active = 1 AND l.qty_remaining > 0;
+    UPDATE inventory_layers SET cost_in = cost_in + 700, cost_remaining = cost_remaining + 700
+    WHERE id IN (SELECT layer_id FROM cost_adjustments WHERE amount < 0);
+    INSERT INTO idempotency_keys (key, user_id, request_hash, operation_id, warnings)
+    SELECT '00000000-0000-4000-8000-00000000c0e3', created_by, randomblob(32), id, '[]'
+    FROM operations WHERE kind = 'cost_correction';
 ";
 
 fn today() -> NaiveDate {
@@ -201,6 +226,7 @@ async fn migrated_reports_are_identical() {
     production_scenario(&app, &token).await;
     let path = app.sqlite_path();
     sqlite_execute(&path, RECIPE).await;
+    sqlite_execute(&path, CORRECTION).await;
     let (database, url) = PgDatabase::create(&admin_url).await;
 
     let started = Instant::now();
@@ -222,7 +248,7 @@ async fn migrated_reports_are_identical() {
         sqlite_count(&pool, "sessions").await
     );
     assert!(summary.sessions_skipped > 0);
-    assert_eq!(summary.schema_version, 12);
+    assert_eq!(summary.schema_version, 13);
     assert_eq!(summary.years_checked, [2026, 2027]);
     assert_eq!(summary.source, path);
     assert!(summary.source_backup.is_file());
@@ -237,6 +263,13 @@ async fn migrated_reports_are_identical() {
         let copied = pg_scalar(&url, &format!("{orders} '{status}'")).await;
         assert_eq!(copied, 1, "{status}");
     }
+
+    let correction = "SELECT SUM(a.amount)::bigint FROM cost_adjustments a
+        JOIN operations o ON o.id = a.operation_id WHERE o.kind = 'cost_correction'";
+    assert_eq!(pg_scalar(&url, correction).await, -700);
+    let key = "SELECT SUM(octet_length(request_hash))::bigint FROM idempotency_keys
+        WHERE key = '00000000-0000-4000-8000-00000000c0e3' AND warnings = '[]'";
+    assert_eq!(pg_scalar(&url, key).await, 32);
 
     let server = spawn_postgres_app_on(database, url, today()).await;
     let server_token = server.owner_token().await;
@@ -269,13 +302,91 @@ async fn upgraded_schema_11_reports_are_identical() {
     .unwrap();
     let app = spawn_sqlite_app_on(dir, today()).await;
     let token = app.owner_token().await;
-    assert_eq!(app.store().schema_version().await.unwrap(), 12);
+    assert_eq!(app.store().schema_version().await.unwrap(), 13);
     for report in REPORTS {
         let path = format!("/reports/{report}?period=year&year=2027");
         let (status, after) = get(&app, &path, &token).await;
         assert_eq!(status, 200, "{path}: {after}");
         assert_eq!(after, before[report], "{path}");
     }
+}
+
+async fn stored_rows(path: &Path) -> BTreeMap<String, (Vec<String>, Vec<String>)> {
+    let pool = read_only_pool(path).await;
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_schema WHERE type = 'table'
+         AND name NOT IN ('_sqlx_migrations', 'sessions', 'idempotency_keys')",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let mut stored = BTreeMap::new();
+    for table in tables {
+        let columns: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM pragma_table_info(?) ORDER BY cid")
+                .bind(&table)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        let cells: Vec<String> = columns
+            .iter()
+            .map(|column| format!("quote({column})"))
+            .collect();
+        let rows: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+            "SELECT {} FROM {table} ORDER BY rowid",
+            cells.join(" || ',' || ")
+        )))
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        stored.insert(table, (columns, rows));
+    }
+    pool.close().await;
+    stored
+}
+
+#[tokio::test]
+async fn upgrade_from_schema_12_keeps_every_row_and_report() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("test.db");
+    sqlite_execute(
+        &path,
+        include_str!("../../store-sqlite/tests/fixtures/schema_12.sql"),
+    )
+    .await;
+    sqlite_execute(
+        &path,
+        "UPDATE operations SET rowid = 1000 WHERE rowid = 1;
+         UPDATE cost_adjustments SET rowid = 1000 WHERE rowid = 1;",
+    )
+    .await;
+    let before = stored_rows(&path).await;
+    assert_eq!(before["operations"].1.len(), 25);
+    assert_eq!(before["cost_adjustments"].1.len(), 2);
+
+    let app = spawn_sqlite_app_on(dir, today()).await;
+
+    assert_eq!(app.store().schema_version().await.unwrap(), 13);
+    assert_eq!(stored_rows(&path).await, before);
+    let pool = read_only_pool(&path).await;
+    let dangling = sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(dangling.is_empty());
+    pool.close().await;
+    let token = app.owner_token().await;
+    let mut reports = Map::new();
+    for report in REPORTS {
+        let path = format!("/reports/{report}?period=year&year=2027");
+        let (status, body) = get(&app, &path, &token).await;
+        assert_eq!(status, 200, "{path}: {body}");
+        reports.insert(report.to_owned(), body);
+    }
+    assert_eq!(
+        serde_json::to_string_pretty(&Value::Object(reports)).unwrap() + "\n",
+        include_str!("../../store-sqlite/tests/fixtures/schema_12_reports.json")
+    );
 }
 
 #[tokio::test]
@@ -309,7 +420,7 @@ async fn source_file_is_untouched() {
         .await
         .unwrap();
     assert!(backup.is_initialized().await.unwrap());
-    assert_eq!(backup.schema_version().await.unwrap(), 12);
+    assert_eq!(backup.schema_version().await.unwrap(), 13);
 }
 
 #[tokio::test]
@@ -368,7 +479,7 @@ async fn outdated_source_is_refused() {
     Migrator::new(migrations)
         .await
         .unwrap()
-        .run_to(11, &pool)
+        .run_to(12, &pool)
         .await
         .unwrap();
     pool.close().await;
@@ -378,8 +489,8 @@ async fn outdated_source_is_refused() {
     assert_eq!(
         migrate(&path, &url).await,
         Err(MigrateError::SourceSchema {
-            found: 11,
-            expected: 12
+            found: 12,
+            expected: 13
         })
     );
 

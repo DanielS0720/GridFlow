@@ -19,6 +19,7 @@ pub const TABLES: &[&str] = &[
     "journal_entries",
     "journal_lines",
     "operations",
+    "idempotency_keys",
     "operation_lines",
     "inventory_layers",
     "inventory_consumptions",

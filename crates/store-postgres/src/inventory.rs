@@ -35,7 +35,7 @@ const LAYER_RANGE: &str = "a layer needs a positive quantity in, a quantity rema
 const CONSUMPTION_RANGE: &str =
     "a consumption needs a positive quantity and a cost that is not negative";
 const SERIAL_COST: &str = "a serial item's cost cannot be negative";
-const ADJUSTMENT_AMOUNT: &str = "a cost adjustment needs a positive amount";
+const ADJUSTMENT_AMOUNT: &str = "a cost adjustment needs an amount other than zero";
 
 /// A write to a table with range checks fails with `Invalid(message)` when one is broken.
 fn range_write_error(message: &'static str) -> impl Fn(sqlx::Error) -> StoreError {
@@ -311,6 +311,44 @@ pub(crate) async fn later_consumptions<'e>(
         quantity: Quantity::from_milli(row.quantity),
         cost: row.cost,
     })
+    .collect())
+}
+
+pub(crate) async fn layer_last_moved<'e>(
+    executor: impl Executor<'e, Database = Postgres>,
+    layer_id: Uuid,
+) -> Result<Option<NaiveDate>, StoreError> {
+    sqlx::query_scalar!(
+        "SELECT MAX(CASE o.status WHEN 'active' THEN o.op_date ELSE back.op_date END)
+         FROM inventory_consumptions c JOIN operations o ON o.id = c.operation_id
+         LEFT JOIN operations back ON back.cancels_id = o.id
+         WHERE c.layer_id = $1 AND (o.status = 'active' OR back.op_date > o.op_date)",
+        layer_id
+    )
+    .fetch_one(executor)
+    .await
+    .map_err(backend)
+}
+
+pub(crate) async fn layers_raised_on<'e>(
+    executor: impl Executor<'e, Database = Postgres>,
+    product_id: Uuid,
+) -> Result<Vec<(Uuid, NaiveDate)>, StoreError> {
+    Ok(sqlx::query!(
+        r#"SELECT l.id, MAX(o.op_date) AS "raised_on!"
+         FROM inventory_layers l
+         JOIN cost_adjustments a ON a.layer_id = l.id
+         JOIN operations o ON o.id = a.operation_id
+         WHERE l.product_id = $1 AND l.active AND l.qty_remaining > 0
+               AND a.amount < 0 AND o.status = 'active'
+         GROUP BY l.id ORDER BY l.id"#,
+        product_id
+    )
+    .fetch_all(executor)
+    .await
+    .map_err(backend)?
+    .into_iter()
+    .map(|row| (row.id, row.raised_on))
     .collect())
 }
 

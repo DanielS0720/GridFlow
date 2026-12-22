@@ -3,7 +3,7 @@
 use gridflow_api::routes::health::HealthResponse;
 
 /// The lowest database schema (migration number) this app understands.
-pub const MIN_SCHEMA_VERSION: i64 = 12;
+pub const MIN_SCHEMA_VERSION: i64 = 13;
 
 /// Whether this app can talk to a server, and which side must be updated if not.
 #[derive(Debug, Clone, PartialEq, Eq)]

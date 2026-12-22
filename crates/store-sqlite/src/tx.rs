@@ -10,17 +10,18 @@ use chrono::NaiveDate;
 use gridflow_core::{Currency, ExchangeRate, JournalEntry, Quantity};
 use gridflow_store::{
     AssetStatus, BusinessSettings, Category, Consumption, Contact, CostAdjustment, FixedAsset,
-    InventoryLayer, LaterConsumption, MoneyAccount, MoneyMovement, OpenItem, Operation,
-    OperationKind, OperationLine, OperationStatus, Product, REVERSED_ENTRY_NOT_FOUND, Recipe,
-    SerialItem, SerialMovement, SerialStatus, SettlementRow, StoreError, StoreTx, validate_entry,
+    IdempotencyRecord, InventoryLayer, LaterConsumption, MoneyAccount, MoneyMovement, OpenItem,
+    Operation, OperationKind, OperationLine, OperationStatus, Product, REVERSED_ENTRY_NOT_FOUND,
+    Recipe, SerialItem, SerialMovement, SerialStatus, SettlementRow, StoreError, StoreTx,
+    validate_entry,
 };
 use sqlx::{Sqlite, Transaction};
 use uuid::Uuid;
 
 use crate::{
     assets, backend, encode_account, encode_date, encode_timestamp, fetch_category, fetch_contact,
-    fetch_journal_entry, fetch_money_account, fetch_product, fetch_settings, inventory, now,
-    operations, recipes,
+    fetch_journal_entry, fetch_money_account, fetch_product, fetch_settings, idempotency,
+    inventory, now, operations, recipes,
 };
 
 /// A write transaction that owns its pooled connection. Dropping it rolls back.
@@ -32,6 +33,20 @@ pub(crate) struct SqliteTx {
 impl StoreTx for SqliteTx {
     async fn commit(self: Box<Self>) -> Result<(), StoreError> {
         self.tx.commit().await.map_err(backend)
+    }
+
+    async fn claim_idempotency_key(
+        &mut self,
+        key: Uuid,
+    ) -> Result<Option<IdempotencyRecord>, StoreError> {
+        idempotency::claim_key(&mut self.tx, key).await
+    }
+
+    async fn insert_idempotency_record(
+        &mut self,
+        record: &IdempotencyRecord,
+    ) -> Result<(), StoreError> {
+        idempotency::insert_record(&mut self.tx, record).await
     }
 
     async fn settings_for_posting(&mut self) -> Result<BusinessSettings, StoreError> {
@@ -272,6 +287,17 @@ impl StoreTx for SqliteTx {
         date: NaiveDate,
     ) -> Result<Vec<LaterConsumption>, StoreError> {
         inventory::later_consumptions(&mut *self.tx, product_id, date).await
+    }
+
+    async fn layer_last_moved(&mut self, layer_id: Uuid) -> Result<Option<NaiveDate>, StoreError> {
+        inventory::layer_last_moved(&mut *self.tx, layer_id).await
+    }
+
+    async fn layers_raised_on(
+        &mut self,
+        product_id: Uuid,
+    ) -> Result<Vec<(Uuid, NaiveDate)>, StoreError> {
+        inventory::layers_raised_on(&mut *self.tx, product_id).await
     }
 
     async fn serial_items(

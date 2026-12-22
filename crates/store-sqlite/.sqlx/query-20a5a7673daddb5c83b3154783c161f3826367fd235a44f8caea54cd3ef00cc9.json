@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT MAX(CASE o.status WHEN 'active' THEN o.op_date ELSE back.op_date END)\n                      AS \"op_date?: String\"\n           FROM inventory_consumptions c JOIN operations o ON o.id = c.operation_id\n           LEFT JOIN operations back ON back.cancels_id = o.id\n           WHERE c.layer_id = ? AND (o.status = 'active' OR back.op_date > o.op_date)",
+  "describe": {
+    "columns": [
+      {
+        "name": "op_date?: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "20a5a7673daddb5c83b3154783c161f3826367fd235a44f8caea54cd3ef00cc9"
+}

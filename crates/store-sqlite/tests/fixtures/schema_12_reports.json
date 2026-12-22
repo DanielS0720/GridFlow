@@ -1,0 +1,1382 @@
+{
+  "expenses": {
+    "currency": "MXN",
+    "lang": "es",
+    "last_year": {
+      "amount": 0,
+      "change_bp": null,
+      "trend": "up"
+    },
+    "last_year_period": {
+      "from": "2026-01-01",
+      "label": "2026",
+      "to": "2026-12-31"
+    },
+    "levels": [
+      {
+        "key": "cost_of_sales",
+        "label": "Costo de ventas",
+        "last_year": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "up"
+        },
+        "lines": [
+          {
+            "amount": 173750,
+            "key": "uncategorized",
+            "label": "Sin categoría",
+            "last_year": {
+              "amount": 0,
+              "change_bp": null,
+              "trend": "up"
+            },
+            "previous": {
+              "amount": 0,
+              "change_bp": null,
+              "trend": "up"
+            },
+            "share_bp": 1716
+          },
+          {
+            "amount": 8750,
+            "key": "shrinkage",
+            "label": "Mermas",
+            "last_year": {
+              "amount": 0,
+              "change_bp": null,
+              "trend": "up"
+            },
+            "previous": {
+              "amount": 0,
+              "change_bp": null,
+              "trend": "up"
+            },
+            "share_bp": 86
+          }
+        ],
+        "previous": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "up"
+        },
+        "share_bp": 1802,
+        "total": 182500
+      },
+      {
+        "key": "operating_expenses",
+        "label": "Gastos de operación",
+        "last_year": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "up"
+        },
+        "lines": [
+          {
+            "amount": 500000,
+            "key": "category:01a29f57-49e8-715a-9315-70939599fa62",
+            "label": "Renta",
+            "last_year": {
+              "amount": 0,
+              "change_bp": null,
+              "trend": "up"
+            },
+            "previous": {
+              "amount": 0,
+              "change_bp": null,
+              "trend": "up"
+            },
+            "share_bp": 4939
+          },
+          {
+            "amount": 330000,
+            "key": "depreciation",
+            "label": "Depreciación",
+            "last_year": {
+              "amount": 0,
+              "change_bp": null,
+              "trend": "up"
+            },
+            "previous": {
+              "amount": 0,
+              "change_bp": null,
+              "trend": "up"
+            },
+            "share_bp": 3259
+          }
+        ],
+        "previous": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "up"
+        },
+        "share_bp": 8198,
+        "total": 830000
+      },
+      {
+        "key": "other_expenses",
+        "label": "Otros gastos",
+        "last_year": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "flat"
+        },
+        "lines": [],
+        "previous": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "flat"
+        },
+        "share_bp": 0,
+        "total": 0
+      },
+      {
+        "key": "income_tax",
+        "label": "ISR",
+        "last_year": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "flat"
+        },
+        "lines": [],
+        "previous": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "flat"
+        },
+        "share_bp": 0,
+        "total": 0
+      }
+    ],
+    "notes": [
+      "isr_recorded_informative",
+      "unposted_depreciation"
+    ],
+    "period": {
+      "from": "2027-01-01",
+      "label": "2027",
+      "to": "2027-12-31"
+    },
+    "previous": {
+      "amount": 0,
+      "change_bp": null,
+      "trend": "up"
+    },
+    "previous_period": {
+      "from": "2026-01-01",
+      "label": "2026",
+      "to": "2026-12-31"
+    },
+    "total": 1012500
+  },
+  "fixed-assets": {
+    "as_of": "2027-04-15",
+    "currency": "MXN",
+    "lang": "es",
+    "period": {
+      "from": "2027-01-01",
+      "label": "2027",
+      "to": "2027-12-31"
+    },
+    "rows": [
+      {
+        "accumulated": 60000,
+        "acquired_on": "2027-01-08",
+        "book_value": 1140000,
+        "category": "computer",
+        "cost": 1200000,
+        "depreciation_in_period": 330000,
+        "id": "01a29f57-4a2d-720b-8d4e-6f46ae54767e",
+        "name": "Office computer",
+        "status": "active",
+        "status_label": "Activo"
+      }
+    ]
+  },
+  "income-statement": {
+    "currency": "MXN",
+    "kpis": [
+      {
+        "amount": 380000,
+        "key": "revenue",
+        "label": "Ingresos",
+        "last_year": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "up"
+        },
+        "margin_bp": null,
+        "previous": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "up"
+        }
+      },
+      {
+        "amount": 197500,
+        "key": "gross_profit",
+        "label": "Utilidad bruta",
+        "last_year": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "up"
+        },
+        "margin_bp": 5197,
+        "previous": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "up"
+        }
+      },
+      {
+        "amount": -632500,
+        "key": "operating_profit",
+        "label": "Utilidad de operación",
+        "last_year": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "down"
+        },
+        "margin_bp": -16645,
+        "previous": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "down"
+        }
+      },
+      {
+        "amount": -463600,
+        "key": "net_profit",
+        "label": "Utilidad neta",
+        "last_year": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "down"
+        },
+        "margin_bp": -12200,
+        "previous": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "down"
+        }
+      }
+    ],
+    "lang": "es",
+    "last_year": {
+      "period": {
+        "from": "2026-01-01",
+        "label": "2026",
+        "to": "2026-12-31"
+      },
+      "statement": {
+        "cost_of_sales": {
+          "label": "Costo de ventas",
+          "lines": [],
+          "total": 0
+        },
+        "gross_margin_bp": null,
+        "gross_profit": 0,
+        "income_tax_recorded": {
+          "label": "ISR registrado en el periodo",
+          "lines": [],
+          "total": 0
+        },
+        "isr_estimate": {
+          "amount": 0,
+          "basis_amount": 0,
+          "exceeds_resico_limit": false,
+          "label": "ISR estimado",
+          "rate_bp": null,
+          "regime": "resico_pf",
+          "regime_label": "RESICO personas físicas"
+        },
+        "net_margin_bp": null,
+        "net_profit": 0,
+        "operating_expenses": {
+          "label": "Gastos de operación",
+          "lines": [],
+          "total": 0
+        },
+        "operating_margin_bp": null,
+        "operating_profit": 0,
+        "other_expenses": {
+          "label": "Otros gastos",
+          "lines": [],
+          "total": 0
+        },
+        "other_income": {
+          "label": "Otros ingresos",
+          "lines": [],
+          "total": 0
+        },
+        "profit_before_tax": 0,
+        "revenue": {
+          "label": "Ingresos",
+          "lines": [],
+          "total": 0
+        },
+        "unposted_depreciation": 0
+      }
+    },
+    "notes": [
+      "isr_estimate",
+      "isr_recorded_informative",
+      "unposted_depreciation"
+    ],
+    "period": {
+      "from": "2027-01-01",
+      "label": "2027",
+      "to": "2027-12-31"
+    },
+    "previous": {
+      "period": {
+        "from": "2026-01-01",
+        "label": "2026",
+        "to": "2026-12-31"
+      },
+      "statement": {
+        "cost_of_sales": {
+          "label": "Costo de ventas",
+          "lines": [],
+          "total": 0
+        },
+        "gross_margin_bp": null,
+        "gross_profit": 0,
+        "income_tax_recorded": {
+          "label": "ISR registrado en el periodo",
+          "lines": [],
+          "total": 0
+        },
+        "isr_estimate": {
+          "amount": 0,
+          "basis_amount": 0,
+          "exceeds_resico_limit": false,
+          "label": "ISR estimado",
+          "rate_bp": null,
+          "regime": "resico_pf",
+          "regime_label": "RESICO personas físicas"
+        },
+        "net_margin_bp": null,
+        "net_profit": 0,
+        "operating_expenses": {
+          "label": "Gastos de operación",
+          "lines": [],
+          "total": 0
+        },
+        "operating_margin_bp": null,
+        "operating_profit": 0,
+        "other_expenses": {
+          "label": "Otros gastos",
+          "lines": [],
+          "total": 0
+        },
+        "other_income": {
+          "label": "Otros ingresos",
+          "lines": [],
+          "total": 0
+        },
+        "profit_before_tax": 0,
+        "revenue": {
+          "label": "Ingresos",
+          "lines": [],
+          "total": 0
+        },
+        "unposted_depreciation": 0
+      }
+    },
+    "sankey": {
+      "groups": [],
+      "links": [
+        {
+          "source": 0,
+          "target": 2,
+          "value": 280000
+        },
+        {
+          "source": 1,
+          "target": 2,
+          "value": 100000
+        },
+        {
+          "source": 2,
+          "target": 6,
+          "value": 197500
+        },
+        {
+          "source": 2,
+          "target": 5,
+          "value": 182500
+        },
+        {
+          "source": 5,
+          "target": 7,
+          "value": 173750
+        },
+        {
+          "source": 5,
+          "target": 8,
+          "value": 8750
+        },
+        {
+          "source": 6,
+          "target": 9,
+          "value": 197500
+        },
+        {
+          "source": 3,
+          "target": 9,
+          "value": 182700
+        },
+        {
+          "source": 4,
+          "target": 9,
+          "value": 449800
+        },
+        {
+          "source": 9,
+          "target": 10,
+          "value": 500000
+        },
+        {
+          "source": 9,
+          "target": 11,
+          "value": 330000
+        },
+        {
+          "source": 4,
+          "target": 12,
+          "value": 13800
+        }
+      ],
+      "nodes": [
+        {
+          "column": 0,
+          "id": "revenue_category:01a29f57-49e8-715a-9315-7090a3c0a0a5",
+          "kind": "revenue",
+          "label": "Ventas",
+          "value": 280000
+        },
+        {
+          "column": 0,
+          "id": "revenue_category:01a29f57-49e8-715a-9315-7091f40849b2",
+          "kind": "revenue",
+          "label": "Servicios",
+          "value": 100000
+        },
+        {
+          "column": 1,
+          "id": "revenue",
+          "kind": "revenue",
+          "label": "Ingresos",
+          "value": 380000
+        },
+        {
+          "column": 1,
+          "id": "other_income",
+          "kind": "revenue",
+          "label": "Otros ingresos",
+          "value": 182700
+        },
+        {
+          "column": 1,
+          "id": "net_loss",
+          "kind": "loss",
+          "label": "Pérdida neta",
+          "value": 463600
+        },
+        {
+          "column": 2,
+          "id": "cost_of_sales",
+          "kind": "cost",
+          "label": "Costo de ventas",
+          "value": 182500
+        },
+        {
+          "column": 2,
+          "id": "gross_profit",
+          "kind": "profit",
+          "label": "Utilidad bruta",
+          "value": 197500
+        },
+        {
+          "column": 3,
+          "id": "cost_category:none",
+          "kind": "cost",
+          "label": "Sin categoría",
+          "value": 173750
+        },
+        {
+          "column": 3,
+          "id": "shrinkage",
+          "kind": "cost",
+          "label": "Mermas",
+          "value": 8750
+        },
+        {
+          "column": 3,
+          "id": "operating_expenses",
+          "kind": "cost",
+          "label": "Gastos de operación",
+          "value": 830000
+        },
+        {
+          "column": 4,
+          "id": "opex_category:01a29f57-49e8-715a-9315-70939599fa62",
+          "kind": "cost",
+          "label": "Renta",
+          "value": 500000
+        },
+        {
+          "column": 4,
+          "id": "depreciation",
+          "kind": "cost",
+          "label": "Depreciación",
+          "value": 330000
+        },
+        {
+          "column": 5,
+          "id": "estimated_income_tax",
+          "kind": "tax",
+          "label": "ISR estimado",
+          "value": 13800
+        }
+      ]
+    },
+    "statement": {
+      "cost_of_sales": {
+        "label": "Costo de ventas",
+        "lines": [
+          {
+            "amount": 173750,
+            "key": "uncategorized",
+            "label": "Sin categoría"
+          },
+          {
+            "amount": 8750,
+            "key": "shrinkage",
+            "label": "Mermas"
+          }
+        ],
+        "total": 182500
+      },
+      "gross_margin_bp": 5197,
+      "gross_profit": 197500,
+      "income_tax_recorded": {
+        "label": "ISR registrado en el periodo",
+        "lines": [],
+        "total": 0
+      },
+      "isr_estimate": {
+        "amount": 13800,
+        "basis_amount": 1380000,
+        "exceeds_resico_limit": false,
+        "label": "ISR estimado",
+        "rate_bp": null,
+        "regime": "resico_pf",
+        "regime_label": "RESICO personas físicas"
+      },
+      "net_margin_bp": -12200,
+      "net_profit": -463600,
+      "operating_expenses": {
+        "label": "Gastos de operación",
+        "lines": [
+          {
+            "amount": 500000,
+            "key": "category:01a29f57-49e8-715a-9315-70939599fa62",
+            "label": "Renta"
+          },
+          {
+            "amount": 330000,
+            "key": "depreciation",
+            "label": "Depreciación"
+          }
+        ],
+        "total": 830000
+      },
+      "operating_margin_bp": -16645,
+      "operating_profit": -632500,
+      "other_expenses": {
+        "label": "Otros gastos",
+        "lines": [],
+        "total": 0
+      },
+      "other_income": {
+        "label": "Otros ingresos",
+        "lines": [
+          {
+            "amount": 182700,
+            "key": "fx_gain",
+            "label": "Ganancia cambiaria"
+          }
+        ],
+        "total": 182700
+      },
+      "profit_before_tax": -449800,
+      "revenue": {
+        "label": "Ingresos",
+        "lines": [
+          {
+            "amount": 280000,
+            "key": "category:01a29f57-49e8-715a-9315-7090a3c0a0a5",
+            "label": "Ventas"
+          },
+          {
+            "amount": 100000,
+            "key": "category:01a29f57-49e8-715a-9315-7091f40849b2",
+            "label": "Servicios"
+          }
+        ],
+        "total": 380000
+      },
+      "unposted_depreciation": 330000
+    }
+  },
+  "inventory": {
+    "as_of": "2027-04-15",
+    "by_kind": [
+      {
+        "kind": "resale",
+        "label": "Mercancía de reventa",
+        "value": 2552000
+      },
+      {
+        "kind": "raw_material",
+        "label": "Materias primas",
+        "value": 17100
+      },
+      {
+        "kind": "finished_good",
+        "label": "Productos terminados",
+        "value": 900
+      }
+    ],
+    "currency": "MXN",
+    "lang": "es",
+    "period": {
+      "from": "2027-01-01",
+      "label": "2027",
+      "to": "2027-12-31"
+    },
+    "previous_period": {
+      "from": "2026-01-01",
+      "label": "2026",
+      "to": "2026-12-31"
+    },
+    "previous_total_value": 1600000,
+    "rows": [
+      {
+        "kind": "resale",
+        "name": "Cable",
+        "on_hand": "65",
+        "product_id": "01a29f57-4a0c-77b5-a8dd-42cc91dc7daa",
+        "sku": null,
+        "unit": "m",
+        "unit_cost": 1569,
+        "value": 102000
+      },
+      {
+        "kind": "raw_material",
+        "name": "Harina",
+        "on_hand": "9.5",
+        "product_id": "01a29f57-4adc-75e3-8d69-a8a2530d9807",
+        "sku": null,
+        "unit": "kg",
+        "unit_cost": 1800,
+        "value": 17100
+      },
+      {
+        "kind": "resale",
+        "name": "Laptop",
+        "on_hand": "2",
+        "product_id": "01a29f57-4a08-7299-a56f-f3eb7f3ea41c",
+        "sku": null,
+        "unit": "pza",
+        "unit_cost": 1225000,
+        "value": 2450000
+      },
+      {
+        "kind": "finished_good",
+        "name": "Pastel",
+        "on_hand": "3",
+        "product_id": "01a29f57-4ae0-760c-b369-084fcb53a9a9",
+        "sku": null,
+        "unit": "pza",
+        "unit_cost": 300,
+        "value": 900
+      }
+    ],
+    "shrinkage": {
+      "label": "Mermas",
+      "rows": [
+        {
+          "amount": 8750,
+          "name": "Cable",
+          "product_id": "01a29f57-4a0c-77b5-a8dd-42cc91dc7daa",
+          "quantity": "5",
+          "unit": "m"
+        }
+      ],
+      "total": 8750,
+      "unclassified": [],
+      "unclassified_label": "Ajustes sin clasificar"
+    },
+    "total_value": 2570000
+  },
+  "money-accounts": {
+    "accounts": [
+      {
+        "closing": -2339500,
+        "closing_base": -2339500,
+        "currency": "MXN",
+        "id": "01a29f57-4a1c-718e-8a4f-3401537f1fbb",
+        "inflows": 533600,
+        "movements": [
+          {
+            "amount": 116000,
+            "amount_base": 116000,
+            "date": "2027-01-15",
+            "kind": "sale",
+            "memo": "",
+            "operation_id": "01a29f57-4a3d-70b7-9f48-0461e5088f09"
+          },
+          {
+            "amount": -20300,
+            "amount_base": -20300,
+            "date": "2027-02-05",
+            "kind": "payment",
+            "memo": "",
+            "operation_id": "01a29f57-4a51-7346-bd4f-3c7f6ab41719"
+          },
+          {
+            "amount": 232000,
+            "amount_base": 232000,
+            "date": "2027-03-05",
+            "kind": "sale",
+            "memo": "",
+            "operation_id": "01a29f57-4a6b-73ce-bdb7-f66ada3b1042"
+          },
+          {
+            "amount": 116000,
+            "amount_base": 116000,
+            "date": "2027-03-12",
+            "kind": "sale",
+            "memo": "",
+            "operation_id": "01a29f57-4a72-7130-a9d3-4f98ed9a852d"
+          },
+          {
+            "amount": -23200,
+            "amount_base": -23200,
+            "date": "2027-03-15",
+            "kind": "customer_return",
+            "memo": "",
+            "operation_id": "01a29f57-4a79-70aa-b2e9-7ed3fd2ef485"
+          },
+          {
+            "amount": -580000,
+            "amount_base": -580000,
+            "date": "2027-03-25",
+            "kind": "expense",
+            "memo": "",
+            "operation_id": "01a29f57-4a88-727d-8465-a7591200cafb"
+          },
+          {
+            "amount": -1160000,
+            "amount_base": -1160000,
+            "date": "2027-04-02",
+            "kind": "customer_return",
+            "memo": "",
+            "operation_id": "01a29f57-4ab7-778f-a37c-41d808d06802"
+          },
+          {
+            "amount": -1160000,
+            "amount_base": -1160000,
+            "date": "2027-04-03",
+            "kind": "purchase",
+            "memo": "",
+            "operation_id": "01a29f57-4abe-70b4-90ad-9f428276b155"
+          },
+          {
+            "amount": 58000,
+            "amount_base": 58000,
+            "date": "2027-04-04",
+            "kind": "purchase_discount",
+            "memo": "",
+            "operation_id": "01a29f57-4ac7-74e9-92f0-9d46d7837af8"
+          },
+          {
+            "amount": 11600,
+            "amount_base": 11600,
+            "date": "2027-04-05",
+            "kind": "sale",
+            "memo": "",
+            "operation_id": "01a29f57-4acf-7299-8b3e-c015fad92d53"
+          },
+          {
+            "amount": -11600,
+            "amount_base": -11600,
+            "date": "2027-04-05",
+            "kind": "cancellation",
+            "memo": "",
+            "operation_id": "01a29f57-4ad8-778b-9d48-633ad224663f"
+          },
+          {
+            "amount": -18000,
+            "amount_base": -18000,
+            "date": "2027-04-07",
+            "kind": "purchase",
+            "memo": "",
+            "operation_id": "01a29f57-4ae8-7357-9333-fea0fb5db412"
+          }
+        ],
+        "movements_truncated": false,
+        "name": "Banco",
+        "opening": 100000,
+        "outflows": 2973100
+      },
+      {
+        "closing": 1660000,
+        "closing_base": 1660000,
+        "currency": "MXN",
+        "id": "01a29f57-4a20-7510-a412-4eb23a34805c",
+        "inflows": 1160000,
+        "movements": [
+          {
+            "amount": 1160000,
+            "amount_base": 1160000,
+            "date": "2027-02-20",
+            "kind": "collection",
+            "memo": "",
+            "operation_id": "01a29f57-4a62-7353-a642-71e12a0784cc"
+          }
+        ],
+        "movements_truncated": false,
+        "name": "Caja",
+        "opening": 500000,
+        "outflows": 0
+      }
+    ],
+    "as_of": "2027-04-15",
+    "currency": "MXN",
+    "lang": "es",
+    "movements_truncated": false,
+    "period": {
+      "from": "2027-01-01",
+      "label": "2027",
+      "to": "2027-12-31"
+    }
+  },
+  "payables": {
+    "as_of": "2027-04-15",
+    "buckets": [
+      {
+        "amount": 0,
+        "items": 0,
+        "key": "not_due",
+        "label": "Por vencer"
+      },
+      {
+        "amount": 0,
+        "items": 0,
+        "key": "d1_30",
+        "label": "Vencido de 1 a 30 días"
+      },
+      {
+        "amount": 0,
+        "items": 0,
+        "key": "d31_60",
+        "label": "Vencido de 31 a 60 días"
+      },
+      {
+        "amount": 0,
+        "items": 0,
+        "key": "d61_90",
+        "label": "Vencido de 61 a 90 días"
+      },
+      {
+        "amount": 0,
+        "items": 0,
+        "key": "over_90",
+        "label": "Vencido más de 90 días"
+      },
+      {
+        "amount": 1403020,
+        "items": 2,
+        "key": "no_due_date",
+        "label": "Sin fecha de vencimiento"
+      }
+    ],
+    "contacts": [
+      {
+        "buckets": [
+          {
+            "amount": 0,
+            "key": "not_due"
+          },
+          {
+            "amount": 0,
+            "key": "d1_30"
+          },
+          {
+            "amount": 0,
+            "key": "d31_60"
+          },
+          {
+            "amount": 0,
+            "key": "d61_90"
+          },
+          {
+            "amount": 0,
+            "key": "over_90"
+          },
+          {
+            "amount": 1403020,
+            "key": "no_due_date"
+          }
+        ],
+        "contact": "Cables USA",
+        "contact_id": "01a29f57-4a18-70e1-b496-c30417c3a54c",
+        "total": 1403020
+      }
+    ],
+    "currency": "MXN",
+    "lang": "es",
+    "rows": [
+      {
+        "bucket": "no_due_date",
+        "contact": "Cables USA",
+        "contact_id": "01a29f57-4a18-70e1-b496-c30417c3a54c",
+        "currency": "MXN",
+        "days_overdue": null,
+        "document_date": "2027-01-08",
+        "due_date": null,
+        "open_item_id": "01a29f57-4a2d-720b-8d4e-6f47428affc9",
+        "operation_id": "01a29f57-4a2d-720b-8d4e-6f454b992941",
+        "outstanding": 1392000,
+        "outstanding_base": 1392000
+      },
+      {
+        "bucket": "no_due_date",
+        "contact": "Cables USA",
+        "contact_id": "01a29f57-4a18-70e1-b496-c30417c3a54c",
+        "currency": "MXN",
+        "days_overdue": null,
+        "document_date": "2027-03-26",
+        "due_date": null,
+        "open_item_id": "01a29f57-4a90-71b6-a120-2e7319ceb9a1",
+        "operation_id": "01a29f57-4a90-71b6-a120-2e7216f377dd",
+        "outstanding": 11020,
+        "outstanding_base": 11020
+      }
+    ],
+    "total": 1403020
+  },
+  "receivables": {
+    "as_of": "2027-04-15",
+    "buckets": [
+      {
+        "amount": 0,
+        "items": 0,
+        "key": "not_due",
+        "label": "Por vencer"
+      },
+      {
+        "amount": 0,
+        "items": 0,
+        "key": "d1_30",
+        "label": "Vencido de 1 a 30 días"
+      },
+      {
+        "amount": 0,
+        "items": 0,
+        "key": "d31_60",
+        "label": "Vencido de 31 a 60 días"
+      },
+      {
+        "amount": 116000,
+        "items": 1,
+        "key": "d61_90",
+        "label": "Vencido de 61 a 90 días"
+      },
+      {
+        "amount": 0,
+        "items": 0,
+        "key": "over_90",
+        "label": "Vencido más de 90 días"
+      },
+      {
+        "amount": 0,
+        "items": 0,
+        "key": "no_due_date",
+        "label": "Sin fecha de vencimiento"
+      }
+    ],
+    "contacts": [
+      {
+        "buckets": [
+          {
+            "amount": 0,
+            "key": "not_due"
+          },
+          {
+            "amount": 0,
+            "key": "d1_30"
+          },
+          {
+            "amount": 0,
+            "key": "d31_60"
+          },
+          {
+            "amount": 116000,
+            "key": "d61_90"
+          },
+          {
+            "amount": 0,
+            "key": "over_90"
+          },
+          {
+            "amount": 0,
+            "key": "no_due_date"
+          }
+        ],
+        "contact": "Constructora Norte",
+        "contact_id": "01a29f57-4a14-7397-ace8-6817c2379094",
+        "total": 116000
+      }
+    ],
+    "currency": "MXN",
+    "lang": "es",
+    "rows": [
+      {
+        "bucket": "d61_90",
+        "contact": "Constructora Norte",
+        "contact_id": "01a29f57-4a14-7397-ace8-6817c2379094",
+        "currency": "MXN",
+        "days_overdue": 74,
+        "document_date": "2026-12-31",
+        "due_date": "2027-01-31",
+        "open_item_id": "01a29f57-4a26-7768-a091-b9908baf5bde",
+        "operation_id": "01a29f57-4a26-7768-a091-b98c7ba35ca1",
+        "outstanding": 116000,
+        "outstanding_base": 116000
+      }
+    ],
+    "total": 116000
+  },
+  "sales": {
+    "by_category": [
+      {
+        "cost": 173750,
+        "gross_profit": 106250,
+        "id": "01a29f57-49e8-715a-9315-7090a3c0a0a5",
+        "last_year": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "up"
+        },
+        "margin_bp": 3795,
+        "name": "Ventas",
+        "previous": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "up"
+        },
+        "quantity": "140",
+        "revenue": 280000
+      },
+      {
+        "cost": 0,
+        "gross_profit": 100000,
+        "id": "01a29f57-49e8-715a-9315-7091f40849b2",
+        "last_year": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "up"
+        },
+        "margin_bp": 10000,
+        "name": "Servicios",
+        "previous": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "up"
+        },
+        "quantity": "1",
+        "revenue": 100000
+      }
+    ],
+    "by_product": [
+      {
+        "cost": 173750,
+        "gross_profit": 106250,
+        "id": "01a29f57-4a0c-77b5-a8dd-42cc91dc7daa",
+        "last_year": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "up"
+        },
+        "margin_bp": 3795,
+        "name": "Cable",
+        "previous": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "up"
+        },
+        "quantity": "140",
+        "revenue": 280000
+      },
+      {
+        "cost": 0,
+        "gross_profit": 100000,
+        "id": "01a29f57-4a10-7122-bec3-89ebbea232ac",
+        "last_year": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "up"
+        },
+        "margin_bp": 10000,
+        "name": "Repair",
+        "previous": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "up"
+        },
+        "quantity": "1",
+        "revenue": 100000
+      },
+      {
+        "cost": 0,
+        "gross_profit": 0,
+        "id": "01a29f57-4a08-7299-a56f-f3eb7f3ea41c",
+        "last_year": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "flat"
+        },
+        "margin_bp": null,
+        "name": "Laptop",
+        "previous": {
+          "amount": 0,
+          "change_bp": null,
+          "trend": "flat"
+        },
+        "quantity": "0",
+        "revenue": 0
+      }
+    ],
+    "currency": "MXN",
+    "lang": "es",
+    "last_year_period": {
+      "from": "2026-01-01",
+      "label": "2026",
+      "to": "2026-12-31"
+    },
+    "period": {
+      "from": "2027-01-01",
+      "label": "2027",
+      "to": "2027-12-31"
+    },
+    "previous_period": {
+      "from": "2026-01-01",
+      "label": "2026",
+      "to": "2026-12-31"
+    },
+    "totals": {
+      "cost": 173750,
+      "gross_profit": 206250,
+      "last_year": {
+        "amount": 0,
+        "change_bp": null,
+        "trend": "up"
+      },
+      "margin_bp": 5428,
+      "previous": {
+        "amount": 0,
+        "change_bp": null,
+        "trend": "up"
+      },
+      "revenue": 380000
+    }
+  },
+  "vat": {
+    "as_of": "2027-04-15",
+    "currency": "MXN",
+    "input_paid": 260000,
+    "input_pending": 193520,
+    "lang": "es",
+    "last_year": {
+      "amount": 0,
+      "change_bp": null,
+      "trend": "down"
+    },
+    "last_year_period": {
+      "from": "2026-01-01",
+      "label": "2026",
+      "to": "2026-12-31"
+    },
+    "months": [
+      {
+        "input_paid": 0,
+        "net": 16000,
+        "net_label": "IVA a pagar",
+        "net_status": "payable",
+        "output_collected": 16000,
+        "period": {
+          "from": "2027-01-01",
+          "label": "enero de 2027",
+          "to": "2027-01-31"
+        }
+      },
+      {
+        "input_paid": 28000,
+        "net": 132000,
+        "net_label": "IVA a pagar",
+        "net_status": "payable",
+        "output_collected": 160000,
+        "period": {
+          "from": "2027-02-01",
+          "label": "febrero de 2027",
+          "to": "2027-02-28"
+        }
+      },
+      {
+        "input_paid": 80000,
+        "net": -35200,
+        "net_label": "IVA a favor",
+        "net_status": "in_favour",
+        "output_collected": 44800,
+        "period": {
+          "from": "2027-03-01",
+          "label": "marzo de 2027",
+          "to": "2027-03-31"
+        }
+      },
+      {
+        "input_paid": 152000,
+        "net": -312000,
+        "net_label": "IVA a favor",
+        "net_status": "in_favour",
+        "output_collected": -160000,
+        "period": {
+          "from": "2027-04-01",
+          "label": "abril de 2027",
+          "to": "2027-04-30"
+        }
+      },
+      {
+        "input_paid": 0,
+        "net": 0,
+        "net_label": "Sin saldo de IVA",
+        "net_status": "zero",
+        "output_collected": 0,
+        "period": {
+          "from": "2027-05-01",
+          "label": "mayo de 2027",
+          "to": "2027-05-31"
+        }
+      },
+      {
+        "input_paid": 0,
+        "net": 0,
+        "net_label": "Sin saldo de IVA",
+        "net_status": "zero",
+        "output_collected": 0,
+        "period": {
+          "from": "2027-06-01",
+          "label": "junio de 2027",
+          "to": "2027-06-30"
+        }
+      },
+      {
+        "input_paid": 0,
+        "net": 0,
+        "net_label": "Sin saldo de IVA",
+        "net_status": "zero",
+        "output_collected": 0,
+        "period": {
+          "from": "2027-07-01",
+          "label": "julio de 2027",
+          "to": "2027-07-31"
+        }
+      },
+      {
+        "input_paid": 0,
+        "net": 0,
+        "net_label": "Sin saldo de IVA",
+        "net_status": "zero",
+        "output_collected": 0,
+        "period": {
+          "from": "2027-08-01",
+          "label": "agosto de 2027",
+          "to": "2027-08-31"
+        }
+      },
+      {
+        "input_paid": 0,
+        "net": 0,
+        "net_label": "Sin saldo de IVA",
+        "net_status": "zero",
+        "output_collected": 0,
+        "period": {
+          "from": "2027-09-01",
+          "label": "septiembre de 2027",
+          "to": "2027-09-30"
+        }
+      },
+      {
+        "input_paid": 0,
+        "net": 0,
+        "net_label": "Sin saldo de IVA",
+        "net_status": "zero",
+        "output_collected": 0,
+        "period": {
+          "from": "2027-10-01",
+          "label": "octubre de 2027",
+          "to": "2027-10-31"
+        }
+      },
+      {
+        "input_paid": 0,
+        "net": 0,
+        "net_label": "Sin saldo de IVA",
+        "net_status": "zero",
+        "output_collected": 0,
+        "period": {
+          "from": "2027-11-01",
+          "label": "noviembre de 2027",
+          "to": "2027-11-30"
+        }
+      },
+      {
+        "input_paid": 0,
+        "net": 0,
+        "net_label": "Sin saldo de IVA",
+        "net_status": "zero",
+        "output_collected": 0,
+        "period": {
+          "from": "2027-12-01",
+          "label": "diciembre de 2027",
+          "to": "2027-12-31"
+        }
+      }
+    ],
+    "net": -199200,
+    "net_label": "IVA a favor",
+    "net_status": "in_favour",
+    "output_collected": 60800,
+    "output_pending": 16000,
+    "period": {
+      "from": "2027-01-01",
+      "label": "2027",
+      "to": "2027-12-31"
+    },
+    "previous": {
+      "amount": 0,
+      "change_bp": null,
+      "trend": "down"
+    },
+    "previous_period": {
+      "from": "2026-01-01",
+      "label": "2026",
+      "to": "2026-12-31"
+    }
+  }
+}
