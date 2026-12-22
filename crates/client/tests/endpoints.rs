@@ -9,7 +9,9 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use common::{TestServer, owner, req, spawn_api};
 use gridflow_api::clock::{Clock, SystemClock};
-use gridflow_client::{ApiClient, ClientError, ErrorDetails};
+use gridflow_client::{
+    ApiClient, ClientError, Compatibility, ErrorDetails, MIN_SCHEMA_VERSION, check_compatibility,
+};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use url::Url;
@@ -516,4 +518,184 @@ async fn details_reach_the_caller() {
     }
     let missing = client.operation(Uuid::now_v7()).await.unwrap_err();
     assert!(matches!(missing, ClientError::Api { details: None, .. }));
+}
+
+async fn typed_product(client: &ApiClient, name: &str, kind: &str, unit: &str) -> Uuid {
+    client
+        .create_product(&req(json!({ "name": name, "kind": kind, "unit": unit })))
+        .await
+        .unwrap()
+        .product
+        .id
+}
+
+async fn stocked_cake(client: &ApiClient) -> (Uuid, Uuid) {
+    let cake = typed_product(client, "Cake", "finished_good", "pza").await;
+    let flour = typed_product(client, "Flour", "raw_material", "kg").await;
+    (cake, flour)
+}
+
+fn flour_recipe(
+    flour: Uuid,
+    quantity: &str,
+    unit: &str,
+) -> gridflow_api::routes::recipes::PutRecipeRequest {
+    req(json!({
+        "yield_quantity": "2",
+        "notes": "Bake for 40 minutes",
+        "lines": [{ "product_id": flour, "quantity": quantity, "unit": unit }],
+    }))
+}
+
+#[tokio::test]
+async fn recipe_round_trip() {
+    let server = spawn_api().await;
+    let client = owner(&server).await;
+    let (cake, flour) = stocked_cake(&client).await;
+    assert!(client.recipe(cake).await.unwrap().is_none());
+    assert!(client.recipes().await.unwrap().recipes.is_empty());
+
+    let saved = client
+        .put_recipe(cake, &flour_recipe(flour, "500", "g"))
+        .await
+        .unwrap()
+        .recipe;
+    assert_eq!(saved.name, "Cake");
+    assert_eq!(saved.lines.len(), 1);
+    assert_eq!(saved.lines[0].stock_unit, "kg");
+    assert_eq!(text(&saved.lines[0].stock_quantity), json!("0.5"));
+
+    let read = client.recipe(cake).await.unwrap().unwrap().recipe;
+    assert_eq!(text(&read), text(&saved));
+    let listed = client.recipes().await.unwrap().recipes;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].product_id, cake);
+
+    let replaced = client
+        .put_recipe(cake, &flour_recipe(flour, "1", "kg"))
+        .await
+        .unwrap()
+        .recipe;
+    assert_eq!(text(&replaced.lines[0].quantity), json!("1"));
+    assert_eq!(client.recipes().await.unwrap().recipes.len(), 1);
+
+    client.delete_recipe(cake).await.unwrap();
+    assert!(client.recipe(cake).await.unwrap().is_none());
+    assert!(client.recipes().await.unwrap().recipes.is_empty());
+    assert!(matches!(
+        client.delete_recipe(cake).await.unwrap_err(),
+        ClientError::Api { status: 404, .. }
+    ));
+}
+
+#[tokio::test]
+async fn production_posts_and_lists() {
+    let server = spawn_api().await;
+    let client = owner(&server).await;
+    let (cake, flour) = stocked_cake(&client).await;
+    buy(&client, flour, "2026-12-01").await;
+    client
+        .put_recipe(cake, &flour_recipe(flour, "500", "g"))
+        .await
+        .unwrap();
+
+    let posted = client
+        .production(&req(
+            json!({ "date": "2026-12-02", "product_id": cake, "quantity": "4" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(text(&posted.operation.header.kind), json!("production"));
+    assert!(posted.warnings.is_empty());
+    let produced = posted.operation.header.id;
+
+    let listed = client
+        .operations(&req(json!({ "kind": "production" })))
+        .await
+        .unwrap()
+        .operations;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, produced);
+    let all = client.operations(&req(json!({}))).await.unwrap().operations;
+    assert_eq!(all.len(), 2);
+}
+
+#[tokio::test]
+async fn insufficient_stock_carries_the_line() {
+    let server = spawn_api().await;
+    let client = owner(&server).await;
+    let (cake, flour) = stocked_cake(&client).await;
+    client
+        .put_recipe(cake, &flour_recipe(flour, "500", "g"))
+        .await
+        .unwrap();
+    let error = client
+        .production(&req(
+            json!({ "date": "2026-12-02", "product_id": cake, "quantity": "4" }),
+        ))
+        .await
+        .unwrap_err();
+    match error {
+        ClientError::Api {
+            status,
+            code,
+            details,
+            ..
+        } => {
+            assert_eq!(status, 409);
+            assert_eq!(code, "insufficient_stock");
+            assert_eq!(details, Some(ErrorDetails { line: 0 }));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn recipes_and_production_need_a_writer_to_change() {
+    let server = spawn_api().await;
+    let client = owner(&server).await;
+    let (cake, flour) = stocked_cake(&client).await;
+    let (_, viewer) = staff(&server, &client, "maria", "viewer").await;
+    forbidden(
+        viewer
+            .put_recipe(cake, &flour_recipe(flour, "500", "g"))
+            .await
+            .unwrap_err(),
+    );
+    forbidden(viewer.delete_recipe(cake).await.unwrap_err());
+    forbidden(
+        viewer
+            .production(&req(
+                json!({ "date": "2026-12-02", "product_id": cake, "quantity": "1" }),
+            ))
+            .await
+            .unwrap_err(),
+    );
+    assert!(viewer.recipes().await.unwrap().recipes.is_empty());
+}
+
+#[tokio::test]
+async fn server_on_schema_11_needs_update() {
+    let app = Router::new().route(
+        "/api/v1/health",
+        get(|| async {
+            axum::Json(json!({
+                "status": "ok",
+                "initialized": true,
+                "version": env!("CARGO_PKG_VERSION"),
+                "schema_version": 11,
+            }))
+        }),
+    );
+    let client = fake_backup(app).await;
+    let health = client.health().await.unwrap();
+    assert_eq!(health.schema_version, 11);
+    assert_eq!(MIN_SCHEMA_VERSION, 12);
+    assert_eq!(
+        check_compatibility(env!("CARGO_PKG_VERSION"), &health),
+        Compatibility::UpdateServer {
+            server: env!("CARGO_PKG_VERSION").into(),
+            app: env!("CARGO_PKG_VERSION").into(),
+        }
+    );
 }

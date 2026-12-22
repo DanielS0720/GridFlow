@@ -36,8 +36,8 @@ pub struct Session {
     pub user: UserDto,
     pub settings: SettingsDto,
     pub profile: BusinessProfileDto,
-    /// The server's `/health` capabilities; `None` when an older server does not list them.
-    pub capabilities: Option<Vec<String>>,
+    /// The server's `/health` capabilities.
+    pub capabilities: Vec<String>,
 }
 
 /// A message shown above the login form.

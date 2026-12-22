@@ -22,10 +22,12 @@ pub struct HealthResponse {
     #[schema(example = 1)]
     pub schema_version: i64,
     /// The optional features this server offers: `backup` when `GET /backup` works (SQLite only).
-    /// Always sent; `None` only when a client reads the answer of an older server without it.
+    /// Always sent.
+    // A server below schema 12 does not send it. A client must still read that answer to tell it
+    // to update, so the field defaults to empty, while the published schema keeps it required.
     #[serde(default)]
-    #[schema(value_type = Vec<String>, required = true, example = json!(["backup"]))]
-    pub capabilities: Option<Vec<String>>,
+    #[schema(required = true, example = json!(["backup"]))]
+    pub capabilities: Vec<String>,
 }
 
 /// The [`HealthResponse::capabilities`] entry of a server that can save a backup.
@@ -53,6 +55,6 @@ pub async fn health(State(state): State<AppState>) -> Result<Json<HealthResponse
         initialized,
         version: env!("CARGO_PKG_VERSION").into(),
         schema_version,
-        capabilities: Some(capabilities),
+        capabilities,
     }))
 }

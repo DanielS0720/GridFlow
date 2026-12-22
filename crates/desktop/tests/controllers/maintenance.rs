@@ -227,17 +227,18 @@ fn capturista_has_no_backup_button() {
     let remote = Mode::Remote {
         url: "https://gridflow.example.com/".into(),
     };
+    let with_backup = vec!["backup".to_owned()];
     for role in [Role::Bookkeeper, Role::Viewer] {
         for mode in [&local, &remote] {
-            let view = MaintenanceView::new(role, mode, None);
+            let view = MaintenanceView::new(role, mode, &with_backup);
             assert!(!view.show_backup && !view.can_backup, "{role:?}");
             assert!(!view.show_all_sessions, "{role:?}");
             assert!(!view.show_move_to_server, "{role:?}");
         }
     }
-    let owner = MaintenanceView::new(Role::Owner, &local, None);
+    let owner = MaintenanceView::new(Role::Owner, &local, &with_backup);
     assert!(owner.show_backup && owner.show_all_sessions && owner.show_move_to_server);
-    let owner = MaintenanceView::new(Role::Owner, &remote, None);
+    let owner = MaintenanceView::new(Role::Owner, &remote, &with_backup);
     assert!(owner.show_backup && owner.can_backup && owner.show_all_sessions);
     assert!(!owner.show_move_to_server);
 }
@@ -447,12 +448,8 @@ async fn remote_postgres_backup_shows_pg_dump_message() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn backup_button_hidden_without_capability() {
     let books = books().await;
-    let view = MaintenanceView::new(
-        Role::Owner,
-        &books.mode,
-        books.owner.capabilities.as_deref(),
-    );
-    assert_eq!(books.owner.capabilities, Some(vec!["backup".to_owned()]));
+    let view = MaintenanceView::new(Role::Owner, &books.mode, &books.owner.capabilities);
+    assert_eq!(books.owner.capabilities, ["backup"]);
     assert!(view.show_backup && view.can_backup);
     books.close().await;
 
@@ -467,8 +464,8 @@ async fn backup_button_hidden_without_capability() {
     let owner = login(&client, &MemoryStore::new(), &mode, "daniel", PASSWORD)
         .await
         .unwrap();
-    assert_eq!(owner.capabilities, Some(Vec::new()));
-    let view = MaintenanceView::new(Role::Owner, &mode, owner.capabilities.as_deref());
+    assert!(owner.capabilities.is_empty());
+    let view = MaintenanceView::new(Role::Owner, &mode, &owner.capabilities);
     assert!(view.show_backup && !view.can_backup);
 }
 

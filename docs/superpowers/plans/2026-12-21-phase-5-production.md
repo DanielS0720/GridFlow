@@ -350,7 +350,7 @@ crates/api/tests/{production,recipes,scenario_pastry}.rs
 - [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` (PG URL set) → pass; `bash scripts/sqlx-check.sh`.
 - [x] **Step 5:** Commit `feat(api): health capabilities and open item document dates`.
 
-- As built: `HealthResponse.capabilities` is `Option<Vec<String>>` in Rust, so the app can tell an older server that does not send the field (`None`: the button stays and the API's refusal explains itself) from one without backup (`[]`). On the wire and in OpenAPI it is always a required array. The desktop keeps it in `Session.capabilities`, read by `load_session` (sign-in, and again when the user refreshes). The dates test seeds 1,000 operations after the invoice, not 600: a page held 500, so 600 fitted in the two pages of the old fallback and would not have failed.
+- As built (Task 14 then made the field a plain `Vec<String>`): `HealthResponse.capabilities` is `Option<Vec<String>>` in Rust, so the app can tell an older server that does not send the field (`None`: the button stays and the API's refusal explains itself) from one without backup (`[]`). On the wire and in OpenAPI it is always a required array. The desktop keeps it in `Session.capabilities`, read by `load_session` (sign-in, and again when the user refreshes). The dates test seeds 1,000 operations after the invoice, not 600: a page held 500, so 600 fitted in the two pages of the old fallback and would not have failed.
 
 ---
 
@@ -601,9 +601,10 @@ As built:
 - Consumes: Tasks 10 and 11 types.
 - Produces (`impl ApiClient`): `recipes() -> RecipesResponse`, `recipe(product_id: Uuid) -> Option<RecipeResponse>` (`404` → `None`), `put_recipe(product_id: Uuid, &PutRecipeRequest) -> RecipeResponse`, `delete_recipe(product_id: Uuid) -> ()`, `production(&ProductionRequest) -> PostedOperationResponse`; `MIN_SCHEMA_VERSION = 12`.
 
-- [ ] **Step 1: Write the failing tests:** `recipe_round_trip` (put, get, list, delete, get → `None`); `production_posts_and_lists` (`operations(kind=production)` has it); `insufficient_stock_carries_the_line` (`Api { status: 409, code: "insufficient_stock", details: Some(ErrorDetails { line: 0 }), .. }`); `server_on_schema_11_needs_update`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(client): recipes and production orders`.
+- [x] **Step 1: Write the failing tests:** `recipe_round_trip` (put, get, list, delete, get → `None`); `production_posts_and_lists` (`operations(kind=production)` has it); `insufficient_stock_carries_the_line` (`Api { status: 409, code: "insufficient_stock", details: Some(ErrorDetails { line: 0 }), .. }`); `server_on_schema_11_needs_update`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(client): recipes and production orders`.
+- As built: `recipe` answers `None` for any `404`, a product with no recipe or an unknown one. One test beyond the brief's, `recipes_and_production_need_a_writer_to_change` (a viewer reads recipes but gets `403 forbidden` on saving, deleting and producing). With minimum schema 12 every accepted server sends `capabilities`, so `HealthResponse.capabilities` is a plain `Vec<String>` and `Session.capabilities` and `MaintenanceView::new` follow: the "older server, keep the backup button" branch and its `None` cases are gone. The field keeps `#[serde(default)]` because a schema-11 server sends none and the app must still read that `/health` to say "update the server" instead of failing to parse it (`server_on_schema_11_needs_update` guards it: without the default it fails with `Decode`); OpenAPI still lists it as required, and the comment that explains the default is a plain `//` one so it stays out of the published description (checked in `openapi_document_lists_the_health_path`). The version unit test for an older server without the field went, since schema 11 is no longer compatible. The desktop's stub of an incompatible remote server in `incompatible_remote_server` now answers schema 12 with `capabilities`, so it still fails for its version and not for its schema.
 
 ---
 

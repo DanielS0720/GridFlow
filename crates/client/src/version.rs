@@ -3,7 +3,7 @@
 use gridflow_api::routes::health::HealthResponse;
 
 /// The lowest database schema (migration number) this app understands.
-pub const MIN_SCHEMA_VERSION: i64 = 11;
+pub const MIN_SCHEMA_VERSION: i64 = 12;
 
 /// Whether this app can talk to a server, and which side must be updated if not.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,7 +82,7 @@ mod tests {
             initialized: true,
             version: version.into(),
             schema_version,
-            capabilities: Some(Vec::new()),
+            capabilities: Vec::new(),
         }
     }
 
@@ -110,23 +110,12 @@ mod tests {
         assert_eq!(check("0.3.0", "0.2.9"), update_server("0.2.9", "0.3.0"));
         assert_eq!(check("0.3.0", "0.4.0"), update_app("0.4.0", "0.3.0"));
         assert_eq!(
-            check_compatibility("0.3.0", &health("0.3.4", 10)),
+            check_compatibility("0.3.0", &health("0.3.4", MIN_SCHEMA_VERSION - 1)),
             update_server("0.3.4", "0.3.0")
         );
         assert_eq!(check("1.2.0", "1.5.0"), Compatibility::Compatible);
         assert_eq!(check("1.2.0", "1.1.0"), update_server("1.1.0", "1.2.0"));
         assert_eq!(check("1.2.0", "2.0.0"), update_app("2.0.0", "1.2.0"));
-    }
-
-    #[test]
-    fn an_older_server_without_capabilities_still_parses() {
-        let old = r#"{"status":"ok","initialized":true,"version":"0.3.0","schema_version":11}"#;
-        let health: HealthResponse = serde_json::from_str(old).unwrap();
-        assert_eq!(health.capabilities, None);
-        assert_eq!(
-            check_compatibility("0.3.1", &health),
-            Compatibility::Compatible
-        );
     }
 
     #[test]

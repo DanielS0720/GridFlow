@@ -207,7 +207,8 @@ async fn incompatible_remote_server() {
                 "status": "ok",
                 "initialized": true,
                 "version": "9.0.0",
-                "schema_version": 11
+                "schema_version": 12,
+                "capabilities": []
             }))
         }),
     );

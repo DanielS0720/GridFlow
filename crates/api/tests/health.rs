@@ -164,6 +164,10 @@ async fn openapi_document_lists_the_health_path() {
     assert!(spec["paths"]["/api/v1/health"]["get"].is_object());
     let health = &spec["components"]["schemas"]["HealthResponse"];
     assert_eq!(health["properties"]["capabilities"]["type"], "array");
+    let description = health["properties"]["capabilities"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(description.ends_with("Always sent."), "{description}");
     assert!(
         health["required"]
             .as_array()
