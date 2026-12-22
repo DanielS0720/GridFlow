@@ -620,10 +620,10 @@ Each screen task follows Phase 4 Part D: a controller with plain Rust forms and 
 
 **Interfaces:**
 - Produces:
-  - `HelpTopic::{Recipe, ProductionOrder, UnitsOfMeasure, ProductionWaste}` with keys `"recipe"`, `"production_order"`, `"units_of_measure"`, `"production_waste"`, each body with a worked pastry example with numbers: Recipe (yields 2 cakes; 10 cakes scale it ×5); ProductionOrder (10 cakes cost 49 700 → $4,970.00 each; cost moves from raw materials to cakes and reaches Costo de ventas only when sold); UnitsOfMeasure (500 g → 0.5 kg; why yeast used in 2.5 g is kept in g, D3); ProductionWaste (normal waste stays in the cost, NIF C-4; a burnt tray is a merma, D9). The `Shrinkage` body gains one sentence pointing at `ProductionWaste`.
-  - Product form: the unit field offers `kg`, `g`, `L`, `mL`, `pza` as choices plus free text; a raw material defaults to `g`, a finished good to `pza`; `HelpButton` `units_of_measure` beside it.
+  - `HelpTopic::{Recipe, ProductionOrder, UnitsOfMeasure, ProductionWaste}` with keys `"recipe"`, `"production_order"`, `"units_of_measure"`, `"production_waste"`, each body with a worked pastry example with numbers: Recipe (yields 2 cakes; 10 cakes scale it ×5); ProductionOrder (10 cakes cost $497.00 → $49.70 each; cost moves from raw materials to cakes and reaches Costo de ventas only when sold); UnitsOfMeasure (500 g → 0.5 kg; why yeast used in 2.5 g is kept in g, D3); ProductionWaste (normal waste stays in the cost, NIF C-4; a burnt tray is a merma, D9). The `Shrinkage` body gains one sentence pointing at `ProductionWaste`.
+  - Product form: the unit field offers `kg`, `g`, `L`, `mL`, `pza` as choices plus free text; a raw material defaults to `kg` (spec §18 point 39: prices are whole cents per unit, so bulk goods cannot be priced per g), a finished good to `pza`; `HelpButton` `units_of_measure` beside it.
 
-- [ ] **Step 1: Write the failing tests:** `every_help_topic_has_both_languages` (the Phase 4 test, now over 28 topics); `help_keys_are_unique`; `po_translates_every_tr_string`; controllers `raw_material_defaults_to_grams`, `free_text_unit_still_allowed`.
+- [ ] **Step 1: Write the failing tests:** `every_help_topic_has_both_languages` (the Phase 4 test, now over 28 topics); `help_keys_are_unique`; `po_translates_every_tr_string`; controllers `raw_material_defaults_to_kilograms`, `free_text_unit_still_allowed`.
 - [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
 - [ ] **Step 5:** Commit `feat(desktop): production help and standard units in the product form`.
 
@@ -667,7 +667,7 @@ Each screen task follows Phase 4 Part D: a controller with plain Rust forms and 
   - `post_production(client, &ProductionForm) -> Result<PostedProduction, PostError>`, `pub struct PostedProduction { pub operation_id: Uuid, pub total_cost: i64, pub unit_cost: Option<i64> /* total × 1000 / quantity, half away from zero, display only */ }`; a `409` with `details.line` lands on `inputs[line].quantity`.
   - Latest 20 orders (`operations(kind=production)`) with product, quantity, total and unit cost. Buttons: "Registrar merma" opens `Screen::Adjustments` with kind shrinkage (D9-A). `HelpButton`s `production_order` and `production_waste`.
 
-- [ ] **Step 1: Write the failing tests:** controllers `order_prefills_from_recipe` (10 pasteles → harina 2.5 kg, huevo 30, mantequilla 1 250 g, planned set); `edited_input_shows_variance` (harina 2.6 → "+0.1 kg"); `posted_order_shows_unit_cost` (49 700 → unit 4 970); `short_flour_lands_on_its_line`; `merma_button_opens_shrinkage`; UI `ui/production.rs::produce_cakes_from_the_recipe` (at 1280 × 720: pick the cake, type 10, the inputs fill, post from the sticky footer, the order appears in the list with `$4,970.00` per unit).
+- [ ] **Step 1: Write the failing tests:** controllers `order_prefills_from_recipe` (10 pasteles → harina 2.5 kg, huevo 30, mantequilla 1 250 g, planned set); `edited_input_shows_variance` (harina 2.6 → "+0.1 kg"); `posted_order_shows_unit_cost` (49 700 → unit 4 970); `short_flour_lands_on_its_line`; `merma_button_opens_shrinkage`; UI `ui/production.rs::produce_cakes_from_the_recipe` (at 1280 × 720: pick the cake, type 10, the inputs fill, post from the sticky footer, the order appears in the list with `$49.70` per unit).
 - [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass; note the UI target's time in the PR.
 - [ ] **Step 5:** Commit `feat(desktop): production orders screen`.
 
