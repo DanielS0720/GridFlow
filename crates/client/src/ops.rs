@@ -7,6 +7,7 @@ use gridflow_api::ops::discount::DiscountRequest;
 use gridflow_api::ops::expense::ExpenseRequest;
 use gridflow_api::ops::money::{OwnerMovementRequest, TransferRequest};
 use gridflow_api::ops::opening::OpeningRequest;
+use gridflow_api::ops::production::ProductionRequest;
 use gridflow_api::ops::purchase::PurchaseRequest;
 use gridflow_api::ops::returns::{CustomerReturnRequest, SupplierReturnRequest};
 use gridflow_api::ops::sale::SaleRequest;
@@ -150,6 +151,14 @@ impl ApiClient {
         request: &OpeningRequest,
     ) -> Result<PostedOperationResponse, ClientError> {
         self.post_operation("opening", request).await
+    }
+
+    /// `POST /production-orders`: records raw materials turned into finished goods.
+    pub async fn production(
+        &self,
+        request: &ProductionRequest,
+    ) -> Result<PostedOperationResponse, ClientError> {
+        self.post_operation("production-orders", request).await
     }
 
     /// `POST /operations/{id}/cancel`: cancels an operation with a reversing one.

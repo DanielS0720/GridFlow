@@ -44,12 +44,10 @@ pub struct MaintenanceView {
 
 impl MaintenanceView {
     /// Backup and every user's sessions: owners only. The move to a server: owners in local mode
-    /// only. A server whose `capabilities` lack `backup` gets no backup button; one that does
-    /// not list them (`None`, an older server) keeps it, and its refusal explains itself.
-    pub fn new(role: Role, mode: &Mode, capabilities: Option<&[String]>) -> MaintenanceView {
+    /// only. A server whose `capabilities` lack `backup` gets no backup button.
+    pub fn new(role: Role, mode: &Mode, capabilities: &[String]) -> MaintenanceView {
         let owner = role == Role::Owner;
-        let supported =
-            capabilities.is_none_or(|all| all.iter().any(|name| name == BACKUP_CAPABILITY));
+        let supported = capabilities.iter().any(|name| name == BACKUP_CAPABILITY);
         MaintenanceView {
             show_backup: owner,
             can_backup: owner && supported,
@@ -475,7 +473,7 @@ impl Controller {
             let (Some(session), Some(mode)) = (inner.session.as_ref(), inner.mode.as_ref()) else {
                 return;
             };
-            MaintenanceView::new(session.user.role, mode, session.capabilities.as_deref())
+            MaintenanceView::new(session.user.role, mode, &session.capabilities)
         };
         let tab = app.global::<Maintenance>();
         tab.set_show_backup(view.show_backup);

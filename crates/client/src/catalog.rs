@@ -1,4 +1,4 @@
-//! Categories, contacts, money accounts and products.
+//! Categories, contacts, money accounts, products and recipes.
 
 use gridflow_api::routes::categories::{
     CategoriesResponse, CategoryResponse, CreateCategoryRequest, UpdateCategoryRequest,
@@ -14,6 +14,7 @@ use gridflow_api::routes::products::{
     CreateProductRequest, ProductResponse, ProductsResponse, SerialsQuery, SerialsResponse,
     UpdateProductRequest,
 };
+use gridflow_api::routes::recipes::{PutRecipeRequest, RecipeResponse, RecipesResponse};
 use reqwest::Method;
 use uuid::Uuid;
 
@@ -121,5 +122,39 @@ impl ApiClient {
     ) -> Result<SerialsResponse, ClientError> {
         self.get_with(&format!("products/{id}/serials"), query)
             .await
+    }
+
+    /// `GET /recipes`: every recipe, by the name of its product.
+    pub async fn recipes(&self) -> Result<RecipesResponse, ClientError> {
+        self.get("recipes").await
+    }
+
+    /// `GET /products/{id}/recipe`: the recipe of a finished good, or `None` when it has none.
+    pub async fn recipe(&self, product_id: Uuid) -> Result<Option<RecipeResponse>, ClientError> {
+        match self.get(&format!("products/{product_id}/recipe")).await {
+            Ok(recipe) => Ok(Some(recipe)),
+            Err(ClientError::Api { status: 404, .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// `PUT /products/{id}/recipe`: saves the recipe of a finished good, replacing any it has.
+    pub async fn put_recipe(
+        &self,
+        product_id: Uuid,
+        request: &PutRecipeRequest,
+    ) -> Result<RecipeResponse, ClientError> {
+        self.send_json(
+            Method::PUT,
+            &format!("products/{product_id}/recipe"),
+            request,
+        )
+        .await
+    }
+
+    /// `DELETE /products/{id}/recipe`: deletes the recipe of a product; the product stays.
+    pub async fn delete_recipe(&self, product_id: Uuid) -> Result<(), ClientError> {
+        let request = self.request(Method::DELETE, &format!("products/{product_id}/recipe"))?;
+        self.empty(request).await
     }
 }
