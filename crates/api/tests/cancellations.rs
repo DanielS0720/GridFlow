@@ -1409,6 +1409,21 @@ async fn the_openapi_document_describes_cancellations() {
         ] {
             assert!(conflicts.contains(code), "{code}");
         }
+        let described = post["description"].as_str().unwrap();
+        assert!(described.contains("production order"), "{}", app.engine);
+        let list = &document["paths"]["/api/v1/operations"]["get"];
+        let kind = list["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|parameter| parameter["name"] == "kind")
+            .unwrap();
+        assert!(
+            kind["description"]
+                .as_str()
+                .unwrap()
+                .contains("`production`")
+        );
         let request = &document["components"]["schemas"]["CancelRequest"];
         assert_eq!(request["required"], json!(["date"]));
     }
