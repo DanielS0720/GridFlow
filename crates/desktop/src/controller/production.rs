@@ -552,6 +552,7 @@ impl Controller {
                         this.with_window(|app| {
                             app.global::<Recipes>().set_loaded(true);
                             this.render_production(app);
+                            this.place_corrected_order(app);
                         });
                     }
                     Err(error) => this.fail(error),

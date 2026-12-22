@@ -114,6 +114,9 @@ export global Messages {
         if code == "cancel_layer_consumed" {
             return @tr("Part of the stock this operation brought in was already sold or used, so it cannot be cancelled. Record an inventory adjustment instead.");
         }
+        if code == "cancel_production_consumed" {
+            return @tr("The goods this order made were already sold, used or written off, at least in part, so it cannot be cancelled. Record an inventory adjustment instead.");
+        }
         if code == "not_correctable" {
             return @tr("This kind of operation has no form to correct it here: cancel it, then record it again on its screen.");
         }
@@ -726,6 +729,12 @@ export global Messages {
         }
         if key == "changed_asset" {
             return @tr("the asset");
+        }
+        if key == "production_output" {
+            return @tr("Made");
+        }
+        if key == "production_input" {
+            return @tr("Used");
         }
         if key == "any_kind" {
             return @tr("Any kind");

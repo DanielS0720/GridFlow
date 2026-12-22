@@ -61,6 +61,8 @@ export global Orders {
     in-out property <[string]> input-names;
     in-out property <[OrderLine]> lines;
     in-out property <OrderErrors> errors;
+    // A corrected order waits for the form, which holds another one being typed.
+    in-out property <bool> correction-waiting;
 
     // The order just recorded: "10 pza", its product and its cost; `posted-quantity` is empty
     // when there is none to show.
@@ -295,6 +297,11 @@ export component OrderPane inherits VerticalLayout {
     if root.can-write: VerticalLayout {
         padding-right: Theme.spacing-l;
         spacing: Theme.spacing-s;
+        if Orders.correction-waiting: Text {
+            text: @tr("Your corrected order is waiting. This is another order you had not recorded, so it was left as it is: record it or clear it, and the corrected one opens here.");
+            font-weight: 700;
+            wrap: word-wrap;
+        }
         if Orders.posted-quantity != "": Text {
             text: @tr("Recorded: {} of {} cost {}, {} each.", Orders.posted-quantity, Orders.posted-product, Orders.posted-total, Orders.posted-unit-cost);
             wrap: word-wrap;

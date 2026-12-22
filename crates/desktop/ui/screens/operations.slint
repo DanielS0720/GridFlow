@@ -7,12 +7,15 @@ import { HelpButton } from "../widgets/help_button.slint";
 
 // A line of the operation shown, already formatted in its currency.
 export struct OperationLineRow {
+    // Of a production order: `output` or `input`, with its cost; the prices are empty.
+    role: string,
     description: string,
     quantity: string,
     unit-price: string,
     subtotal: string,
     tax: string,
     total: string,
+    cost: string,
 }
 
 // Money of the operation shown: a money account and what entered or left it, or what a
@@ -315,7 +318,55 @@ export component OperationScreen inherits VerticalLayout {
                     if Operations.lines.length > 0: Section {
                         text: @tr("Lines");
                     }
-                    if Operations.lines.length > 0: HorizontalLayout {
+                    // A production order: what was made and what was used, at cost.
+                    if Operations.kind == "production": HorizontalLayout {
+                        spacing: Theme.spacing-s;
+                        Cell {
+                            horizontal-stretch: 3;
+                            text: @tr("Description");
+                            color: Theme.text-muted;
+                        }
+                        Cell {
+                            horizontal-stretch: 2;
+                            text: @tr("Role in the order");
+                            color: Theme.text-muted;
+                        }
+                        Cell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: @tr("Quantity");
+                            color: Theme.text-muted;
+                        }
+                        Cell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: @tr("Cost");
+                            color: Theme.text-muted;
+                        }
+                    }
+                    for line in Operations.kind == "production" ? Operations.lines : []: HorizontalLayout {
+                        spacing: Theme.spacing-s;
+                        Cell {
+                            horizontal-stretch: 3;
+                            text: line.description;
+                        }
+                        Cell {
+                            horizontal-stretch: 2;
+                            text: Messages.label-text("production_" + line.role);
+                        }
+                        Cell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: line.quantity;
+                        }
+                        Cell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: line.cost;
+                        }
+                    }
+
+                    if Operations.lines.length > 0 && Operations.kind != "production": HorizontalLayout {
                         spacing: Theme.spacing-s;
                         Cell {
                             horizontal-stretch: 3;
@@ -353,7 +404,7 @@ export component OperationScreen inherits VerticalLayout {
                             color: Theme.text-muted;
                         }
                     }
-                    for line in Operations.lines: HorizontalLayout {
+                    for line in Operations.kind == "production" ? [] : Operations.lines: HorizontalLayout {
                         spacing: Theme.spacing-s;
                         Cell {
                             horizontal-stretch: 3;

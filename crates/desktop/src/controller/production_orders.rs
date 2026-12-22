@@ -30,6 +30,7 @@ use super::documents::{
     PostError, RECENT_LIMIT, date_field, id_at, index_of, left_behind, list_key, memo_field, model,
     on_form_line, parse_quantity, refusal_in, today,
 };
+use super::operations::{CorrectionDraft, CorrectionForm};
 use super::production::{
     active_product, check_unit, choice_name, keep_amount, recipe_inputs, recipe_outputs, unit_at,
     unit_choice,
@@ -202,6 +203,46 @@ impl ProductionForm {
         } else {
             Err(errors)
         }
+    }
+
+    /// The form that records `order` again, dated as it was, each quantity in its product's own
+    /// unit (`products` has the ones of its lines). Its inputs are what was really used, so all
+    /// of them are `edited`: neither the recipe nor a new quantity of the order changes them.
+    /// `None` when `order` is not a production order.
+    pub fn from_detail(
+        order: &OperationDetailDto,
+        products: &[ProductDto],
+    ) -> Option<ProductionForm> {
+        let made = Made::of(order)?;
+        let inputs = order
+            .lines
+            .iter()
+            .filter(|line| line.production_role == Some(ProductionRole::Input))
+            .map(|line| ProductionInputForm {
+                product_id: line.product_id,
+                quantity: line.quantity.map(|q| q.to_string()).unwrap_or_default(),
+                unit: find_product(products, line.product_id)
+                    .map(|product| normalize_unit(&product.unit))
+                    .unwrap_or_default(),
+                edited: true,
+                ..ProductionInputForm::default()
+            })
+            .collect();
+        Some(ProductionForm {
+            date: order.header.date.to_string(),
+            product_id: made.product_id,
+            quantity: made.quantity.to_string(),
+            memo: order.header.memo.clone(),
+            inputs,
+        })
+    }
+
+    /// Nothing is typed on it yet, whatever its date.
+    fn is_blank(&self) -> bool {
+        self.product_id.is_none()
+            && self.quantity.trim().is_empty()
+            && self.memo.trim().is_empty()
+            && self.inputs.iter().all(ProductionInputForm::is_blank)
     }
 
     /// Works out what `recipe` plans for each input, without changing what is typed. The errors
@@ -615,7 +656,11 @@ fn cost_text(amount: i64, base: Currency) -> String {
 }
 
 /// `quantity` with the unit of its product, such as `10 pza`.
-fn with_unit(quantity: Quantity, product_id: Option<Uuid>, products: &[ProductDto]) -> String {
+pub(super) fn with_unit(
+    quantity: Quantity,
+    product_id: Option<Uuid>,
+    products: &[ProductDto],
+) -> String {
     let unit = find_product(products, product_id).map_or("", |product| product.unit.as_str());
     format!("{} {unit}", format_quantity(quantity))
         .trim_end()
@@ -698,6 +743,7 @@ impl Controller {
                 app.global::<Orders>().set_posted_quantity("".into());
                 this.new_order(app);
             });
+            this.next_corrected_order();
         });
         let this = self.clone();
         orders.on_post(move || this.post_order());
@@ -821,10 +867,12 @@ impl Controller {
         orders.set_input_names(ModelRc::default());
         orders.set_errors(OrderErrors::default());
         orders.set_posted_quantity("".into());
+        orders.set_correction_waiting(false);
     }
 
     /// Puts a new, empty order on the form: today, one line.
     pub(super) fn new_order(&self, app: &AppWindow) {
+        self.correction_left_form(CorrectionForm::Production);
         let form = ProductionForm {
             date: today(),
             ..ProductionForm::default()
@@ -845,6 +893,50 @@ impl Controller {
         self.show_order(app, form, Some(&FormErrors::default()));
     }
 
+    /// The products were just loaded: a corrected order (§7.7) waiting for this screen goes on the
+    /// form, with the products that can no longer be used marked on their lines. It never takes
+    /// the place of an order being typed: a message asks to record or clear that one first.
+    pub(super) fn place_corrected_order(&self, app: &AppWindow) {
+        if !self.corrected_order_staged() {
+            return;
+        }
+        let orders = app.global::<Orders>();
+        if !self.read_order(app).is_blank() {
+            if !orders.get_correction_waiting() {
+                orders.set_correction_waiting(true);
+                orders.set_showing_recipes(false);
+            }
+            return;
+        }
+        let draft = self.take_correction(|draft| matches!(draft, CorrectionDraft::Production(_)));
+        let Some(CorrectionDraft::Production(form)) = draft else {
+            return;
+        };
+        let errors = form.check_products(&self.lock().production.products);
+        self.put_order(app, form);
+        self.show_order_errors(app, &errors);
+        self.correction_on_form(CorrectionForm::Production, Screen::Production);
+        orders.set_posted_quantity("".into());
+        orders.set_correction_waiting(false);
+        orders.set_showing_recipes(false);
+    }
+
+    /// Whether a corrected order waits for this screen.
+    fn corrected_order_staged(&self) -> bool {
+        self.staged_correction(|draft| {
+            matches!(draft, CorrectionDraft::Production(_)).then_some(())
+        })
+        .is_some()
+    }
+
+    /// The form was emptied: a corrected order that waited for it goes on it, once the products
+    /// are read again.
+    fn next_corrected_order(&self) {
+        if self.corrected_order_staged() {
+            self.load_production();
+        }
+    }
+
     /// The loaded recipe of `product_id`.
     fn recipe_of(&self, product_id: Option<Uuid>) -> Option<RecipeDto> {
         self.lock()
@@ -856,13 +948,16 @@ impl Controller {
     }
 
     /// The products or recipes changed, or the language did: the form keeps what it points at by
-    /// id, and follows its recipe if that was saved again or deleted.
+    /// id, and follows its recipe if that was saved again or deleted. A corrected order keeps its
+    /// inputs: they are what was really used.
     pub(super) fn render_orders(&self, app: &AppWindow) {
         let mut form = self.read_order(app);
         let new = self.recipe_of(form.product_id);
         let old = self.lock().orders.recipe.clone();
         if recipe_changed(old.as_ref(), new.as_ref()) {
-            form.follow(old.as_ref(), new.as_ref());
+            if !self.holds_correction(CorrectionForm::Production) {
+                form.follow(old.as_ref(), new.as_ref());
+            }
             let errors = form.scale(new.as_ref());
             self.lock().orders.recipe = new;
             self.show_order(app, form, Some(&errors));
@@ -1022,7 +1117,7 @@ impl Controller {
     }
 
     /// The user picked what was made: the inputs of its recipe go on the form. Picking the same
-    /// product again changes nothing.
+    /// product again changes nothing. A corrected order keeps the inputs it has.
     fn choose_order_product(&self) {
         self.with_window(|app| {
             let mut form = self.read_order(app);
@@ -1034,7 +1129,9 @@ impl Controller {
                 return;
             }
             let new = self.recipe_of(form.product_id);
-            form.choose(old.as_ref(), new.as_ref());
+            if !self.holds_correction(CorrectionForm::Production) {
+                form.choose(old.as_ref(), new.as_ref());
+            }
             let line_errors = form.scale(new.as_ref());
             self.lock().orders.recipe = new;
             let orders = app.global::<Orders>();
@@ -1071,17 +1168,22 @@ impl Controller {
         });
     }
 
+    /// In a corrected order a line stays as written even when it is what the recipe plans.
     fn choose_order_unit(&self, row: i32) {
+        let corrected = self.holds_correction(CorrectionForm::Production);
         self.change_order_line(row, |form, row, _, data| {
             let input = &mut form.inputs[row];
             input.chosen_unit.clone_from(&input.unit);
             form.typed(row, data.orders.recipe.as_ref());
+            form.inputs[row].edited |= corrected;
         });
     }
 
     fn order_line_edited(&self, row: i32) {
+        let corrected = self.holds_correction(CorrectionForm::Production);
         self.change_order_line(row, |form, row, _, data| {
             form.typed(row, data.orders.recipe.as_ref());
+            form.inputs[row].edited |= corrected;
         });
     }
 
@@ -1250,6 +1352,7 @@ impl Controller {
                         this.show_posted(&app, posted);
                         if on_screen {
                             this.load_orders();
+                            this.next_corrected_order();
                         }
                     }
                     Err(Err(errors)) => {
@@ -1306,15 +1409,16 @@ mod tests {
 
     use super::*;
     use crate::bridge::Bridge;
-    use crate::controller::catalogs::{ProductForm, create_product};
+    use crate::controller::catalogs::{ProductForm, create_product, update_product};
     use crate::controller::documents::{
         DocumentForm, DocumentKind, LineForm, PaymentForm, TaxChoice, post_document,
     };
+    use crate::controller::production::{RecipeForm, RecipeLineForm, save_recipe};
     use crate::controller::tests::{GateStore, signed_in_app};
     use crate::paths::AppPaths;
     use crate::prefs::Prefs;
     use crate::ui_common::{on_ui_thread, wait_until};
-    use crate::{Adjustments, Recipes};
+    use crate::{Adjustments, Operations, Recipes};
 
     const FLOUR: i32 = 2;
     const EGG: i32 = 3;
@@ -1507,6 +1611,22 @@ mod tests {
         });
     }
 
+    #[test]
+    fn corrected_order_keeps_its_inputs_when_the_recipe_changes() {
+        on_ui_thread(|| {
+            let (_dir, app, controller) = cake_form();
+            cakes(&app, "10");
+            controller.correction_on_form(CorrectionForm::Production, Screen::Production);
+            let mut changed = controller.lock().production.recipes.remove(0);
+            changed.lines[0].product_id = Uuid::now_v7();
+            changed.updated_at += chrono::TimeDelta::days(1);
+            controller.lock().production.recipes.push(changed);
+            controller.render_orders(&app);
+            assert_eq!(app.global::<Orders>().get_lines().row_count(), 3);
+            assert_eq!(amount(&app, 0), is("2500", "g"));
+        });
+    }
+
     async fn stock_eggs(client: &ApiClient) {
         let form = |name: &str, kind| ProductForm {
             name: name.into(),
@@ -1616,6 +1736,157 @@ mod tests {
             assert_eq!(orders.get_quantity(), "1");
             assert_eq!(amount(&app, 0), is("3", "pza"));
             assert_eq!(orders.get_posted_quantity(), "");
+            controller.shutdown();
+        });
+    }
+
+    /// Two orders of a cake whose recipe takes 3 eggs: 2 cakes with 7 eggs on January 5, "Ana",
+    /// and 1 cake with 3 on January 6, "Beto". Gives the eggs.
+    async fn two_orders(client: &ApiClient) -> ProductDto {
+        stock_eggs(client).await;
+        let mut products = client.products().await.unwrap().products;
+        let recipe = RecipeForm {
+            product_id: Some(products[0].id),
+            yield_quantity: "1".into(),
+            notes: String::new(),
+            lines: vec![RecipeLineForm {
+                product_id: Some(products[1].id),
+                quantity: "3".into(),
+                unit: "pza".into(),
+            }],
+        };
+        save_recipe(client, &recipe, &products).await.unwrap();
+        for (date, made, eggs, memo) in [
+            ("2026-01-05", "2", "7", "Ana"),
+            ("2026-01-06", "1", "3", "Beto"),
+        ] {
+            let order = ProductionForm {
+                date: date.into(),
+                product_id: Some(products[0].id),
+                quantity: made.into(),
+                memo: memo.into(),
+                inputs: vec![ProductionInputForm {
+                    product_id: Some(products[1].id),
+                    quantity: eggs.into(),
+                    ..ProductionInputForm::default()
+                }],
+            };
+            post_production(client, &order).await.unwrap();
+        }
+        products.remove(1)
+    }
+
+    fn open(app: &AppWindow, screen: &str) {
+        app.set_current_screen(screen.into());
+        app.invoke_navigate(screen.into());
+    }
+
+    /// Opens Operations, shows the operation with `memo` and presses "Correct".
+    fn ask_to_correct(app: &AppWindow, memo: &'static str) {
+        let row_of = move |app: &AppWindow| {
+            let rows = app.global::<Operations>().get_rows();
+            rows.iter()
+                .position(|cells| cells.row_data(4).is_some_and(|cell| cell.text == memo))
+        };
+        open(app, "operations");
+        wait_until(app, move |app| row_of(app).is_some());
+        let operations = app.global::<Operations>();
+        operations.invoke_select_row(row_of(app).unwrap() as i32);
+        wait_until(app, move |app| {
+            let operations = app.global::<Operations>();
+            operations.get_has_detail() && operations.get_memo() == memo
+        });
+        operations.invoke_ask("correct".into());
+    }
+
+    #[test]
+    fn corrected_order_is_kept_until_recorded_cleared_or_signed_out() {
+        on_ui_thread(|| {
+            let (_dir, app, controller) = signed_in_app(GateStore::new());
+            let client = controller.client().unwrap();
+            let egg = controller.bridge.block_on(two_orders(&client));
+            let orders = app.global::<Orders>();
+            let operations = app.global::<Operations>();
+
+            // An order being typed is not replaced: the corrected one waits for it.
+            open(&app, "production");
+            wait_until(&app, |app| app.global::<Recipes>().get_loaded());
+            orders.set_memo("Otra".into());
+            ask_to_correct(&app, "Ana");
+            operations.invoke_confirm();
+            wait_until(&app, |app| {
+                app.get_current_screen() == "production"
+                    && app.global::<Orders>().get_correction_waiting()
+            });
+            assert_eq!(orders.get_memo(), "Otra");
+            assert_eq!(controller.pending_correction(), Some(Screen::Production));
+            orders.invoke_clear();
+            wait_until(&app, |app| app.global::<Orders>().get_memo() == "Ana");
+            assert!(!orders.get_correction_waiting());
+            assert_eq!(orders.get_date(), "2026-01-05");
+            assert_eq!(orders.get_quantity(), "2");
+            assert_eq!(amount(&app, 0), is("7", "pza"));
+            assert_eq!(orders.get_lines().row_data(0).unwrap().variance, "+1 pza");
+
+            // What was used stays, even once it is what the recipe asks for.
+            cakes(&app, "1");
+            assert_eq!(amount(&app, 0), is("7", "pza"));
+            let mut line = orders.get_lines().row_data(0).unwrap();
+            line.quantity = "3".into();
+            orders.get_lines().set_row_data(0, line);
+            orders.invoke_line_edited(0);
+            cakes(&app, "2");
+            assert_eq!(amount(&app, 0), is("3", "pza"));
+
+            orders.set_product_index(0);
+            orders.invoke_choose_product();
+            assert_eq!(amount(&app, 0), is("3", "pza"));
+            orders.set_product_index(1);
+            orders.invoke_choose_product();
+
+            // It survives the other tab and other screens, and blocks another correction.
+            orders.set_showing_recipes(true);
+            open(&app, "sales");
+            ask_to_correct(&app, "Beto");
+            assert_eq!(operations.get_pending_correction(), "production");
+            assert_eq!(operations.get_confirming(), "");
+            operations.invoke_open_pending();
+            assert_eq!(app.get_current_screen(), "production");
+            assert!(!orders.get_showing_recipes());
+            assert_eq!(amount(&app, 0), is("3", "pza"));
+
+            orders.invoke_post();
+            assert!(app.get_busy());
+            open(&app, "sales");
+            wait_until(&app, |app| !app.get_busy());
+            assert_eq!(controller.pending_correction(), None);
+            open(&app, "production");
+            assert_eq!(orders.get_memo(), "");
+            let recorded = controller.bridge.block_on(latest_orders(&client)).unwrap();
+            let status = |status: &str| {
+                let with = |order: &&OperationDto| order.status.key() == status;
+                recorded.iter().filter(with).count()
+            };
+            assert_eq!((status("active"), status("cancelled")), (2, 1));
+
+            // An ingredient deactivated since then is marked on its line.
+            let inactive = ProductForm {
+                active: false,
+                ..ProductForm::from_dto(&egg)
+            };
+            controller
+                .bridge
+                .block_on(update_product(&client, &egg, &inactive))
+                .unwrap();
+            ask_to_correct(&app, "Beto");
+            operations.invoke_confirm();
+            wait_until(&app, |app| app.global::<Orders>().get_memo() == "Beto");
+            assert_eq!(amount(&app, 0), is("3", "pza"));
+            let line = orders.get_lines().row_data(0).unwrap();
+            assert_eq!(line.product_error, "inactive_product");
+            controller.end_session();
+            assert_eq!(controller.pending_correction(), None);
+            assert_eq!(orders.get_memo(), "");
             controller.shutdown();
         });
     }
