@@ -201,7 +201,7 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 | T1 | Decisiones del dueño (D1–D10) y hoja de ruta de la Fase 6 | [#134](https://github.com/DanielS0720/GridFlow/pull/134) | ✅ |
 | T2 | Migración 0013: claves de idempotencia y corrección de costo (D1, D2) | [#135](https://github.com/DanielS0720/GridFlow/pull/135) | ✅ |
 | T3 | API: registrar dos veces lo mismo devuelve la operación ya guardada (D1) | [#136](https://github.com/DanielS0720/GridFlow/pull/136) | ✅ |
-| T4 | App: reintentar sin duplicar (D1) | — | ✅ |
+| T4 | App: reintentar sin duplicar (D1) | [#137](https://github.com/DanielS0720/GridFlow/pull/137) | ✅ |
 | T5 | API: corregir el costo inicial de lo que queda (D2) | — | ⬜ |
 | T6 | App: pantalla para corregir el costo inicial (D2) | — | ⬜ |
 | T7 | Límite de intentos de login por usuario y dirección | — | ⬜ |
