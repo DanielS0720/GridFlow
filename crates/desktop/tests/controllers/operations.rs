@@ -1079,6 +1079,7 @@ async fn bake(client: &ApiClient) -> (Uuid, Vec<Uuid>, Uuid) {
                 ..ProductionInputForm::default()
             })
             .collect(),
+        corrected: false,
     };
     let posted = post_production(client, &order).await.unwrap();
     (cake, pantry, posted.operation_id)

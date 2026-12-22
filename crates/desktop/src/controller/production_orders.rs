@@ -134,6 +134,9 @@ pub struct ProductionForm {
     pub quantity: String,
     pub memo: String,
     pub inputs: Vec<ProductionInputForm>,
+    /// It corrects a recorded order (§7.7): its inputs are what was really used, so none of them,
+    /// picked or added ones included, ever takes a quantity from the recipe.
+    pub corrected: bool,
 }
 
 /// The line of `recipe` that takes `product_id`.
@@ -196,6 +199,7 @@ impl ProductionForm {
                 .iter()
                 .map(ProductionInputForm::of_recipe)
                 .collect(),
+            corrected: false,
         };
         errors.merge(form.scale(Some(recipe)));
         if errors.is_empty() {
@@ -206,9 +210,7 @@ impl ProductionForm {
     }
 
     /// The form that records `order` again, dated as it was, each quantity in its product's own
-    /// unit (`products` has the ones of its lines). Its inputs are what was really used, so all
-    /// of them are `edited`: neither the recipe nor a new quantity of the order changes them.
-    /// `None` when `order` is not a production order.
+    /// unit (`products` has the ones of its lines). `None` when `order` is not a production order.
     pub fn from_detail(
         order: &OperationDetailDto,
         products: &[ProductDto],
@@ -234,6 +236,7 @@ impl ProductionForm {
             quantity: made.quantity.to_string(),
             memo: order.header.memo.clone(),
             inputs,
+            corrected: true,
         })
     }
 
@@ -274,9 +277,12 @@ impl ProductionForm {
 
     /// The order's quantity changed: the inputs of `recipe` take what it plans now (nothing
     /// while the quantity is not a number), except the ones the user edited. The errors are of
-    /// the inputs that scale down to nothing.
+    /// the inputs that scale down to nothing. A corrected order only shows the new plan.
     pub fn scale(&mut self, recipe: Option<&RecipeDto>) -> FormErrors {
         let errors = self.plan(recipe);
+        if self.corrected {
+            return FormErrors::default();
+        }
         for input in &mut self.inputs {
             if !input.edited && recipe_line(recipe, input.product_id).is_some() {
                 input.fill();
@@ -300,8 +306,8 @@ impl ProductionForm {
     }
 
     /// The user picked `product` for input `index`, of an order made with `recipe`. An input of
-    /// the recipe takes what it plans; for any other one the line keeps its quantity only in the
-    /// unit it was written in. Picking the same product again changes nothing.
+    /// the recipe takes what it plans; for any other one, and in a corrected order, the line keeps
+    /// its quantity only in the unit it was written in. Picking the same product again changes nothing.
     pub fn pick(&mut self, index: usize, product: Option<&ProductDto>, recipe: Option<&RecipeDto>) {
         let input = &mut self.inputs[index];
         let id = product.map(|product| product.id);
@@ -312,7 +318,7 @@ impl ProductionForm {
         let typed_first = input.product_id.is_none() && !input.quantity.trim().is_empty();
         input.product_id = id;
         input.chosen_unit = String::new();
-        match recipe_line(recipe, id) {
+        match recipe_line(recipe, id).filter(|_| !self.corrected) {
             Some(line) if typed_first => {
                 input.unit.clone_from(&line.unit);
                 self.typed(index, recipe);
@@ -333,8 +339,11 @@ impl ProductionForm {
 
     /// The recipe of the product went from `old` to `new`: inputs it no longer has leave the
     /// form, with the empty lines, and its new ones join it. What the user edited or removed
-    /// stays that way.
+    /// stays that way, and so does a corrected order.
     pub fn follow(&mut self, old: Option<&RecipeDto>, new: Option<&RecipeDto>) {
+        if self.corrected {
+            return;
+        }
         self.inputs
             .retain(|input| input.edited || recipe_line(new, input.product_id).is_some());
         for line in new.iter().flat_map(|recipe| &recipe.lines) {
@@ -348,8 +357,12 @@ impl ProductionForm {
     }
 
     /// Another product was picked, whose recipe is `new`: its inputs take the place of the ones
-    /// on the form. Without a recipe, the inputs the user added to the `old` one stay.
+    /// on the form. Without a recipe, the inputs the user added to the `old` one stay. A corrected
+    /// order keeps the inputs it has.
     pub fn choose(&mut self, old: Option<&RecipeDto>, new: Option<&RecipeDto>) {
+        if self.corrected {
+            return;
+        }
         self.inputs.retain(|input| {
             new.is_none() && input.edited && recipe_line(old, input.product_id).is_none()
         });
@@ -878,6 +891,7 @@ impl Controller {
             ..ProductionForm::default()
         };
         self.put_order(app, form);
+        app.global::<Orders>().set_correction_waiting(false);
     }
 
     /// Puts `form` on the form, without errors.
@@ -948,16 +962,13 @@ impl Controller {
     }
 
     /// The products or recipes changed, or the language did: the form keeps what it points at by
-    /// id, and follows its recipe if that was saved again or deleted. A corrected order keeps its
-    /// inputs: they are what was really used.
+    /// id, and follows its recipe if that was saved again or deleted.
     pub(super) fn render_orders(&self, app: &AppWindow) {
         let mut form = self.read_order(app);
         let new = self.recipe_of(form.product_id);
         let old = self.lock().orders.recipe.clone();
         if recipe_changed(old.as_ref(), new.as_ref()) {
-            if !self.holds_correction(CorrectionForm::Production) {
-                form.follow(old.as_ref(), new.as_ref());
-            }
+            form.follow(old.as_ref(), new.as_ref());
             let errors = form.scale(new.as_ref());
             self.lock().orders.recipe = new;
             self.show_order(app, form, Some(&errors));
@@ -997,9 +1008,11 @@ impl Controller {
     /// The order on screen, without what its recipe plans.
     fn read_order(&self, app: &AppWindow) -> ProductionForm {
         let orders = app.global::<Orders>();
+        let corrected = self.holds_correction(CorrectionForm::Production);
         let inner = self.lock();
         let data = &inner.orders;
         ProductionForm {
+            corrected,
             date: orders.get_date().into(),
             product_id: id_at(&data.output_ids, orders.get_product_index(), 1),
             quantity: orders.get_quantity().into(),
@@ -1117,7 +1130,7 @@ impl Controller {
     }
 
     /// The user picked what was made: the inputs of its recipe go on the form. Picking the same
-    /// product again changes nothing. A corrected order keeps the inputs it has.
+    /// product again changes nothing.
     fn choose_order_product(&self) {
         self.with_window(|app| {
             let mut form = self.read_order(app);
@@ -1129,9 +1142,7 @@ impl Controller {
                 return;
             }
             let new = self.recipe_of(form.product_id);
-            if !self.holds_correction(CorrectionForm::Production) {
-                form.choose(old.as_ref(), new.as_ref());
-            }
+            form.choose(old.as_ref(), new.as_ref());
             let line_errors = form.scale(new.as_ref());
             self.lock().orders.recipe = new;
             let orders = app.global::<Orders>();
@@ -1168,22 +1179,17 @@ impl Controller {
         });
     }
 
-    /// In a corrected order a line stays as written even when it is what the recipe plans.
     fn choose_order_unit(&self, row: i32) {
-        let corrected = self.holds_correction(CorrectionForm::Production);
         self.change_order_line(row, |form, row, _, data| {
             let input = &mut form.inputs[row];
             input.chosen_unit.clone_from(&input.unit);
             form.typed(row, data.orders.recipe.as_ref());
-            form.inputs[row].edited |= corrected;
         });
     }
 
     fn order_line_edited(&self, row: i32) {
-        let corrected = self.holds_correction(CorrectionForm::Production);
         self.change_order_line(row, |form, row, _, data| {
             form.typed(row, data.orders.recipe.as_ref());
-            form.inputs[row].edited |= corrected;
         });
     }
 
@@ -1627,6 +1633,36 @@ mod tests {
         });
     }
 
+    #[test]
+    fn corrected_order_never_rescales_a_line() {
+        on_ui_thread(|| {
+            let (_dir, app, controller) = cake_form();
+            cakes(&app, "10");
+            controller.correction_on_form(CorrectionForm::Production, Screen::Production);
+            let orders = app.global::<Orders>();
+            let amounts = |app: &AppWindow| -> Vec<_> {
+                let rows = app.global::<Orders>().get_lines().row_count();
+                (0..rows).map(|row| amount(app, row)).collect()
+            };
+
+            // Margarine and back to butter, which is in the recipe.
+            pick(&app, 2, MARGARINE);
+            pick(&app, 2, BUTTER);
+            assert_eq!(amount(&app, 2), is("1.25", "kg"));
+            pick(&app, 1, MARGARINE);
+            orders.invoke_add_line();
+            pick(&app, 3, EGG);
+            assert_eq!(amount(&app, 3), is("", "pza"));
+            assert_eq!(orders.get_lines().row_data(3).unwrap().planned, "30 pza");
+
+            let before = amounts(&app);
+            assert_eq!(before[0], is("2500", "g"));
+            cakes(&app, "12");
+            assert_eq!(amounts(&app), before);
+            assert_eq!(orders.get_lines().row_data(3).unwrap().planned, "36 pza");
+        });
+    }
+
     async fn stock_eggs(client: &ApiClient) {
         let form = |name: &str, kind| ProductForm {
             name: name.into(),
@@ -1770,6 +1806,7 @@ mod tests {
                     quantity: eggs.into(),
                     ..ProductionInputForm::default()
                 }],
+                corrected: false,
             };
             post_production(client, &order).await.unwrap();
         }
@@ -1821,6 +1858,8 @@ mod tests {
             assert_eq!(orders.get_memo(), "Otra");
             assert_eq!(controller.pending_correction(), Some(Screen::Production));
             orders.invoke_clear();
+            // Already gone while the products load, which can fail.
+            assert!(!orders.get_correction_waiting());
             wait_until(&app, |app| app.global::<Orders>().get_memo() == "Ana");
             assert!(!orders.get_correction_waiting());
             assert_eq!(orders.get_date(), "2026-01-05");

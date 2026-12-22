@@ -157,6 +157,12 @@ component Cell inherits Text {
     wrap: word-wrap;
 }
 
+// A cell as wide as its share of the row whatever its text, so the columns of all rows line up.
+component ColumnCell inherits Cell {
+    min-width: 0;
+    preferred-width: 0;
+}
+
 component Fact inherits HorizontalLayout {
     in property <string> label;
     in property <string> value;
@@ -321,23 +327,23 @@ export component OperationScreen inherits VerticalLayout {
                     // A production order: what was made and what was used, at cost.
                     if Operations.kind == "production": HorizontalLayout {
                         spacing: Theme.spacing-s;
-                        Cell {
+                        ColumnCell {
                             horizontal-stretch: 3;
                             text: @tr("Description");
                             color: Theme.text-muted;
                         }
-                        Cell {
+                        ColumnCell {
                             horizontal-stretch: 2;
                             text: @tr("Role in the order");
                             color: Theme.text-muted;
                         }
-                        Cell {
+                        ColumnCell {
                             horizontal-stretch: 2;
                             number: true;
                             text: @tr("Quantity");
                             color: Theme.text-muted;
                         }
-                        Cell {
+                        ColumnCell {
                             horizontal-stretch: 2;
                             number: true;
                             text: @tr("Cost");
@@ -346,20 +352,20 @@ export component OperationScreen inherits VerticalLayout {
                     }
                     for line in Operations.kind == "production" ? Operations.lines : []: HorizontalLayout {
                         spacing: Theme.spacing-s;
-                        Cell {
+                        ColumnCell {
                             horizontal-stretch: 3;
                             text: line.description;
                         }
-                        Cell {
+                        ColumnCell {
                             horizontal-stretch: 2;
                             text: Messages.label-text("production_" + line.role);
                         }
-                        Cell {
+                        ColumnCell {
                             horizontal-stretch: 2;
                             number: true;
                             text: line.quantity;
                         }
-                        Cell {
+                        ColumnCell {
                             horizontal-stretch: 2;
                             number: true;
                             text: line.cost;

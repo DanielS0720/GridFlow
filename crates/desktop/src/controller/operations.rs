@@ -585,9 +585,9 @@ pub struct Correction {
     pub draft: CorrectionDraft,
 }
 
-/// A refusal of the cancellation of an operation of `kind`, on the form: the code under `form` (with the API's message
-/// under `form_detail` and the help that explains it under `form_help`), and a closed period or
-/// a date before the opening also on the date.
+/// A refusal of the cancellation of an operation of `kind`, on the form: the code under `form`
+/// (with the API's message under `form_detail` and the help that explains it under `form_help`),
+/// and a closed period or a date before the opening also on the date.
 fn cancel_refusal(kind: OperationKind, error: ClientError) -> PostError {
     let ClientError::Api {
         status: 409 | 422,
@@ -629,8 +629,8 @@ fn cancel_refusal(kind: OperationKind, error: ClientError) -> PostError {
     PostError::Invalid(errors)
 }
 
-/// Cancels operation `id`, of `kind` (§7.7). `date` is only used when the operation's own date is in a
-/// closed period: the cancellation is then recorded on it.
+/// Cancels operation `id`, of `kind` (§7.7). `date` is only used when the operation's own date is
+/// in a closed period: the cancellation is then recorded on it.
 pub async fn cancel(
     client: &ApiClient,
     id: Uuid,
