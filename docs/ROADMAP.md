@@ -175,7 +175,7 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 | T10 | API de recetas (D4, D5) | [#121](https://github.com/DanielS0720/GridFlow/pull/121) | ✅ |
 | T11 | Órdenes de producción: PEPS, capa del producto terminado a su costo exacto (D6, D7, D9, D10) | [#122](https://github.com/DanielS0720/GridFlow/pull/122) | ✅ |
 | T12 | Cancelar una orden de producción y verla en la lista de operaciones (D8) | [#123](https://github.com/DanielS0720/GridFlow/pull/123) | ✅ |
-| T13 | Reporte de inventario con unidades, tipos y subtotales | — | ✅ |
+| T13 | Reporte de inventario con unidades, tipos y subtotales | [#124](https://github.com/DanielS0720/GridFlow/pull/124) | ✅ |
 | T14 | Cliente de la API: recetas, producción y esquema 12 | — | ⬜ |
 | T15 | Ayuda de producción y unidades estándar en el formulario de productos | — | ⬜ |
 | T16 | Pantalla Producción I: recetas | — | ⬜ |
