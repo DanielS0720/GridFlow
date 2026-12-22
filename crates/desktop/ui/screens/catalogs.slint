@@ -1,4 +1,4 @@
-import { Button, CheckBox, ComboBox, LineEdit } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Messages } from "../messages.slint";
 import { DataTable } from "../widgets/data_table.slint";
@@ -124,6 +124,153 @@ component Choice inherits VerticalLayout {
     }
 }
 
+// The fields of the add or edit form of `catalog`.
+component CatalogFields inherits VerticalLayout {
+    in property <string> catalog;
+
+    spacing: Theme.spacing-s;
+
+    TextField {
+        label: @tr("Name");
+        text <=> Catalogs.name;
+        error: Catalogs.errors.name;
+    }
+
+    if root.catalog == "products": VerticalLayout {
+        spacing: Theme.spacing-s;
+        HorizontalLayout {
+            spacing: Theme.spacing-m;
+            TextField {
+                label: @tr("SKU");
+                text <=> Catalogs.sku;
+                error: Catalogs.errors.sku;
+            }
+            TextField {
+                label: @tr("Unit of measure");
+                enabled: !Catalogs.editing;
+                text <=> Catalogs.unit;
+                error: Catalogs.errors.unit;
+                edited => {
+                    Catalogs.unit-edited = true;
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.spacing-s;
+            alignment: end;
+            if !Catalogs.editing: Text {
+                text: @tr("Common units:");
+                color: Theme.text-muted;
+                vertical-alignment: center;
+            }
+            for choice in Catalogs.editing ? [] : Catalogs.unit-choices: Button {
+                text: choice;
+                accessible-label: @tr("Use {} as the unit", choice);
+                clicked => {
+                    Catalogs.unit = choice;
+                    Catalogs.unit-edited = true;
+                }
+            }
+            HelpButton {
+                topic: "units_of_measure";
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.spacing-m;
+            Choice {
+                label: @tr("Kind");
+                enabled: !Catalogs.editing;
+                model: Catalogs.kind-names;
+                current-index <=> Catalogs.kind-index;
+                selected => {
+                    Catalogs.kind-chosen();
+                }
+            }
+            Choice {
+                label: @tr("Revenue category");
+                model: Catalogs.category-names;
+                current-index <=> Catalogs.category-index;
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.spacing-s;
+            alignment: start;
+            CheckBox {
+                text: @tr("Track each unit by serial number");
+                accessible-label: self.text;
+                enabled: !Catalogs.editing;
+                checked <=> Catalogs.serial-tracked;
+            }
+            HelpButton {
+                topic: "specific_identification";
+            }
+        }
+        if Catalogs.errors.serial-tracked != "": Text {
+            text: Messages.field-error(Catalogs.errors.serial-tracked);
+            color: Theme.cost-or-loss;
+            font-size: Theme.font-size-small;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: Theme.spacing-s;
+            Text {
+                text: Messages.warning-text("serial_suggested", "");
+                color: Theme.text-muted;
+                wrap: word-wrap;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            HelpButton {
+                topic: "serial_threshold";
+            }
+        }
+    }
+
+    if root.catalog == "categories": Choice {
+        label: @tr("Income statement level");
+        enabled: !Catalogs.editing;
+        model: Catalogs.kind-names;
+        current-index <=> Catalogs.kind-index;
+    }
+
+    if root.catalog == "contacts": HorizontalLayout {
+        spacing: Theme.spacing-m;
+        Choice {
+            label: @tr("Kind");
+            enabled: !Catalogs.editing;
+            model: Catalogs.kind-names;
+            current-index <=> Catalogs.kind-index;
+        }
+        TextField {
+            label: @tr("Tax ID (RFC)");
+            text <=> Catalogs.tax-id;
+            error: Catalogs.errors.tax-id;
+        }
+    }
+
+    if root.catalog == "money_accounts": HorizontalLayout {
+        spacing: Theme.spacing-m;
+        Choice {
+            label: @tr("Kind");
+            enabled: !Catalogs.editing;
+            model: Catalogs.kind-names;
+            current-index <=> Catalogs.kind-index;
+        }
+        TextField {
+            label: @tr("Currency");
+            enabled: !Catalogs.editing;
+            text <=> Catalogs.currency;
+            error: Catalogs.errors.currency;
+        }
+    }
+
+    if Catalogs.editing: CheckBox {
+        text: @tr("Active");
+        accessible-label: self.text;
+        checked <=> Catalogs.active;
+    }
+}
+
 // The add or edit form of the shown catalog.
 component CatalogForm inherits Rectangle {
     in property <string> catalog;
@@ -133,6 +280,7 @@ component CatalogForm inherits Rectangle {
     border-color: Theme.border;
     border-width: 1px;
     border-radius: 6px;
+    vertical-stretch: 0;
 
     VerticalLayout {
         padding: Theme.spacing-m;
@@ -144,144 +292,16 @@ component CatalogForm inherits Rectangle {
             color: Theme.brand-secondary;
         }
 
-        TextField {
-            label: @tr("Name");
-            text <=> Catalogs.name;
-            error: Catalogs.errors.name;
-        }
-
-        if root.catalog == "products": VerticalLayout {
-            spacing: Theme.spacing-s;
-            HorizontalLayout {
-                spacing: Theme.spacing-m;
-                TextField {
-                    label: @tr("SKU");
-                    text <=> Catalogs.sku;
-                    error: Catalogs.errors.sku;
-                }
-                TextField {
-                    label: @tr("Unit of measure");
-                    enabled: !Catalogs.editing;
-                    text <=> Catalogs.unit;
-                    error: Catalogs.errors.unit;
-                    edited => {
-                        Catalogs.unit-edited = true;
-                    }
-                }
+        // The fields scroll when the window is too short for all of them, so that the actions
+        // below, here and under the list, stay in view.
+        ScrollView {
+            min-height: min(fields.preferred-height, 120px);
+            preferred-height: fields.preferred-height;
+            max-height: fields.preferred-height;
+            vertical-stretch: 0;
+            fields := CatalogFields {
+                catalog: root.catalog;
             }
-            HorizontalLayout {
-                spacing: Theme.spacing-s;
-                alignment: end;
-                if !Catalogs.editing: Text {
-                    text: @tr("Common units:");
-                    color: Theme.text-muted;
-                    vertical-alignment: center;
-                }
-                for choice in Catalogs.editing ? [] : Catalogs.unit-choices: Button {
-                    text: choice;
-                    accessible-label: @tr("Use {} as the unit", choice);
-                    clicked => {
-                        Catalogs.unit = choice;
-                        Catalogs.unit-edited = true;
-                    }
-                }
-                HelpButton {
-                    topic: "units_of_measure";
-                }
-            }
-            HorizontalLayout {
-                spacing: Theme.spacing-m;
-                Choice {
-                    label: @tr("Kind");
-                    enabled: !Catalogs.editing;
-                    model: Catalogs.kind-names;
-                    current-index <=> Catalogs.kind-index;
-                    selected => {
-                        Catalogs.kind-chosen();
-                    }
-                }
-                Choice {
-                    label: @tr("Revenue category");
-                    model: Catalogs.category-names;
-                    current-index <=> Catalogs.category-index;
-                }
-            }
-            HorizontalLayout {
-                spacing: Theme.spacing-s;
-                alignment: start;
-                CheckBox {
-                    text: @tr("Track each unit by serial number");
-                    accessible-label: self.text;
-                    enabled: !Catalogs.editing;
-                    checked <=> Catalogs.serial-tracked;
-                }
-                HelpButton {
-                    topic: "specific_identification";
-                }
-            }
-            if Catalogs.errors.serial-tracked != "": Text {
-                text: Messages.field-error(Catalogs.errors.serial-tracked);
-                color: Theme.cost-or-loss;
-                font-size: Theme.font-size-small;
-                wrap: word-wrap;
-            }
-            HorizontalLayout {
-                spacing: Theme.spacing-s;
-                Text {
-                    text: Messages.warning-text("serial_suggested", "");
-                    color: Theme.text-muted;
-                    wrap: word-wrap;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                }
-                HelpButton {
-                    topic: "serial_threshold";
-                }
-            }
-        }
-
-        if root.catalog == "categories": Choice {
-            label: @tr("Income statement level");
-            enabled: !Catalogs.editing;
-            model: Catalogs.kind-names;
-            current-index <=> Catalogs.kind-index;
-        }
-
-        if root.catalog == "contacts": HorizontalLayout {
-            spacing: Theme.spacing-m;
-            Choice {
-                label: @tr("Kind");
-                enabled: !Catalogs.editing;
-                model: Catalogs.kind-names;
-                current-index <=> Catalogs.kind-index;
-            }
-            TextField {
-                label: @tr("Tax ID (RFC)");
-                text <=> Catalogs.tax-id;
-                error: Catalogs.errors.tax-id;
-            }
-        }
-
-        if root.catalog == "money_accounts": HorizontalLayout {
-            spacing: Theme.spacing-m;
-            Choice {
-                label: @tr("Kind");
-                enabled: !Catalogs.editing;
-                model: Catalogs.kind-names;
-                current-index <=> Catalogs.kind-index;
-            }
-            TextField {
-                label: @tr("Currency");
-                enabled: !Catalogs.editing;
-                text <=> Catalogs.currency;
-                error: Catalogs.errors.currency;
-            }
-        }
-
-        if Catalogs.editing: CheckBox {
-            text: @tr("Active");
-            accessible-label: self.text;
-            checked <=> Catalogs.active;
         }
 
         if Catalogs.errors.form != "": Text {
@@ -394,6 +414,8 @@ export component CatalogScreen inherits VerticalLayout {
     }
 
     DataTable {
+        min-height: 96px;
+        preferred-height: 96px;
         vertical-stretch: 1;
         label: Messages.screen-title(root.catalog);
         empty-text: @tr("Nothing here yet.");
@@ -435,6 +457,8 @@ export component CatalogScreen inherits VerticalLayout {
             color: Theme.text-muted;
         }
         DataTable {
+            min-height: 96px;
+            preferred-height: 96px;
             vertical-stretch: 1;
             label: @tr("Inactive");
             empty-text: @tr("There are no inactive items.");

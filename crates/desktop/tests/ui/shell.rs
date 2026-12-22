@@ -342,6 +342,22 @@ fn owner_adds_a_product_once_from_the_catalog_screen() {
         assert_eq!(products.len(), 1);
         assert_eq!(products[0].name, "USB cable");
 
+        app.window()
+            .set_size(slint::LogicalSize::new(1280.0, 720.0));
+        press(&app, "New product");
+        press(&app, "Save");
+        wait_until(&app, |app| {
+            !app.get_busy() && app.global::<Catalogs>().get_errors().unit == "required"
+        });
+        for label in ["Save", "Edit", "Serial numbers"] {
+            in_view(&app, label);
+        }
+        fill(&app, "Name", "HDMI cable");
+        find(&app, AccessibleRole::Checkbox, "Show inactive").invoke_accessible_default_action();
+        for label in ["Save", "Edit", "Serial numbers", "Edit inactive"] {
+            in_view(&app, label);
+        }
+
         controller.shutdown();
     });
 }
