@@ -74,6 +74,7 @@ jobs:
       # test path with `ui::` in it, so no module outside the `ui` target may have a name ending in
       # `ui`: its tests would be skipped without a word.
       - name: Run tests
+        id: tests
         timeout-minutes: 3
         env:
           # Windows only (macOS reads TMPDIR). The tests spend much of their time waiting for small
@@ -91,12 +92,12 @@ jobs:
       # A test binary that crashes (SIGTRAP, SIGSEGV) leaves only a signal number in the log. macOS
       # writes the crash report a few seconds later, so wait for it a little.
       - name: Print macOS crash reports
-        if: failure() && runner.os == 'macOS'
+        if: failure() && steps.tests.outcome == 'failure' && runner.os == 'macOS'
         run: |
           shopt -s nullglob
           reports=()
           for _ in {1..10}; do
-            reports=("$HOME"/Library/Logs/DiagnosticReports/gridflow*.ips)
+            reports=("$HOME"/Library/Logs/DiagnosticReports/{gridflow*,ui-*,controllers-*}.ips)
             [ "${#reports[@]}" -gt 0 ] && break
             sleep 3
           done
