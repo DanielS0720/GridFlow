@@ -179,7 +179,7 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 | T14 | Cliente de la API: recetas, producción y esquema 12 | [#125](https://github.com/DanielS0720/GridFlow/pull/125) | ✅ |
 | T15 | Ayuda de producción y unidades estándar en el formulario de productos | [#126](https://github.com/DanielS0720/GridFlow/pull/126) | ✅ |
 | T16 | Pantalla Producción I: recetas | [#127](https://github.com/DanielS0720/GridFlow/pull/127) | ✅ |
-| T17 | Pantalla Producción II: órdenes de producción | — | ✅ |
+| T17 | Pantalla Producción II: órdenes de producción | [#128](https://github.com/DanielS0720/GridFlow/pull/128) | ✅ |
 | T18 | Operaciones: producción en la lista, detalle, cancelar y "Corregir" | — | ⬜ |
 | T19 | Escenario completo de la pastelería, tiempos y documentación | — | ⬜ |
 
