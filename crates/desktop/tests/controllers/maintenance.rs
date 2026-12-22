@@ -241,6 +241,8 @@ fn capturista_has_no_backup_button() {
     let owner = MaintenanceView::new(Role::Owner, &remote, &with_backup);
     assert!(owner.show_backup && owner.can_backup && owner.show_all_sessions);
     assert!(!owner.show_move_to_server);
+    let owner = MaintenanceView::new(Role::Owner, &remote, &[]);
+    assert!(owner.show_backup && !owner.can_backup);
 }
 
 #[test]

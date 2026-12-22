@@ -5,8 +5,7 @@ use std::time::{Duration, Instant};
 use axum::Router;
 use axum::routing::{any, get};
 use gridflow_api::auth::password::MAX_PASSWORD_CHARS;
-use gridflow_client::ApiClient;
-use gridflow_client::Compatibility;
+use gridflow_client::{ApiClient, Compatibility, MIN_SCHEMA_VERSION};
 use gridflow_desktop::controller::startup::{
     Backend, LoginNotice, SetupForm, StartupState, connect, login, logout, setup,
 };
@@ -207,7 +206,7 @@ async fn incompatible_remote_server() {
                 "status": "ok",
                 "initialized": true,
                 "version": "9.0.0",
-                "schema_version": 12,
+                "schema_version": MIN_SCHEMA_VERSION,
                 "capabilities": []
             }))
         }),

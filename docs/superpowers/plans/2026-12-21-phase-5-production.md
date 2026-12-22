@@ -350,7 +350,7 @@ crates/api/tests/{production,recipes,scenario_pastry}.rs
 - [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` (PG URL set) → pass; `bash scripts/sqlx-check.sh`.
 - [x] **Step 5:** Commit `feat(api): health capabilities and open item document dates`.
 
-- As built (Task 14 then made the field a plain `Vec<String>`): `HealthResponse.capabilities` is `Option<Vec<String>>` in Rust, so the app can tell an older server that does not send the field (`None`: the button stays and the API's refusal explains itself) from one without backup (`[]`). On the wire and in OpenAPI it is always a required array. The desktop keeps it in `Session.capabilities`, read by `load_session` (sign-in, and again when the user refreshes). The dates test seeds 1,000 operations after the invoice, not 600: a page held 500, so 600 fitted in the two pages of the old fallback and would not have failed.
+- As built: `HealthResponse.capabilities` was `Option<Vec<String>>` in Rust, so the app could tell an older server that did not send the field (`None`: the button stayed and the API's refusal explained itself) from one without backup (`[]`). Task 14 replaced it with a plain `Vec<String>`, because the minimum schema 12 leaves out those older servers. On the wire and in OpenAPI it is always a required array. The desktop keeps it in `Session.capabilities`, read by `load_session` (sign-in, and again when the user refreshes). The dates test seeds 1,000 operations after the invoice, not 600: a page held 500, so 600 fitted in the two pages of the old fallback and would not have failed.
 
 ---
 

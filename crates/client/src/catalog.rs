@@ -129,7 +129,8 @@ impl ApiClient {
         self.get("recipes").await
     }
 
-    /// `GET /products/{id}/recipe`: the recipe of a finished good, or `None` when it has none.
+    /// `GET /products/{id}/recipe`: the recipe of a product, or `None` when it has none or
+    /// the product does not exist.
     pub async fn recipe(&self, product_id: Uuid) -> Result<Option<RecipeResponse>, ClientError> {
         match self.get(&format!("products/{product_id}/recipe")).await {
             Ok(recipe) => Ok(Some(recipe)),
