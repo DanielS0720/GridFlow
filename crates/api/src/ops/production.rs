@@ -30,6 +30,10 @@ use crate::validate;
 /// before its products were locked.
 const RECIPE_ATTEMPTS: usize = 5;
 
+/// The message of the `422` for an order whose inputs are all worth nothing: such an order would
+/// make goods without a cost. The desktop app recognises the refusal by this text.
+pub const NO_COST_MESSAGE: &str = "the inputs have no cost to carry";
+
 /// "I made `quantity` units of `product_id`".
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -241,7 +245,7 @@ async fn post(
     }
     let total = checked_sum(input_lines.iter().map(|line| line.cost_base))?;
     if total == 0 {
-        return invalid("the inputs have no cost to carry");
+        return invalid(NO_COST_MESSAGE);
     }
 
     let inventory = || AccountRef::System(SystemAccount::Inventory);

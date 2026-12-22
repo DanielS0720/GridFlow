@@ -158,6 +158,11 @@ fn owner_saves_brand_logo_and_banxico_token() {
         press(&app, "Save token");
         assert!(app.get_restarting());
         assert!(app.get_busy());
+        assert!(has(
+            &app,
+            AccessibleRole::Text,
+            "One moment: GridFlow is applying the change…"
+        ));
         assert_eq!(settings.get_token(), "");
         assert_eq!(
             find(&app, AccessibleRole::Button, "Sales").accessible_enabled(),

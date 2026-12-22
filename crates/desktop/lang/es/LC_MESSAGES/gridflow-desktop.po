@@ -705,8 +705,20 @@ msgstr "{} (inactiva)"
 msgid "There is not enough stock: {}"
 msgstr "No hay existencias suficientes: {}"
 
-msgid "A serial number was not in stock on that date: {}"
-msgstr "Un número de serie no estaba en existencia en esa fecha: {}"
+msgid "There is not enough stock on that date. Product, date and quantity available that day: {}. Goods that came in or came back later do not count: use a later date, or first cancel the operation that used them."
+msgstr "No hay existencias suficientes en esa fecha. Producto, fecha y cantidad disponible ese día: {}. Lo que entró o regresó después no cuenta: usa una fecha posterior o cancela primero la operación que lo usó."
+
+msgid "There is not enough stock on that date. Goods that came in or came back later do not count: use a later date, or first cancel the operation that used them."
+msgstr "No hay existencias suficientes en esa fecha. Lo que entró o regresó después no cuenta: usa una fecha posterior o cancela primero la operación que lo usó."
+
+msgid "A unit was not in stock on that date. Serial number and date: {}. It came in or came back later: use a later date, or first cancel the operation that used it."
+msgstr "Una pieza no estaba en existencia en esa fecha. Número de serie y fecha: {}. Entró o regresó después: usa una fecha posterior o cancela primero la operación que la usó."
+
+msgid "A unit was not in stock on that date. It came in or came back later: use a later date, or first cancel the operation that used it."
+msgstr "Una pieza no estaba en existencia en esa fecha. Entró o regresó después: usa una fecha posterior o cancela primero la operación que la usó."
+
+msgid "The ingredients of this order have no cost, so what you made would have none either. Give them a cost first: with an inventory adjustment, take them out and bring them in again with their value, or record their purchase. Then record the order again."
+msgstr "Los ingredientes de esta orden no tienen costo, así que lo que hiciste tampoco lo tendría. Primero dales un costo: con un ajuste de inventario, sácalos y vuelve a meterlos con su valor, o registra su compra. Después registra la orden de nuevo."
 
 msgid "A serial number is not in stock: it is unknown, already sold or written off."
 msgstr "Un número de serie no está en existencia: no se conoce, ya se vendió o se dio de baja."
@@ -938,6 +950,9 @@ msgstr "Escribe el descuento sin IVA de cada línea; deja una línea en blanco p
 
 msgid "The goods come back to stock at the cost they left with."
 msgstr "La mercancía regresa al inventario al costo con que salió."
+
+msgid "If part of these goods was already sold or used, the discount lowers the cost of sales of the month in which you record it, not the cost of the stock."
+msgstr "Si parte de esta mercancía ya se vendió o se usó, el descuento baja el costo de ventas del mes en que lo registras, no el costo del inventario."
 
 msgid "{} of {} can come back"
 msgstr "Pueden regresar {} de {}"
@@ -1497,8 +1512,8 @@ msgstr "Este tipo de operación no tiene aquí un formulario para corregirla: ca
 msgid "The operation was cancelled. Its corrected form opens the next time you go to {}."
 msgstr "La operación se canceló. Su formulario corregido se abre la próxima vez que entres a {}."
 
-msgid "Wait until it finishes: GridFlow closes on its own once the local server is ready again."
-msgstr "Espera a que termine: GridFlow se cierra solo en cuanto el servidor local esté listo de nuevo."
+msgid "Wait until it finishes: GridFlow closes on its own once the change is applied."
+msgstr "Espera a que termine: GridFlow se cierra solo en cuanto quede aplicado el cambio."
 
 msgid "A corrected form on {} is not recorded yet. Record it or clear it before you correct another operation: the next corrected form would replace it."
 msgstr "Hay un formulario corregido en {} que aún no se registra. Regístralo o límpialo antes de corregir otra operación: el siguiente formulario corregido lo reemplazaría."
@@ -1980,8 +1995,8 @@ msgstr "Quitar logo"
 msgid "RESICO (individuals)"
 msgstr "RESICO (personas físicas)"
 
-msgid "Restarting the local server…"
-msgstr "Reiniciando el servidor local…"
+msgid "One moment: GridFlow is applying the change…"
+msgstr "Un momento: GridFlow está aplicando el cambio…"
 
 msgid "Save changes"
 msgstr "Guardar cambios"

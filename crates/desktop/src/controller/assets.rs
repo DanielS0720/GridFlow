@@ -36,10 +36,9 @@ use super::catalogs::copy;
 use super::documents::{
     CheckedHeader, HeaderText, MAX_LINES, PaymentForm, PostError, PostedDocument, RECENT_LIMIT,
     RateGuard, TaxChoice, amount_text, check_header, check_serials, clean_serials, date_field,
-    description_field, id_at, index_of, is_serial_code, left_behind, line_count, line_key,
-    list_key, memo_field, model, on_form_line, operation_rows, parse_quantity, payment_of,
-    rate_text, refusal, refusal_in, serial_line, split_serials, suggest_rate, tax_choice, today,
-    warning_notes,
+    description_field, id_at, index_of, left_behind, line_count, line_key, list_key, memo_field,
+    model, on_form_line, operation_rows, parse_quantity, payment_of, rate_text, refusal,
+    refusal_in, split_serials, suggest_rate, tax_choice, today, warning_notes,
 };
 use super::operations::{CorrectionDraft, CorrectionForm};
 use super::settlements::{account_field, rate_field};
@@ -314,34 +313,8 @@ impl From<PostedOperationResponse> for PostedAdjustment {
     }
 }
 
-/// The line of `form` an API stock or serial error names, found by its product's name or its
-/// serial numbers.
-fn adjustment_line(
-    form: &AdjustmentForm,
-    products: &[ProductDto],
-    code: &str,
-    message: &str,
-) -> Option<usize> {
-    match code {
-        "insufficient_stock" | "insufficient_stock_at_date" => form.lines.iter().position(|line| {
-            line.product_id
-                .and_then(|id| products.iter().find(|product| product.id == id))
-                .is_some_and(|product| {
-                    message.starts_with(&format!("insufficient stock for {}: ", product.name))
-                        || message
-                            .starts_with(&format!("insufficient stock for {} on ", product.name))
-                })
-        }),
-        code if is_serial_code(code) => serial_line(
-            form.lines.iter().map(|line| clean_serials(&line.serials)),
-            message,
-        ),
-        _ => None,
-    }
-}
-
 /// Checks and records the adjustment `form`; `products` are the catalog (for the stock and
-/// serial number rules, and to find the line an API error names).
+/// serial number rules).
 pub async fn post_adjustment(
     client: &ApiClient,
     form: &AdjustmentForm,
@@ -355,11 +328,7 @@ pub async fn post_adjustment(
         .inventory_adjustment(&request)
         .await
         .map(PostedAdjustment::from)
-        .map_err(|error| {
-            refusal(error, |code, message| {
-                adjustment_line(form, products, code, message)
-            })
-        })
+        .map_err(refusal)
 }
 
 /// The purchase of a fixed asset, as typed: the header of a purchase and one asset.
@@ -516,7 +485,7 @@ pub async fn post_asset(
         .fixed_asset(&request)
         .await
         .map(PostedDocument::from)
-        .map_err(|error| refusal(error, |_, _| None))
+        .map_err(refusal)
 }
 
 /// The disposal of a fixed asset, as typed: sold (with a price into a money account) or written
@@ -672,7 +641,7 @@ pub async fn post_disposal(
         .dispose_fixed_asset(asset_id, &request)
         .await
         .map(PostedDisposal::from)
-        .map_err(|error| refusal(error, |_, _| None))
+        .map_err(refusal)
 }
 
 /// A money account balance of the opening, as typed; a line left blank is skipped.
@@ -1172,7 +1141,7 @@ pub async fn post_opening(
         .map(PostedDocument::from)
         .map_err(|error| {
             let sent = (0..form.stock.len()).filter(|&index| !form.stock[index].is_blank());
-            refusal_in("stock", on_form_line(error, sent), |_, _| None)
+            refusal_in("stock", on_form_line(error, sent))
         })
 }
 

@@ -569,9 +569,7 @@ pub async fn post_settlement(
         OpenItemKind::Receivable => client.collection(&request).await,
         OpenItemKind::Payable => client.payment(&request).await,
     };
-    response
-        .map(PostedDocument::from)
-        .map_err(|error| refusal(error, |_, _| None))
+    response.map(PostedDocument::from).map_err(refusal)
 }
 
 /// Checks and records the transfer `form`.
@@ -588,7 +586,7 @@ pub async fn post_transfer(
         .transfer(&request)
         .await
         .map(PostedDocument::from)
-        .map_err(|error| refusal(error, |_, _| None))
+        .map_err(refusal)
 }
 
 /// Checks and records the owner contribution or withdrawal `form`.
@@ -605,9 +603,7 @@ pub async fn post_owner_movement(
         OwnerDirection::Contribution => client.owner_contribution(&request).await,
         OwnerDirection::Withdrawal => client.owner_withdrawal(&request).await,
     };
-    response
-        .map(PostedDocument::from)
-        .map_err(|error| refusal(error, |_, _| None))
+    response.map(PostedDocument::from).map_err(refusal)
 }
 
 /// The open receivables or payables (`kind`), by due date as the API lists them, with the date of

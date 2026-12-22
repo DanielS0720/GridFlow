@@ -35,6 +35,39 @@ fn spanish_is_selected_at_runtime() {
 }
 
 #[test]
+fn refusals_by_date_are_complete_in_spanish() {
+    on_ui_thread(|| {
+        let app = AppWindow::new().expect("the app window opens");
+        let messages = app.global::<Messages>();
+        set_language("es");
+        let text = |code: &str, detail: &str| -> String {
+            messages
+                .invoke_error_text(code.into(), detail.into())
+                .into()
+        };
+        assert_eq!(
+            text("insufficient_stock_at_date", "Harina · 2026-04-20 · 3"),
+            "No hay existencias suficientes en esa fecha. Producto, fecha y cantidad disponible ese día: Harina · 2026-04-20 · 3. Lo que entró o regresó después no cuenta: usa una fecha posterior o cancela primero la operación que lo usó."
+        );
+        assert_eq!(
+            text("insufficient_stock_at_date", ""),
+            "No hay existencias suficientes en esa fecha. Lo que entró o regresó después no cuenta: usa una fecha posterior o cancela primero la operación que lo usó."
+        );
+        assert_eq!(
+            text("serial_unavailable_at_date", "SN1 · 2026-04-20"),
+            "Una pieza no estaba en existencia en esa fecha. Número de serie y fecha: SN1 · 2026-04-20. Entró o regresó después: usa una fecha posterior o cancela primero la operación que la usó."
+        );
+        assert_eq!(
+            text("serial_unavailable_at_date", ""),
+            "Una pieza no estaba en existencia en esa fecha. Entró o regresó después: usa una fecha posterior o cancela primero la operación que la usó."
+        );
+        assert!(text("order_without_cost", "").contains("ajuste de inventario"));
+        assert!(!text("wait_to_close", "").contains("servidor local"));
+        set_language("en");
+    });
+}
+
+#[test]
 fn every_help_topic_has_both_languages() {
     on_ui_thread(|| {
         let app = AppWindow::new().expect("the app window opens");

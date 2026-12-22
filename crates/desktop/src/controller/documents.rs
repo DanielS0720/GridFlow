@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDate;
+use gridflow_api::error::MissingAtDate;
 use gridflow_api::ops::discount::{DiscountLine, DiscountRequest};
 use gridflow_api::ops::expense::{ExpenseLine, ExpenseRequest};
 use gridflow_api::ops::purchase::{PurchaseLine, PurchaseRequest};
@@ -1318,27 +1319,11 @@ pub fn error_help(code: &str) -> Option<HelpTopic> {
     match code {
         "layer_consumed" => Some(HelpTopic::InventoryAdjustment),
         "opening_exists" => Some(HelpTopic::Opening),
+        "insufficient_stock_at_date" | "serial_unavailable_at_date" => {
+            Some(HelpTopic::CancelAndCorrect)
+        }
         _ => None,
     }
-}
-
-/// The line whose serial numbers (`lines`, in order) an API serial error message names.
-pub(super) fn serial_line(
-    mut lines: impl Iterator<Item = Vec<String>>,
-    message: &str,
-) -> Option<usize> {
-    lines.position(|serials| {
-        serials
-            .iter()
-            .any(|serial| message.contains(&format!("serial {serial} ")))
-    })
-}
-
-pub(super) fn is_serial_code(code: &str) -> bool {
-    matches!(
-        code,
-        "serial_taken" | "serial_unavailable" | "serial_unavailable_at_date"
-    )
 }
 
 /// `error` with the request line it names turned into the line of the form: `sent` are the form
@@ -1356,23 +1341,37 @@ pub(super) fn on_form_line(
     error
 }
 
-/// An API refusal shown on the form: on the line the error names or, for a server that names
-/// none, the one `line_of(code, message)` finds (its quantity for a stock error, its serial
-/// numbers otherwise), on the date of a closed period or of an operation dated before its
-/// document, and always as the form's message.
-pub(super) fn refusal(
-    error: ClientError,
-    line_of: impl Fn(&str, &str) -> Option<usize>,
-) -> PostError {
-    refusal_in("lines", error, line_of)
+/// An API refusal shown on the form: on the line its details name (its quantity for a stock
+/// error, its serial numbers otherwise), on the date of a closed period or of an operation dated
+/// before its document, and always as the form's message.
+pub(super) fn refusal(error: ClientError) -> PostError {
+    refusal_in("lines", error)
+}
+
+/// What `Messages.error-text` puts in the text of an API error: the API's message, or, for a
+/// refusal by date, only what is missing ("Harina · 2027-11-10 · 3"), as the translated text says
+/// the rest. Empty when such a refusal cannot be read.
+pub(super) fn refusal_detail(code: &str, message: &str) -> String {
+    match MissingAtDate::parse(code, message) {
+        Some(MissingAtDate::Stock {
+            product,
+            date,
+            available,
+        }) => format!("{product} · {date} · {available}"),
+        Some(MissingAtDate::Serial { serial, date }) => format!("{serial} · {date}"),
+        None if matches!(
+            code,
+            "insufficient_stock_at_date" | "serial_unavailable_at_date"
+        ) =>
+        {
+            String::new()
+        }
+        None => message.to_owned(),
+    }
 }
 
 /// [`refusal`] for a form whose lines are keyed `list[i].<field>`.
-pub(super) fn refusal_in(
-    list: &str,
-    error: ClientError,
-    line_of: impl Fn(&str, &str) -> Option<usize>,
-) -> PostError {
+pub(super) fn refusal_in(list: &str, error: ClientError) -> PostError {
     let ClientError::Api {
         status: 409 | 422,
         code,
@@ -1383,10 +1382,7 @@ pub(super) fn refusal_in(
         return PostError::Failed(error);
     };
     let mut errors = FormErrors::default();
-    let line = match details {
-        Some(details) => Some(details.line),
-        None => line_of(code, message),
-    };
+    let line = details.as_ref().map(|details| details.line);
     match (code.as_str(), line) {
         ("insufficient_stock" | "insufficient_stock_at_date" | "layer_consumed", Some(index)) => {
             errors.add(list_key(list, index, "quantity"), code);
@@ -1396,7 +1392,7 @@ pub(super) fn refusal_in(
         _ => {}
     }
     errors.add("form", code);
-    errors.add("form_detail", message);
+    errors.add("form_detail", &refusal_detail(code, message));
     if let Some(topic) = error_help(code) {
         errors.add("form_help", topic.key());
     }
@@ -1404,8 +1400,7 @@ pub(super) fn refusal_in(
 }
 
 /// Checks and records `form`; `base` is the base currency, `products` the catalog (for the
-/// serial number rules and to find the line an API error names) and `accounts` the money
-/// accounts (for the currency of a cash payment).
+/// serial number rules) and `accounts` the money accounts (for the currency of a cash payment).
 pub async fn post_document(
     client: &ApiClient,
     form: &DocumentForm,
@@ -1425,27 +1420,7 @@ pub async fn post_document(
         }
         DocumentKind::Expense => return Err(wrong_kind()),
     };
-    response.map(PostedDocument::from).map_err(|error| {
-        refusal(error, |code, message| match code {
-            "insufficient_stock" | "insufficient_stock_at_date" => {
-                form.lines.iter().position(|line| {
-                    let name = line
-                        .product_id
-                        .and_then(|id| products.iter().find(|product| product.id == id))
-                        .map(|product| product.name.as_str());
-                    name.is_some_and(|name| {
-                        message.starts_with(&format!("insufficient stock for {name}: "))
-                            || message.starts_with(&format!("insufficient stock for {name} on "))
-                    })
-                })
-            }
-            code if is_serial_code(code) => serial_line(
-                form.lines.iter().map(|line| clean_serials(&line.serials)),
-                message,
-            ),
-            _ => None,
-        })
-    })
+    response.map(PostedDocument::from).map_err(refusal)
 }
 
 /// Checks and records the expense `form`, read like [`post_document`].
@@ -1462,7 +1437,7 @@ pub async fn post_expense(
         .expense(&request)
         .await
         .map(PostedDocument::from)
-        .map_err(|error| refusal(error, |_, _| None))
+        .map_err(refusal)
 }
 
 /// Checks and records the return `form`: a customer return against a sale, a return to the
@@ -1485,16 +1460,7 @@ pub async fn post_return(
     };
     response.map(PostedDocument::from).map_err(|error| {
         let sent = (0..form.lines.len()).filter(|&index| !form.lines[index].is_blank());
-        refusal(on_form_line(error, sent), |code, message| {
-            is_serial_code(code)
-                .then(|| {
-                    serial_line(
-                        form.lines.iter().map(|line| clean_serials(&line.serials)),
-                        message,
-                    )
-                })
-                .flatten()
-        })
+        refusal(on_form_line(error, sent))
     })
 }
 
@@ -1509,9 +1475,7 @@ pub async fn post_discount(
         DocumentKind::Purchase => client.purchase_discount(&request).await,
         DocumentKind::Expense => return Err(wrong_kind()),
     };
-    response
-        .map(PostedDocument::from)
-        .map_err(|error| refusal(error, |_, _| None))
+    response.map(PostedDocument::from).map_err(refusal)
 }
 
 /// The refusal of a return or discount against an operation that is not a sale or a purchase.

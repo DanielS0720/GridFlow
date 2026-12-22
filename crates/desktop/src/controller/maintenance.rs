@@ -675,8 +675,8 @@ impl Controller {
     }
 
     /// Moves the business to the PostgreSQL database typed in the tab
-    /// ([`Controller::with_backend`]). The URL field is emptied at once, even when the move does not
-    /// start.
+    /// ([`Controller::with_backend`]). The URL field is emptied at once, even when the move does
+    /// not start.
     fn move_from_tab(&self) {
         let Some(app) = self.window.upgrade() else {
             return;
