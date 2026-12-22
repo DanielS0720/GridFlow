@@ -13,6 +13,7 @@ use gridflow_api::routes::fixed_assets::FixedAssetDto;
 use gridflow_api::routes::money_accounts::MoneyAccountDto;
 use gridflow_api::routes::open_items::OpenItemsQuery;
 use gridflow_api::routes::operations::{OperationDetailDto, OperationsQuery};
+use gridflow_api::routes::products::ProductDto;
 use gridflow_api::routes::purchases::PostedOperationResponse;
 use gridflow_client::{ApiClient, ClientError};
 use gridflow_core::{Currency, format_amount};
@@ -26,12 +27,13 @@ use super::documents::{
     DocumentForm, DocumentKind, ExpenseForm, OperationRow, PostError, contact_name, date_field,
     id_at, index_of, left_behind, model, operation_rows, warning_notes,
 };
+use super::production_orders::{ProductionForm, with_unit};
 use super::settlements::{OwnerMovementForm, SettlementForm, TransferForm};
 use super::startup::FormErrors;
 use super::{Controller, Screen, UiError, resolve_error};
 use crate::help::HelpTopic;
 use crate::{
-    AppWindow, EntryRow, Messages, MoneyRow, OperationErrors, OperationLineRow, Operations,
+    AppWindow, EntryRow, Messages, MoneyRow, OperationErrors, OperationLineRow, Operations, Orders,
     PostedWarning,
 };
 
@@ -129,9 +131,16 @@ pub struct LoadedOperation {
     pub due_date: Option<NaiveDate>,
     /// The fixed asset an asset purchase bought.
     pub asset: Option<FixedAssetDto>,
+    /// The products of its lines, as they are now.
+    pub products: Vec<ProductDto>,
+}
+
+impl LoadedOperation {
     /// A line sells or buys a product tracked by serial number: a correction asks for its
     /// serial numbers again, as the recorded detail does not carry them.
-    pub serial_tracked: bool,
+    fn serial_tracked(&self) -> bool {
+        self.products.iter().any(|product| product.serial_tracked)
+    }
 }
 
 /// The receivables or payables an operation of `kind` leaves owing or settles.
@@ -186,37 +195,42 @@ pub async fn load_operation(client: &ApiClient, id: Uuid) -> Result<LoadedOperat
     } else {
         None
     };
-    let products: HashSet<Uuid> = detail
+    let used: HashSet<Uuid> = detail
         .lines
         .iter()
         .filter_map(|line| line.product_id)
         .collect();
-    let serial_tracked = !products.is_empty()
-        && client
-            .products()
-            .await?
-            .products
-            .iter()
-            .any(|product| product.serial_tracked && products.contains(&product.id));
+    let mut products = Vec::new();
+    if !used.is_empty() {
+        products = client.products().await?.products;
+        products.retain(|product| used.contains(&product.id));
+    }
     Ok(LoadedOperation {
         detail,
         closed_through: settings.closed_through,
         item_currencies,
         due_date,
         asset,
-        serial_tracked,
+        products,
     })
 }
 
-/// A line of an operation, formatted in its currency.
+/// A line of an operation, formatted in its currency. A line of a production order has a role and
+/// a cost instead of a price, a subtotal, VAT and a total.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LineView {
+    /// Of a production order: `output` or `input`; empty for any other operation.
+    pub role_key: &'static str,
     pub description: String,
+    /// Of a production order, with the product's unit.
     pub quantity: String,
     pub unit_price: String,
     pub subtotal: String,
     pub tax: String,
     pub total: String,
+    /// Of a production order, in the base currency: what the goods made are worth, or what the
+    /// ingredient used cost.
+    pub cost: String,
 }
 
 /// What a settlement applied to an open item, in the item's currency, and the base value paid.
@@ -355,13 +369,26 @@ impl OperationDetailView {
         let lines = detail
             .lines
             .iter()
-            .map(|line| LineView {
-                description: line.description.clone(),
-                quantity: line.quantity.map(|q| q.to_string()).unwrap_or_default(),
-                unit_price: line.unit_price.map(amount).unwrap_or_default(),
-                subtotal: amount(line.subtotal),
-                tax: amount(line.tax),
-                total: amount(line.total),
+            .map(|line| match line.production_role {
+                Some(role) => LineView {
+                    role_key: role.key(),
+                    description: line.description.clone(),
+                    quantity: line
+                        .quantity
+                        .map(|quantity| with_unit(quantity, line.product_id, &loaded.products))
+                        .unwrap_or_default(),
+                    cost: format_amount(line.cost_base, base),
+                    ..LineView::default()
+                },
+                None => LineView {
+                    description: line.description.clone(),
+                    quantity: line.quantity.map(|q| q.to_string()).unwrap_or_default(),
+                    unit_price: line.unit_price.map(amount).unwrap_or_default(),
+                    subtotal: amount(line.subtotal),
+                    tax: amount(line.tax),
+                    total: amount(line.total),
+                    ..LineView::default()
+                },
             })
             .collect();
         let settlements = detail
@@ -434,7 +461,7 @@ impl OperationDetailView {
             entry_credits: sum(detail.entry.lines.iter().map(|line| line.credit), base),
             blocked,
             correctable: blocked.is_none() && CorrectionDraft::of(loaded, accounts, "").is_some(),
-            serial_tracked: loaded.serial_tracked,
+            serial_tracked: loaded.serial_tracked(),
             period_closed,
             closed_through: loaded.closed_through,
             cancel_date: cancel_on.to_string(),
@@ -457,6 +484,8 @@ pub enum CorrectionDraft {
     Owner(OwnerMovementForm),
     /// An asset disposal.
     Disposal(DisposalForm),
+    /// A production order.
+    Production(ProductionForm),
 }
 
 impl CorrectionDraft {
@@ -502,6 +531,11 @@ impl CorrectionDraft {
             OperationKind::AssetDisposal => {
                 DisposalForm::from_operation(detail, date).map(CorrectionDraft::Disposal)
             }
+            OperationKind::Production => {
+                let mut form = ProductionForm::from_detail(detail, &loaded.products)?;
+                form.date = date.to_owned();
+                Some(CorrectionDraft::Production(form))
+            }
             _ => None,
         }
     }
@@ -516,6 +550,7 @@ impl CorrectionDraft {
             CorrectionDraft::Transfer(form) => form.date = date.to_owned(),
             CorrectionDraft::Owner(form) => form.date = date.to_owned(),
             CorrectionDraft::Disposal(form) => form.date = date.to_owned(),
+            CorrectionDraft::Production(form) => form.date = date.to_owned(),
         }
     }
 
@@ -528,6 +563,7 @@ impl CorrectionDraft {
             CorrectionDraft::Settlement(_)
             | CorrectionDraft::Transfer(_)
             | CorrectionDraft::Owner(_) => Screen::Settlements,
+            CorrectionDraft::Production(_) => Screen::Production,
         }
     }
 
@@ -549,10 +585,10 @@ pub struct Correction {
     pub draft: CorrectionDraft,
 }
 
-/// A refusal of the cancellation, on the form: the code under `form` (with the API's message
-/// under `form_detail` and the help that explains it under `form_help`), and a closed period or
-/// a date before the opening also on the date.
-fn cancel_refusal(error: ClientError) -> PostError {
+/// A refusal of the cancellation of an operation of `kind`, on the form: the code under `form`
+/// (with the API's message under `form_detail` and the help that explains it under `form_help`),
+/// and a closed period or a date before the opening also on the date.
+fn cancel_refusal(kind: OperationKind, error: ClientError) -> PostError {
     let ClientError::Api {
         status: 409 | 422,
         code,
@@ -568,6 +604,10 @@ fn cancel_refusal(error: ClientError) -> PostError {
             errors.add("date", "period_closed");
             ("period_closed", Some(HelpTopic::PeriodClose))
         }
+        "layer_consumed" if kind == OperationKind::Production => (
+            "cancel_production_consumed",
+            Some(HelpTopic::CancelAndCorrect),
+        ),
         "layer_consumed" => (
             "cancel_layer_consumed",
             Some(HelpTopic::InventoryAdjustment),
@@ -589,11 +629,12 @@ fn cancel_refusal(error: ClientError) -> PostError {
     PostError::Invalid(errors)
 }
 
-/// Cancels operation `id` (§7.7). `date` is only used when the operation's own date is in a
-/// closed period: the cancellation is then recorded on it.
+/// Cancels operation `id`, of `kind` (§7.7). `date` is only used when the operation's own date is
+/// in a closed period: the cancellation is then recorded on it.
 pub async fn cancel(
     client: &ApiClient,
     id: Uuid,
+    kind: OperationKind,
     date: &str,
 ) -> Result<PostedOperationResponse, PostError> {
     let mut errors = FormErrors::default();
@@ -603,7 +644,7 @@ pub async fn cancel(
     client
         .cancel_operation(id, &CancelRequest { date, memo: None })
         .await
-        .map_err(cancel_refusal)
+        .map_err(|error| cancel_refusal(kind, error))
 }
 
 /// "Corregir" (§7.7): cancels `loaded` on `date` (see [`cancel`]), then gives its form filled
@@ -621,7 +662,8 @@ pub async fn correct(
         errors.add("form_help", HelpTopic::CancelAndCorrect.key());
         return Err(PostError::Invalid(errors));
     };
-    let cancellation = cancel(client, loaded.detail.header.id, date).await?;
+    let header = &loaded.detail.header;
+    let cancellation = cancel(client, header.id, header.kind, date).await?;
     draft.set_date(&cancellation.operation.header.date.to_string());
     Ok(Correction {
         cancellation,
@@ -695,6 +737,8 @@ pub(super) enum CorrectionForm {
     Disposal,
     /// The collections, payments and money movements form.
     Settlements,
+    /// The production order form.
+    Production,
 }
 
 /// A corrected form waiting for its screen.
@@ -1227,12 +1271,14 @@ impl Controller {
             view.lines
                 .iter()
                 .map(|line| OperationLineRow {
+                    role: line.role_key.into(),
                     description: line.description.as_str().into(),
                     quantity: line.quantity.as_str().into(),
                     unit_price: line.unit_price.as_str().into(),
                     subtotal: line.subtotal.as_str().into(),
                     tax: line.tax.as_str().into(),
                     total: line.total.as_str().into(),
+                    cost: line.cost.as_str().into(),
                 })
                 .collect(),
         ));
@@ -1335,7 +1381,7 @@ impl Controller {
         let Some((client, mode, shell)) = self.signed_in() else {
             return;
         };
-        let (id, date, loaded, accounts, kept_rate) = {
+        let (id, kind, date, loaded, accounts, kept_rate) = {
             let mut inner = self.lock();
             let data = &mut inner.operations;
             let Some(view) = data.view.as_ref().filter(|view| view.blocked.is_none()) else {
@@ -1346,7 +1392,7 @@ impl Controller {
             } else {
                 view.cancel_date.clone()
             };
-            let id = view.id;
+            let (id, kind) = (view.id, view.kind);
             let kept_rate = view.rate.clone().filter(|_| view.period_closed);
             let loaded = match action {
                 Action::Cancel => None,
@@ -1357,6 +1403,7 @@ impl Controller {
             };
             (
                 id,
+                kind,
                 date,
                 loaded,
                 data.accounts.iter().filter_map(copy).collect::<Vec<_>>(),
@@ -1376,7 +1423,7 @@ impl Controller {
                     Some(loaded) => correct(&client, loaded, &date, &accounts)
                         .await
                         .map(|correction| Done::Corrected(Box::new(correction))),
-                    None => cancel(&client, id, &date)
+                    None => cancel(&client, id, kind, &date)
                         .await
                         .map(|posted| Done::Cancelled(Box::new(posted))),
                 };
@@ -1524,6 +1571,9 @@ impl Controller {
             app.global::<Operations>().set_pending_correction("".into());
             return;
         };
+        if screen == Screen::Production {
+            app.global::<Orders>().set_showing_recipes(false);
+        }
         app.set_current_screen(screen.key().into());
         self.navigate(screen.key());
     }
@@ -1640,16 +1690,19 @@ mod tests {
 
     #[test]
     fn refusals_carry_their_help() {
-        let refusal =
-            |status: u16, code: &str, message: &str| match cancel_refusal(ClientError::Api {
+        let sale = OperationKind::Sale;
+        let refusal = |status: u16, code: &str, message: &str| {
+            let error = ClientError::Api {
                 status,
                 code: code.to_owned(),
                 message: message.to_owned(),
                 details: None,
-            }) {
+            };
+            match cancel_refusal(sale, error) {
                 PostError::Invalid(errors) => errors,
                 PostError::Failed(error) => panic!("{error:?}"),
-            };
+            }
+        };
         let errors = refusal(409, "layer_consumed", "stock was used");
         assert_eq!(errors.get("form"), Some("cancel_layer_consumed"));
         assert_eq!(errors.get("form_help"), Some("inventory_adjustment"));
@@ -1660,12 +1713,15 @@ mod tests {
         );
         assert_eq!(errors.get("date"), Some("before_opening"));
         assert!(matches!(
-            cancel_refusal(ClientError::Api {
-                status: 403,
-                code: "forbidden".to_owned(),
-                message: String::new(),
-                details: None,
-            }),
+            cancel_refusal(
+                sale,
+                ClientError::Api {
+                    status: 403,
+                    code: "forbidden".to_owned(),
+                    message: String::new(),
+                    details: None,
+                }
+            ),
             PostError::Failed(_)
         ));
     }

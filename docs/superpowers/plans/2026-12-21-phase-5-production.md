@@ -686,9 +686,10 @@ Each screen task follows Phase 4 Part D: a controller with plain Rust forms and 
 - Consumes: Tasks 5, 12, 17.
 - Produces: the operations list labels `production` ("Producción"/"Production"); the detail shows the output line and the input lines with their roles, quantities and costs; "Corregir" on a production cancels it and stages `CorrectionDraft::Production(ProductionForm::from_detail(&OperationDetailDto, products))` (inputs as recorded, in each product's unit); `layer_consumed` on a production explains that the cakes were already sold or written off and points to an inventory adjustment (`HelpTopic::CancelAndCorrect`).
 
-- [ ] **Step 1: Write the failing tests:** `production_detail_lists_inputs_and_output`; `correct_production_prefills_the_form` (cancel + the form holds 10 pasteles and the five inputs); `cancel_after_sale_explains_layer_consumed`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(desktop): production in operations with cancel and correct`.
+- [x] **Step 1: Write the failing tests:** `production_detail_lists_inputs_and_output`; `correct_production_prefills_the_form` (cancel + the form holds 10 pasteles and the five inputs); `cancel_after_sale_explains_layer_consumed`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(desktop): production in operations with cancel and correct`.
+- As built: the list label, the kind filter and the menu entry already existed (Tasks 8 and 17). `ProductionForm::from_detail` returns `Option` (`None` for another kind) and `LoadedOperation` carries the products of the operation's lines, for their units. The refusal of a consumed order has its own code, `cancel_production_consumed`, so `cancel` now takes the operation's kind. The corrected order goes on the form once the screen has loaded the products (`place_corrected_order`), with inactive products marked on their lines. If another order is being typed, that one stays, a notice says the corrected order is waiting, and it opens when the first is recorded or cleared; a corrected sale, by contrast, still replaces what is typed on its form. While a corrected order is on the form, its inputs do not follow a new quantity, another product or a changed recipe. The tests of the form on screen are unit tests in `controller/production_orders.rs`, because the suites in `tests/controllers/` never build a `Controller`.
 
 ---
 

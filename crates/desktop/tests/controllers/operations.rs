@@ -3,6 +3,7 @@ use gridflow_api::routes::money_accounts::MoneyAccountDto;
 use gridflow_api::routes::periods::ClosePeriodRequest;
 use gridflow_client::ApiClient;
 use gridflow_core::{AssetCategory, Currency};
+use gridflow_desktop::controller::Screen;
 use gridflow_desktop::controller::assets::{AssetForm, DisposalForm, post_asset, post_disposal};
 use gridflow_desktop::controller::catalogs::{
     ContactForm, MoneyAccountForm, ProductForm, create_contact, create_money_account,
@@ -16,6 +17,9 @@ use gridflow_desktop::controller::operations::{
     CorrectionDraft, LoadedOperation, OperationDetailView, OperationsFilter, PAGE_SIZE, cancel,
     correct, load_operation, load_page,
 };
+use gridflow_desktop::controller::production_orders::{
+    ProductionForm, ProductionInputForm, post_production,
+};
 use gridflow_desktop::controller::settlements::{
     AllocationForm, OwnerDirection, OwnerMovementForm, SettlementForm, TransferForm,
     open_item_rows, post_owner_movement, post_settlement, post_transfer,
@@ -24,7 +28,9 @@ use gridflow_desktop::controller::startup::{Backend, FormErrors, SetupForm, conn
 use gridflow_desktop::help::HelpTopic;
 use gridflow_desktop::prefs::Mode;
 use gridflow_desktop::secrets::MemoryStore;
-use gridflow_store::{ContactKind, MoneyAccountKind, OpenItemKind, OperationKind, OperationStatus};
+use gridflow_store::{
+    ContactKind, MoneyAccountKind, OpenItemKind, OperationKind, OperationStatus, ProductKind,
+};
 use serde_json::Value;
 use tempfile::TempDir;
 use uuid::Uuid;
@@ -285,9 +291,14 @@ async fn pages_follow_the_cursor() {
     assert_eq!(page.rows.len(), 1);
     assert_eq!(page.rows[0].id, bought);
 
-    cancel(client, contributions[10], "2026-01-11")
-        .await
-        .unwrap();
+    cancel(
+        client,
+        contributions[10],
+        OperationKind::OwnerContribution,
+        "2026-01-11",
+    )
+    .await
+    .unwrap();
     let cancelled = OperationsFilter {
         status: Some(OperationStatus::Cancelled),
         ..OperationsFilter::default()
@@ -351,17 +362,41 @@ async fn cancel_in_closed_period_uses_today() {
     assert_eq!(closed.movements[0].account, "Caja");
     assert_eq!(closed.movements[0].amount, "10.00 MXN");
 
-    let refused = invalid(cancel(client, march, "2026-03-31").await);
+    let refused = invalid(
+        cancel(
+            client,
+            march,
+            OperationKind::OwnerContribution,
+            "2026-03-31",
+        )
+        .await,
+    );
     assert_eq!(refused.get("date"), Some("period_closed"));
     assert_eq!(refused.get("form"), Some("period_closed"));
     assert_eq!(refused.get("form_help"), Some(HelpTopic::PeriodClose.key()));
     assert_eq!(
-        invalid(cancel(client, march, "31/03/2026").await).get("date"),
+        invalid(
+            cancel(
+                client,
+                march,
+                OperationKind::OwnerContribution,
+                "31/03/2026"
+            )
+            .await
+        )
+        .get("date"),
         Some("invalid_date")
     );
     assert_eq!(books.status(march).await, OperationStatus::Active);
 
-    let posted = cancel(client, march, &closed.cancel_date).await.unwrap();
+    let posted = cancel(
+        client,
+        march,
+        OperationKind::OwnerContribution,
+        &closed.cancel_date,
+    )
+    .await
+    .unwrap();
     let reversal = &posted.operation.header;
     assert_eq!(reversal.kind, OperationKind::Cancellation);
     assert_eq!(reversal.cancels_id, Some(march));
@@ -673,13 +708,15 @@ async fn already_cancelled_is_explained() {
     let client = &books.client;
     let till = account(client, "Caja", "MXN").await;
     let id = books.contribution(till, "2026-03-10").await;
-    let posted = cancel(client, id, "2026-03-10").await.unwrap();
+    let posted = cancel(client, id, OperationKind::OwnerContribution, "2026-03-10")
+        .await
+        .unwrap();
     let today = chrono::Local::now().date_naive();
 
     let view = books.view(id, today).await;
     assert_eq!(view.status, OperationStatus::Cancelled);
     assert_eq!(view.blocked, Some("already_cancelled"));
-    let errors = invalid(cancel(client, id, "2026-03-10").await);
+    let errors = invalid(cancel(client, id, OperationKind::OwnerContribution, "2026-03-10").await);
     assert_eq!(errors.get("form"), Some("already_cancelled"));
     assert_eq!(
         errors.get("form_help"),
@@ -695,7 +732,7 @@ async fn already_cancelled_is_explained() {
     assert_eq!(view.kind, OperationKind::Cancellation);
     assert_eq!(view.cancels_id, Some(id));
     assert_eq!(view.blocked, Some("not_cancellable"));
-    let errors = invalid(cancel(client, reversal, "2026-03-10").await);
+    let errors = invalid(cancel(client, reversal, OperationKind::Cancellation, "2026-03-10").await);
     assert_eq!(errors.get("form"), Some("not_cancellable"));
     assert_eq!(
         errors.get("form_help"),
@@ -749,7 +786,7 @@ async fn has_dependents_is_explained() {
         .unwrap()
         .operation_id;
 
-    let errors = invalid(cancel(client, sold, "2026-03-10").await);
+    let errors = invalid(cancel(client, sold, OperationKind::Sale, "2026-03-10").await);
     assert_eq!(errors.get("form"), Some("has_dependents"));
     assert_eq!(
         errors.get("form_help"),
@@ -760,8 +797,12 @@ async fn has_dependents_is_explained() {
     assert_eq!(errors.get("form"), Some("has_dependents"));
     assert_eq!(books.status(sold).await, OperationStatus::Active);
 
-    cancel(client, collected, "2026-03-20").await.unwrap();
-    cancel(client, sold, "2026-03-10").await.unwrap();
+    cancel(client, collected, OperationKind::Collection, "2026-03-20")
+        .await
+        .unwrap();
+    cancel(client, sold, OperationKind::Sale, "2026-03-10")
+        .await
+        .unwrap();
     assert_eq!(books.status(sold).await, OperationStatus::Cancelled);
 
     books.close().await;
@@ -983,5 +1024,188 @@ async fn asset_disposal_corrects_into_its_form() {
         }
     }
 
+    books.close().await;
+}
+
+const PANTRY: [(&str, &str, &str, &str); 5] = [
+    ("Harina", "kg", "25", "18.00"),
+    ("Azúcar", "kg", "10", "26.00"),
+    ("Huevo", "pza", "180", "3.00"),
+    ("Mantequilla", "g", "2000", "0.22"),
+    ("Leche", "L", "12", "28.00"),
+];
+
+async fn bake(client: &ApiClient) -> (Uuid, Vec<Uuid>, Uuid) {
+    let goods = |name: &str, kind, unit: &str| ProductForm {
+        name: name.into(),
+        kind,
+        unit: unit.into(),
+        ..ProductForm::default()
+    };
+    let form = goods("Pastel de vainilla", ProductKind::FinishedGood, "pza");
+    let cake = create_product(client, &form).await.unwrap();
+    let mut pantry = Vec::new();
+    let mut lines = Vec::new();
+    for (name, unit, quantity, price) in PANTRY {
+        let form = goods(name, ProductKind::RawMaterial, unit);
+        let id = create_product(client, &form).await.unwrap();
+        lines.push(line(id, quantity, price, TaxChoice::Exempt));
+        pantry.push(id);
+    }
+    let purchase = document(DocumentKind::Purchase, "2026-01-04", credit(""), lines);
+    let products = client.products().await.unwrap().products;
+    post_document(client, &purchase, mxn(), &products, &[])
+        .await
+        .unwrap();
+    let used = [
+        ("2500", "g"),
+        ("2", "kg"),
+        ("30", ""),
+        ("1.25", "kg"),
+        ("1250", "mL"),
+    ];
+    let order = ProductionForm {
+        date: "2026-01-05".into(),
+        product_id: Some(cake),
+        quantity: "10".into(),
+        memo: "Pedido de Ana".into(),
+        inputs: pantry
+            .iter()
+            .zip(used)
+            .map(|(id, (quantity, unit))| ProductionInputForm {
+                product_id: Some(*id),
+                quantity: quantity.into(),
+                unit: unit.into(),
+                ..ProductionInputForm::default()
+            })
+            .collect(),
+        corrected: false,
+    };
+    let posted = post_production(client, &order).await.unwrap();
+    (cake, pantry, posted.operation_id)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn production_detail_lists_inputs_and_output() {
+    let books = books().await;
+    let (_, _, order) = bake(&books.client).await;
+    let orders = OperationsFilter {
+        kind: Some(OperationKind::Production),
+        ..OperationsFilter::default()
+    };
+    let page = load_page(&books.client, &orders, None).await.unwrap();
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.rows[0].kind_key, "production");
+
+    let view = books.view(order, day("2026-01-10")).await;
+    assert!(view.correctable);
+    let lines: Vec<_> = view
+        .lines
+        .iter()
+        .map(|line| {
+            (
+                line.role_key,
+                line.description.as_str(),
+                line.quantity.as_str(),
+                line.cost.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("output", "Pastel de vainilla", "10 pza", "497.00"),
+            ("input", "Harina", "2.5 kg", "45.00"),
+            ("input", "Azúcar", "2 kg", "52.00"),
+            ("input", "Huevo", "30 pza", "90.00"),
+            ("input", "Mantequilla", "1,250 g", "275.00"),
+            ("input", "Leche", "1.25 L", "35.00"),
+        ]
+    );
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn correct_production_prefills_the_form() {
+    let books = books().await;
+    let client = &books.client;
+    let (cake, pantry, order) = bake(client).await;
+    client
+        .close_period(&ClosePeriodRequest {
+            through: day("2026-01-31"),
+        })
+        .await
+        .unwrap();
+    let loaded = books.loaded(order).await;
+    let correction = correct(client, &loaded, "2026-02-03", &[]).await.unwrap();
+    assert_eq!(books.status(order).await, OperationStatus::Cancelled);
+    assert_eq!(correction.draft.screen(), Screen::Production);
+    let CorrectionDraft::Production(form) = correction.draft else {
+        panic!("expected an order");
+    };
+    assert_eq!(form.date, "2026-02-03");
+    assert_eq!(form.product_id, Some(cake));
+    assert_eq!(form.quantity, "10");
+    assert_eq!(form.memo, "Pedido de Ana");
+    let inputs: Vec<_> = form
+        .inputs
+        .iter()
+        .map(|input| {
+            assert!(input.edited);
+            (
+                input.product_id.unwrap(),
+                input.quantity.as_str(),
+                input.unit.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        inputs,
+        [
+            (pantry[0], "2.5", "kg"),
+            (pantry[1], "2", "kg"),
+            (pantry[2], "30", "pza"),
+            (pantry[3], "1250", "g"),
+            (pantry[4], "1.25", "L"),
+        ]
+    );
+    let posted = post_production(client, &form).await.unwrap();
+    assert_eq!(posted.total_cost, 49_700);
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_after_sale_explains_layer_consumed() {
+    let books = books().await;
+    let client = &books.client;
+    let (cake, _, order) = bake(client).await;
+    let sale = document(
+        DocumentKind::Sale,
+        "2026-01-06",
+        credit(""),
+        vec![line(cake, "1", "250.00", IVA16)],
+    );
+    books.document(&sale).await;
+    let loaded = books.loaded(order).await;
+    let date = "2026-01-05";
+    for errors in [
+        invalid(cancel(client, order, OperationKind::Production, date).await),
+        invalid(correct(client, &loaded, date, &[]).await),
+    ] {
+        assert_eq!(errors.get("form"), Some("cancel_production_consumed"));
+        assert_eq!(
+            errors.get("form_help"),
+            Some(HelpTopic::CancelAndCorrect.key())
+        );
+    }
+    assert_eq!(books.status(order).await, OperationStatus::Active);
+
+    let purchases = OperationsFilter {
+        kind: Some(OperationKind::Purchase),
+        ..OperationsFilter::default()
+    };
+    let bought = load_page(client, &purchases, None).await.unwrap().rows[0].id;
+    let refused = cancel(client, bought, OperationKind::Purchase, "2026-01-04").await;
+    assert_eq!(invalid(refused).get("form"), Some("cancel_layer_consumed"));
     books.close().await;
 }

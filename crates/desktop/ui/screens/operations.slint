@@ -7,12 +7,15 @@ import { HelpButton } from "../widgets/help_button.slint";
 
 // A line of the operation shown, already formatted in its currency.
 export struct OperationLineRow {
+    // Of a production order: `output` or `input`, with its cost; the prices are empty.
+    role: string,
     description: string,
     quantity: string,
     unit-price: string,
     subtotal: string,
     tax: string,
     total: string,
+    cost: string,
 }
 
 // Money of the operation shown: a money account and what entered or left it, or what a
@@ -152,6 +155,12 @@ component Cell inherits Text {
     horizontal-alignment: root.number ? right : left;
     vertical-alignment: center;
     wrap: word-wrap;
+}
+
+// A cell as wide as its share of the row whatever its text, so the columns of all rows line up.
+component ColumnCell inherits Cell {
+    min-width: 0;
+    preferred-width: 0;
 }
 
 component Fact inherits HorizontalLayout {
@@ -315,7 +324,55 @@ export component OperationScreen inherits VerticalLayout {
                     if Operations.lines.length > 0: Section {
                         text: @tr("Lines");
                     }
-                    if Operations.lines.length > 0: HorizontalLayout {
+                    // A production order: what was made and what was used, at cost.
+                    if Operations.kind == "production": HorizontalLayout {
+                        spacing: Theme.spacing-s;
+                        ColumnCell {
+                            horizontal-stretch: 3;
+                            text: @tr("Description");
+                            color: Theme.text-muted;
+                        }
+                        ColumnCell {
+                            horizontal-stretch: 2;
+                            text: @tr("Role in the order");
+                            color: Theme.text-muted;
+                        }
+                        ColumnCell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: @tr("Quantity");
+                            color: Theme.text-muted;
+                        }
+                        ColumnCell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: @tr("Cost");
+                            color: Theme.text-muted;
+                        }
+                    }
+                    for line in Operations.kind == "production" ? Operations.lines : []: HorizontalLayout {
+                        spacing: Theme.spacing-s;
+                        ColumnCell {
+                            horizontal-stretch: 3;
+                            text: line.description;
+                        }
+                        ColumnCell {
+                            horizontal-stretch: 2;
+                            text: Messages.label-text("production_" + line.role);
+                        }
+                        ColumnCell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: line.quantity;
+                        }
+                        ColumnCell {
+                            horizontal-stretch: 2;
+                            number: true;
+                            text: line.cost;
+                        }
+                    }
+
+                    if Operations.lines.length > 0 && Operations.kind != "production": HorizontalLayout {
                         spacing: Theme.spacing-s;
                         Cell {
                             horizontal-stretch: 3;
@@ -353,7 +410,7 @@ export component OperationScreen inherits VerticalLayout {
                             color: Theme.text-muted;
                         }
                     }
-                    for line in Operations.lines: HorizontalLayout {
+                    for line in Operations.kind == "production" ? [] : Operations.lines: HorizontalLayout {
                         spacing: Theme.spacing-s;
                         Cell {
                             horizontal-stretch: 3;

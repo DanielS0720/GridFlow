@@ -688,6 +688,7 @@ fn order_rules_flagged_before_posting() {
             typed(&products[EGG], "", "pza"),
             typed(&products[BUTTER], "1", "g"),
         ],
+        corrected: false,
     };
     assert_eq!(
         found(&form.check(&products)),
@@ -799,6 +800,7 @@ async fn short_flour_lands_on_its_line() {
             ProductionInputForm::default(),
             typed(&products[FLOUR], "26", "kg"),
         ],
+        corrected: false,
     };
     let errors = refused_order(client, &form).await;
     assert_eq!(errors.get("inputs[2].quantity"), Some("insufficient_stock"));
@@ -853,6 +855,7 @@ async fn posted_order_takes_its_place_in_the_list() {
         quantity: "1".into(),
         memo: String::new(),
         inputs: vec![typed(&products[EGG], "3", "pza")],
+        corrected: false,
     };
     let first = post_production(client, &form).await.unwrap();
     form.date = "2026-01-05".into();
