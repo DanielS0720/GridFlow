@@ -270,10 +270,12 @@ docs/{API,DEPLOYMENT,INSTALLING,RELEASING}.md, docs/es/{DESPLIEGUE,INSTALAR}.md
 
 Schema: table `idempotency_keys` (`key` primary key, `user_id`, `request_hash`, `operation_id` unique, `warnings`), all `NOT NULL`, with foreign keys; `operations.kind` accepts `cost_correction` (SQLite rebuilds the table as 0012 does, keeping the `rowid` order); `cost_adjustments.amount` becomes `CHECK (amount <> 0)` (SQLite rebuilds it with its three indexes). `TABLES` gains `idempotency_keys` after `operations`.
 
-- [ ] **Step 1: Write the failing tests:** contract `claimed_key_is_found_after_commit`, `rolled_back_key_is_free`, `negative_cost_adjustment_round_trips`, `zero_cost_adjustment_is_invalid`; PostgreSQL `second_claim_waits_for_the_first`; `upgrade_from_schema_12_keeps_every_row_and_report` with a committed schema-12 fixture (the method of Phase 5 Task 8: rows equal, `PRAGMA foreign_key_check` empty, stored report JSON byte-identical); the SQLite → PostgreSQL move copies a database with both new kinds of row.
-- [ ] **Step 2:** Run `cargo test -p gridflow-store-sqlite -p gridflow-store-postgres`. Expected: FAIL.
-- [ ] **Step 3:** Implement. **Step 4:** pass; `bash scripts/sqlx-check.sh` clean.
-- [ ] **Step 5:** Commit `feat(store): idempotency keys and cost correction schema`.
+- [x] **Step 1: Write the failing tests:** contract `claimed_key_is_found_after_commit`, `rolled_back_key_is_free`, `negative_cost_adjustment_round_trips`, `zero_cost_adjustment_is_invalid`; PostgreSQL `second_claim_waits_for_the_first`; `upgrade_from_schema_12_keeps_every_row_and_report` with a committed schema-12 fixture (the method of Phase 5 Task 8: rows equal, `PRAGMA foreign_key_check` empty, stored report JSON byte-identical); the SQLite → PostgreSQL move copies a database with both new kinds of row.
+- [x] **Step 2:** Run `cargo test -p gridflow-store-sqlite -p gridflow-store-postgres`. Expected: FAIL.
+- [x] **Step 3:** Implement. **Step 4:** pass; `bash scripts/sqlx-check.sh` clean.
+- [x] **Step 5:** Commit `feat(store): idempotency keys and cost correction schema`.
+
+**As built:** a consumption cancelled on its own date does not count for `layer_last_moved`, as in `later_consumptions` (#131). Until Task 5, `cancel` refuses a `cost_correction` as `not_cancellable`; nothing can record one yet. `upgrade_from_schema_12_keeps_every_row_and_report` is in `crates/api/tests/migrate.rs`, because the reports come from the API; the whole-schema comparison stays in `upgrade_from_11_keeps_every_row`.
 
 ---
 

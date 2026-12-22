@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.id, MAX(o.op_date) AS \"raised_on!\"\n         FROM inventory_layers l\n         JOIN cost_adjustments a ON a.layer_id = l.id\n         JOIN operations o ON o.id = a.operation_id\n         WHERE l.product_id = $1 AND l.active AND l.qty_remaining > 0\n               AND a.amount < 0 AND o.status = 'active'\n         GROUP BY l.id ORDER BY l.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "inventory_layers",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "raised_on!",
+        "type_info": "Date",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "d95b5ed2484bd58fcd1d890491fcb6f250bbb6bbbc2373f696e73cbc793268c0"
+}

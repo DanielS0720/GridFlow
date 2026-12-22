@@ -180,6 +180,7 @@ pub fn operation_kind_label(kind: OperationKind) -> Label {
         OperationKind::Depreciation => Label::Depreciation,
         OperationKind::Cancellation => Label::OpCancellation,
         OperationKind::Production => Label::OpProduction,
+        OperationKind::CostCorrection => Label::OpCostCorrection,
     }
 }
 

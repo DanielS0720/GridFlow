@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT MAX(CASE o.status WHEN 'active' THEN o.op_date ELSE back.op_date END)\n         FROM inventory_consumptions c JOIN operations o ON o.id = c.operation_id\n         LEFT JOIN operations back ON back.cancels_id = o.id\n         WHERE c.layer_id = $1 AND (o.status = 'active' OR back.op_date > o.op_date)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "max",
+        "type_info": "Date",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3df423cb5ac7735ffda86b0291de8a8a0b9184ecd698a65e3327c4ae677267b8"
+}

@@ -1,12 +1,16 @@
 use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, Utc};
 use futures::FutureExt;
 use gridflow_core::{
     AccountRef, Currency, IsrBasis, IsrConfig, JournalEntry, JournalLine, SystemAccount, TaxRegime,
 };
-use gridflow_store::{AdjustmentKind, BusinessSettings, NewUser, Role, Store, StoreError};
+use gridflow_store::{
+    AdjustmentKind, BusinessSettings, IdempotencyRecord, NewUser, Operation, OperationKind,
+    OperationStatus, Role, Store, StoreError,
+};
 use gridflow_store_postgres::PgStore;
 use sqlx::migrate::Migrator;
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
@@ -645,7 +649,7 @@ async fn migration_7_gives_a_populated_database_a_profile_and_default_report_set
         let store = PgStore::connect(&url)
             .await
             .expect("connect to the test database");
-        assert_eq!(store.schema_version().await, Ok(12));
+        assert_eq!(store.schema_version().await, Ok(13));
         let settings = store.settings().await.expect("settings");
         assert_eq!(settings.business_name, "Old Acme");
         assert_eq!(settings.serial_threshold, Some(777));
@@ -1040,7 +1044,7 @@ async fn migration_8_backfills_adjustment_kind() {
         let store = PgStore::connect(&url)
             .await
             .expect("connect to the test database");
-        assert_eq!(store.schema_version().await, Ok(12));
+        assert_eq!(store.schema_version().await, Ok(13));
         assert_eq!(backfilled_kinds(&store).await, expected_backfill());
     })
     .await;
@@ -1354,7 +1358,7 @@ async fn migration_9_backfills_open_item_original_base() {
         let store = PgStore::connect(&url)
             .await
             .expect("connect to the test database");
-        assert_eq!(store.schema_version().await, Ok(12));
+        assert_eq!(store.schema_version().await, Ok(13));
         assert_backfilled_open_items(&store).await;
     })
     .await;
@@ -1372,7 +1376,7 @@ async fn migration_10_lets_stock_lookups_by_layer_and_serial_item_use_an_index()
         let store = PgStore::connect(&url)
             .await
             .expect("connect to the test database");
-        assert_eq!(store.schema_version().await, Ok(12));
+        assert_eq!(store.schema_version().await, Ok(13));
         drop(store);
         let mut conn = PgConnection::connect(&url).await.expect("connect");
         sqlx::raw_sql("SET enable_seqscan = off")
@@ -1391,6 +1395,123 @@ async fn migration_10_lets_stock_lookups_by_layer_and_serial_item_use_an_index()
             );
         }
         conn.close().await.expect("close the connection");
+    })
+    .await;
+}
+
+async fn advisory_waiters(conn: &mut PgConnection) -> i64 {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pg_locks
+         WHERE locktype = 'advisory' AND NOT granted
+               AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+    )
+    .fetch_one(conn)
+    .await
+    .expect("read pg_locks")
+}
+
+#[tokio::test]
+async fn second_claim_waits_for_the_first() {
+    with_database(|url| async move {
+        let store = Arc::new(
+            PgStore::connect(&url)
+                .await
+                .expect("connect to the test database"),
+        );
+        let mxn = Currency::parse("MXN").unwrap();
+        let owner = store
+            .initialize(
+                BusinessSettings::new("Acme".to_owned(), mxn),
+                NewUser {
+                    username: "owner".to_owned(),
+                    display_name: "Owner".to_owned(),
+                    password_hash: "hash".to_owned(),
+                    role: Role::Owner,
+                },
+                Vec::new(),
+            )
+            .await
+            .expect("initialize");
+        let on = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let line = |account, debit, credit| JournalLine {
+            account: AccountRef::System(account),
+            debit,
+            credit,
+            category_id: None,
+        };
+        let entry = JournalEntry::new(
+            on,
+            "sale".to_owned(),
+            vec![
+                line(SystemAccount::Inventory, 100, 0),
+                line(SystemAccount::Revenue, 0, 100),
+            ],
+        )
+        .unwrap();
+        let operation = Operation {
+            id: Uuid::now_v7(),
+            kind: OperationKind::Sale,
+            date: on,
+            contact_id: None,
+            currency: mxn,
+            rate: None,
+            memo: String::new(),
+            status: OperationStatus::Active,
+            related_id: None,
+            cancels_id: None,
+            journal_entry_id: entry.id,
+            created_by: owner.id,
+            created_at: Utc::now(),
+        };
+        let record = IdempotencyRecord {
+            key: Uuid::now_v7(),
+            user_id: owner.id,
+            request_hash: [7; 32],
+            operation_id: operation.id,
+            warnings_json: "[]".to_owned(),
+        };
+
+        let mut first = store.begin().await.expect("begin");
+        assert_eq!(first.claim_idempotency_key(record.key).await, Ok(None));
+        let mut unrelated = store.begin().await.expect("begin");
+        assert_eq!(
+            unrelated.claim_idempotency_key(Uuid::now_v7()).await,
+            Ok(None)
+        );
+        drop(unrelated);
+        let second = tokio::spawn({
+            let store = Arc::clone(&store);
+            let key = record.key;
+            async move {
+                let mut tx = store.begin().await.expect("begin");
+                tx.claim_idempotency_key(key).await
+            }
+        });
+        let mut watcher = PgConnection::connect(&url).await.expect("connect");
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while advisory_waiters(&mut watcher).await == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the second claim waits");
+        first
+            .post_journal_entry(&entry)
+            .await
+            .expect("post_journal_entry");
+        first
+            .insert_operation(&operation)
+            .await
+            .expect("insert_operation");
+        first
+            .insert_idempotency_record(&record)
+            .await
+            .expect("insert_idempotency_record");
+        assert!(!second.is_finished());
+        first.commit().await.expect("commit");
+
+        assert_eq!(second.await.expect("second claim"), Ok(Some(record)));
+        watcher.close().await.expect("close the connection");
     })
     .await;
 }

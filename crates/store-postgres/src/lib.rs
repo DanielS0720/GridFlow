@@ -1,6 +1,7 @@
 #![doc = "PostgreSQL implementation of the GridFlow storage contract."]
 
 mod assets;
+mod idempotency;
 mod inventory;
 mod keys;
 mod operations;

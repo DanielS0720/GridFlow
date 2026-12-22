@@ -676,7 +676,7 @@ async fn recipes_and_production_need_a_writer_to_change() {
 }
 
 #[tokio::test]
-async fn server_on_schema_11_needs_update() {
+async fn server_on_schema_12_needs_update() {
     let app = Router::new().route(
         "/api/v1/health",
         get(|| async {
@@ -684,14 +684,14 @@ async fn server_on_schema_11_needs_update() {
                 "status": "ok",
                 "initialized": true,
                 "version": env!("CARGO_PKG_VERSION"),
-                "schema_version": 11,
+                "schema_version": 12,
             }))
         }),
     );
     let client = fake_backup(app).await;
     let health = client.health().await.unwrap();
-    assert_eq!(health.schema_version, 11);
-    assert_eq!(MIN_SCHEMA_VERSION, 12);
+    assert_eq!(health.schema_version, 12);
+    assert_eq!(MIN_SCHEMA_VERSION, 13);
     assert_eq!(
         check_compatibility(env!("CARGO_PKG_VERSION"), &health),
         Compatibility::UpdateServer {

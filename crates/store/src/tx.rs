@@ -9,6 +9,9 @@
 //! and within each kind by ascending id. SQLite takes the database write lock when the
 //! transaction begins (`BEGIN IMMEDIATE`), so there its lock methods are plain reads.
 //!
+//! An idempotency key ([`StoreTx::claim_idempotency_key`]) comes before all of them: it is the
+//! first thing a transaction that uses one locks.
+//!
 //! One exception to ascending id among operations: a cancellation locks the operation it
 //! cancels first and then that operation's `related_id` (the document a return or discount
 //! reduces, or the purchase of a disposed asset), whatever their ids. This cannot deadlock
@@ -40,9 +43,9 @@ use uuid::Uuid;
 
 use crate::{
     AssetStatus, BusinessSettings, Category, Consumption, Contact, CostAdjustment, FixedAsset,
-    InventoryLayer, LaterConsumption, MoneyAccount, MoneyMovement, OpenItem, Operation,
-    OperationKind, OperationLine, OperationStatus, Product, Recipe, SerialItem, SerialMovement,
-    SerialStatus, SettlementRow, StoreError,
+    IdempotencyRecord, InventoryLayer, LaterConsumption, MoneyAccount, MoneyMovement, OpenItem,
+    Operation, OperationKind, OperationLine, OperationStatus, Product, Recipe, SerialItem,
+    SerialMovement, SerialStatus, SettlementRow, StoreError,
 };
 
 /// An open write transaction, from [`Store::begin`](crate::Store::begin).
@@ -53,6 +56,28 @@ use crate::{
 pub trait StoreTx: Send {
     /// Makes every write of this transaction durable and visible, and ends it.
     async fn commit(self: Box<Self>) -> Result<(), StoreError>;
+
+    /// The record stored under an idempotency key, or `None` if the key is free. This
+    /// transaction then holds the key until it ends.
+    ///
+    /// Call it before any lock method: two requests with the same key must meet here and nowhere
+    /// else. On PostgreSQL it takes a transaction-level advisory lock on the key before reading,
+    /// so a second transaction with the same key waits for the first to end, and then sees the
+    /// record it committed or, if it rolled back, a free key. On SQLite the write lock already
+    /// does that.
+    async fn claim_idempotency_key(
+        &mut self,
+        key: Uuid,
+    ) -> Result<Option<IdempotencyRecord>, StoreError>;
+
+    /// Stores the record of a key claimed in this transaction with
+    /// [`StoreTx::claim_idempotency_key`], for an operation already inserted. A key or an
+    /// operation that already has a record, or an unknown user or operation, fails with
+    /// [`StoreError::Backend`].
+    async fn insert_idempotency_record(
+        &mut self,
+        record: &IdempotencyRecord,
+    ) -> Result<(), StoreError>;
 
     /// The settings, for an operation about to post on some date.
     ///
@@ -330,6 +355,26 @@ pub trait StoreTx: Send {
         date: NaiveDate,
     ) -> Result<Vec<LaterConsumption>, StoreError>;
 
+    /// The latest date on which a consumption of the layer took effect or was undone: the date of
+    /// each active operation that took from it, and the date of the cancellation of each cancelled
+    /// one. A consumption cancelled on its own date never counted and is left out, as in
+    /// [`StoreTx::later_consumptions`]. `None` if nothing else moved the layer, or if there is no
+    /// such layer.
+    ///
+    /// A plain read: the caller holds the lock of the layer's product, as for
+    /// [`StoreTx::open_layers`].
+    async fn layer_last_moved(&mut self, layer_id: Uuid) -> Result<Option<NaiveDate>, StoreError>;
+
+    /// The open layers of `product_id` (active, with something remaining) whose cost an operation
+    /// that is still active raised, by ascending layer id, each with the date of the latest of
+    /// those operations. Only negative cost adjustments raise a cost.
+    ///
+    /// A plain read: the caller holds the product's lock, as for [`StoreTx::open_layers`].
+    async fn layers_raised_on(
+        &mut self,
+        product_id: Uuid,
+    ) -> Result<Vec<(Uuid, NaiveDate)>, StoreError>;
+
     /// The items of `product_id` whose serial is in `serials`, in the order of `serials`: for each
     /// serial, the live item (`in_stock` or `sold`) if there is one, else the newest item by id
     /// that is not `cancelled` (one that was `returned` to the supplier or `written_off`). Unknown
@@ -399,9 +444,10 @@ pub trait StoreTx: Send {
         operation_id: Uuid,
     ) -> Result<Vec<SerialMovement>, StoreError>;
 
-    /// Writes how much operations already inserted lowered the cost of layers or serial items.
-    /// An `amount` that is not positive fails with [`StoreError::Invalid`]; other constraint
-    /// failures are [`StoreError::Backend`], as for [`StoreTx::insert_layer`].
+    /// Writes how much operations already inserted lowered the cost of layers or serial items, or
+    /// raised it with a negative `amount`. An `amount` of zero fails with
+    /// [`StoreError::Invalid`]; other constraint failures are [`StoreError::Backend`], as for
+    /// [`StoreTx::insert_layer`].
     async fn insert_cost_adjustments(&mut self, rows: &[CostAdjustment]) -> Result<(), StoreError>;
 
     /// The cost adjustments an operation made, by target: layers first, then serial items, each

@@ -587,6 +587,8 @@ keyed_enum! {
         Cancellation => "cancellation",
         /// Raw materials turned into a finished good (spec §7.6).
         Production => "production",
+        /// A new cost for what is left of an opening's goods (spec §18, point 51).
+        CostCorrection => "cost_correction",
     }
 }
 
@@ -860,21 +862,38 @@ pub struct SerialMovement {
     pub cost: i64,
 }
 
-/// What an operation lowered the cost of: a layer or a serial-tracked unit.
+/// What an operation changed the cost of: a layer or a serial-tracked unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum CostTarget {
     Layer(Uuid),
     SerialItem(Uuid),
 }
 
-/// How much an operation, such as a purchase discount on goods still in stock, lowered the cost
-/// of a layer or a serial item, so that cancelling it can add exactly that back.
+/// How much an operation lowered the cost of a layer or a serial item (a purchase discount on
+/// goods still in stock) or raised it (a cost correction), so that cancelling it can undo exactly
+/// that.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CostAdjustment {
     pub operation_id: Uuid,
     pub target: CostTarget,
-    /// What came off the cost, in minor units of the base currency. Positive.
+    /// What came off the cost, in minor units of the base currency. Negative when the cost went
+    /// up; never zero.
     pub amount: i64,
+}
+
+/// An operation recorded with an idempotency key (spec §18, point 50): the same request sent again
+/// with that key gets this operation back instead of recording another.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdempotencyRecord {
+    /// What the client sent. Each key names one operation, and each operation has at most one key.
+    pub key: Uuid,
+    /// Who recorded the operation.
+    pub user_id: Uuid,
+    /// The SHA-256 of the request, to tell a retry from another request with the same key.
+    pub request_hash: [u8; 32],
+    pub operation_id: Uuid,
+    /// The warnings the operation was answered with, as JSON. The store does not read it.
+    pub warnings_json: String,
 }
 
 keyed_enum! {
@@ -1144,6 +1163,7 @@ mod tests {
                 "depreciation",
                 "cancellation",
                 "production",
+                "cost_correction",
             ]
         );
     }

@@ -22,9 +22,9 @@ use uuid::Uuid;
 use crate::{
     AdjustmentKind, AssetStatus, BusinessProfile, BusinessSettings, Category, Consumption, Contact,
     ContactKind, CostAdjustment, CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD, Direction, FixedAsset,
-    FixedAssetAt, InventoryLayer, LaterConsumption, Logo, MoneyAccount, MoneyAccountKind,
-    MoneyMovement, MoneyMovementRow, NewCategory, NewContact, NewMoneyAccount, NewProduct,
-    NewRecipe, NewUser, OpenItem, OpenItemAt, OpenItemKind, Operation, OperationDetail,
+    FixedAssetAt, IdempotencyRecord, InventoryLayer, LaterConsumption, Logo, MoneyAccount,
+    MoneyAccountKind, MoneyMovement, MoneyMovementRow, NewCategory, NewContact, NewMoneyAccount,
+    NewProduct, NewRecipe, NewUser, OpenItem, OpenItemAt, OpenItemKind, Operation, OperationDetail,
     OperationFilter, OperationKind, OperationLine, OperationStatus, Product, ProductKind,
     ProductionRole, REVERSED_ENTRY_NOT_FOUND, Recipe, RecipeLine, ReportLine, ReportReader, Role,
     SerialItem, SerialMovement, SerialStatus, Session, SettlementRow, StockRow, Store, StoreError,
@@ -50,7 +50,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     }
 
     run_check!(fresh_store_is_empty);
-    run_check!(schema_version_is_12);
+    run_check!(schema_version_is_13);
     run_check!(initialize_once);
     run_check!(usernames_are_normalized);
     run_check!(last_owner_guard);
@@ -103,6 +103,10 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(layer_costs_can_be_lowered);
     run_check!(layers_read_by_id);
     run_check!(cost_adjustments_round_trip);
+    run_check!(negative_cost_adjustment_round_trips);
+    run_check!(zero_cost_adjustment_is_invalid);
+    run_check!(claimed_key_is_found_after_commit);
+    run_check!(rolled_back_key_is_free);
     run_check!(serial_items_unique_per_product);
     run_check!(serial_items_lookup_and_status);
     run_check!(returned_and_written_off_serials_are_free);
@@ -110,6 +114,8 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(serial_stock_dates_follow_the_latest_active_arrival);
     run_check!(serial_stock_dates_count_later_cancellations);
     run_check!(later_consumptions_follow_dates_and_cancellations);
+    run_check!(layer_last_moved_follows_uses_and_cancellations);
+    run_check!(layers_raised_on_follow_active_negative_adjustments);
     run_check!(tx_serial_item_locks_serialize);
     run_check!(stock_sums_layers_and_serials);
     run_check!(stock_layer_cost_overflow_fails_loudly);
@@ -345,7 +351,7 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
     assert_eq!(store.settings().await, Ok(settings), "stored settings");
     assert_eq!(
         store.schema_version().await,
-        Ok(12),
+        Ok(13),
         "schema_version after use"
     );
 
@@ -363,8 +369,8 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
     assert_eq!(hash, "hash-Boss");
 }
 
-async fn schema_version_is_12<S: Store>(store: &S) {
-    assert_eq!(store.schema_version().await, Ok(12));
+async fn schema_version_is_13<S: Store>(store: &S) {
+    assert_eq!(store.schema_version().await, Ok(13));
 }
 
 async fn initialize_once<S: Store>(store: &S) {
@@ -4774,17 +4780,6 @@ async fn cost_adjustments_round_trip<S: Store>(store: &S) {
         adjusted(CostTarget::SerialItem(items[1].id), 20),
     ];
 
-    for amount in [0, -1] {
-        let mut tx = begin(store).await;
-        assert!(
-            matches!(
-                tx.insert_cost_adjustments(&[adjusted(CostTarget::Layer(bolt_layer.id), amount)])
-                    .await,
-                Err(StoreError::Invalid(_))
-            ),
-            "amount {amount}"
-        );
-    }
     let mut tx = begin(store).await;
     tx.insert_cost_adjustments(&rows)
         .await
@@ -4816,6 +4811,180 @@ async fn cost_adjustments_round_trip<S: Store>(store: &S) {
             .await,
         Err(StoreError::Backend(_))
     ));
+}
+
+/// An owner, a product with two layers and a serial-tracked unit, and an active cost correction of
+/// the opening that loaded them.
+struct Corrected {
+    owner: User,
+    product: Product,
+    layers: [InventoryLayer; 2],
+    unit: SerialItem,
+    correction: (JournalEntry, Operation),
+}
+
+impl Corrected {
+    async fn new<S: Store>(store: &S) -> Corrected {
+        let owner = init_owner(store).await;
+        let product = stocked_product(store, "BOLT", false).await;
+        let phones = stocked_product(store, "PHONE", true).await;
+        let on = date(2026, 12, 1);
+        let opening = drafted(&owner, 1, OperationKind::Opening, on);
+        let mut correction = drafted(&owner, 2, OperationKind::CostCorrection, date(2026, 12, 5));
+        correction.1.related_id = Some(opening.1.id);
+        write_operation(store, &opening, &[]).await;
+        write_operation(store, &correction, &[]).await;
+        let layers = [
+            layer(0x10, product.id, opening.1.id, 0, on, 10_000, 5_000),
+            layer(0x20, product.id, opening.1.id, 1, on, 4_000, 3_000),
+        ];
+        commit_layers(store, &layers).await;
+        let unit = serial_item(0x30, phones.id, "SN-1", 100, SerialStatus::InStock);
+        commit_serial_items(store, std::slice::from_ref(&unit)).await;
+        Corrected {
+            owner,
+            product,
+            layers,
+            unit,
+            correction,
+        }
+    }
+
+    fn adjusted(&self, target: CostTarget, amount: i64) -> CostAdjustment {
+        CostAdjustment {
+            operation_id: self.correction.1.id,
+            target,
+            amount,
+        }
+    }
+}
+
+async fn negative_cost_adjustment_round_trips<S: Store>(store: &S) {
+    let books = Corrected::new(store).await;
+    let rows = vec![
+        books.adjusted(CostTarget::Layer(books.layers[0].id), -10_800),
+        books.adjusted(CostTarget::SerialItem(books.unit.id), -1),
+    ];
+    let mut tx = begin(store).await;
+    tx.insert_cost_adjustments(&rows)
+        .await
+        .expect("insert_cost_adjustments");
+    tx.commit().await.expect("commit");
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.cost_adjustments_for_operation(books.correction.1.id)
+            .await,
+        Ok(rows)
+    );
+    let stored = tx
+        .lock_operation(books.correction.1.id)
+        .await
+        .expect("lock_operation");
+    assert_eq!(stored.kind, OperationKind::CostCorrection);
+}
+
+async fn zero_cost_adjustment_is_invalid<S: Store>(store: &S) {
+    let books = Corrected::new(store).await;
+    for target in [
+        CostTarget::Layer(books.layers[0].id),
+        CostTarget::SerialItem(books.unit.id),
+    ] {
+        let mut tx = begin(store).await;
+        assert!(
+            matches!(
+                tx.insert_cost_adjustments(&[books.adjusted(target, 0)])
+                    .await,
+                Err(StoreError::Invalid(_))
+            ),
+            "{target:?}"
+        );
+    }
+}
+
+fn idempotency_record(owner: &User, key: u128, operation_id: Uuid) -> IdempotencyRecord {
+    IdempotencyRecord {
+        key: Uuid::from_u128(key),
+        user_id: owner.id,
+        request_hash: std::array::from_fn(|index| (index * 8) as u8),
+        operation_id,
+        warnings_json: r#"[{"code":"negative_balance","message":"Caja está en -1.00"}]"#.to_owned(),
+    }
+}
+
+async fn claimed_key_is_found_after_commit<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let sale = drafted(&owner, 1, OperationKind::Sale, date(2026, 12, 1));
+    let record = idempotency_record(&owner, 0xA, sale.1.id);
+
+    let mut tx = begin(store).await;
+    assert_eq!(tx.claim_idempotency_key(record.key).await, Ok(None));
+    tx.post_journal_entry(&sale.0)
+        .await
+        .expect("post_journal_entry");
+    tx.insert_operation(&sale.1)
+        .await
+        .expect("insert_operation");
+    tx.insert_idempotency_record(&record)
+        .await
+        .expect("insert_idempotency_record");
+    tx.commit().await.expect("commit");
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.claim_idempotency_key(record.key).await,
+        Ok(Some(record.clone()))
+    );
+    assert_eq!(
+        tx.claim_idempotency_key(Uuid::from_u128(0xB)).await,
+        Ok(None)
+    );
+    drop(tx);
+
+    for (repeated, why) in [
+        (
+            idempotency_record(&owner, 0xA, op_id(1)),
+            "a key is stored once",
+        ),
+        (
+            idempotency_record(&owner, 0xB, op_id(1)),
+            "an operation has one key",
+        ),
+        (
+            idempotency_record(&owner, 0xB, op_id(9)),
+            "the operation must exist",
+        ),
+    ] {
+        let mut tx = begin(store).await;
+        assert!(
+            matches!(
+                tx.insert_idempotency_record(&repeated).await,
+                Err(StoreError::Backend(_))
+            ),
+            "{why}"
+        );
+    }
+}
+
+async fn rolled_back_key_is_free<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let sale = drafted(&owner, 1, OperationKind::Sale, date(2026, 12, 1));
+    write_operation(store, &sale, &[]).await;
+    let record = idempotency_record(&owner, 0xA, sale.1.id);
+
+    let mut tx = begin(store).await;
+    assert_eq!(tx.claim_idempotency_key(record.key).await, Ok(None));
+    tx.insert_idempotency_record(&record)
+        .await
+        .expect("insert_idempotency_record");
+    drop(tx);
+
+    let mut tx = begin(store).await;
+    assert_eq!(tx.claim_idempotency_key(record.key).await, Ok(None));
+    tx.insert_idempotency_record(&record)
+        .await
+        .expect("the key can be used again");
+    tx.commit().await.expect("commit");
 }
 
 async fn layer_writes_are_checked<S: Store>(store: &S) {
@@ -5703,6 +5872,162 @@ async fn later_consumptions_follow_dates_and_cancellations<S: Store>(store: &S) 
             "{on}: {why}"
         );
     }
+}
+
+async fn layer_last_moved_follows_uses_and_cancellations<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let bolts = stocked_product(store, "BOLT", false).await;
+    let on = date(2026, 12, 1);
+    let purchase = drafted(&owner, 1, OperationKind::Purchase, on);
+    let undone = drafted(&owner, 2, OperationKind::Sale, date(2026, 12, 5));
+    let active = drafted(&owner, 3, OperationKind::Sale, date(2026, 12, 6));
+    let same_day = drafted(&owner, 4, OperationKind::Sale, date(2026, 12, 7));
+    for operation in [&purchase, &undone, &active, &same_day] {
+        write_operation(store, operation, &[]).await;
+    }
+    let unused = layer(0x10, bolts.id, purchase.1.id, 0, on, 4_000, 3_000);
+    let used = layer(0x20, bolts.id, purchase.1.id, 1, on, 4_000, 3_000);
+    let emptied = InventoryLayer {
+        qty_remaining: Quantity::ZERO,
+        cost_remaining: 0,
+        ..layer(0x30, bolts.id, purchase.1.id, 2, on, 4_000, 3_000)
+    };
+    let brought_back = layer(0x40, bolts.id, purchase.1.id, 3, on, 4_000, 3_000);
+    let never_left = layer(0x50, bolts.id, purchase.1.id, 4, on, 4_000, 3_000);
+    let layers = [&unused, &used, &emptied, &brought_back, &never_left].map(Clone::clone);
+    commit_layers(store, &layers).await;
+    let mut tx = begin(store).await;
+    tx.insert_consumptions(&[
+        consumption(active.1.id, used.id, 1_000, 500),
+        consumption(same_day.1.id, used.id, 1_000, 500),
+        consumption(active.1.id, emptied.id, 4_000, 3_000),
+        consumption(undone.1.id, brought_back.id, 1_000, 500),
+        consumption(active.1.id, brought_back.id, 1_000, 500),
+        consumption(same_day.1.id, never_left.id, 1_000, 500),
+    ])
+    .await
+    .expect("insert_consumptions");
+    tx.commit().await.expect("commit");
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.layer_last_moved(used.id).await,
+        Ok(Some(date(2026, 12, 7))),
+        "the latest use while none is cancelled"
+    );
+    drop(tx);
+    for (n, cancelled, on) in [
+        (11, &undone, date(2027, 1, 20)),
+        (12, &same_day, date(2026, 12, 7)),
+    ] {
+        let tx = cancelling(store, &owner, n, cancelled, on).await;
+        tx.commit().await.expect("commit");
+    }
+
+    let mut tx = begin(store).await;
+    for (layer, expected, why) in [
+        (unused.id, None, "nothing took from it"),
+        (
+            used.id,
+            Some(date(2026, 12, 6)),
+            "a use cancelled on its own day never counted",
+        ),
+        (emptied.id, Some(date(2026, 12, 6)), "a used-up layer"),
+        (
+            brought_back.id,
+            Some(date(2027, 1, 20)),
+            "the day a later cancellation brought goods back",
+        ),
+        (never_left.id, None, "only a use cancelled on its own day"),
+        (Uuid::from_u128(0x6057), None, "an unknown layer"),
+    ] {
+        assert_eq!(tx.layer_last_moved(layer).await, Ok(expected), "{why}");
+    }
+}
+
+async fn layers_raised_on_follow_active_negative_adjustments<S: Store>(store: &S) {
+    let books = Corrected::new(store).await;
+    let [first, second] = &books.layers;
+    let on = first.date;
+    let opening = first.operation_id;
+    let emptied = InventoryLayer {
+        qty_remaining: Quantity::ZERO,
+        cost_remaining: 0,
+        ..layer(0x40, books.product.id, opening, 2, on, 4_000, 3_000)
+    };
+    let retired = InventoryLayer {
+        active: false,
+        ..layer(0x50, books.product.id, opening, 3, on, 4_000, 3_000)
+    };
+    let lowered = layer(0x60, books.product.id, opening, 4, on, 4_000, 3_000);
+    let nuts = stocked_product(store, "NUT", false).await;
+    let other = layer(0x70, nuts.id, opening, 5, on, 4_000, 3_000);
+    let more = [&emptied, &retired, &lowered, &other].map(Clone::clone);
+    commit_layers(store, &more).await;
+    let later = drafted(
+        &books.owner,
+        3,
+        OperationKind::CostCorrection,
+        date(2026, 12, 9),
+    );
+    let undone = drafted(
+        &books.owner,
+        4,
+        OperationKind::CostCorrection,
+        date(2026, 12, 12),
+    );
+    write_operation(store, &later, &[]).await;
+    write_operation(store, &undone, &[]).await;
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.layers_raised_on(books.product.id).await,
+        Ok(Vec::new()),
+        "no adjustments yet"
+    );
+    let by =
+        |operation: &(JournalEntry, Operation), layer: &InventoryLayer, amount| CostAdjustment {
+            operation_id: operation.1.id,
+            target: CostTarget::Layer(layer.id),
+            amount,
+        };
+    tx.insert_cost_adjustments(&[
+        by(&books.correction, second, -100),
+        by(&books.correction, first, -100),
+        by(&later, first, -100),
+        by(&undone, first, -100),
+        by(&undone, second, 50),
+        by(&later, &emptied, -100),
+        by(&later, &retired, -100),
+        by(&later, &lowered, 100),
+        by(&later, &other, -100),
+        books.adjusted(CostTarget::SerialItem(books.unit.id), -100),
+    ])
+    .await
+    .expect("insert_cost_adjustments");
+    tx.commit().await.expect("commit");
+
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.layers_raised_on(books.product.id).await,
+        Ok(vec![
+            (first.id, date(2026, 12, 12)),
+            (second.id, date(2026, 12, 5)),
+        ]),
+        "open layers of the product by id, each with its latest rise; a lower cost does not count"
+    );
+    drop(tx);
+    let tx = cancelling(store, &books.owner, 11, &undone, date(2027, 1, 20)).await;
+    tx.commit().await.expect("commit");
+    let mut tx = begin(store).await;
+    assert_eq!(
+        tx.layers_raised_on(books.product.id).await,
+        Ok(vec![
+            (first.id, date(2026, 12, 9)),
+            (second.id, date(2026, 12, 5)),
+        ]),
+        "a cancelled correction does not count"
+    );
 }
 
 async fn tx_serial_item_locks_serialize<S: Store>(store: &S) {

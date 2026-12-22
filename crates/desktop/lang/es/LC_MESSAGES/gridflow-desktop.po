@@ -1575,6 +1575,9 @@ msgstr "Cancelación"
 msgid "Production"
 msgstr "Producción"
 
+msgid "Cost correction"
+msgstr "Corrección de costo"
+
 msgid "Inventory"
 msgstr "Inventario"
 
