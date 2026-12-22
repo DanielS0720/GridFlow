@@ -192,6 +192,9 @@ export global Messages {
         if code == "remote_incompatible" {
             return @tr("That server runs GridFlow {}, which cannot work with this version of the app. Update the older one, then try again.", fallback);
         }
+        if code == "recipe_not_saved" {
+            return @tr("The recipe was not saved. Fix what is marked in red above.");
+        }
         if code == "not_posted" {
             return @tr("The document you left was not recorded: it had errors. Open its screen again to fix them.");
         }

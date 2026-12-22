@@ -104,6 +104,16 @@ fn pick_next(app: &AppWindow, label: &str) {
     }
 }
 
+fn leave_while_busy(app: &AppWindow) {
+    assert!(app.get_busy());
+    press(app, "Sales");
+    wait_until(app, |app| !app.get_busy());
+}
+
+fn enabled(app: &AppWindow, role: AccessibleRole, label: &str) -> bool {
+    find(app, role, label).accessible_enabled().unwrap()
+}
+
 #[test]
 fn write_change_and_delete_a_recipe() {
     on_ui_thread(|| {
@@ -117,7 +127,7 @@ fn write_change_and_delete_a_recipe() {
         assert_eq!(recipes.get_missing(), "both");
         assert!(visible_text(
             &app,
-            "To write your first recipe, open Products in the menu and add what you make (kind “Finished good”) and the ingredients you use (kind “Raw material”)."
+            "To write your first recipe, open Products in the menu and add what you make (kind “Finished good”) and the ingredients you use (kind “Raw material”, or “Finished good” if you also make them)."
         ));
         for (name, kind, unit) in [
             ("Pastel", ProductKind::FinishedGood, "pza"),
@@ -167,6 +177,10 @@ fn write_change_and_delete_a_recipe() {
             recipes.get_lines().row_data(1).unwrap().unit_error,
             "inexact_unit"
         );
+        assert!(visible_text(
+            &app,
+            "The recipe was not saved. Fix what is marked in red above."
+        ));
         fill(&app, "Quantity, line 2", "500");
         assert_eq!(recipes.get_lines().row_data(1).unwrap().unit_error, "");
         press(&app, "Español");
@@ -174,10 +188,27 @@ fn write_change_and_delete_a_recipe() {
         assert_eq!(chosen(&app, "Unidad, línea 2"), "g");
         press(&app, "English");
         press(&app, "Save recipe");
-        wait_until(&app, |app| {
-            !app.get_busy() && app.global::<Recipes>().get_rows().row_count() == 1
-        });
+        leave_while_busy(&app);
         assert!(!recipes.get_form_open());
+        assert_eq!(recipes.get_rows().row_count(), 1);
+        recipes.invoke_select(0);
+        recipes.invoke_open_recipe();
+        assert_eq!(recipes.get_yield_quantity(), "2");
+        recipes.set_yield_quantity("3".into());
+        recipes.invoke_save();
+        wait_until(&app, |app| !app.get_busy());
+        recipes.invoke_select(0);
+        recipes.invoke_open_recipe();
+        assert_eq!(recipes.get_yield_quantity(), "3");
+        recipes.invoke_close_form();
+        assert!(!recipes.get_row_selected());
+        recipes.invoke_open_recipe();
+        assert!(!recipes.get_form_open());
+        press(&app, "Production");
+        let epoch = recipes.get_selection_epoch();
+        wait_until(&app, move |app| {
+            app.global::<Recipes>().get_selection_epoch() != epoch
+        });
         in_view(&app, "Edit recipe");
         in_view(&app, "Delete recipe");
 
@@ -188,19 +219,26 @@ fn write_change_and_delete_a_recipe() {
         press(&app, "See recipe");
         assert_eq!(chosen(&app, "Ingredient, line 1"), "Harina");
         assert_eq!(chosen(&app, "Unit, line 1"), "g");
+        for label in ["Finished good", "Ingredient, line 1", "Unit, line 1"] {
+            assert!(!enabled(&app, AccessibleRole::Combobox, label), "{label}");
+        }
+        for label in ["How much it yields, in pza", "Notes", "Quantity, line 1"] {
+            assert!(!enabled(&app, AccessibleRole::TextInput, label), "{label}");
+        }
         assert!(!has(&app, AccessibleRole::Button, "Save recipe"));
         assert!(!has(&app, AccessibleRole::Button, "Remove line 1"));
         press(&app, "Back to the recipes");
         app.set_can_write(true);
+        assert!(!enabled(&app, AccessibleRole::Button, "Delete recipe"));
+        recipes.invoke_select(0);
 
         press(&app, "Delete recipe");
         in_view(&app, "Yes, delete it");
         press(&app, "Keep the recipe");
         press(&app, "Delete recipe");
         press(&app, "Yes, delete it");
-        wait_until(&app, |app| {
-            !app.get_busy() && app.global::<Recipes>().get_rows().row_count() == 0
-        });
+        leave_while_busy(&app);
+        assert_eq!(recipes.get_rows().row_count(), 0);
 
         controller.shutdown();
     });

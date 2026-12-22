@@ -7,8 +7,8 @@ use gridflow_desktop::controller::catalogs::{ProductForm, create_product, update
 use gridflow_desktop::controller::documents::PostError;
 use gridflow_desktop::controller::my_account::local_time;
 use gridflow_desktop::controller::production::{
-    RecipeForm, RecipeLineForm, missing_products, recipe_inputs, recipe_outputs, recipe_rows,
-    remove_recipe, save_recipe, unit_options,
+    RecipeForm, RecipeLineForm, create_recipe, keep_saved, missing_products, recipe_inputs,
+    recipe_outputs, recipe_rows, remove_recipe, save_recipe, unit_options,
 };
 use gridflow_desktop::controller::startup::{Backend, FormErrors, SetupForm, connect, setup};
 use gridflow_desktop::controller::{Screen, can_write, screens_for};
@@ -155,14 +155,22 @@ async fn create_and_edit_recipe() {
     let mut form = vanilla(&products);
     form.lines.insert(1, RecipeLineForm::default());
 
-    let created: RecipeDto = save_recipe(client, &form, &products).await.unwrap();
+    let created: RecipeDto = create_recipe(client, &form, &products).await.unwrap();
     assert_eq!(created.notes, "Hornear 40 min a 180 °C");
     assert_eq!(created.lines.len(), 5);
     assert_eq!(created.lines[0].stock_quantity.to_string(), "0.5");
     assert_eq!(created.lines[3].stock_quantity.to_string(), "250");
+    let mut again = form.clone();
+    again.yield_quantity = "9".into();
+    match create_recipe(client, &again, &products).await {
+        Err(PostError::Invalid(errors)) => {
+            assert_eq!(found(&errors), [("product", "recipe_exists")]);
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
     assert_eq!(
-        found(&form.check_new(&client.recipes().await.unwrap().recipes)),
-        [("product", "recipe_exists")]
+        recipe_rows(&client.recipes().await.unwrap())[0].yields,
+        "2 pza"
     );
 
     let mut form = RecipeForm::from_dto(&created);
@@ -290,9 +298,45 @@ fn pickers_offer_what_the_api_accepts() {
     assert_eq!(unit_options(" charola "), ["charola"]);
 
     assert_eq!(missing_products(&products), "");
-    assert_eq!(missing_products(&products[..1]), "raw_material");
+    assert_eq!(missing_products(&products[..1]), "ingredient");
+    let made = [
+        product("Betún", ProductKind::FinishedGood, "kg"),
+        product("Pastel", ProductKind::FinishedGood, "pza"),
+    ];
+    assert_eq!(missing_products(&made), "");
     assert_eq!(missing_products(&products[1..4]), "finished_good");
     assert_eq!(missing_products(&products[9..]), "both");
+}
+
+#[test]
+fn saved_recipe_takes_its_place_in_the_list() {
+    let recipe = |id: u128, name: &str, quantity: i64| RecipeDto {
+        product_id: Uuid::from_u128(id),
+        name: name.into(),
+        unit: "pza".into(),
+        yield_quantity: Quantity::from_milli(quantity),
+        notes: String::new(),
+        lines: Vec::new(),
+        updated_at: chrono::DateTime::UNIX_EPOCH,
+        updated_by: Uuid::nil(),
+    };
+    let mut recipes = vec![recipe(1, "Betún", 1000), recipe(2, "Pastel", 1000)];
+    keep_saved(&mut recipes, recipe(1, "Betún", 2000));
+    keep_saved(&mut recipes, recipe(3, "galleta", 3000));
+    keep_saved(&mut recipes, recipe(4, "Rosca", 4000));
+    let listed: Vec<(&str, i64)> = recipes
+        .iter()
+        .map(|recipe| (recipe.name.as_str(), recipe.yield_quantity.milli()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("Betún", 2000),
+            ("galleta", 3000),
+            ("Pastel", 1000),
+            ("Rosca", 4000)
+        ]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

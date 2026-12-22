@@ -129,19 +129,6 @@ impl RecipeForm {
             _ => Err(errors),
         }
     }
-
-    /// A new recipe for a product that has one in `recipes` is refused: saving it would replace
-    /// that one without a word.
-    pub fn check_new(&self, recipes: &[RecipeDto]) -> FormErrors {
-        let mut errors = FormErrors::default();
-        if recipes
-            .iter()
-            .any(|recipe| Some(recipe.product_id) == self.product_id)
-        {
-            errors.add("product", "recipe_exists");
-        }
-        errors
-    }
 }
 
 /// The active product `id` names in `products`, or its error under `key`.
@@ -254,22 +241,19 @@ pub fn unit_options(unit: &str) -> Vec<String> {
     }
 }
 
-/// What the business has to add before it can write a recipe: `finished_good`, `raw_material`,
-/// `both`, or empty when nothing is missing.
+/// What the business has to add before it can write a recipe, which takes a finished good and
+/// another product to make it of: `finished_good`, `ingredient`, `both`, or empty when nothing
+/// is missing.
 pub fn missing_products(products: &[ProductDto]) -> &'static str {
-    let has = |kind: ProductKind| {
-        products
-            .iter()
-            .any(|product| product.active && !product.serial_tracked && product.kind == kind)
-    };
+    // Whatever can be made can also be used, but not in its own recipe.
     match (
-        has(ProductKind::FinishedGood),
-        has(ProductKind::RawMaterial),
+        recipe_outputs(products, None).len(),
+        recipe_inputs(products, &[]).len(),
     ) {
-        (true, true) => "",
-        (false, true) => "finished_good",
-        (true, false) => "raw_material",
-        (false, false) => "both",
+        (0, 0) => "both",
+        (0, _) => "finished_good",
+        (_, 1) => "ingredient",
+        _ => "",
     }
 }
 
@@ -299,6 +283,42 @@ pub fn recipe_rows(response: &RecipesResponse) -> Vec<RecipeRow> {
             updated_at: local_time(recipe.updated_at),
         })
         .collect()
+}
+
+/// Puts `saved` among `recipes`: in the place of the recipe its product had, or where its name
+/// goes. The next load brings the API's own order.
+pub fn keep_saved(recipes: &mut Vec<RecipeDto>, saved: RecipeDto) {
+    if let Some(recipe) = recipes
+        .iter_mut()
+        .find(|recipe| recipe.product_id == saved.product_id)
+    {
+        *recipe = saved;
+        return;
+    }
+    let name = saved.name.to_lowercase();
+    let place = recipes
+        .iter()
+        .position(|recipe| recipe.name.to_lowercase() > name)
+        .unwrap_or(recipes.len());
+    recipes.insert(place, saved);
+}
+
+/// Checks and saves `form` as the first recipe of its product. When the server already has one,
+/// nothing is saved: the `PUT` would replace it without a word. A recipe another user saves
+/// between the question and the `PUT` is still replaced; the API has no way to refuse that.
+pub async fn create_recipe(
+    client: &ApiClient,
+    form: &RecipeForm,
+    products: &[ProductDto],
+) -> Result<RecipeDto, PostError> {
+    let (product_id, _) = form.to_request(products).map_err(PostError::Invalid)?;
+    let existing = client.recipe(product_id).await.map_err(PostError::Failed)?;
+    if existing.is_some() {
+        let mut errors = FormErrors::default();
+        errors.add("product", "recipe_exists");
+        return Err(PostError::Invalid(errors));
+    }
+    save_recipe(client, form, products).await
 }
 
 /// Checks and saves `form`, replacing any recipe its product has.
@@ -358,6 +378,8 @@ pub(super) struct ProductionData {
     generation: u64,
 }
 
+/// The errors of the header and the message of the footer. Errors on fields only still show a
+/// message there, because the field may be scrolled out of view.
 fn recipe_errors(errors: &FormErrors) -> RecipeErrors {
     let get = |field: &str| errors.get(field).unwrap_or_default().into();
     RecipeErrors {
@@ -365,7 +387,11 @@ fn recipe_errors(errors: &FormErrors) -> RecipeErrors {
         yield_quantity: get("yield_quantity"),
         notes: get("notes"),
         lines: get("lines"),
-        form: get("form"),
+        form: match errors.get("form") {
+            Some(code) => code.into(),
+            None if errors.is_empty() => "".into(),
+            None => "recipe_not_saved".into(),
+        },
         form_detail: get("form_detail"),
     }
 }
@@ -433,6 +459,10 @@ impl Controller {
         recipes.on_add_line(move || this.add_recipe_line());
         let this = self.clone();
         recipes.on_remove_line(move |row| this.remove_recipe_line(row));
+        let this = self.clone();
+        recipes.on_close_form(move || {
+            this.with_window(|app| this.close_recipe_form(app));
+        });
         let this = self.clone();
         recipes.on_save(move || this.save_recipe_form());
         let this = self.clone();
@@ -660,6 +690,14 @@ impl Controller {
         }
     }
 
+    /// Goes back to the list, which opens with no row highlighted.
+    fn close_recipe_form(&self, app: &AppWindow) {
+        self.lock().production.selected = None;
+        let recipes = app.global::<Recipes>();
+        recipes.set_form_open(false);
+        clear_selection(&recipes);
+    }
+
     fn new_recipe(&self) {
         let Some(app) = self.window.upgrade() else {
             return;
@@ -814,8 +852,10 @@ impl Controller {
     }
 
     /// Saves the recipe on the form. `busy` is set before anything is sent and checked first, so
-    /// a second click sends nothing. Once saved, the form closes and the list is reloaded. After
-    /// a refusal the products are reloaded too: something changed on the server.
+    /// a second click sends nothing. Once saved, the form closes and the list shows what the
+    /// server saved at once, so the recipe never opens with its old values, whatever becomes of
+    /// the reload that follows. The list is also reloaded after a refusal of the server, which
+    /// knows something the app does not, and after a failure, which may have come after the save.
     fn save_recipe_form(&self) {
         let Some(app) = self.window.upgrade() else {
             return;
@@ -828,31 +868,28 @@ impl Controller {
             return;
         };
         let form = self.read_recipe(&app);
-        let (products, taken) = {
-            let inner = self.lock();
-            let data = &inner.production;
-            let taken = if recipes.get_editing() {
-                FormErrors::default()
-            } else {
-                form.check_new(&data.recipes)
-            };
-            (
-                data.products.iter().filter_map(copy).collect::<Vec<_>>(),
-                taken,
-            )
-        };
-        self.show_recipe_errors(&app, &taken);
-        if !taken.is_empty() {
-            return;
-        }
+        let editing = recipes.get_editing();
+        let products: Vec<ProductDto> = self
+            .lock()
+            .production
+            .products
+            .iter()
+            .filter_map(copy)
+            .collect();
+        self.show_recipe_errors(&app, &FormErrors::default());
         app.set_busy(true);
         let secrets = self.secrets();
         let used_token = client.token();
         let this = self.clone();
         self.bridge.spawn_ui(
             async move {
-                match save_recipe(&client, &form, &products).await {
-                    Ok(_) => Ok(()),
+                let saved = if editing {
+                    save_recipe(&client, &form, &products).await
+                } else {
+                    create_recipe(&client, &form, &products).await
+                };
+                match saved {
+                    Ok(recipe) => Ok(recipe),
                     Err(PostError::Invalid(errors)) => Err(Err(errors)),
                     Err(PostError::Failed(error)) => Err(Ok(resolve_error(
                         &error,
@@ -862,7 +899,7 @@ impl Controller {
                     ))),
                 }
             },
-            move |result: Result<(), Result<UiError, FormErrors>>| {
+            move |result: Result<RecipeDto, Result<UiError, FormErrors>>| {
                 if !this.is_current(shell) {
                     return;
                 }
@@ -871,26 +908,33 @@ impl Controller {
                 };
                 app.set_busy(false);
                 match result {
-                    Ok(()) => {
-                        app.global::<Recipes>().set_form_open(false);
+                    Ok(recipe) => {
+                        keep_saved(&mut this.lock().production.recipes, recipe);
+                        this.close_recipe_form(&app);
+                        this.render_production(&app);
                         this.open_production(&app.get_current_screen());
                     }
                     Err(Err(errors)) => {
                         this.show_recipe_errors(&app, &errors);
                         if app.get_current_screen() != Screen::Production.key() {
                             this.fail(left_behind(&errors));
-                        } else if errors.get("form").is_some() {
+                        } else if errors.get("form").is_some()
+                            || errors.get("product") == Some("recipe_exists")
+                        {
                             this.load_production();
                         }
                     }
-                    Err(Ok(error)) => this.fail(error),
+                    Err(Ok(error)) => {
+                        this.fail(error);
+                        this.open_production(&app.get_current_screen());
+                    }
                 }
             },
         );
     }
 
-    /// Deletes the highlighted recipe, once the user confirmed it. The list is reloaded even
-    /// after a failure: another user may have deleted it first.
+    /// Deletes the highlighted recipe, once the user confirmed it: it leaves the list at once.
+    /// The list is reloaded even after a failure: another user may have deleted it first.
     fn delete_selected_recipe(&self) {
         let Some(app) = self.window.upgrade() else {
             return;
@@ -921,6 +965,13 @@ impl Controller {
                 }
                 this.with_window(|app| {
                     app.set_busy(false);
+                    if result.is_ok() {
+                        this.lock()
+                            .production
+                            .recipes
+                            .retain(|recipe| recipe.product_id != product_id);
+                        this.render_production(app);
+                    }
                     this.open_production(&app.get_current_screen());
                 });
                 if let Err(error) = result {

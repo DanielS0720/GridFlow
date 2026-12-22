@@ -35,7 +35,7 @@ export global Recipes {
     // The first load ended: what is missing is known.
     in-out property <bool> loaded;
     // What has to be added in Products before a recipe can be written: `finished_good`,
-    // `raw_material`, `both`, or empty.
+    // `ingredient`, `both`, or empty.
     in-out property <string> missing;
     in-out property <[[StandardListViewItem]]> rows;
     // Any change drops the highlighted row of the list.
@@ -71,6 +71,8 @@ export global Recipes {
     callback line-edited(int);
     callback add-line();
     callback remove-line(int);
+    // Back to the list without saving.
+    callback close-form();
     callback save();
     // The deletion of the highlighted recipe was confirmed.
     callback delete();
@@ -136,7 +138,7 @@ component RecipeList inherits VerticalLayout {
     }
 
     if root.can-write && Recipes.loaded && Recipes.missing != "": Text {
-        text: Recipes.missing == "both" ? @tr("To write your first recipe, open Products in the menu and add what you make (kind “Finished good”) and the ingredients you use (kind “Raw material”).") : Recipes.missing == "finished_good" ? @tr("To write a recipe, open Products in the menu and add what you make, with the kind “Finished good”.") : @tr("To write a recipe, open Products in the menu and add the ingredients you use, with the kind “Raw material”.");
+        text: Recipes.missing == "both" ? @tr("To write your first recipe, open Products in the menu and add what you make (kind “Finished good”) and the ingredients you use (kind “Raw material”, or “Finished good” if you also make them).") : Recipes.missing == "finished_good" ? @tr("To write a recipe, open Products in the menu and add what you make, with the kind “Finished good”.") : @tr("To write a recipe, open Products in the menu and add the ingredients you use (kind “Raw material”, or “Finished good” if you also make them).");
         font-weight: 700;
         wrap: word-wrap;
     }
@@ -377,7 +379,7 @@ component RecipeEditor inherits VerticalLayout {
                 accessible-label: self.text;
                 enabled: !root.busy;
                 clicked => {
-                    Recipes.form-open = false;
+                    Recipes.close-form();
                 }
             }
             if root.can-write: Button {
