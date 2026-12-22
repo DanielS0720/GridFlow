@@ -198,7 +198,7 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 
 | Tarea | Qué hace | PR | Estado |
 |-------|----------|----|--------|
-| T1 | Decisiones del dueño (D1–D10) y hoja de ruta de la Fase 6 | — | ✅ |
+| T1 | Decisiones del dueño (D1–D10) y hoja de ruta de la Fase 6 | [#134](https://github.com/DanielS0720/GridFlow/pull/134) | ✅ |
 | T2 | Migración 0013: claves de idempotencia y corrección de costo (D1, D2) | — | ⬜ |
 | T3 | API: registrar dos veces lo mismo devuelve la operación ya guardada (D1) | — | ⬜ |
 | T4 | App: reintentar sin duplicar (D1) | — | ⬜ |
