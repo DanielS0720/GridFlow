@@ -172,7 +172,7 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 | T7 | Unidades de medida (kg ↔ g, L ↔ mL, pza) y escalado de recetas en `core` (D1, D3) | [#118](https://github.com/DanielS0720/GridFlow/pull/118) | ✅ |
 | T8 | Migración 0012: tipo de operación "producción", recetas y papel de cada línea | [#119](https://github.com/DanielS0720/GridFlow/pull/119) | ✅ |
 | T9 | Almacenamiento de recetas | [#120](https://github.com/DanielS0720/GridFlow/pull/120) | ✅ |
-| T10 | API de recetas (D4, D5) | — | ✅ |
+| T10 | API de recetas (D4, D5) | [#121](https://github.com/DanielS0720/GridFlow/pull/121) | ✅ |
 | T11 | Órdenes de producción: PEPS, capa del producto terminado a su costo exacto (D6, D7, D9, D10) | — | ⬜ |
 | T12 | Cancelar una orden de producción y verla en la lista de operaciones (D8) | — | ⬜ |
 | T13 | Reporte de inventario con unidades, tipos y subtotales | — | ⬜ |
