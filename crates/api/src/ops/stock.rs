@@ -1,5 +1,6 @@
 //! Goods moving in and out of stock, for the operations that do it: purchases and inventory
-//! adjustments put stock in, sales and inventory adjustments take it out (spec §7.5).
+//! adjustments put stock in, sales and inventory adjustments take it out, and a production order
+//! does both, taking its inputs out and putting the finished goods in (spec §7.5 and §7.6).
 //!
 //! Stock out is planned in memory first ([`StockOut::take`]), so a later line of the same
 //! operation takes from what the earlier ones left and a shortage fails before anything is

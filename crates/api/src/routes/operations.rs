@@ -29,7 +29,7 @@ pub(crate) fn rate_text(rate: ExchangeRate) -> String {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct OperationDto {
     pub id: Uuid,
-    /// What the operation is, such as `purchase` or `sale`.
+    /// What the operation is, such as `purchase`, `sale` or `production`.
     #[schema(value_type = String, example = "purchase")]
     pub kind: OperationKind,
     pub date: NaiveDate,
@@ -309,7 +309,7 @@ fn decode_cursor(text: &str) -> Result<(NaiveDate, Uuid), ApiError> {
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct OperationsQuery {
-    /// Only operations of this kind, such as `purchase`.
+    /// Only operations of this kind, such as `purchase` or `production`.
     #[param(value_type = Option<String>, example = "purchase")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<OperationKind>,
@@ -435,7 +435,10 @@ pub async fn get_operation(
 /// and in stock; its own open items stop counting; what it settled of other open items is owed
 /// again, base value and pending VAT included; and its money movements are reversed by negated
 /// copies under the cancellation. An asset purchase makes its asset `cancelled`; an asset
-/// disposal makes its asset `active` again, keeping the depreciation posted before it.
+/// disposal makes its asset `active` again, keeping the depreciation posted before it. A
+/// production order cancels like the rest: its inputs go back on their layers and the layer of the
+/// goods it made must be untouched, so once any of them was sold, written off or used by another
+/// order it is `409 layer_consumed`.
 /// Operations that depend on it (returns, discounts, payments and collections of its open items,
 /// and an asset's depreciation and disposal) must be cancelled first; depreciation cannot be
 /// cancelled, so an asset purchase can only be cancelled before any depreciation was posted.
