@@ -1,15 +1,14 @@
 //! `/api/v1/sales`: selling goods and services.
 
-use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
 
 use crate::AppState;
 use crate::auth::extract::Writer;
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::ApiJson;
+use crate::extract::{IdempotencyHeader, Recording};
+use crate::ops::Actor;
 use crate::ops::sale::{SaleRequest, sale};
-use crate::routes::purchases::PostedOperationResponse;
+use crate::routes::purchases::{PostedOperationResponse, RecordedResponse, recorded};
 
 /// Records a sale of goods and services. Owners and bookkeepers only.
 ///
@@ -26,6 +25,7 @@ use crate::routes::purchases::PostedOperationResponse;
     path = "/sales",
     tag = "sales",
     security(("bearer" = [])),
+    params(IdempotencyHeader),
     request_body = SaleRequest,
     responses(
         (status = 201, description = "The sale was recorded", body = PostedOperationResponse),
@@ -39,14 +39,12 @@ use crate::routes::purchases::PostedOperationResponse;
 pub async fn create_sale(
     State(state): State<AppState>,
     Writer(user): Writer,
-    ApiJson(request): ApiJson<SaleRequest>,
-) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let (detail, warnings) = sale(&state.store, user.user.id, request).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(PostedOperationResponse {
-            operation: detail.into(),
-            warnings,
-        }),
-    ))
+    Recording { key, request }: Recording<SaleRequest>,
+) -> Result<RecordedResponse, ApiError> {
+    let actor = Actor {
+        user_id: user.user.id,
+        key,
+    };
+    let result = sale(&state.store, actor, request).await;
+    recorded(&state.store, result).await
 }

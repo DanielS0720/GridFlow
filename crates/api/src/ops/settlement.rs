@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::error::ApiError;
 use crate::ops::document::invalid;
 use crate::ops::fx_check::{implied_rate, rate_warning};
-use crate::ops::{Posted, PostingContext, Warning, checked_sum, parse_rate, referenced};
+use crate::ops::{Actor, Posted, PostingContext, Warning, checked_sum, parse_rate, referenced};
 use crate::validate;
 
 /// The most open items one collection or payment may settle.
@@ -72,12 +72,12 @@ pub struct AllocationRequest {
 /// money movement and open items → commit.
 pub async fn collection(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     request: SettlementRequest,
 ) -> Result<Posted, ApiError> {
     settle_items(
         store,
-        user_id,
+        actor,
         OpenItemKind::Receivable,
         OperationKind::Collection,
         request,
@@ -88,12 +88,12 @@ pub async fn collection(
 /// Pays payables, in the same steps as [`collection`].
 pub async fn payment(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     request: SettlementRequest,
 ) -> Result<Posted, ApiError> {
     settle_items(
         store,
-        user_id,
+        actor,
         OpenItemKind::Payable,
         OperationKind::Payment,
         request,
@@ -106,7 +106,7 @@ pub async fn payment(
 /// currency. The contact is the items' when they all share one.
 async fn settle_items(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     item_kind: OpenItemKind,
     op_kind: OperationKind,
     request: SettlementRequest,
@@ -123,7 +123,7 @@ async fn settle_items(
     let memo = validate::memo(request.memo.as_deref())?;
     let rate = request.rate.as_deref().map(parse_rate).transpose()?;
 
-    let mut ctx = PostingContext::begin(store, user_id).await?;
+    let mut ctx = PostingContext::begin(store, actor).await?;
     ctx.check_date(request.date)?;
     let account = referenced(
         ctx.tx.money_account(request.money_account_id).await,

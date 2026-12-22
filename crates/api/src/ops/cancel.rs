@@ -45,7 +45,7 @@ use uuid::Uuid;
 use crate::error::ApiError;
 use crate::ops::opening::month_end;
 use crate::ops::stock::{Reserved, check_arrival};
-use crate::ops::{Posted, PostingContext};
+use crate::ops::{Actor, Posted, PostingContext};
 use crate::validate;
 
 /// A cancellation of an operation.
@@ -127,13 +127,13 @@ fn posting_date(
 /// mark the original `cancelled` → commit.
 pub async fn cancel(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     id: Uuid,
     request: CancelRequest,
 ) -> Result<Posted, ApiError> {
     let memo = validate::memo(request.memo.as_deref())?;
 
-    let mut ctx = PostingContext::begin(store, user_id).await?;
+    let mut ctx = PostingContext::begin(store, actor).await?;
     let target = ctx.tx.lock_operation(id).await?;
     if target.status != OperationStatus::Active {
         return Err(ApiError::Conflict("already_cancelled"));

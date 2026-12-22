@@ -21,7 +21,7 @@ use uuid::Uuid;
 use crate::error::ApiError;
 use crate::ops::document::invalid;
 use crate::ops::fx_check::{implied_rate, rate_warning};
-use crate::ops::{Posted, PostingContext, Warning, parse_rate, referenced};
+use crate::ops::{Actor, Posted, PostingContext, Warning, parse_rate, referenced};
 use crate::validate;
 
 /// Money moved from one money account to another.
@@ -89,7 +89,7 @@ pub struct OwnerMovementRequest {
 /// movement records `amount_received` in its own currency with base value `B`.
 pub async fn transfer(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     request: TransferRequest,
 ) -> Result<Posted, ApiError> {
     positive(request.amount_sent, "amount_sent")?;
@@ -102,7 +102,7 @@ pub async fn transfer(
     let memo = validate::memo(request.memo.as_deref())?;
     let rate = request.rate.as_deref().map(parse_rate).transpose()?;
 
-    let mut ctx = PostingContext::begin(store, user_id).await?;
+    let mut ctx = PostingContext::begin(store, actor).await?;
     ctx.check_date(request.date)?;
     let from = active_account(&mut ctx, request.from_account_id, "from_account_id").await?;
     let to = active_account(&mut ctx, request.to_account_id, "to_account_id").await?;
@@ -192,26 +192,26 @@ async fn rate_check(
 /// The owner puts money into a money account: debits the account and credits Owner equity.
 pub async fn owner_contribution(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     request: OwnerMovementRequest,
 ) -> Result<Posted, ApiError> {
-    owner_movement(store, user_id, OperationKind::OwnerContribution, 1, request).await
+    owner_movement(store, actor, OperationKind::OwnerContribution, 1, request).await
 }
 
 /// The owner takes money out of a money account: credits the account and debits Owner equity.
 pub async fn owner_withdrawal(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     request: OwnerMovementRequest,
 ) -> Result<Posted, ApiError> {
-    owner_movement(store, user_id, OperationKind::OwnerWithdrawal, -1, request).await
+    owner_movement(store, actor, OperationKind::OwnerWithdrawal, -1, request).await
 }
 
 /// `direction` is `1` when money enters the account and `-1` when it leaves. The operation's
 /// currency is the money account's and its rate is the request's.
 async fn owner_movement(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     kind: OperationKind,
     direction: i64,
     request: OwnerMovementRequest,
@@ -220,7 +220,7 @@ async fn owner_movement(
     let memo = validate::memo(request.memo.as_deref())?;
     let rate = request.rate.as_deref().map(parse_rate).transpose()?;
 
-    let mut ctx = PostingContext::begin(store, user_id).await?;
+    let mut ctx = PostingContext::begin(store, actor).await?;
     ctx.check_date(request.date)?;
     let account = active_account(&mut ctx, request.money_account_id, "money_account_id").await?;
     let value = base_value(ctx.base(), account.currency, request.amount, rate)?;

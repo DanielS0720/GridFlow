@@ -5,7 +5,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::NaiveDate;
 use gridflow_core::{CoreError, Quantity};
-use gridflow_store::StoreError;
+use gridflow_store::{IdempotencyRecord, StoreError};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use utoipa::ToSchema;
@@ -55,8 +55,8 @@ pub enum ApiError {
     /// `serial_unavailable` (unknown, sold or otherwise not in stock), `layer_consumed` (stock
     /// it brought in was already used), `has_dependents` (other active operations depend on
     /// it), `already_cancelled`, `not_cancellable`, `asset_not_active` (a disposed fixed asset
-    /// or one whose purchase was cancelled). `opening_exists` has its own variant,
-    /// [`ApiError::OpeningExists`].
+    /// or one whose purchase was cancelled), `idempotency_key_reused` (the key already recorded
+    /// another request). `opening_exists` has its own variant, [`ApiError::OpeningExists`].
     #[error("the request conflicts with existing data ({0})")]
     Conflict(&'static str),
     /// `409 opening_exists`: an opening balance cannot be recorded now, either because one is
@@ -119,6 +119,10 @@ pub enum ApiError {
     /// made with `pg_dump`, not through the API.
     #[error("this server keeps its data in PostgreSQL; back it up with pg_dump (see the README)")]
     BackupNotSupported,
+    /// Internal: the request's idempotency key already recorded this same request. A route turns
+    /// it into that operation with [`crate::ops::replay`]; one that forgets to answers `500`.
+    #[error("internal error")]
+    AlreadyRecorded(Box<IdempotencyRecord>),
     /// The detail is logged, never returned to the client.
     #[error("internal error")]
     Backend(String),
@@ -264,7 +268,9 @@ impl ApiError {
             ApiError::FxSourceError => (StatusCode::BAD_GATEWAY, "fx_source_error"),
             ApiError::Busy => (StatusCode::SERVICE_UNAVAILABLE, "server_busy"),
             ApiError::BackupNotSupported => (StatusCode::CONFLICT, "backup_not_supported"),
-            ApiError::Backend(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
+            ApiError::AlreadyRecorded(_) | ApiError::Backend(_) => {
+                (StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
+            }
         }
     }
 }
@@ -277,6 +283,9 @@ impl IntoResponse for ApiError {
         };
         if let ApiError::Backend(detail) = &error {
             tracing::error!(%detail, "storage backend error");
+        }
+        if let ApiError::AlreadyRecorded(record) = &error {
+            tracing::error!(operation = %record.operation_id, "a retry was not replayed");
         }
         let (status, code) = error.status_and_code();
         let challenge = matches!(error, ApiError::Unauthenticated);

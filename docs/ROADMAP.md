@@ -25,7 +25,7 @@ flowchart LR
 | 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA, régimen fiscal con ISR estimado, y los pendientes de la Fase 2 (fechas de salidas de inventario, avisos, series reutilizables, paginación) | [phase-3-reports](superpowers/plans/2026-12-17-phase-3-reports.md) | ✅ 25/25 tareas |
 | 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés, respaldo, sesiones de todos los usuarios para el dueño, mudanza de SQLite a PostgreSQL, y los pendientes de la Fase 3 (reportes sin caché, límite de renders, etiquetas del Sankey, `/docs` sin internet) | [phase-4-desktop](superpowers/plans/2026-12-18-phase-4-desktop.md) | ✅ 34/34 tareas |
 | 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida, y los pendientes de la Fase 4 (línea exacta en errores de existencia, código `before_source_date`, capacidades en `/health`, fechas de cuentas pendientes, ancho de etiquetas del Sankey, ayudante de reinicio, CI) | [phase-5-production](superpowers/plans/2026-12-21-phase-5-production.md) | ✅ 19/19 tareas; revisión final hecha |
-| 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue, README, y los pendientes de la Fase 4 que pasaron aquí (D11, §18 punto 48): límite de intentos de login, código `tls` en los errores de conexión, rotación del log, límite de respaldos simultáneos y `lock_timeout` de la mudanza, dependencias de los paquetes de Linux, avisos de licencias de terceros y Swagger comprimido. **La siguiente versión debe ser 0.3.0:** la Fase 5 cambia el esquema de la base de datos y la API, y el código todavía dice 0.2.0 (las versiones las publica el dueño) | [phase-6-distribution](superpowers/plans/2026-12-22-phase-6-distribution.md) | 🔄 2/21 tareas |
+| 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue, README, y los pendientes de la Fase 4 que pasaron aquí (D11, §18 punto 48): límite de intentos de login, código `tls` en los errores de conexión, rotación del log, límite de respaldos simultáneos y `lock_timeout` de la mudanza, dependencias de los paquetes de Linux, avisos de licencias de terceros y Swagger comprimido. **La siguiente versión debe ser 0.3.0:** la Fase 5 cambia el esquema de la base de datos y la API, y el código todavía dice 0.2.0 (las versiones las publica el dueño) | [phase-6-distribution](superpowers/plans/2026-12-22-phase-6-distribution.md) | 🔄 3/21 tareas |
 
 Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no lo ejecuta hasta que el dueño lo aprueba.
 
@@ -200,7 +200,7 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 |-------|----------|----|--------|
 | T1 | Decisiones del dueño (D1–D10) y hoja de ruta de la Fase 6 | [#134](https://github.com/DanielS0720/GridFlow/pull/134) | ✅ |
 | T2 | Migración 0013: claves de idempotencia y corrección de costo (D1, D2) | [#135](https://github.com/DanielS0720/GridFlow/pull/135) | ✅ |
-| T3 | API: registrar dos veces lo mismo devuelve la operación ya guardada (D1) | — | ⬜ |
+| T3 | API: registrar dos veces lo mismo devuelve la operación ya guardada (D1) | — | ✅ |
 | T4 | App: reintentar sin duplicar (D1) | — | ⬜ |
 | T5 | API: corregir el costo inicial de lo que queda (D2) | — | ⬜ |
 | T6 | App: pantalla para corregir el costo inicial (D2) | — | ⬜ |

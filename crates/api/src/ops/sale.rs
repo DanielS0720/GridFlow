@@ -19,7 +19,7 @@ use crate::ops::document::{
 };
 use crate::ops::settlement::write_settlement;
 use crate::ops::stock::{StockOut, read_units};
-use crate::ops::{LineMoney, PaymentTerms, Posted, PostingContext, referenced};
+use crate::ops::{Actor, LineMoney, PaymentTerms, Posted, PostingContext, referenced};
 
 /// A sale of goods or services.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -84,7 +84,7 @@ impl<'a> From<&'a SaleLine> for LineInput<'a> {
 /// collection → commit.
 pub async fn sale(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     request: SaleRequest,
 ) -> Result<Posted, ApiError> {
     let inputs: Vec<LineInput<'_>> = request.lines.iter().map(LineInput::from).collect();
@@ -97,7 +97,7 @@ pub async fn sale(
     )?;
     let currency = parse_currency(&request.currency)?;
 
-    let mut ctx = PostingContext::begin(store, user_id).await?;
+    let mut ctx = PostingContext::begin(store, actor).await?;
     ctx.check_date(request.date)?;
     let rate = ctx.doc_currency(currency, request.rate.as_deref())?;
     check_contact(&mut ctx, request.contact_id).await?;

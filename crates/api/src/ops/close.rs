@@ -11,9 +11,9 @@ use gridflow_store::Store;
 use uuid::Uuid;
 
 use crate::error::ApiError;
-use crate::ops::PostingContext;
 use crate::ops::asset::post_depreciation;
 use crate::ops::document::invalid;
+use crate::ops::{Actor, PostingContext};
 
 /// What a period close did.
 pub struct PeriodClose {
@@ -62,14 +62,16 @@ fn check_through(
 /// of the closed period, and the ones that start after it read the new `closed_through` and are
 /// refused with `409 period_closed`. The depreciation months it posts are still open while it
 /// runs, because `closed_through` is only stored at the end.
+///
+/// A close is not an operation, so `actor` carries no idempotency key: none would be stored.
 pub async fn close_period(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     through: NaiveDate,
     today: NaiveDate,
 ) -> Result<PeriodClose, ApiError> {
     check_through(through, today, None, None)?;
-    let mut ctx = PostingContext::begin_locked(store, user_id).await?;
+    let mut ctx = PostingContext::begin_locked(store, actor).await?;
     check_through(
         through,
         today,

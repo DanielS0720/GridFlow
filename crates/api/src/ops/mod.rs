@@ -2,13 +2,14 @@
 //! [`PostingContext`].
 //!
 //! Every operation follows the same order: validate the request → [`PostingContext::begin`]
-//! (which reads the settings and, on PostgreSQL, holds them for the rest of the transaction) →
+//! (which claims the idempotency key, if the request has one, before any other lock, then reads
+//! the settings and, on PostgreSQL, holds them for the rest of the transaction) →
 //! read and lock what it needs, in the lock order of [`StoreTx`] → compute everything with
 //! `gridflow-core`, adding lines to one [`EntryBuilder`] → [`PostingContext::record`] → write
 //! the kind-specific rows (layers, serial items, open items, settlements, and money movements
 //! through [`PostingContext::write_money_movements`]), which reference the operation →
-//! [`PostingContext::finish`], which commits and returns the operation's [`Warning`]s. Any error
-//! before the commit drops the transaction, so nothing is written. Two transactions start with
+//! [`PostingContext::finish`], which stores the key, commits and returns the operation's
+//! [`Warning`]s. Any error before the commit drops the transaction, so nothing is written. Two transactions start with
 //! [`PostingContext::begin_locked`] instead: the period close of [`close`], which changes the
 //! settings, and the [`opening`] balance, which must run alone so that it is never recorded
 //! together with another opening or after another operation.
@@ -28,6 +29,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::error::ApiError;
+use crate::ops::idempotency::Answer;
 
 pub mod adjustment;
 pub mod asset;
@@ -37,6 +39,7 @@ pub mod discount;
 pub mod document;
 pub mod expense;
 pub mod fx_check;
+pub mod idempotency;
 pub mod money;
 pub mod opening;
 pub mod production;
@@ -48,6 +51,7 @@ pub mod settlement;
 pub mod stock;
 pub mod warning;
 
+pub use idempotency::{Actor, IdempotencyKey, replay, replay_disposal};
 pub use warning::Warning;
 
 /// How a document is settled: left owing, or paid at once from a money account.
@@ -108,8 +112,10 @@ pub struct PostingContext {
     /// [`PostingContext::begin_locked`] context: on PostgreSQL a period close waits until a
     /// posting transaction ends, and a posting that starts after a close waits for it.
     pub settings: BusinessSettings,
-    /// The signed-in user, recorded as `created_by`.
-    pub user_id: Uuid,
+    /// The depreciation operations a disposal posted before its own, which a retry must name too.
+    pub depreciation_ids: Vec<Uuid>,
+    /// Who records the operation, and the key to store with it.
+    actor: Actor,
     store: Arc<dyn Store>,
     opening_date: Option<NaiveDate>,
     /// Collected with [`PostingContext::warn`] and returned by [`PostingContext::finish`].
@@ -119,12 +125,16 @@ pub struct PostingContext {
 }
 
 impl PostingContext {
-    /// Begins the transaction and reads the settings and the date of the active opening, if any.
+    /// Begins the transaction, claims the actor's idempotency key as its first lock, and reads
+    /// the settings and the date of the active opening, if any. A key already used ends here:
+    /// see [`idempotency`]. Before calling it, check only what the request alone decides: a
+    /// check of the current state could refuse the retry of a recorded request.
+    ///
     /// Before setup the settings do not exist: `409 not_initialized`.
-    pub async fn begin(store: &Arc<dyn Store>, user_id: Uuid) -> Result<Self, ApiError> {
-        let mut tx = store.begin().await?;
+    pub async fn begin(store: &Arc<dyn Store>, actor: Actor) -> Result<Self, ApiError> {
+        let mut tx = idempotency::begin(store, &actor).await?;
         let settings = tx.settings_for_posting().await;
-        Self::with_settings(store, tx, settings, user_id).await
+        Self::with_settings(store, tx, settings, actor).await
     }
 
     /// Like [`PostingContext::begin`], but takes the settings locked for change
@@ -133,20 +143,21 @@ impl PostingContext {
     /// ends. The settings it holds, `closed_through` included, are the ones nobody can change
     /// before this transaction ends.
     ///
-    /// The settings lock must be the first one taken. A transaction that read the settings with
-    /// [`PostingContext::begin`] and then locked them for change would deadlock with another doing
-    /// the same, so a transaction that changes the settings never starts with `begin`.
-    pub async fn begin_locked(store: &Arc<dyn Store>, user_id: Uuid) -> Result<Self, ApiError> {
-        let mut tx = store.begin().await?;
+    /// The settings lock must be the first one taken after the key. A transaction that read the
+    /// settings with [`PostingContext::begin`] and then locked them for change would deadlock with
+    /// another doing the same, so a transaction that changes the settings never starts with
+    /// `begin`.
+    pub async fn begin_locked(store: &Arc<dyn Store>, actor: Actor) -> Result<Self, ApiError> {
+        let mut tx = idempotency::begin(store, &actor).await?;
         let settings = tx.lock_settings().await;
-        Self::with_settings(store, tx, settings, user_id).await
+        Self::with_settings(store, tx, settings, actor).await
     }
 
     async fn with_settings(
         store: &Arc<dyn Store>,
         mut tx: Box<dyn StoreTx>,
         settings: Result<BusinessSettings, gridflow_store::StoreError>,
-        user_id: Uuid,
+        actor: Actor,
     ) -> Result<Self, ApiError> {
         let settings = match settings {
             Err(gridflow_store::StoreError::NotFound) => return Err(ApiError::NotInitialized),
@@ -156,7 +167,8 @@ impl PostingContext {
         Ok(PostingContext {
             tx,
             settings,
-            user_id,
+            depreciation_ids: Vec::new(),
+            actor,
             store: Arc::clone(store),
             opening_date,
             warnings: Vec::new(),
@@ -271,7 +283,7 @@ impl PostingContext {
             related_id: None,
             cancels_id: None,
             journal_entry_id: Uuid::nil(),
-            created_by: self.user_id,
+            created_by: self.actor.user_id,
             created_at: Utc::now(),
         }
     }
@@ -315,13 +327,14 @@ impl PostingContext {
         Ok(())
     }
 
-    /// Commits and reads the operation back with everything it wrote, together with the
-    /// warnings collected with [`PostingContext::warn`] followed by a `negative_balance` warning
+    /// Stores the actor's idempotency key, commits and reads the operation back with everything it
+    /// wrote, together with the warnings collected with [`PostingContext::warn`] followed by a `negative_balance` warning
     /// for each account that received a negative movement and is now below zero in its own
     /// currency. Balances are read inside the transaction, just before the commit.
     ///
     /// If the commit succeeds but reading the detail back fails, the caller gets a `500` although
-    /// the operation was recorded; a client that retries should list operations first.
+    /// the operation was recorded. A retry with the same idempotency key returns it; a client
+    /// that sent no key should list operations before it retries.
     pub async fn finish(mut self, op_id: Uuid) -> Result<Posted, ApiError> {
         let mut warnings = std::mem::take(&mut self.warnings);
         for id in std::mem::take(&mut self.debited) {
@@ -331,8 +344,13 @@ impl PostingContext {
                 warnings.push(Warning::negative_balance(&account, balance));
             }
         }
+        let answer = Answer {
+            warnings,
+            depreciation_ids: self.depreciation_ids,
+        };
+        idempotency::store_answer(self.tx.as_mut(), &self.actor, op_id, &answer).await?;
         self.tx.commit().await?;
-        Ok((self.store.operation_detail(op_id).await?, warnings))
+        Ok((self.store.operation_detail(op_id).await?, answer.warnings))
     }
 
     /// [`PostingContext::finish`] for an operation that never warns, as an inventory adjustment.

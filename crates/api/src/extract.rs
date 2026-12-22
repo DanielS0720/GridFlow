@@ -1,14 +1,20 @@
-//! Request extractors whose rejections are the API's own JSON errors.
+//! Request extractors whose rejections are the API's own JSON errors, and the idempotency headers.
+
+use std::convert::Infallible;
 
 use axum::Json;
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::rejection::{BytesRejection, PathRejection};
-use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request};
-use axum::http::StatusCode;
+use axum::extract::{FromRequest, FromRequestParts, OriginalUri, Path, Query, Request};
 use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponseParts, ResponseParts};
 use serde::de::DeserializeOwned;
+use utoipa::IntoParams;
+use uuid::Uuid;
 
 use crate::error::ApiError;
+use crate::ops::IdempotencyKey;
 
 /// A JSON request body that is rejected with an [`ApiError`] instead of axum's plain-text
 /// rejection.
@@ -30,6 +36,92 @@ where
             Ok(Json(value)) => Ok(ApiJson(value)),
             Err(rejection) => Err(ApiError::Validation(rejection.body_text())),
         }
+    }
+}
+
+/// The header with the idempotency key of a request.
+pub const IDEMPOTENCY_KEY: &str = "Idempotency-Key";
+/// The header that marks an answer as a replay.
+pub const IDEMPOTENCY_REPLAYED: &str = "Idempotency-Replayed";
+
+/// The OpenAPI documentation of [`IDEMPOTENCY_KEY`]; [`Recording`] reads it.
+#[derive(IntoParams)]
+#[into_params(parameter_in = Header)]
+pub struct IdempotencyHeader {
+    /// A UUID the client makes for this operation and sends again when it retries, so that it is
+    /// never recorded twice. The same request with the same key answers with the operation
+    /// already recorded, as it stands now, and `Idempotency-Replayed: true`. The key with another
+    /// request or another user is `409 idempotency_key_reused`; a value that is not a UUID is
+    /// `422 validation_error`. A refused request leaves its key free.
+    #[param(rename = "Idempotency-Key")]
+    pub key: Option<Uuid>,
+}
+
+/// The JSON body of a request that records one operation, and its idempotency key if it has one.
+///
+/// The body is rejected exactly as [`ApiJson`] rejects it; before that, an `Idempotency-Key`
+/// that is not a single UUID is `422 validation_error`.
+pub struct Recording<T> {
+    pub key: Option<IdempotencyKey>,
+    pub request: T,
+}
+
+impl<S, T> FromRequest<S> for Recording<T>
+where
+    S: Send + Sync,
+    T: DeserializeOwned,
+{
+    type Rejection = ApiError;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let Some(key) = idempotency_key(request.headers())? else {
+            let ApiJson(request) = ApiJson::from_request(request, state).await?;
+            return Ok(Recording { key: None, request });
+        };
+        let (mut parts, body) = request.into_parts();
+        // A nested router sees the path without its prefix; the client sent the original one.
+        let Ok(OriginalUri(uri)) = OriginalUri::from_request_parts(&mut parts, state).await;
+        let whole = Request::from_parts(parts.clone(), body);
+        let body = Bytes::from_request(whole, state)
+            .await
+            .map_err(|rejection| ApiError::Validation(rejection.body_text()))?;
+        let key = IdempotencyKey::new(key, parts.method.as_str(), uri.path(), &body);
+        let request = Request::from_parts(parts, Body::from(body));
+        let ApiJson(request) = ApiJson::from_request(request, state).await?;
+        Ok(Recording {
+            key: Some(key),
+            request,
+        })
+    }
+}
+
+fn idempotency_key(headers: &HeaderMap) -> Result<Option<Uuid>, ApiError> {
+    let mut values = headers.get_all(IDEMPOTENCY_KEY).iter();
+    let Some(value) = values.next() else {
+        return Ok(None);
+    };
+    value
+        .to_str()
+        .ok()
+        .filter(|_| values.next().is_none())
+        .and_then(|text| Uuid::parse_str(text).ok())
+        .map(Some)
+        .ok_or_else(|| ApiError::Validation(format!("{IDEMPOTENCY_KEY} must be one UUID")))
+}
+
+/// Adds `Idempotency-Replayed: true` to the answer when it is a replay, and nothing otherwise.
+pub struct Replayed(pub bool);
+
+impl IntoResponseParts for Replayed {
+    type Error = Infallible;
+
+    fn into_response_parts(self, mut parts: ResponseParts) -> Result<ResponseParts, Infallible> {
+        if self.0 {
+            parts
+                .headers_mut()
+                .insert(IDEMPOTENCY_REPLAYED, HeaderValue::from_static("true"));
+        }
+        Ok(parts)
     }
 }
 
@@ -118,7 +210,6 @@ fn path_rejection_to_error(rejection: &PathRejection) -> ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::body::Body;
     use axum::http::{Method, header};
     use serde::Deserialize;
 

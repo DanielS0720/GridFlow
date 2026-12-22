@@ -21,7 +21,7 @@ use crate::ops::document::{check_memo_and_lines, invalid};
 use crate::ops::returns::{Side, Taken, taken_by_line};
 use crate::ops::settlement::{plan_reduction, write_settlement};
 use crate::ops::stock::moves_stock;
-use crate::ops::{Posted, PostingContext, checked_sum, referenced};
+use crate::ops::{Actor, Posted, PostingContext, checked_sum, referenced};
 
 /// A discount (credit note) on a sale or a purchase, with no goods moving.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -60,10 +60,10 @@ pub struct DiscountLine {
 /// record → the reduction and any refund → commit.
 pub async fn sale_discount(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     request: DiscountRequest,
 ) -> Result<Posted, ApiError> {
-    record_discount(store, user_id, Side::Customer, request).await
+    record_discount(store, actor, Side::Customer, request).await
 }
 
 /// Records a purchase discount: validate → begin → lock the purchase, its products, the serial
@@ -71,10 +71,10 @@ pub async fn sale_discount(
 /// items, the reduction and any refund → commit.
 pub async fn purchase_discount(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     request: DiscountRequest,
 ) -> Result<Posted, ApiError> {
-    record_discount(store, user_id, Side::Supplier, request).await
+    record_discount(store, actor, Side::Supplier, request).await
 }
 
 /// Where a purchase discount's base subtotal goes.
@@ -90,7 +90,7 @@ enum CostTarget {
 
 async fn record_discount(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     side: Side,
     request: DiscountRequest,
 ) -> Result<Posted, ApiError> {
@@ -105,7 +105,7 @@ async fn record_discount(
         }
     }
 
-    let mut ctx = PostingContext::begin(store, user_id).await?;
+    let mut ctx = PostingContext::begin(store, actor).await?;
     ctx.check_date(request.date)?;
     let source = referenced(
         ctx.tx.lock_operation(request.operation_id).await,

@@ -20,7 +20,7 @@ use crate::error::ApiError;
 use crate::ops::document::{check_memo_and_lines, check_serials, distinct_serials, invalid};
 use crate::ops::settlement::{plan_reduction, write_settlement};
 use crate::ops::stock::{Reserved, Units, check_arrival, moves_stock};
-use crate::ops::{Posted, PostingContext, checked_sum, referenced};
+use crate::ops::{Actor, Posted, PostingContext, checked_sum, referenced};
 use crate::validate;
 
 /// Goods a customer brings back from a sale.
@@ -84,12 +84,12 @@ pub struct ReturnLine {
 /// and any refund → commit.
 pub async fn customer_return(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     request: CustomerReturnRequest,
 ) -> Result<Posted, ApiError> {
     record_return(
         store,
-        user_id,
+        actor,
         Side::Customer,
         Header {
             date: request.date,
@@ -106,12 +106,12 @@ pub async fn customer_return(
 /// purchase line's own layer or are its serial items.
 pub async fn supplier_return(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     request: SupplierReturnRequest,
 ) -> Result<Posted, ApiError> {
     record_return(
         store,
-        user_id,
+        actor,
         Side::Supplier,
         Header {
             date: request.date,
@@ -297,7 +297,7 @@ struct Matched {
 
 async fn record_return(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     side: Side,
     header: Header,
     lines: Vec<ReturnLine>,
@@ -316,7 +316,7 @@ async fn record_return(
         }
     }
 
-    let mut ctx = PostingContext::begin(store, user_id).await?;
+    let mut ctx = PostingContext::begin(store, actor).await?;
     ctx.check_date(header.date)?;
     let source = referenced(ctx.tx.lock_operation(header.source_id).await, side.field())?;
     if source.kind != side.source_kind() {

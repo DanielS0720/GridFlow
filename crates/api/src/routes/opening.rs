@@ -1,15 +1,14 @@
 //! `/api/v1/opening`: the opening balance of a business that already exists (spec §7.7).
 
-use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
 
 use crate::AppState;
 use crate::auth::extract::OwnerOnly;
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::ApiJson;
+use crate::extract::{IdempotencyHeader, Recording};
+use crate::ops::Actor;
 use crate::ops::opening::{OpeningRequest, opening};
-use crate::routes::purchases::PostedOperationResponse;
+use crate::routes::purchases::{PostedOperationResponse, RecordedResponse, recorded};
 
 /// Records the opening balance: the money, stock, receivables, payables and fixed assets the
 /// business already has on `date`. Owners only.
@@ -32,6 +31,7 @@ use crate::routes::purchases::PostedOperationResponse;
     path = "/opening",
     tag = "opening",
     security(("bearer" = [])),
+    params(IdempotencyHeader),
     request_body = OpeningRequest,
     responses(
         (status = 201, description = "The opening balance was recorded", body = PostedOperationResponse),
@@ -45,14 +45,12 @@ use crate::routes::purchases::PostedOperationResponse;
 pub async fn create_opening(
     State(state): State<AppState>,
     OwnerOnly(owner): OwnerOnly,
-    ApiJson(request): ApiJson<OpeningRequest>,
-) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let (detail, warnings) = opening(&state.store, owner.user.id, request).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(PostedOperationResponse {
-            operation: detail.into(),
-            warnings,
-        }),
-    ))
+    Recording { key, request }: Recording<OpeningRequest>,
+) -> Result<RecordedResponse, ApiError> {
+    let actor = Actor {
+        user_id: owner.user.id,
+        key,
+    };
+    let result = opening(&state.store, actor, request).await;
+    recorded(&state.store, result).await
 }

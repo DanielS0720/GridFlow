@@ -1,16 +1,15 @@
 //! `/api/v1/sale-discounts` and `/api/v1/purchase-discounts`: credit notes on a sale or a
 //! purchase, with no goods moving.
 
-use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
 
 use crate::AppState;
 use crate::auth::extract::Writer;
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::ApiJson;
+use crate::extract::{IdempotencyHeader, Recording};
+use crate::ops::Actor;
 use crate::ops::discount::{DiscountRequest, purchase_discount, sale_discount};
-use crate::routes::purchases::PostedOperationResponse;
+use crate::routes::purchases::{PostedOperationResponse, RecordedResponse, recorded};
 
 /// Records a discount on a sale. Owners and bookkeepers only.
 ///
@@ -30,6 +29,7 @@ use crate::routes::purchases::PostedOperationResponse;
     path = "/sale-discounts",
     tag = "sale-discounts",
     security(("bearer" = [])),
+    params(IdempotencyHeader),
     request_body = DiscountRequest,
     responses(
         (status = 201, description = "The discount was recorded", body = PostedOperationResponse),
@@ -43,16 +43,14 @@ use crate::routes::purchases::PostedOperationResponse;
 pub async fn create_sale_discount(
     State(state): State<AppState>,
     Writer(user): Writer,
-    ApiJson(request): ApiJson<DiscountRequest>,
-) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let (detail, warnings) = sale_discount(&state.store, user.user.id, request).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(PostedOperationResponse {
-            operation: detail.into(),
-            warnings,
-        }),
-    ))
+    Recording { key, request }: Recording<DiscountRequest>,
+) -> Result<RecordedResponse, ApiError> {
+    let actor = Actor {
+        user_id: user.user.id,
+        key,
+    };
+    let result = sale_discount(&state.store, actor, request).await;
+    recorded(&state.store, result).await
 }
 
 /// Records a discount on a purchase. Owners and bookkeepers only.
@@ -72,6 +70,7 @@ pub async fn create_sale_discount(
     path = "/purchase-discounts",
     tag = "purchase-discounts",
     security(("bearer" = [])),
+    params(IdempotencyHeader),
     request_body = DiscountRequest,
     responses(
         (status = 201, description = "The discount was recorded", body = PostedOperationResponse),
@@ -85,14 +84,12 @@ pub async fn create_sale_discount(
 pub async fn create_purchase_discount(
     State(state): State<AppState>,
     Writer(user): Writer,
-    ApiJson(request): ApiJson<DiscountRequest>,
-) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let (detail, warnings) = purchase_discount(&state.store, user.user.id, request).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(PostedOperationResponse {
-            operation: detail.into(),
-            warnings,
-        }),
-    ))
+    Recording { key, request }: Recording<DiscountRequest>,
+) -> Result<RecordedResponse, ApiError> {
+    let actor = Actor {
+        user_id: user.user.id,
+        key,
+    };
+    let result = purchase_discount(&state.store, actor, request).await;
+    recorded(&state.store, result).await
 }

@@ -1,15 +1,14 @@
 //! `/api/v1/inventory-adjustments`: shrinkage and physical-count differences.
 
-use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
 
 use crate::AppState;
 use crate::auth::extract::Writer;
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::ApiJson;
+use crate::extract::{IdempotencyHeader, Recording};
+use crate::ops::Actor;
 use crate::ops::adjustment::{AdjustmentRequest, adjust};
-use crate::routes::purchases::PostedOperationResponse;
+use crate::routes::purchases::{PostedOperationResponse, RecordedResponse, recorded};
 
 /// Records an adjustment of the stock on hand. Owners and bookkeepers only.
 ///
@@ -28,6 +27,7 @@ use crate::routes::purchases::PostedOperationResponse;
     path = "/inventory-adjustments",
     tag = "inventory-adjustments",
     security(("bearer" = [])),
+    params(IdempotencyHeader),
     request_body = AdjustmentRequest,
     responses(
         (status = 201, description = "The adjustment was recorded", body = PostedOperationResponse),
@@ -41,14 +41,12 @@ use crate::routes::purchases::PostedOperationResponse;
 pub async fn create_inventory_adjustment(
     State(state): State<AppState>,
     Writer(user): Writer,
-    ApiJson(request): ApiJson<AdjustmentRequest>,
-) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let detail = adjust(&state.store, user.user.id, request).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(PostedOperationResponse {
-            operation: detail.into(),
-            warnings: Vec::new(),
-        }),
-    ))
+    Recording { key, request }: Recording<AdjustmentRequest>,
+) -> Result<RecordedResponse, ApiError> {
+    let actor = Actor {
+        user_id: user.user.id,
+        key,
+    };
+    let result = adjust(&state.store, actor, request).await;
+    recorded(&state.store, result.map(|detail| (detail, Vec::new()))).await
 }

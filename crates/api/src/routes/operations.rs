@@ -2,7 +2,6 @@
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use gridflow_core::{AccountRef, ExchangeRate, JournalEntry, Quantity, TaxTreatment};
 use gridflow_store::{
@@ -16,9 +15,10 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::auth::extract::{AuthUser, Writer};
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::{ApiJson, ApiPath, ApiQuery};
+use crate::extract::{ApiPath, ApiQuery, IdempotencyHeader, Recording};
+use crate::ops::Actor;
 use crate::ops::cancel::{CancelRequest, cancel};
-use crate::routes::purchases::PostedOperationResponse;
+use crate::routes::purchases::{PostedOperationResponse, RecordedResponse, recorded};
 
 /// An exchange rate as the API shows it: a decimal string with exactly 6 decimals.
 pub(crate) fn rate_text(rate: ExchangeRate) -> String {
@@ -451,7 +451,7 @@ pub async fn get_operation(
     path = "/operations/{id}/cancel",
     tag = "operations",
     security(("bearer" = [])),
-    params(("id" = Uuid, Path, description = "The id of the operation to cancel")),
+    params(("id" = Uuid, Path, description = "The id of the operation to cancel"), IdempotencyHeader),
     request_body = CancelRequest,
     responses(
         (status = 201, description = "The cancellation was recorded", body = PostedOperationResponse),
@@ -467,16 +467,14 @@ pub async fn cancel_operation(
     State(state): State<AppState>,
     Writer(user): Writer,
     ApiPath(id): ApiPath<Uuid>,
-    ApiJson(request): ApiJson<CancelRequest>,
-) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let (detail, warnings) = cancel(&state.store, user.user.id, id, request).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(PostedOperationResponse {
-            operation: detail.into(),
-            warnings,
-        }),
-    ))
+    Recording { key, request }: Recording<CancelRequest>,
+) -> Result<RecordedResponse, ApiError> {
+    let actor = Actor {
+        user_id: user.user.id,
+        key,
+    };
+    let result = cancel(&state.store, actor, id, request).await;
+    recorded(&state.store, result).await
 }
 
 #[cfg(test)]

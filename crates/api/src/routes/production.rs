@@ -1,15 +1,14 @@
 //! `/api/v1/production-orders`: raw materials turned into finished goods.
 
-use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
 
 use crate::AppState;
 use crate::auth::extract::Writer;
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::ApiJson;
+use crate::extract::{IdempotencyHeader, Recording};
+use crate::ops::Actor;
 use crate::ops::production::{ProductionRequest, produce};
-use crate::routes::purchases::PostedOperationResponse;
+use crate::routes::purchases::{PostedOperationResponse, RecordedResponse, recorded};
 
 /// Records a production order: "I made N units of this product". Owners and bookkeepers only.
 ///
@@ -26,6 +25,7 @@ use crate::routes::purchases::PostedOperationResponse;
     path = "/production-orders",
     tag = "production",
     security(("bearer" = [])),
+    params(IdempotencyHeader),
     request_body = ProductionRequest,
     responses(
         (status = 201, description = "The order was recorded", body = PostedOperationResponse),
@@ -39,14 +39,12 @@ use crate::routes::purchases::PostedOperationResponse;
 pub async fn create_production_order(
     State(state): State<AppState>,
     Writer(user): Writer,
-    ApiJson(request): ApiJson<ProductionRequest>,
-) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let detail = produce(&state.store, user.user.id, request).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(PostedOperationResponse {
-            operation: detail.into(),
-            warnings: Vec::new(),
-        }),
-    ))
+    Recording { key, request }: Recording<ProductionRequest>,
+) -> Result<RecordedResponse, ApiError> {
+    let actor = Actor {
+        user_id: user.user.id,
+        key,
+    };
+    let result = produce(&state.store, actor, request).await;
+    recorded(&state.store, result.map(|detail| (detail, Vec::new()))).await
 }

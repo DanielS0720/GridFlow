@@ -23,7 +23,7 @@ use crate::error::ApiError;
 use crate::ops::document::invalid;
 use crate::ops::recipe::{InputLine, check_input_count, check_inputs, check_output};
 use crate::ops::stock::{StockOut, Units, add_stock};
-use crate::ops::{PostingContext, checked_sum, referenced};
+use crate::ops::{Actor, PostingContext, checked_sum, referenced};
 use crate::validate;
 
 /// How many times an order made from the recipe starts over because the recipe got new inputs
@@ -88,7 +88,7 @@ struct Use {
 /// `422`: there is nothing to post.
 pub async fn produce(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     request: ProductionRequest,
 ) -> Result<OperationDetail, ApiError> {
     let memo = validate::memo(request.memo.as_deref())?;
@@ -96,7 +96,7 @@ pub async fn produce(
         check_input_count("production order", inputs.len())?;
     }
     for _ in 0..RECIPE_ATTEMPTS {
-        let mut ctx = PostingContext::begin(store, user_id).await?;
+        let mut ctx = PostingContext::begin(store, actor.clone()).await?;
         ctx.check_date(request.date)?;
         if let Some((products, uses)) = lock_and_plan(&mut ctx, &request).await? {
             return post(ctx, &request, memo, &products, &uses).await;

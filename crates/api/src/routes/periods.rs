@@ -11,6 +11,7 @@ use crate::AppState;
 use crate::auth::extract::OwnerOnly;
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::ApiJson;
+use crate::ops::Actor;
 use crate::ops::close::close_period as close;
 
 /// The period to close.
@@ -70,7 +71,11 @@ pub async fn close_period(
     ApiJson(request): ApiJson<ClosePeriodRequest>,
 ) -> Result<Json<ClosePeriodResponse>, ApiError> {
     let today = state.clock.today();
-    let closed = close(&state.store, owner.user.id, request.through, today).await?;
+    let actor = Actor {
+        user_id: owner.user.id,
+        key: None,
+    };
+    let closed = close(&state.store, actor, request.through, today).await?;
     Ok(Json(ClosePeriodResponse {
         closed_through: closed.closed_through,
         depreciation_operations: closed.depreciation_ids,

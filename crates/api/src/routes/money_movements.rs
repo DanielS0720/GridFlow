@@ -1,18 +1,17 @@
 //! `/api/v1/transfers`, `/api/v1/owner-contributions` and `/api/v1/owner-withdrawals`: money
 //! that moves between money accounts or in and out of the business, outside the income statement.
 
-use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
 
 use crate::AppState;
 use crate::auth::extract::Writer;
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::ApiJson;
+use crate::extract::{IdempotencyHeader, Recording};
+use crate::ops::Actor;
 use crate::ops::money::{
     OwnerMovementRequest, TransferRequest, owner_contribution, owner_withdrawal, transfer,
 };
-use crate::routes::purchases::PostedOperationResponse;
+use crate::routes::purchases::{PostedOperationResponse, RecordedResponse, recorded};
 
 /// Moves money from one money account to another. Owners and bookkeepers only.
 ///
@@ -36,6 +35,7 @@ use crate::routes::purchases::PostedOperationResponse;
     path = "/transfers",
     tag = "transfers",
     security(("bearer" = [])),
+    params(IdempotencyHeader),
     request_body = TransferRequest,
     responses(
         (status = 201, description = "The transfer was recorded", body = PostedOperationResponse),
@@ -49,16 +49,14 @@ use crate::routes::purchases::PostedOperationResponse;
 pub async fn create_transfer(
     State(state): State<AppState>,
     Writer(user): Writer,
-    ApiJson(request): ApiJson<TransferRequest>,
-) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let (detail, warnings) = transfer(&state.store, user.user.id, request).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(PostedOperationResponse {
-            operation: detail.into(),
-            warnings,
-        }),
-    ))
+    Recording { key, request }: Recording<TransferRequest>,
+) -> Result<RecordedResponse, ApiError> {
+    let actor = Actor {
+        user_id: user.user.id,
+        key,
+    };
+    let result = transfer(&state.store, actor, request).await;
+    recorded(&state.store, result).await
 }
 
 /// Records money the owner puts into a money account. Owners and bookkeepers only.
@@ -72,6 +70,7 @@ pub async fn create_transfer(
     path = "/owner-contributions",
     tag = "owner-contributions",
     security(("bearer" = [])),
+    params(IdempotencyHeader),
     request_body = OwnerMovementRequest,
     responses(
         (status = 201, description = "The contribution was recorded", body = PostedOperationResponse),
@@ -85,16 +84,14 @@ pub async fn create_transfer(
 pub async fn create_owner_contribution(
     State(state): State<AppState>,
     Writer(user): Writer,
-    ApiJson(request): ApiJson<OwnerMovementRequest>,
-) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let (detail, warnings) = owner_contribution(&state.store, user.user.id, request).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(PostedOperationResponse {
-            operation: detail.into(),
-            warnings,
-        }),
-    ))
+    Recording { key, request }: Recording<OwnerMovementRequest>,
+) -> Result<RecordedResponse, ApiError> {
+    let actor = Actor {
+        user_id: user.user.id,
+        key,
+    };
+    let result = owner_contribution(&state.store, actor, request).await;
+    recorded(&state.store, result).await
 }
 
 /// Records money the owner takes out of a money account. Owners and bookkeepers only.
@@ -107,6 +104,7 @@ pub async fn create_owner_contribution(
     path = "/owner-withdrawals",
     tag = "owner-withdrawals",
     security(("bearer" = [])),
+    params(IdempotencyHeader),
     request_body = OwnerMovementRequest,
     responses(
         (status = 201, description = "The withdrawal was recorded", body = PostedOperationResponse),
@@ -120,14 +118,12 @@ pub async fn create_owner_contribution(
 pub async fn create_owner_withdrawal(
     State(state): State<AppState>,
     Writer(user): Writer,
-    ApiJson(request): ApiJson<OwnerMovementRequest>,
-) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let (detail, warnings) = owner_withdrawal(&state.store, user.user.id, request).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(PostedOperationResponse {
-            operation: detail.into(),
-            warnings,
-        }),
-    ))
+    Recording { key, request }: Recording<OwnerMovementRequest>,
+) -> Result<RecordedResponse, ApiError> {
+    let actor = Actor {
+        user_id: user.user.id,
+        key,
+    };
+    let result = owner_withdrawal(&state.store, actor, request).await;
+    recorded(&state.store, result).await
 }
