@@ -40,9 +40,9 @@ use uuid::Uuid;
 
 use crate::{
     AssetStatus, BusinessSettings, Category, Consumption, Contact, CostAdjustment, FixedAsset,
-    InventoryLayer, MoneyAccount, MoneyMovement, OpenItem, Operation, OperationKind, OperationLine,
-    OperationStatus, Product, Recipe, SerialItem, SerialMovement, SerialStatus, SettlementRow,
-    StoreError,
+    HeldConsumption, InventoryLayer, MoneyAccount, MoneyMovement, OpenItem, Operation,
+    OperationKind, OperationLine, OperationStatus, Product, Recipe, SerialItem, SerialMovement,
+    SerialStatus, SettlementRow, StoreError,
 };
 
 /// An open write transaction, from [`Store::begin`](crate::Store::begin).
@@ -316,6 +316,19 @@ pub trait StoreTx: Send {
         operation_id: Uuid,
     ) -> Result<Vec<Consumption>, StoreError>;
 
+    /// What cancelled operations took from the open layers of `product_id` (active, with something
+    /// remaining) and gave back only after `date`: the consumptions whose cancellation is dated
+    /// after both `date` and the operation it cancels. One cancelled on its own date held nothing
+    /// and is left out. By layer id, then the day used, the day back, quantity and cost.
+    ///
+    /// A plain read, one query over the product's open layers: the caller holds the product's
+    /// lock, as for [`StoreTx::open_layers`].
+    async fn held_consumptions(
+        &mut self,
+        product_id: Uuid,
+        date: NaiveDate,
+    ) -> Result<Vec<HeldConsumption>, StoreError>;
+
     /// The items of `product_id` whose serial is in `serials`, in the order of `serials`: for each
     /// serial, the live item (`in_stock` or `sold`) if there is one, else the newest item by id
     /// that is not `cancelled` (one that was `returned` to the supplier or `written_off`). Unknown
@@ -368,10 +381,12 @@ pub trait StoreTx: Send {
     /// failures are [`StoreError::Backend`], as for [`StoreTx::insert_layer`].
     async fn insert_serial_movements(&mut self, rows: &[SerialMovement]) -> Result<(), StoreError>;
 
-    /// For each of `ids` that has one, the date of the active operation of its latest `in`
-    /// movement: the day the unit last came into stock. `out` movements, movements of cancelled
-    /// operations, items without such a movement and unknown ids are left out. A plain read: the
-    /// caller holds the items' products' locks.
+    /// For each of `ids` that has one, the day the unit last came into stock: the latest of the
+    /// dates of the active operations of its `in` movements and the dates of the cancellations
+    /// that brought it back, those of the operations of its `out` movements. A cancellation dated
+    /// the same day as the operation it cancels does not count: the unit never left. Active `out`
+    /// movements, `in` movements of cancelled operations, items without a date and unknown ids are
+    /// left out. A plain read: the caller holds the items' products' locks.
     async fn serial_stock_dates(
         &mut self,
         ids: &[Uuid],

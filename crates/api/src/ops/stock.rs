@@ -7,7 +7,9 @@
 //! written; [`StockOut::write`] then stores everything once the entry is recorded.
 //!
 //! A stock-out takes only stock that existed on its own date (owner decision D1-A): layers dated
-//! on or before it and serial units that came in by then. Later operations are never
+//! on or before it and serial units that came in by then. Goods that a cancellation brings back
+//! exist again only from the date of that cancellation: until then they are held out of their
+//! layer ([`HeldStock`]), although the layer already shows them. Later operations are never
 //! recalculated; a stock-out that cannot be met on its date is refused.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -15,8 +17,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use chrono::NaiveDate;
 use gridflow_core::{CoreError, Layer, Quantity, Take, split_paid, take_fifo};
 use gridflow_store::{
-    Consumption, Direction, InventoryLayer, Operation, Product, ProductKind, SerialItem,
-    SerialMovement, SerialStatus,
+    Consumption, Direction, HeldConsumption, InventoryLayer, Operation, Product, ProductKind,
+    SerialItem, SerialMovement, SerialStatus,
 };
 use uuid::Uuid;
 
@@ -82,22 +84,97 @@ pub fn check_free<'a>(
     Ok(())
 }
 
-/// Takes `quantity` from `layers`, oldest first, and leaves the layers as they stand afterwards,
-/// so a later line of the same operation takes from what this one left. Not enough stock is
-/// `409 insufficient_stock`, naming `product` and what is available.
+/// The goods that later cancellations bring back to layers and that are not there yet on the date
+/// of an operation, by layer: the quantity and its cost.
+#[derive(Debug, Default)]
+pub struct HeldStock(HashMap<Uuid, (Quantity, i64)>);
+
+impl HeldStock {
+    /// Reads what is held out of the open layers of each of `products` for an operation dated
+    /// `date`, one query per product. The products must be locked first.
+    pub async fn read(
+        ctx: &mut PostingContext,
+        products: &BTreeSet<Uuid>,
+        date: NaiveDate,
+    ) -> Result<Self, ApiError> {
+        let mut rows = Vec::new();
+        for product_id in products {
+            rows.extend(ctx.tx.held_consumptions(*product_id, date).await?);
+        }
+        Self::on_or_after(&rows, date)
+    }
+
+    /// The most that `rows` hold out of each layer at once on any day from `date` on. Each row
+    /// holds its goods from the day they were used until the day before they came back, so rows
+    /// that do not overlap do not add up. Of the days that hold the same quantity, the one that
+    /// holds the most cost counts.
+    fn on_or_after(rows: &[HeldConsumption], date: NaiveDate) -> Result<Self, ApiError> {
+        let mut changes: HashMap<Uuid, BTreeMap<NaiveDate, (Quantity, i64)>> = HashMap::new();
+        for row in rows {
+            let from = row.used_on.max(date);
+            if row.back_on <= from {
+                continue;
+            }
+            let days = changes.entry(row.layer_id).or_default();
+            let taken = days.entry(from).or_insert((Quantity::ZERO, 0));
+            taken.0 = taken.0.checked_add(row.quantity)?;
+            taken.1 = checked_sum([taken.1, row.cost])?;
+            let back = days.entry(row.back_on).or_insert((Quantity::ZERO, 0));
+            back.0 = back.0.checked_sub(row.quantity)?;
+            back.1 = checked_sum([back.1, -row.cost])?;
+        }
+        let mut held = HashMap::new();
+        for (layer_id, days) in changes {
+            let mut now = (Quantity::ZERO, 0);
+            let mut most = now;
+            for (quantity, cost) in days.into_values() {
+                now = (now.0.checked_add(quantity)?, checked_sum([now.1, cost])?);
+                most = most.max(now);
+            }
+            held.insert(layer_id, most);
+        }
+        Ok(HeldStock(held))
+    }
+
+    /// Whether some of the layer's goods are not back yet.
+    pub fn holds(&self, layer_id: Uuid) -> bool {
+        self.0.contains_key(&layer_id)
+    }
+
+    /// The part of `layer` an operation may take: what remains minus what is held. Nothing when
+    /// more is held than remains, because operations dated after the cancellation already took
+    /// goods it brought back. The cost is never below zero: a purchase discount recorded after
+    /// the goods came back can leave the layer with less cost than the held goods had.
+    pub fn free(&self, layer: &InventoryLayer) -> Result<Layer, ApiError> {
+        let (quantity, cost) = self
+            .0
+            .get(&layer.id)
+            .copied()
+            .unwrap_or((Quantity::ZERO, 0));
+        Ok(Layer {
+            id: layer.id,
+            qty_remaining: layer
+                .qty_remaining
+                .checked_sub(quantity)?
+                .max(Quantity::ZERO),
+            cost_remaining: checked_sum([layer.cost_remaining, -cost])?.max(0),
+        })
+    }
+}
+
+/// Takes `quantity` from what `held` leaves free of `layers`, oldest first, and leaves the layers
+/// as they stand afterwards, so a later line of the same operation takes from what this one left.
+/// Not enough stock is `409 insufficient_stock`, naming `product` and what is available.
 fn take_from_layers(
     layers: &mut [InventoryLayer],
+    held: &HeldStock,
     quantity: Quantity,
     product: &str,
 ) -> Result<Vec<Take>, ApiError> {
     let view: Vec<Layer> = layers
         .iter()
-        .map(|layer| Layer {
-            id: layer.id,
-            qty_remaining: layer.qty_remaining,
-            cost_remaining: layer.cost_remaining,
-        })
-        .collect();
+        .map(|layer| held.free(layer))
+        .collect::<Result<_, _>>()?;
     let takes = match take_fifo(&view, quantity) {
         Err(CoreError::InsufficientStock { available }) => {
             return Err(ApiError::InsufficientStock {
@@ -128,6 +205,8 @@ pub struct StockOut {
     date: NaiveDate,
     /// The open layers dated on or before `date`, by product.
     layers: HashMap<Uuid, Vec<InventoryLayer>>,
+    /// What those layers show but later cancellations bring back only after `date`.
+    held: HeldStock,
     /// What the open layers dated after `date` hold, by product: stock that exists today but
     /// not on `date`, which only tells `insufficient_stock_at_date` from `insufficient_stock`.
     later: HashMap<Uuid, Quantity>,
@@ -141,9 +220,9 @@ pub struct StockOut {
 
 impl StockOut {
     /// Reads, for an operation dated `date`, the open layers of every product among `wanted`
-    /// (ids of `products`) that is neither a service nor serial-tracked, and the date each unit
-    /// of `units` last came into stock. The products must be locked first, and `units` read
-    /// after that lock.
+    /// (ids of `products`) that is neither a service nor serial-tracked, what later cancellations
+    /// hold out of them, and the date each unit of `units` last came into stock.
+    /// The products must be locked first, and `units` read after that lock.
     pub async fn read(
         ctx: &mut PostingContext,
         products: &HashMap<Uuid, Product>,
@@ -168,6 +247,7 @@ impl StockOut {
                 layers.insert(id, ctx.tx.open_layers(id, date).await?);
             }
         }
+        let held = HeldStock::read(ctx, &layers.keys().copied().collect(), date).await?;
         let unit_ids: Vec<Uuid> = units
             .values()
             .flat_map(|found| found.values().map(|item| item.id))
@@ -176,6 +256,7 @@ impl StockOut {
         Ok(StockOut {
             date,
             layers,
+            held,
             later,
             arrivals,
             consumptions: Vec::new(),
@@ -189,15 +270,23 @@ impl StockOut {
     /// for a service; for a serial-tracked product the cost of each named unit, which must be in
     /// `units` and in stock (`409 serial_unavailable`) and have come in on or before the
     /// operation's date (`409 serial_unavailable_at_date`); otherwise `quantity` taken FIFO from
-    /// the layers dated on or before the operation's date (`409 insufficient_stock_at_date` when
-    /// the open stock as a whole would cover it, `409 insufficient_stock` when not even that).
+    /// the layers dated on or before the operation's date, without the goods held out of them
+    /// (`409 insufficient_stock_at_date` when the open stock as a whole, held goods included,
+    /// would cover it, `409 insufficient_stock` when not even that).
     ///
-    /// **Invariant:** every consumption takes only from layers dated on or before it, so the
-    /// running stock is never negative on any date: for every day `d`, what the layers dated on
-    /// or before `d` brought in, minus what the consumptions of operations dated on or before
-    /// `d` took, is at least zero, because each of those consumptions took from one of those
-    /// layers and no layer gives more than it holds. The same holds for serial units, which go
-    /// out only on or after the day they last came in.
+    /// **Invariant:** no layer is ever negative on any day `d`, so neither is the running stock.
+    /// An operation counts on `d` when it is dated on or before `d` and is not cancelled on or
+    /// before `d`. What a layer has on `d` is what it brought in minus the consumptions that
+    /// count on `d`, which is at least what remains of it now minus what is held out of it on
+    /// `d`: the consumptions that count on `d` are active ones, already taken off what remains,
+    /// or cancelled ones, which are the held ones. A consumption dated `D` takes from a layer
+    /// dated on or before `D` at most what remains minus the most held on any day from `D` on,
+    /// so it leaves no such day below zero, and it changes no day before `D`. A cancellation
+    /// that gives goods back changes no day before its own date, and one that takes a layer away
+    /// is refused while goods are held out of it (`cancel`). The bound does not add back
+    /// consumptions dated after `d`, so it can refuse goods that were there on `d` when later
+    /// operations took them. Serial units follow the same rule: they go out only on or after
+    /// the day they last came in or were brought back.
     pub fn take(
         &mut self,
         units: &Units,
@@ -231,7 +320,7 @@ impl StockOut {
             }
             return checked_sum(costs);
         }
-        let available = self
+        let layers = self
             .layers
             .get_mut(&product.id)
             .ok_or_else(|| ApiError::Backend("layers of a product were not read".into()))?;
@@ -240,9 +329,12 @@ impl StockOut {
             .get(&product.id)
             .copied()
             .unwrap_or(Quantity::ZERO);
-        let takes = match take_from_layers(available, quantity, &product.name) {
+        let takes = match take_from_layers(layers, &self.held, quantity, &product.name) {
             Err(ApiError::InsufficientStock { product, available }) => {
-                let total = available.checked_add(later)?;
+                let mut total = later;
+                for layer in layers.iter() {
+                    total = total.checked_add(layer.qty_remaining)?;
+                }
                 return Err(if total >= quantity {
                     ApiError::InsufficientStockAtDate {
                         product,
@@ -308,9 +400,10 @@ impl StockOut {
     }
 }
 
-/// Checks that `item`, a unit in stock, came in on or before `date`, the date of the operation
-/// taking it out: `409 serial_unavailable_at_date` if it came in only later. `arrivals` is what
-/// [`gridflow_store::StoreTx::serial_stock_dates`] read for the units.
+/// Checks that `item`, a unit in stock, came in or was brought back by a cancellation on or
+/// before `date`, the date of the operation taking it out: `409 serial_unavailable_at_date` if
+/// only later. `arrivals` is what [`gridflow_store::StoreTx::serial_stock_dates`] read for the
+/// units.
 pub fn check_arrival(
     arrivals: &BTreeMap<Uuid, NaiveDate>,
     item: &SerialItem,
@@ -403,10 +496,22 @@ mod tests {
     #[test]
     fn a_second_take_continues_where_the_first_stopped() {
         let mut layers = vec![layer(1, 5000, 2500), layer(2, 10_000, 12_000)];
-        let first = take_from_layers(&mut layers, Quantity::from_milli(3000), "Cable").unwrap();
+        let first = take_from_layers(
+            &mut layers,
+            &HeldStock::default(),
+            Quantity::from_milli(3000),
+            "Cable",
+        )
+        .unwrap();
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].cost, 1500);
-        let second = take_from_layers(&mut layers, Quantity::from_milli(4000), "Cable").unwrap();
+        let second = take_from_layers(
+            &mut layers,
+            &HeldStock::default(),
+            Quantity::from_milli(4000),
+            "Cable",
+        )
+        .unwrap();
         let taken: Vec<(Uuid, i64, i64)> = second
             .iter()
             .map(|take| (take.layer_id, take.qty.milli(), take.cost))
@@ -427,13 +532,61 @@ mod tests {
     #[test]
     fn asking_for_more_than_what_the_earlier_takes_left_names_the_product() {
         let mut layers = vec![layer(1, 2000, 100)];
-        take_from_layers(&mut layers, Quantity::from_milli(1500), "USB cable").unwrap();
-        let error =
-            take_from_layers(&mut layers, Quantity::from_milli(1000), "USB cable").unwrap_err();
+        take_from_layers(
+            &mut layers,
+            &HeldStock::default(),
+            Quantity::from_milli(1500),
+            "USB cable",
+        )
+        .unwrap();
+        let error = take_from_layers(
+            &mut layers,
+            &HeldStock::default(),
+            Quantity::from_milli(1000),
+            "USB cable",
+        )
+        .unwrap_err();
         assert_eq!(
             error.to_string(),
             "insufficient stock for USB cable: 0.5 available"
         );
         assert_eq!(layers[0].qty_remaining, Quantity::from_milli(500));
+    }
+
+    fn day(day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2027, 11, day).unwrap()
+    }
+
+    fn held(used_on: u32, back_on: u32, qty_milli: i64, cost: i64) -> HeldConsumption {
+        HeldConsumption {
+            layer_id: Uuid::from_u128(1),
+            used_on: day(used_on),
+            back_on: day(back_on),
+            quantity: Quantity::from_milli(qty_milli),
+            cost,
+        }
+    }
+
+    #[test]
+    fn goods_are_held_from_their_use_until_the_day_before_they_are_back() {
+        let free = |rows: &[HeldConsumption], from: u32| {
+            let held = HeldStock::on_or_after(rows, day(from)).unwrap();
+            let free = held.free(&layer(1, 10_000, 1000)).unwrap();
+            (free.qty_remaining.milli(), free.cost_remaining)
+        };
+        let one = [held(5, 20, 4000, 390)];
+        assert_eq!(free(&one, 1), (6000, 610), "a use after the date counts");
+        assert_eq!(free(&one, 19), (6000, 610));
+        assert_eq!(free(&one, 20), (10_000, 1000));
+        assert_eq!(free(&[held(5, 5, 4000, 400)], 1), (10_000, 1000));
+
+        let apart = [held(5, 10, 3000, 300), held(10, 20, 4000, 400)];
+        assert_eq!(free(&apart, 1), (6000, 600), "they do not add up");
+        let together = [held(5, 11, 3000, 300), held(10, 20, 4000, 400)];
+        assert_eq!(free(&together, 1), (3000, 300));
+        assert_eq!(free(&together, 11), (6000, 600));
+
+        assert_eq!(free(&[held(5, 20, 4000, 1200)], 6), (6000, 0));
+        assert_eq!(free(&[held(5, 20, 12_000, 900)], 6), (0, 100));
     }
 }

@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT m.serial_item_id,\n                  MAX(CASE m.direction WHEN 'in' THEN o.op_date ELSE back.op_date END)\n                      AS \"op_date!\"\n           FROM serial_movements m JOIN operations o ON o.id = m.operation_id\n           LEFT JOIN operations back ON back.cancels_id = o.id\n           WHERE m.serial_item_id = ANY($1)\n                 AND ((m.direction = 'in' AND o.status = 'active')\n                      OR (m.direction = 'out' AND back.op_date > o.op_date))\n           GROUP BY m.serial_item_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "serial_item_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "serial_movements",
+            "name": "serial_item_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "op_date!",
+        "type_info": "Date",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "ae59f87a3e11355b3ad5ae691e3c6701e3bca4044cebfe209c7fb765572baccf"
+}

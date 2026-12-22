@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT c.layer_id AS \"layer_id!: Hyphenated\", o.op_date AS \"used_on!\",\n                  back.op_date AS \"back_on!\", c.quantity AS \"quantity!: i64\",\n                  c.cost AS \"cost!: i64\"\n           FROM inventory_layers l\n           JOIN inventory_consumptions c ON c.layer_id = l.id\n           JOIN operations o ON o.id = c.operation_id\n           JOIN operations back ON back.cancels_id = o.id\n           WHERE l.product_id = ? AND l.active = 1 AND l.qty_remaining > 0\n                 AND back.op_date > ? AND back.op_date > o.op_date\n           ORDER BY c.layer_id, o.op_date, back.op_date, c.quantity, c.cost",
+  "describe": {
+    "columns": [
+      {
+        "name": "layer_id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "inventory_consumptions",
+            "name": "layer_id"
+          }
+        }
+      },
+      {
+        "name": "used_on!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "op_date"
+          }
+        }
+      },
+      {
+        "name": "back_on!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "op_date"
+          }
+        }
+      },
+      {
+        "name": "quantity!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "inventory_consumptions",
+            "name": "quantity"
+          }
+        }
+      },
+      {
+        "name": "cost!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "inventory_consumptions",
+            "name": "cost"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "3b7243d9f906e605cbb5d541c91c54476626275295d54acba0ae371d4f1d813a"
+}

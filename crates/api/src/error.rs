@@ -72,17 +72,19 @@ pub enum ApiError {
     },
     /// `409 insufficient_stock_at_date`: a stock-out asked for more than the layers dated on or
     /// before its own date still hold, although the product's open stock as a whole would cover
-    /// it (owner decision D1-A: stock that arrives later, or that later operations already took,
-    /// cannot be used). It names the product, the date and what was available on it.
+    /// it (owner decision D1-A: stock that arrives later, that a later cancellation brings back,
+    /// or that later operations already took, cannot be used). Also a cancellation that would
+    /// take a layer out of stock before the day its goods came back. It names the
+    /// product, the date and what was available on it.
     #[error("insufficient stock for {product} on {date}: {available} available")]
     InsufficientStockAtDate {
         product: String,
         date: NaiveDate,
         available: Quantity,
     },
-    /// `409 serial_unavailable_at_date`: a serial unit is in stock now but came in only after
-    /// the date of the operation that takes it out. It names the serial number, the owner's own
-    /// data.
+    /// `409 serial_unavailable_at_date`: a serial unit is in stock now but came in, or was
+    /// brought back by a cancellation, only after the date of the operation that takes it out. It
+    /// names the serial number, the owner's own data.
     #[error("serial {serial} was not in stock on {date}")]
     SerialUnavailableAtDate { serial: String, date: NaiveDate },
     #[error("{0}")]

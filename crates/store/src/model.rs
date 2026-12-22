@@ -819,6 +819,21 @@ pub struct Consumption {
     pub cost: i64,
 }
 
+/// What a consumption whose operation was cancelled on a later day keeps out of its layer: the
+/// goods were gone from `used_on` until `back_on`, and are on the layer again from that day.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldConsumption {
+    pub layer_id: Uuid,
+    /// The date of the cancelled operation.
+    pub used_on: NaiveDate,
+    /// The date of its cancellation, always after `used_on`.
+    pub back_on: NaiveDate,
+    /// Positive.
+    pub quantity: Quantity,
+    /// In the base currency. Not negative.
+    pub cost: i64,
+}
+
 /// One unit of a serial-tracked product. A serial is held by at most one live unit
 /// ([`SerialStatus::is_live`]) of its product; units returned to the supplier, written off or
 /// cancelled free it, so the same serial can appear on several items.

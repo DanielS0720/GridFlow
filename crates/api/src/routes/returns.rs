@@ -65,7 +65,9 @@ pub async fn create_customer_return(
 /// return's date is not. Each line names a purchase line (`source_line_no`) and takes back its
 /// share of that line's subtotal and tax left after earlier returns and discounts, as for
 /// customer returns. Goods without serial numbers leave the purchase line's
-/// own layer at its remaining unit cost (`409 layer_consumed` if the layer has less left);
+/// own layer at its remaining unit cost (`409 layer_consumed` if the layer has less left,
+/// `409 insufficient_stock_at_date` if it has enough only with goods that a cancellation dated
+/// after the return brought back);
 /// serial-tracked units must be in stock and become `returned`. Inventory is credited with that
 /// cost and any difference to the returned subtotal goes to Cost of sales. The purchase's payable
 /// is reduced first, taking its pending VAT off pending input VAT; whatever exceeds what is still
@@ -81,7 +83,7 @@ pub async fn create_customer_return(
         (status = 201, description = "The return was recorded", body = PostedOperationResponse),
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
-        (status = 409, description = "The date is in a closed period (`period_closed`), the purchase is cancelled (`already_cancelled`), the purchase line's layer has less left than the return (`layer_consumed`), a serial-tracked unit is not in stock (`serial_unavailable`) or came back into stock only after the return's date (`serial_unavailable_at_date`), or the business has not been set up yet (`not_initialized`). A stock or serial number error names its line in `details.line`", body = ErrorBody),
+        (status = 409, description = "The date is in a closed period (`period_closed`), the purchase is cancelled (`already_cancelled`), the purchase line's layer has less left than the return (`layer_consumed`) or has enough only with goods that a later cancellation brought back (`insufficient_stock_at_date`), a serial-tracked unit is not in stock (`serial_unavailable`) or came back into stock only after the return's date (`serial_unavailable_at_date`), or the business has not been set up yet (`not_initialized`). A stock or serial number error names its line in `details.line`", body = ErrorBody),
         (status = 422, description = "A field is invalid: lines, quantities above what is left to return, serial numbers that are not units of the line, an unknown purchase or one that is not a purchase, an unknown, inactive or other-currency refund account or a missing one when a refund is due, a date before the opening balance, or a body that is not the expected JSON (`validation_error`); or the date is before the purchase (`before_source_date`). A serial number error names its line in `details.line`", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )
