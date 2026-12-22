@@ -8,6 +8,7 @@ mod controllers {
     mod my_account;
     mod operations;
     mod pg;
+    mod production;
     mod reports;
     mod settings;
     mod settlements;

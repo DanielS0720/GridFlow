@@ -12,6 +12,7 @@ import { CatalogScreen } from "catalogs.slint";
 import { DocumentScreen } from "documents.slint";
 import { SettlementScreen } from "settlements.slint";
 import { AdjustmentScreen, FixedAssetScreen, OpeningScreen } from "assets.slint";
+import { ProductionScreen } from "production.slint";
 import { OperationScreen } from "operations.slint";
 import { DashboardScreen } from "dashboard.slint";
 import { ReportScreen } from "reports.slint";
@@ -72,6 +73,7 @@ export component Shell inherits Rectangle {
     property <bool> shows-document: root.can-write && (root.current-screen == "sales" || root.current-screen == "purchases" || root.current-screen == "expenses");
     property <bool> shows-settlement: root.can-write && root.current-screen == "settlements";
     property <bool> shows-adjustment: root.can-write && root.current-screen == "adjustments";
+    property <bool> shows-production: root.current-screen == "production";
     property <bool> shows-assets: root.current-screen == "fixed_assets";
     property <bool> shows-opening: root.can-administer && root.current-screen == "opening";
     property <bool> shows-operations: root.current-screen == "operations";
@@ -79,7 +81,7 @@ export component Shell inherits Rectangle {
     property <bool> shows-reports: root.current-screen == "reports";
     property <bool> shows-settings: root.can-administer && root.current-screen == "settings";
     property <bool> shows-users: root.can-administer && root.current-screen == "users";
-    property <bool> fills: root.shows-settings || root.shows-users || root.shows-dashboard || root.shows-reports || root.shows-catalog || root.shows-document || root.shows-settlement || root.shows-adjustment || root.shows-assets || root.shows-opening || root.shows-operations;
+    property <bool> fills: root.shows-settings || root.shows-users || root.shows-dashboard || root.shows-reports || root.shows-catalog || root.shows-document || root.shows-settlement || root.shows-adjustment || root.shows-production || root.shows-assets || root.shows-opening || root.shows-operations;
     callback refresh();
     callback logout();
 
@@ -240,6 +242,11 @@ export component Shell inherits Rectangle {
                 if root.shows-adjustment: AdjustmentScreen {
                     vertical-stretch: 1;
                     busy: root.busy;
+                }
+                if root.shows-production: ProductionScreen {
+                    vertical-stretch: 1;
+                    busy: root.busy;
+                    can-write: root.can-write;
                 }
                 if root.shows-assets: FixedAssetScreen {
                     vertical-stretch: 1;

@@ -480,8 +480,8 @@ msgstr "Cada usuario tiene un rol que decide qué puede hacer. Dueño: todo, inc
 msgid "Recipe"
 msgstr "Receta"
 
-msgid "A recipe is the list of ingredients of a finished good and how many units it yields. It is a template: when you record a production order, GridFlow multiplies the ingredients for the units you make, and you can correct each amount to what you really used. The ingredients are raw materials or other finished goods you also make, such as frosting. Saving or changing a recipe does not move your inventory or your profit, and the orders you already recorded do not change.\n\nExample: your vanilla cake recipe yields 2 cakes with 500 g of flour, 400 g of sugar, 6 eggs, 250 g of butter and 250 mL of milk. For 10 cakes everything is multiplied by 5 (10 ÷ 2): 2,500 g of flour, 2,000 g of sugar, 30 eggs, 1,250 g of butter and 1,250 mL of milk."
-msgstr "Una receta es la lista de ingredientes de un producto terminado y cuántas piezas rinde. Es una plantilla: cuando registras una orden de producción, GridFlow multiplica los ingredientes para lo que vas a hacer, y puedes corregir cada cantidad a lo que de verdad usaste. Los ingredientes son materias primas u otros productos terminados que también haces tú, como el betún. Guardar o cambiar una receta no mueve tu inventario ni tu utilidad, y las órdenes que ya registraste no cambian.\n\nEjemplo: tu receta de pastel de vainilla rinde 2 pasteles con 500 g de harina, 400 g de azúcar, 6 huevos, 250 g de mantequilla y 250 mL de leche. Para 10 pasteles todo se multiplica por 5 (10 ÷ 2): 2,500 g de harina, 2,000 g de azúcar, 30 huevos, 1,250 g de mantequilla y 1,250 mL de leche."
+msgid "A recipe is the list of ingredients of a finished good and how many units it yields. It is a template: when you record a production order, GridFlow multiplies the ingredients for the units you make, and you can correct each amount to what you really used. Each multiplied amount is rounded to 3 decimals of the unit that ingredient is kept in. The ingredients are raw materials or other finished goods you also make, such as frosting. Saving or changing a recipe does not move your inventory or your profit, and the orders you already recorded do not change.\n\nExample: your vanilla cake recipe yields 2 cakes with 500 g of flour, 400 g of sugar, 6 eggs, 250 g of butter and 250 mL of milk. For 10 cakes everything is multiplied by 5 (10 ÷ 2): 2,500 g of flour, 2,000 g of sugar, 30 eggs, 1,250 g of butter and 1,250 mL of milk."
+msgstr "Una receta es la lista de ingredientes de un producto terminado y cuánto rinde. Es una plantilla: cuando registras una orden de producción, GridFlow multiplica los ingredientes para lo que vas a hacer, y puedes corregir cada cantidad a lo que de verdad usaste. Cada cantidad multiplicada se redondea a 3 decimales de la unidad en que llevas ese ingrediente. Los ingredientes son materias primas u otros productos terminados que también haces tú, como el betún. Guardar o cambiar una receta no mueve tu inventario ni tu utilidad, y las órdenes que ya registraste no cambian.\n\nEjemplo: tu receta de pastel de vainilla rinde 2 pasteles con 500 g de harina, 400 g de azúcar, 6 huevos, 250 g de mantequilla y 250 mL de leche. Para 10 pasteles todo se multiplica por 5 (10 ÷ 2): 2,500 g de harina, 2,000 g de azúcar, 30 huevos, 1,250 g de mantequilla y 1,250 mL de leche."
 
 msgid "Production order"
 msgstr "Orden de producción"
@@ -499,7 +499,7 @@ msgid "Production waste"
 msgstr "Merma de producción"
 
 msgid "Normal waste is the little that is always lost when you produce: the flour that spills when you sift it, the batter left in the bowl. In the order you write what you really used, and that waste stays inside the cost of your finished goods, as the Mexican standard NIF C-4 asks. Abnormal waste is an accident: a tray that burns, a cake that falls, milk that goes bad. It does not go in the order: you record it with an inventory adjustment of the shrinkage kind, and its cost goes to Shrinkage. That way an accident does not make your good cakes look more expensive.\n\nExample of normal waste: the recipe asks for 1 kg of flour for 4 cakes and you used 1.1 kg. The extra 0.1 kg costs $1.80 at $18.00 per kg, so each cake costs $0.45 more.\n\nExample of abnormal waste: you were making 10 cakes at $49.70 each and a tray with 2 burned. You record the order for the 8 good ones, with the ingredients of those 8, and the ingredients of the 2 burned ones as shrinkage. Shrinkage goes up by 2 × $49.70 = $99.40 and each good cake still costs $49.70."
-msgstr "La merma normal es lo poco que siempre se pierde al producir: la harina que se cae al cernir, la masa que se queda en el tazón. En la orden escribes lo que de verdad usaste, y esa merma se queda dentro del costo de tus productos terminados, como lo pide la NIF C-4. La merma anormal es un accidente: una charola que se quema, un pastel que se cae, leche que se echa a perder. Esa no va en la orden: la registras con un ajuste de inventario de tipo merma, y su costo va a Mermas. Así un accidente no hace que tus pasteles buenos parezcan más caros.\n\nEjemplo de merma normal: la receta pide 1 kg de harina para 4 pasteles y usaste 1.1 kg. Los 0.1 kg de más cuestan $1.80 a $18.00 el kg, así que cada pastel cuesta $0.45 más.\n\nEjemplo de merma anormal: ibas a hacer 10 pasteles de $49.70 cada uno y se quemó una charola con 2. Registras la orden por los 8 buenos, con los ingredientes de esos 8, y los ingredientes de los 2 quemados como merma. Mermas sube 2 × $49.70 = $99.40 y cada pastel bueno sigue costando $49.70."
+msgstr "La merma normal es lo poco que siempre se pierde al producir: la harina que se cae al cernir, la masa que se queda en el tazón. En la orden escribes lo que de verdad usaste, y esa merma se queda dentro del costo de tus productos terminados, como lo pide la norma contable mexicana NIF C-4. La merma anormal es un accidente: una charola que se quema, un pastel que se cae, leche que se echa a perder. Esa no va en la orden: la registras con un ajuste de inventario de tipo merma, y su costo va a Mermas. Así un accidente no hace que tus pasteles buenos parezcan más caros.\n\nEjemplo de merma normal: la receta pide 1 kg de harina para 4 pasteles y usaste 1.1 kg. Los 0.1 kg de más cuestan $1.80 a $18.00 el kg, así que cada pastel cuesta $0.45 más.\n\nEjemplo de merma anormal: ibas a hacer 10 pasteles de $49.70 cada uno y se quemó una charola con 2. Registras la orden por los 8 buenos, con los ingredientes de esos 8, y los ingredientes de los 2 quemados como merma. Mermas sube 2 × $49.70 = $99.40 y cada pastel bueno sigue costando $49.70."
 
 msgid "Another product already has that SKU."
 msgstr "Otro producto ya tiene ese SKU."
@@ -2466,3 +2466,105 @@ msgstr "General"
 
 msgid "Backup and sessions"
 msgstr "Respaldo y sesiones"
+
+msgid "New recipe"
+msgstr "Nueva receta"
+
+msgid "What each finished good is made of. Saving a recipe does not move your stock."
+msgstr "De qué está hecho cada producto terminado. Guardar una receta no mueve tu inventario."
+
+msgid "To write your first recipe, open Products in the menu and add what you make (kind “Finished good”) and the ingredients you use (kind “Raw material”, or “Finished good” if you also make them)."
+msgstr "Para escribir tu primera receta, abre Productos en el menú y agrega lo que haces (tipo «Producto terminado») y los ingredientes que usas (tipo «Materia prima», o «Producto terminado» si también los haces tú)."
+
+msgid "To write a recipe, open Products in the menu and add what you make, with the kind “Finished good”."
+msgstr "Para escribir una receta, abre Productos en el menú y agrega lo que haces, con el tipo «Producto terminado»."
+
+msgid "To write a recipe, open Products in the menu and add the ingredients you use (kind “Raw material”, or “Finished good” if you also make them)."
+msgstr "Para escribir una receta, abre Productos en el menú y agrega los ingredientes que usas (tipo «Materia prima», o «Producto terminado» si también los haces tú)."
+
+msgid "Recipes"
+msgstr "Recetas"
+
+msgid "No recipes yet."
+msgstr "Todavía no hay recetas."
+
+msgid "Yields"
+msgstr "Rinde"
+
+msgid "Ingredients"
+msgstr "Ingredientes"
+
+msgid "Last changed"
+msgstr "Último cambio"
+
+msgid "Delete the recipe of {}? The product stays, and the production orders you already recorded do not change."
+msgstr "¿Borrar la receta de {}? El producto se queda, y las órdenes de producción que ya registraste no cambian."
+
+msgid "Keep the recipe"
+msgstr "Conservar la receta"
+
+msgid "Yes, delete it"
+msgstr "Sí, borrarla"
+
+msgid "Edit recipe"
+msgstr "Editar receta"
+
+msgid "See recipe"
+msgstr "Ver receta"
+
+msgid "Delete recipe"
+msgstr "Borrar receta"
+
+msgid "How much it yields"
+msgstr "Cuánto rinde"
+
+msgid "How much it yields, in {}"
+msgstr "Cuánto rinde, en {}"
+
+msgid "Notes"
+msgstr "Notas"
+
+msgid "Ingredient, line {}"
+msgstr "Ingrediente, línea {}"
+
+msgid "Unit, line {}"
+msgstr "Unidad, línea {}"
+
+msgid "Add ingredient"
+msgstr "Agregar ingrediente"
+
+msgid "Back to the recipes"
+msgstr "Volver a las recetas"
+
+msgid "Save recipe"
+msgstr "Guardar receta"
+
+msgid "This product is inactive, so the recipe cannot be saved with it. You can activate it again in Products."
+msgstr "Este producto está inactivo, así que la receta no se puede guardar con él. Puedes volver a activarlo en Productos."
+
+msgid "A product cannot be an ingredient of itself."
+msgstr "Un producto no puede ser ingrediente de sí mismo."
+
+msgid "This ingredient is already on another line. Add both amounts on one line."
+msgstr "Este ingrediente ya está en otra línea. Suma las dos cantidades en una sola."
+
+msgid "This amount cannot be converted to the unit this product is kept in. Choose another unit."
+msgstr "Esta cantidad no se puede convertir a la unidad en que se lleva este producto. Elige otra unidad."
+
+msgid "Converted to the unit this product is kept in, the amount needs more than 3 decimals, and GridFlow does not round it. Change the amount, or keep what you use in pinches in a product measured in g or mL."
+msgstr "Convertida a la unidad en que se lleva este producto, la cantidad necesita más de 3 decimales, y GridFlow no la redondea. Cambia la cantidad, o lleva lo que usas en pizcas en un producto medido en g o mL."
+
+msgid "A product counted in pieces is made in whole pieces."
+msgstr "Un producto que se cuenta en piezas se hace en piezas enteras."
+
+msgid "A recipe takes at most {} ingredients."
+msgstr "Una receta lleva como máximo {} ingredientes."
+
+msgid "This product already has a recipe. Go back to the list to edit it."
+msgstr "Este producto ya tiene receta. Vuelve a la lista para editarla."
+
+msgid "The server did not accept this line. The reason is below the form."
+msgstr "El servidor no aceptó esta línea. El motivo está debajo del formulario."
+
+msgid "The recipe was not saved. Fix what is marked in red above."
+msgstr "La receta no se guardó. Corrige lo que está marcado en rojo arriba."

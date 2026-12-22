@@ -192,6 +192,9 @@ export global Messages {
         if code == "remote_incompatible" {
             return @tr("That server runs GridFlow {}, which cannot work with this version of the app. Update the older one, then try again.", fallback);
         }
+        if code == "recipe_not_saved" {
+            return @tr("The recipe was not saved. Fix what is marked in red above.");
+        }
         if code == "not_posted" {
             return @tr("The document you left was not recorded: it had errors. Open its screen again to fix them.");
         }
@@ -355,6 +358,33 @@ export global Messages {
         if code == "unknown_product" {
             return @tr("This product is no longer available. Choose another one.");
         }
+        if code == "inactive_product" {
+            return @tr("This product is inactive, so the recipe cannot be saved with it. You can activate it again in Products.");
+        }
+        if code == "own_input" {
+            return @tr("A product cannot be an ingredient of itself.");
+        }
+        if code == "repeated_input" {
+            return @tr("This ingredient is already on another line. Add both amounts on one line.");
+        }
+        if code == "incompatible_unit" {
+            return @tr("This amount cannot be converted to the unit this product is kept in. Choose another unit.");
+        }
+        if code == "inexact_unit" {
+            return @tr("Converted to the unit this product is kept in, the amount needs more than 3 decimals, and GridFlow does not round it. Change the amount, or keep what you use in pinches in a product measured in g or mL.");
+        }
+        if code == "whole_pieces" {
+            return @tr("A product counted in pieces is made in whole pieces.");
+        }
+        if code == "too_many_inputs" {
+            return @tr("A recipe takes at most {} ingredients.", 100);
+        }
+        if code == "recipe_exists" {
+            return @tr("This product already has a recipe. Go back to the list to edit it.");
+        }
+        if code == "line_refused" {
+            return @tr("The server did not accept this line. The reason is below the form.");
+        }
         if code == "service_no_stock" {
             return @tr("A service has no stock.");
         }
@@ -463,6 +493,9 @@ export global Messages {
         }
         if key == "adjustments" {
             return @tr("Inventory adjustments");
+        }
+        if key == "production" {
+            return @tr("Production");
         }
         if key == "opening" {
             return @tr("Opening balances");
