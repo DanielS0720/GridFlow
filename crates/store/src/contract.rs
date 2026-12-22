@@ -7872,7 +7872,6 @@ async fn reports_snapshot_ignores_later_writes<S: Store>(store: &S) {
     );
 }
 
-/// The file header every SQLite database starts with.
 fn recipe_line(input: &Product, milli: i64, unit: &str) -> RecipeLine {
     RecipeLine {
         line_no: 7,
@@ -8173,6 +8172,7 @@ async fn concurrent_recipe_writes_never_mix<S: Store>(store: &S) {
     }
 }
 
+/// The file header every SQLite database starts with.
 const SQLITE_HEADER: &[u8] = b"SQLite format 3\0";
 
 /// `backup_to` either writes a non-empty SQLite database file or, for an engine that cannot copy
