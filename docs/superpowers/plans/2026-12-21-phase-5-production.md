@@ -735,3 +735,27 @@ Each screen task follows Phase 4 Part D: a controller with plain Rust forms and 
 - The inventory report shows units, kinds and subtotals in JSON, PDF and the app.
 - The Phase 4 carry-overs of D11 are closed: line details, `before_source_date`, `/health` capabilities, open-item dates, Sankey label width, the restart helper, parked corrected forms, the CI path filter and M14.
 - Every new screen and concept is in Spanish and English with its help; the pastry scenario passes on both engines; the whole test run stays under 15 minutes.
+
+## Final review fixes (as built)
+
+The final review found one Important defect, fixed on its own in PR #131. The minor ones and the deferred items were fixed together:
+
+- W1: `kgs`, `grs`, `lts`, `mls` and `pzas` are aliases (extends agent decision 9).
+- W2: an inventory report with a product added after the products were read reads them again once its snapshot is closed, in the JSON, the PDFs and the comparison of the move to PostgreSQL.
+- W3: a test adds up `by_kind` over three kinds.
+- W4: tests for `details.line` on repeated serial numbers and on customer returns.
+- W5: the SQLite to PostgreSQL move is tested with one active and one cancelled production order.
+- W6: the 409 texts of sales, adjustments and production orders name goods that a later cancellation brings back; the `Reserved::free` comment gives the discount case; a test takes two lines of one product while stock is reserved.
+- W7: the app no longer looks for the line of an error in the API's English message; `details.line` is the only source.
+- W8: an order whose inputs cost nothing gets its own text in the app, recognised by the shared constant `NO_COST_MESSAGE`; the API contract is unchanged.
+- W9: refusals by date show the product or serial number, the date and what to do, with the "Cancel and correct" help. `gridflow_api::error::MissingAtDate` reads them back from the message, next to the texts it reads.
+- W10: the wait while the server restarts or the mode changes no longer mentions a local server.
+- W11: `with_backend` work that panics or is dropped clears `restarting`, so the window can close, and the app says that the server was lost.
+- W12: a test completes a switch to a server through `with_backend`.
+- W13: an ingredient picked on an order that scales below 0.001 says why its quantity is empty.
+- W14: fixed column widths on the lines of the order and recipe forms.
+- W15: the purchase discount form says that a discount on goods already used lowers the cost of sales of its own month.
+- W16: long doc comments rewrapped; `hold_close` and `app.slint` mention the mode change.
+- W17: the order form's unit tests use `MemoryStore`, never the system keychain.
+- W18: `desktop-os.yml` states the naming limit of `--skip ui::`.
+- W19: `desktop-os.yml` prints the macOS crash reports when a run fails.

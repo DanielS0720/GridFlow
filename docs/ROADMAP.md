@@ -9,7 +9,7 @@ flowchart LR
     F1["1 · Fundaciones<br/>✅"]:::done --> F2["2 · Compra-venta<br/>✅"]:::done
     F2 --> F3["3 · Reportes<br/>✅"]:::done
     F3 --> F4["4 · App de escritorio<br/>✅"]:::done
-    F4 --> F5["5 · Producción<br/>🔄"]:::doing
+    F4 --> F5["5 · Producción<br/>✅"]:::done
     F5 --> F6["6 · Distribución<br/>📝"]:::todo
     classDef done fill:#1f883d,color:#fff,stroke:#1f883d
     classDef doing fill:#bf8700,color:#fff,stroke:#bf8700
@@ -24,8 +24,8 @@ flowchart LR
 | 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | [phase-2-buy-sell](superpowers/plans/2026-12-17-phase-2-buy-sell.md) | ✅ 23/23 tareas |
 | 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA, régimen fiscal con ISR estimado, y los pendientes de la Fase 2 (fechas de salidas de inventario, avisos, series reutilizables, paginación) | [phase-3-reports](superpowers/plans/2026-12-17-phase-3-reports.md) | ✅ 25/25 tareas |
 | 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés, respaldo, sesiones de todos los usuarios para el dueño, mudanza de SQLite a PostgreSQL, y los pendientes de la Fase 3 (reportes sin caché, límite de renders, etiquetas del Sankey, `/docs` sin internet) | [phase-4-desktop](superpowers/plans/2026-12-18-phase-4-desktop.md) | ✅ 34/34 tareas |
-| 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida, y los pendientes de la Fase 4 (línea exacta en errores de existencia, código `before_source_date`, capacidades en `/health`, fechas de cuentas pendientes, ancho de etiquetas del Sankey, ayudante de reinicio, CI) | [phase-5-production](superpowers/plans/2026-12-21-phase-5-production.md) | 🔄 19/19 tareas |
-| 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue, README, y los pendientes de la Fase 4 que pasaron aquí (D11, §18 punto 48): límite de intentos de login, código `tls` en los errores de conexión, rotación del log, límite de respaldos simultáneos y `lock_timeout` de la mudanza, dependencias de los paquetes de Linux, avisos de licencias de terceros y Swagger comprimido | — | 📝 |
+| 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida, y los pendientes de la Fase 4 (línea exacta en errores de existencia, código `before_source_date`, capacidades en `/health`, fechas de cuentas pendientes, ancho de etiquetas del Sankey, ayudante de reinicio, CI) | [phase-5-production](superpowers/plans/2026-12-21-phase-5-production.md) | ✅ 19/19 tareas; revisión final hecha |
+| 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue, README, y los pendientes de la Fase 4 que pasaron aquí (D11, §18 punto 48): límite de intentos de login, código `tls` en los errores de conexión, rotación del log, límite de respaldos simultáneos y `lock_timeout` de la mudanza, dependencias de los paquetes de Linux, avisos de licencias de terceros y Swagger comprimido. **La siguiente versión debe ser 0.3.0:** la Fase 5 cambia el esquema de la base de datos y la API, y el código todavía dice 0.2.0 (las versiones las publica el dueño) | — | 📝 |
 
 Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no lo ejecuta hasta que el dueño lo aprueba.
 
@@ -184,6 +184,15 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 | T19 | Escenario completo de la pastelería, tiempos y documentación | [#130](https://github.com/DanielS0720/GridFlow/pull/130) | ✅ |
 
 **Corrección de la revisión final:** lo que regresa al inventario por una cancelación registrada en una fecha posterior (por ejemplo, de una operación de un mes cerrado) ya no se puede usar en operaciones con fecha anterior a esa cancelación; antes, un mes podía quedar con existencia negativa. Por lo mismo, cancelar una compra (o cualquier entrada de mercancía) ahora puede rechazarse si, en la fecha de la cancelación, parte de lo que entró seguía fuera y regresó después: hay que usar una fecha posterior. PR [#131](https://github.com/DanielS0720/GridFlow/pull/131).
+
+**Revisión final de la Fase 5:** hecha sobre toda la fase, sin hallazgos críticos. El único importante se corrigió en el PR #131 y los menores en una sola ronda de correcciones; el detalle está en las notas "As built" al final del [plan](superpowers/plans/2026-12-21-phase-5-production.md).
+
+**Pendientes menores que pasan a la Fase 6:**
+
+- La lista de órdenes de producción hace una petición por cada orden (hasta 20 la primera vez). En local no se nota; con un servidor lejano, sí. Se arregla si la lista ya trae lo que hizo cada orden.
+- Si se agota el tiempo de espera de una cancelación que el servidor sí registró, "Corregir" no abre el formulario ya lleno.
+- Si la sesión expira, se pierde lo que estaba escrito en los formularios.
+- Al corregir una venta, el formulario corregido reemplaza lo que ya estaba escrito en el formulario de ventas.
 
 ## Decisiones pendientes del dueño
 
