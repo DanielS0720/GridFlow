@@ -350,6 +350,14 @@ async fn kind_subtotals_add_up() {
             app.engine
         );
         assert_eq!(body["total_value"], 204_100, "{}", app.engine);
+        let kinds: Vec<i64> = body["by_kind"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|kind| kind["value"].as_i64().unwrap())
+            .collect();
+        assert_eq!(kinds, [1_500, 152_900, 49_700], "{}", app.engine);
+        assert_eq!(kinds.iter().sum::<i64>(), 204_100, "{}", app.engine);
     }
 }
 

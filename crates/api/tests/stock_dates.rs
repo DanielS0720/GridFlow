@@ -886,3 +886,38 @@ async fn a_layer_made_cheaper_after_its_goods_came_back_never_gives_a_negative_c
         assert_eq!(stock(&app, &token, &cable).await, ("0".to_owned(), 0));
     }
 }
+
+#[tokio::test]
+async fn two_lines_of_one_product_share_what_is_free() {
+    for app in engines_at(year_end()).await {
+        let token = app.owner_token().await;
+        let cable = product(&app, &token, "Cable", false).await;
+        buy(&app, &token, &cable, "2027-10-04", 10).await;
+        let used = sell(&app, &token, &cable, "2027-10-05", 4).await;
+        close(&app, &token, "2027-10-31").await;
+        cancelled(&app, &token, &used, "2027-12-20").await;
+        let sale = |second: &str| {
+            let line = |quantity: &str| json!({ "product_id": cable, "quantity": quantity, "unit_price": 300, "tax": "exempt" });
+            json!({
+                "date": "2027-11-10", "currency": "MXN", "payment": { "type": "credit" },
+                "lines": [line("4"), line(second)],
+            })
+        };
+        let (status, answer) = post(&app, "/sales", &token, &sale("3")).await;
+        assert_eq!(answer["details"]["line"], 1, "{}: {answer}", app.engine);
+        assert_eq!(
+            answer["message"], "insufficient stock for Cable on 2027-11-10: 2 available",
+            "{}",
+            app.engine
+        );
+        assert_error(&app, (status, answer), 409, "insufficient_stock_at_date");
+        let sold = created(&app, "/sales", &token, "operation", &sale("2")).await;
+        assert_eq!(
+            consumptions(&app, &sold).await,
+            [(0, "4".to_owned(), 400), (1, "2".to_owned(), 200)],
+            "{}",
+            app.engine
+        );
+        assert_eq!(stock(&app, &token, &cable).await, ("4".to_owned(), 400));
+    }
+}

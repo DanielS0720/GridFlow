@@ -7,8 +7,8 @@ use gridflow_store::OpenItemKind;
 use serde::Serialize;
 
 use super::{
-    Prepared, account_names, assets_report, expenses_report, income_report, inventory_report,
-    money_report, open_items_report, products, sales_report, vat_report,
+    Prepared, account_names, assets_report, describe_new_products, expenses_report, income_report,
+    inventory_report, money_report, open_items_report, products, sales_report, vat_report,
 };
 use crate::AppState;
 use crate::error::ApiError;
@@ -56,8 +56,9 @@ pub async fn json_reports(
     let prepared = Prepared::new(state, query.clone(), ReportKind::PointInTime).await?;
     let names = products(state).await?;
     let mut reader = state.store.read_snapshot().await?;
-    let report = inventory_report(reader.as_mut(), &prepared, &names).await?;
+    let mut report = inventory_report(reader.as_mut(), &prepared, &names).await?;
     drop(reader);
+    describe_new_products(state, &mut report, &names).await?;
     reports.insert("inventory", value(report)?);
 
     for (name, kind) in [

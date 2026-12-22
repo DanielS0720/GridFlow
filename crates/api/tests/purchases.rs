@@ -662,3 +662,39 @@ async fn purchase_serial_taken_names_its_line() {
         assert_error(&app, response, 409, "serial_taken");
     }
 }
+
+#[tokio::test]
+async fn a_repeated_serial_names_the_line_that_repeats_it() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let laptop = product(&app, &token, "Laptop", true).await;
+        for (path, body) in [
+            (
+                "/purchases",
+                purchase(json!([
+                    serial_line(&laptop, "1", json!(["SN1"])),
+                    serial_line(&laptop, "1", json!([" SN1 "])),
+                ])),
+            ),
+            (
+                "/inventory-adjustments",
+                json!({
+                    "date": "2027-01-10",
+                    "lines": [
+                        { "product_id": laptop, "kind": "count", "direction": "in", "quantity": "1", "value_base": 500, "serials": ["SN1"] },
+                        { "product_id": laptop, "kind": "count", "direction": "in", "quantity": "1", "value_base": 500, "serials": ["SN1"] },
+                    ],
+                }),
+            ),
+        ] {
+            let response = post(&app, path, &token, &body).await;
+            assert_eq!(
+                response.1["message"], "a serial number is repeated",
+                "{}: {path}",
+                app.engine
+            );
+            assert_eq!(response.1["details"]["line"], 1, "{}: {path}", app.engine);
+            assert_error(&app, response, 422, "validation_error");
+        }
+    }
+}

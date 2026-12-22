@@ -4,17 +4,18 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use chrono::NaiveDate;
+use common::bakery::{add, input};
 use common::scenario::quarter_scenario;
 use common::{
-    PgDatabase, TestApp, get, pg_admin_url, spawn_app_at, spawn_postgres_app_on,
-    spawn_sqlite_app_on,
+    PgDatabase, TestApp, cancelled, created, get, pg_admin_url, spawn_app_at,
+    spawn_postgres_app_on, spawn_sqlite_app_on,
 };
 use gridflow_api::migrate::{BACKUP_INFIX, MigrateError, MigrationSummary, sqlite_to_postgres};
 use gridflow_store::Store;
 use gridflow_store::transfer::TABLES;
 use gridflow_store_postgres::transfer::{TargetState, probe};
 use gridflow_store_sqlite::SqliteStore;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -63,6 +64,27 @@ async fn business() -> TestApp {
     let app = spawn_app_at(today()).await;
     app.owner_token().await;
     app
+}
+
+async fn production_scenario(app: &TestApp, token: &str) {
+    let flour = add(app, token, "Harina", "raw_material", "kg").await;
+    let cake = add(app, token, "Pastel", "finished_good", "pza").await;
+    let bought = json!({
+        "date": "2027-02-01", "currency": "MXN", "payment": { "type": "credit" },
+        "lines": [{ "product_id": flour, "quantity": "10", "unit_price": 1_800, "tax": "exempt" }],
+    });
+    created(app, "/purchases", token, "operation", &bought).await;
+    let order = |date: &str, quantity: &str| {
+        json!({
+            "date": date, "product_id": cake, "quantity": quantity,
+            "inputs": [input(&flour, "500", "g")],
+        })
+    };
+    let kept = order("2027-02-05", "3");
+    created(app, "/production-orders", token, "operation", &kept).await;
+    let undone = order("2027-03-01", "2");
+    let undone = created(app, "/production-orders", token, "operation", &undone).await;
+    cancelled(app, token, &undone, "2027-03-31").await;
 }
 
 async fn read_only_pool(path: &Path) -> SqlitePool {
@@ -176,6 +198,7 @@ async fn migrated_reports_are_identical() {
     let app = spawn_app_at(today()).await;
     let token = app.owner_token().await;
     quarter_scenario(&app, &token).await;
+    production_scenario(&app, &token).await;
     let path = app.sqlite_path();
     sqlite_execute(&path, RECIPE).await;
     let (database, url) = PgDatabase::create(&admin_url).await;
@@ -209,6 +232,11 @@ async fn migrated_reports_are_identical() {
         assert_eq!(copied as u64, *rows, "{table}");
     }
     assert_eq!(pg_scalar(&url, "SELECT COUNT(*) FROM sessions").await, 0);
+    let orders = "SELECT COUNT(*) FROM operations WHERE kind = 'production' AND status =";
+    for status in ["active", "cancelled"] {
+        let copied = pg_scalar(&url, &format!("{orders} '{status}'")).await;
+        assert_eq!(copied, 1, "{status}");
+    }
 
     let server = spawn_postgres_app_on(database, url, today()).await;
     let server_token = server.owner_token().await;

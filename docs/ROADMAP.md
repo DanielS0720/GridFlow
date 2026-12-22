@@ -183,7 +183,7 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 | T18 | Operaciones: producción en la lista, detalle, cancelar y "Corregir" | [#129](https://github.com/DanielS0720/GridFlow/pull/129) | ✅ |
 | T19 | Escenario completo de la pastelería, tiempos y documentación | [#130](https://github.com/DanielS0720/GridFlow/pull/130) | ✅ |
 
-**Corrección de la revisión final:** lo que regresa al inventario por una cancelación registrada en una fecha posterior (por ejemplo, de una operación de un mes cerrado) ya no se puede usar en operaciones con fecha anterior a esa cancelación; antes, un mes podía quedar con existencia negativa.
+**Corrección de la revisión final:** lo que regresa al inventario por una cancelación registrada en una fecha posterior (por ejemplo, de una operación de un mes cerrado) ya no se puede usar en operaciones con fecha anterior a esa cancelación; antes, un mes podía quedar con existencia negativa. Por lo mismo, cancelar una compra (o cualquier entrada de mercancía) ahora puede rechazarse si, en la fecha de la cancelación, parte de lo que entró seguía fuera y regresó después: hay que usar una fecha posterior. PR [#131](https://github.com/DanielS0720/GridFlow/pull/131).
 
 ## Decisiones pendientes del dueño
 
