@@ -1,6 +1,6 @@
 # GridFlow
 
-GridFlow is an open-source business accounting tool covering sales, purchases, expenses, inventory, production and fixed assets, with corporate-style reports. It is under construction: the desktop app and the REST API cover buying and selling, cash and credit, inventory, fixed assets and the reports (see below); production and installers are still to come. Run the test suite with `cargo test --workspace`.
+GridFlow is an open-source business accounting tool covering sales, purchases, expenses, inventory, production and fixed assets, with corporate-style reports. It is under construction: the desktop app and the REST API cover buying and selling, cash and credit, inventory, production, fixed assets and the reports (see below); installers are still to come. Run the test suite with `cargo test --workspace`.
 
 Leer en español: [README.es.md](README.es.md)
 
@@ -12,7 +12,7 @@ cargo run -p gridflow-desktop --release
 
 The app is in Spanish and English (the system's language on the first start; switch it any time from the header) and needs a window of at least 1280 × 720. On the first start it asks where the books are:
 
-- **On this computer (local mode).** The app starts its own copy of the API inside the same program, listening only on `127.0.0.1`, over a SQLite file; nothing else needs to be installed or running. You set up the business (name, base currency such as MXN, the language of the starting categories) and its first owner, and from then on everything (sales, purchases, expenses, collections and payments, inventory adjustments, fixed assets, the dashboard with its Sankey diagram, the reports and their PDFs) is done from the app, without a terminal. "Browse…" opens another database file instead.
+- **On this computer (local mode).** The app starts its own copy of the API inside the same program, listening only on `127.0.0.1`, over a SQLite file; nothing else needs to be installed or running. You set up the business (name, base currency such as MXN, the language of the starting categories) and its first owner, and from then on everything (sales, purchases, expenses, collections and payments, inventory adjustments, recipes and production, fixed assets, the dashboard with its Sankey diagram, the reports and their PDFs) is done from the app, without a terminal. "Browse…" opens another database file instead.
 - **On a server (remote mode).** Type the address of a running `gridflow-api`. It must use `https://` unless it is `localhost`, `127.0.0.1` or `::1`. A server that cannot be reached, or that runs a version of GridFlow that cannot work with this app, is shown with a message saying so, and nothing is changed.
 
 **Where the files live.** The local database (`gridflow.db`) and the preferences (`prefs.json`) are kept in the system's standard folders: `%LOCALAPPDATA%\GridFlow\data\` and `%LOCALAPPDATA%\GridFlow\config\` on Windows, `~/.local/share/gridflow/` and `~/.config/gridflow/` on Linux, and `~/Library/Application Support/GridFlow/` on macOS. Set `GRIDFLOW_DATA_DIR` to keep both in one folder of your choice (a USB stick, for example). The **About** window shows the exact folders. Only one copy of the app can use a data folder at a time.
@@ -27,6 +27,22 @@ The app is in Spanish and English (the system's language on the first start; swi
 
 The app is **Made with Slint**: see the **About** window and [Third-party licences](#third-party-licences).
 
+## Production
+
+For a business that makes what it sells, such as a pastry shop. In the desktop app it is the **Production** screen, with two tabs, **Orders** and **Recipes**.
+
+**Products and units.** Ingredients are products of the kind *raw material* and what you make is a *finished good*. GridFlow converts between `kg` and `g` and between `L` and `mL`; `pza` is a piece. Any other unit you write works too, but only with itself, and weight is never converted to volume. You buy in the product's own unit (25 kg at 18.00 per kg, not "one sack") and the recipe can use the other one (500 g). Quantities have 3 decimals and a conversion that does not fit exactly is refused, never rounded: 2.5 g of yeast is 0.0025 kg, so keep ingredients used by the pinch in `g` or `mL`. Purchase prices are whole cents per unit, so keep a cheap bulk ingredient such as flour in `kg` or `L`.
+
+**Recipes.** A finished good can have one recipe: its ingredients (raw materials, or other finished goods such as an icing you make yourself) and how many units they make. You can change it at any time; past orders keep what they used.
+
+**Production orders.** "I made 10 cakes on January 5." The app fills in the ingredients from the recipe, scaled to what you made, and you correct them to what you really used. The order takes the ingredients out of stock at their FIFO cost and adds the cakes at exactly the sum of those costs: if the ingredients cost 497.00, the 10 cakes are worth 497.00. Profit does not change until the cakes are sold or thrown away. An order is refused, with nothing recorded, if an ingredient is short on that date (the message says which one), if its month is closed, or if its ingredients have no cost.
+
+**Waste (mermas).** The Mexican standard NIF C-4 separates two kinds. *Normal* waste, the little that is always lost (flour that spills, batter left in the bowl), is part of the cost of what you made: write what you really used in the order and nothing else is needed. *Abnormal* waste, an accident (a burnt tray, a cake that falls, milk that goes bad), is a loss of the month and must not make the good cakes look more expensive: leave it out of the order and record it with **Record shrinkage** on the same screen, an inventory adjustment of the shrinkage kind. Its cost shows in the **Shrinkage** line ("Mermas" in Spanish) of the income statement and in the Sankey diagram.
+
+**Cancelling and correcting.** An order can be cancelled from **Operations** while everything it made is still in stock: the ingredients go back at the cost they left with. **Correct** cancels it and opens the order filled in to record it again. Once a cake of that order has been sold, thrown away or used in another order, the cancellation is refused and the stock is fixed with an inventory adjustment. If the order's month is closed, the cancellation is recorded in the open period and the closed month's reports do not change.
+
+**Not covered.** The cost of a finished good is only its ingredients: labour and overhead (gas, electricity, rent) are not added to it and are recorded as expenses. There is no work in process (an order is recorded once the goods are made), no by-products or several products from one order, and serial-tracked products can be neither made nor used.
+
 ## Run the API locally
 
 ```sh
@@ -35,15 +51,16 @@ cargo run -p gridflow-api
 
 Then open <http://127.0.0.1:8080/docs> for the interactive API documentation (Swagger UI, built into the program, so it works without internet). By default the API stores its data in `gridflow.db` (SQLite) in the current directory; set `GRIDFLOW_DATABASE_URL` to a `postgres://` URL to use PostgreSQL and `GRIDFLOW_BIND` to change the address.
 
-## What the API can do now (Phase 3)
+## What the API can do now (Phase 5)
 
-Through the REST API under `/api/v1`, a business can keep its buy-and-sell books. Every operation posts a balanced journal entry in one transaction, on SQLite and PostgreSQL, and is never edited or deleted afterwards: a mistake is fixed with a cancellation plus a new operation. Money is an integer in minor units (`150000` is 1,500.00), quantities are decimal strings with up to 3 decimals (`"12.5"`), and every endpoint is documented, with examples, at `/docs`. Reads need any signed-in user; recording needs an owner or a bookkeeper; settings, closing a period and password resets need an owner.
+Through the REST API under `/api/v1`, a business can keep its buy-and-sell books and record what it makes. Every operation posts a balanced journal entry in one transaction, on SQLite and PostgreSQL, and is never edited or deleted afterwards: a mistake is fixed with a cancellation plus a new operation. Money is an integer in minor units (`150000` is 1,500.00), quantities are decimal strings with up to 3 decimals (`"12.5"`), and every endpoint is documented, with examples, at `/docs`. Reads need any signed-in user; recording needs an owner or a bookkeeper; settings, closing a period and password resets need an owner.
 
 | Group | Endpoints |
 |---|---|
 | Business and users | `POST /setup`, `/auth/login`, `/auth/logout`, `/auth/me`, `/auth/sessions`, `/users`, `PUT /users/{id}/password`, `/settings` |
 | Master data | `/categories`, `/contacts`, `/money-accounts` (with balances), `/products` (with stock; `/products/{id}/serials` for serial-numbered units) |
 | Buying and selling | `POST /purchases`, `/sales`, `/expenses`, `/customer-returns`, `/supplier-returns`, `/sale-discounts`, `/purchase-discounts`, `/inventory-adjustments` |
+| Production | `GET /recipes`; `GET`, `PUT` and `DELETE /products/{id}/recipe`; `POST /production-orders` (see [Production](#production)) |
 | Cash and credit | `POST /collections`, `/payments` (partial, several documents at once, with the exchange difference), `/transfers`, `/owner-contributions`, `/owner-withdrawals`; `GET /open-items` (receivables and payables) |
 | Fixed assets | `GET` and `POST /fixed-assets`, `POST /fixed-assets/{id}/disposal` |
 | Books and periods | `POST /opening` (opening balances), `GET /operations` (paged with `limit` and `cursor`), `GET /operations/{id}` (lines, settlements, money movements and journal entry), `POST /operations/{id}/cancel`, `POST /periods/close` (posts monthly depreciation, then refuses anything dated in the closed months) |
@@ -52,9 +69,9 @@ Through the REST API under `/api/v1`, a business can keep its buy-and-sell books
 
 Inventory is valued FIFO, or by the specific unit for serial-numbered products. Foreign-currency documents take the `rate` you send, and a collection or payment at another rate posts the exchange gain or loss. VAT stays pending until it is collected or paid. If no owner can sign in, see [Forgot the owner password](#forgot-the-owner-password).
 
-The hardware-store scenario test (`crates/api/tests/scenario_hardware_store.rs`) runs a month of such a business through the HTTP API on both engines and checks that the ledger agrees with the receivables, payables, inventory and money balances. The quarter scenario test (`crates/api/tests/scenario_quarter_reports.rs`) runs a quarter, closes January, cancels a January sale in February, and checks that every report agrees with the ledger to the cent and that the closed month's reports do not change.
+The hardware-store scenario test (`crates/api/tests/scenario_hardware_store.rs`) runs a month of such a business through the HTTP API on both engines and checks that the ledger agrees with the receivables, payables, inventory and money balances. The quarter scenario test (`crates/api/tests/scenario_quarter_reports.rs`) runs a quarter, closes January, cancels a January sale in February, and checks that every report agrees with the ledger to the cent and that the closed month's reports do not change. The pastry-shop scenario test (`crates/api/tests/scenario_pastry.rs`) runs a month of production, from buying the flour to selling and throwing away cakes, and checks every cost to the cent.
 
-Not available yet: production (Phase 5) and installers (Phase 6). There is no login-attempt limit yet (planned before server mode), so keep the API on a trusted network.
+Not available yet: installers (Phase 6). There is no login-attempt limit yet (planned before server mode), so keep the API on a trusted network.
 
 ## Reports
 
@@ -65,7 +82,7 @@ Any signed-in user can read the eight reports of the design, as JSON and as PDF:
 | Income statement, with KPIs, comparatives and the Sankey model | `GET /reports/income-statement` | `/reports/income-statement/pdf` |
 | Expense breakdown by level and category | `GET /reports/expenses` | `/reports/expenses/pdf` |
 | Sales by category and product | `GET /reports/sales` | `/reports/sales/pdf` |
-| Inventory on hand and its value, shrinkage of the period | `GET /reports/inventory` | `/reports/inventory/pdf` |
+| Inventory on hand with its unit and value, subtotals by kind of product, shrinkage of the period | `GET /reports/inventory` | `/reports/inventory/pdf` |
 | VAT collected and paid (cash basis), month by month | `GET /reports/vat` | `/reports/vat/pdf` |
 | Receivables and payables, by age and due date | `GET /reports/receivables`, `/reports/payables` | `/reports/receivables/pdf`, `/reports/payables/pdf` |
 | Money accounts: balances and movements | `GET /reports/money-accounts` | `/reports/money-accounts/pdf` |
