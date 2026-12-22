@@ -24,14 +24,14 @@ const WRITE_SCREENS: [Screen; 8] = [
 #[test]
 fn screens_by_role() {
     let owner = screens_for(Role::Owner);
-    assert_eq!(owner.len(), 16);
+    assert_eq!(owner.len(), 17);
     assert_eq!(owner, Screen::ALL.to_vec());
     for screen in WRITE_SCREENS {
         assert!(owner.contains(&screen), "{screen:?}");
     }
 
     let bookkeeper = screens_for(Role::Bookkeeper);
-    assert_eq!(bookkeeper.len(), 13);
+    assert_eq!(bookkeeper.len(), 14);
     assert!(!bookkeeper.contains(&Screen::Settings));
     assert!(!bookkeeper.contains(&Screen::Users));
     assert!(!bookkeeper.contains(&Screen::Opening));
@@ -61,7 +61,7 @@ fn screens_by_role() {
             && !can_administer(Role::Viewer)
     );
     let keys: std::collections::BTreeSet<&str> = Screen::ALL.iter().map(|s| s.key()).collect();
-    assert_eq!(keys.len(), 16);
+    assert_eq!(keys.len(), 17);
 }
 
 #[test]

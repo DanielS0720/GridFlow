@@ -2466,3 +2466,102 @@ msgstr "General"
 
 msgid "Backup and sessions"
 msgstr "Respaldo y sesiones"
+
+msgid "New recipe"
+msgstr "Nueva receta"
+
+msgid "What each finished good is made of. Saving a recipe does not move your stock."
+msgstr "De qué está hecho cada producto terminado. Guardar una receta no mueve tu inventario."
+
+msgid "To write your first recipe, open Products in the menu and add what you make (kind “Finished good”) and the ingredients you use (kind “Raw material”)."
+msgstr "Para escribir tu primera receta, abre Productos en el menú y agrega lo que haces (tipo «Producto terminado») y los ingredientes que usas (tipo «Materia prima»)."
+
+msgid "To write a recipe, open Products in the menu and add what you make, with the kind “Finished good”."
+msgstr "Para escribir una receta, abre Productos en el menú y agrega lo que haces, con el tipo «Producto terminado»."
+
+msgid "To write a recipe, open Products in the menu and add the ingredients you use, with the kind “Raw material”."
+msgstr "Para escribir una receta, abre Productos en el menú y agrega los ingredientes que usas, con el tipo «Materia prima»."
+
+msgid "Recipes"
+msgstr "Recetas"
+
+msgid "No recipes yet."
+msgstr "Todavía no hay recetas."
+
+msgid "Yields"
+msgstr "Rinde"
+
+msgid "Ingredients"
+msgstr "Ingredientes"
+
+msgid "Last changed"
+msgstr "Último cambio"
+
+msgid "Delete the recipe of {}? The product stays, and the production orders you already recorded do not change."
+msgstr "¿Borrar la receta de {}? El producto se queda, y las órdenes de producción que ya registraste no cambian."
+
+msgid "Keep the recipe"
+msgstr "Conservar la receta"
+
+msgid "Yes, delete it"
+msgstr "Sí, borrarla"
+
+msgid "Edit recipe"
+msgstr "Editar receta"
+
+msgid "See recipe"
+msgstr "Ver receta"
+
+msgid "Delete recipe"
+msgstr "Borrar receta"
+
+msgid "How much it yields"
+msgstr "Cuánto rinde"
+
+msgid "How much it yields, in {}"
+msgstr "Cuánto rinde, en {}"
+
+msgid "Notes"
+msgstr "Notas"
+
+msgid "Ingredient, line {}"
+msgstr "Ingrediente, línea {}"
+
+msgid "Unit, line {}"
+msgstr "Unidad, línea {}"
+
+msgid "Add ingredient"
+msgstr "Agregar ingrediente"
+
+msgid "Back to the recipes"
+msgstr "Volver a las recetas"
+
+msgid "Save recipe"
+msgstr "Guardar receta"
+
+msgid "This product is inactive, so the recipe cannot be saved with it. You can activate it again in Products."
+msgstr "Este producto está inactivo, así que la receta no se puede guardar con él. Puedes volver a activarlo en Productos."
+
+msgid "A product cannot be an ingredient of itself."
+msgstr "Un producto no puede ser ingrediente de sí mismo."
+
+msgid "This ingredient is already on another line. Add both amounts on one line."
+msgstr "Este ingrediente ya está en otra línea. Suma las dos cantidades en una sola."
+
+msgid "This amount cannot be converted to the unit this product is kept in. Choose another unit."
+msgstr "Esta cantidad no se puede convertir a la unidad en que se lleva este producto. Elige otra unidad."
+
+msgid "Converted to the unit this product is kept in, the amount needs more than 3 decimals, and GridFlow does not round it. Change the amount, or keep what you use in pinches in a product measured in g or mL."
+msgstr "Convertida a la unidad en que se lleva este producto, la cantidad necesita más de 3 decimales, y GridFlow no la redondea. Cambia la cantidad, o lleva lo que usas en pizcas en un producto medido en g o mL."
+
+msgid "A product counted in pieces is made in whole pieces."
+msgstr "Un producto que se cuenta en piezas se hace en piezas enteras."
+
+msgid "A recipe takes at most {} ingredients."
+msgstr "Una receta lleva como máximo {} ingredientes."
+
+msgid "This product already has a recipe. Go back to the list to edit it."
+msgstr "Este producto ya tiene receta. Vuelve a la lista para editarla."
+
+msgid "The server did not accept this line. The reason is below the form."
+msgstr "El servidor no aceptó esta línea. El motivo está debajo del formulario."

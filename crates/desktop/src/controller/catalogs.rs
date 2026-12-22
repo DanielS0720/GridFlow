@@ -960,6 +960,9 @@ impl Controller {
         if screen != Some(Screen::Adjustments) {
             self.leave_adjustments();
         }
+        if screen != Some(Screen::Production) {
+            self.leave_production();
+        }
         if screen != Some(Screen::FixedAssets) {
             self.leave_fixed_assets();
         }
@@ -985,6 +988,7 @@ impl Controller {
         self.open_documents(key);
         self.open_settlements(key);
         self.open_adjustments(key);
+        self.open_production(key);
         self.open_fixed_assets(key);
         self.open_opening(key);
         self.open_operations(key);

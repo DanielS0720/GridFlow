@@ -8,6 +8,7 @@ pub mod documents;
 pub mod maintenance;
 pub mod my_account;
 pub mod operations;
+pub mod production;
 pub mod reports;
 pub mod settings;
 pub mod settlements;
@@ -54,6 +55,7 @@ pub enum Screen {
     Categories,
     FixedAssets,
     Adjustments,
+    Production,
     Opening,
     Operations,
     Reports,
@@ -63,7 +65,7 @@ pub enum Screen {
 
 impl Screen {
     /// Every screen, in menu order.
-    pub const ALL: [Screen; 16] = [
+    pub const ALL: [Screen; 17] = [
         Screen::Dashboard,
         Screen::Sales,
         Screen::Purchases,
@@ -75,6 +77,7 @@ impl Screen {
         Screen::Categories,
         Screen::FixedAssets,
         Screen::Adjustments,
+        Screen::Production,
         Screen::Opening,
         Screen::Operations,
         Screen::Reports,
@@ -96,6 +99,7 @@ impl Screen {
             Screen::Categories => "categories",
             Screen::FixedAssets => "fixed_assets",
             Screen::Adjustments => "adjustments",
+            Screen::Production => "production",
             Screen::Opening => "opening",
             Screen::Operations => "operations",
             Screen::Reports => "reports",
@@ -363,6 +367,8 @@ struct Inner {
     settlements: settlements::SettlementData,
     /// What the inventory adjustment screen loaded.
     adjustments: assets::AdjustmentData,
+    /// What the production screen loaded.
+    production: production::ProductionData,
     /// What the fixed assets screen loaded.
     fixed_assets: assets::AssetData,
     /// What the opening wizard loaded.
@@ -459,6 +465,7 @@ impl Controller {
                 documents: documents::DocumentData::default(),
                 settlements: settlements::SettlementData::default(),
                 adjustments: assets::AdjustmentData::default(),
+                production: production::ProductionData::default(),
                 fixed_assets: assets::AssetData::default(),
                 opening: assets::OpeningData::default(),
                 operations: operations::OperationsData::default(),
@@ -509,6 +516,7 @@ impl Controller {
         self.wire_documents(app);
         self.wire_settlements(app);
         self.wire_adjustments(app);
+        self.wire_production(app);
         self.wire_fixed_assets(app);
         self.wire_opening(app);
         self.wire_operations(app);
@@ -963,6 +971,7 @@ impl Controller {
         self.open_documents(&current);
         self.open_settlements(&current);
         self.open_adjustments(&current);
+        self.open_production(&current);
         self.open_fixed_assets(&current);
         self.open_opening(&current);
         self.open_operations(&current);
@@ -996,6 +1005,7 @@ impl Controller {
         self.reset_documents(app);
         self.reset_settlements(app);
         self.reset_adjustments(app);
+        self.reset_production(app);
         self.reset_fixed_assets(app);
         self.reset_opening(app);
         self.reset_operations(app);
@@ -1163,6 +1173,7 @@ impl Controller {
             self.render_documents(app);
             self.render_settlements(app);
             self.render_adjustments(app);
+            self.render_production(app);
             self.render_fixed_assets(app);
             self.render_opening(app);
             self.render_operations(app);

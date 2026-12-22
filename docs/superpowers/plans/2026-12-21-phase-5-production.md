@@ -645,9 +645,10 @@ Each screen task follows Phase 4 Part D: a controller with plain Rust forms and 
   - `save_recipe(client, &RecipeForm, products) -> Result<RecipeDto, PostError>` (an API `422` with `details.line` lands on that line), `remove_recipe(client, product_id)`.
   - The product picker offers active finished goods; the input picker offers products allowed by D5-A; the unit picker offers the units of the input's dimension (`Unit::ALL` filtered) or its own free-text unit. `HelpButton` `recipe`.
 
-- [ ] **Step 1: Write the failing tests:** `create_and_edit_recipe` (the Task 10 vanilla recipe through the form, then edit mantequilla to 300 g → the list shows the new date); `incompatible_unit_flagged_before_posting` (500 g of huevo → `lines[2].unit` error, no request sent); `inexact_unit_flagged_before_posting`; `viewer_sees_recipes_read_only`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(desktop): recipes screen`.
+- [x] **Step 1: Write the failing tests:** `create_and_edit_recipe` (the Task 10 vanilla recipe through the form, then edit mantequilla to 300 g → the list shows the new date); `incompatible_unit_flagged_before_posting` (500 g of huevo → `lines[2].unit` error, no request sent); `inexact_unit_flagged_before_posting`; `viewer_sees_recipes_read_only`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(desktop): recipes screen`.
+- As built: the list and the form take turns on the screen (the form in the list's place, its actions in a sticky footer), so both fit at 1280 × 720; the orders tab of Task 17 goes in `ProductionScreen`, beside the recipes. `to_request` also gives `lines[i].product` (missing, inactive, repeated, or the product itself), `notes` and `lines`. A new recipe for a product that already has one is refused on the form (`RecipeForm::check_new`), because the `PUT` would replace it silently. A viewer opens a recipe with every field disabled. `tests/ui/production.rs` already exists, with one test for this part.
 
 ---
 

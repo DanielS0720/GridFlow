@@ -1,0 +1,411 @@
+import { Button, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+import { DataTable } from "../widgets/data_table.slint";
+import { HelpButton } from "../widgets/help_button.slint";
+
+// An ingredient of the recipe form. Rust fills the units and the errors (`Messages.field-error`
+// codes, empty for none).
+export struct RecipeLine {
+    // In `Recipes.input-names`: 0 is "Choose a product".
+    product-index: int,
+    quantity: string,
+    // The units the chosen product can be written in; none before one is chosen.
+    units: [string],
+    unit-index: int,
+    product-error: string,
+    quantity-error: string,
+    unit-error: string,
+}
+
+// The errors of the recipe form: `Messages.field-error` codes, empty for none. `form` and
+// `form-detail` are a `Messages.error-text` code and its fallback.
+export struct RecipeErrors {
+    product: string,
+    yield-quantity: string,
+    notes: string,
+    lines: string,
+    form: string,
+    form-detail: string,
+}
+
+// What the recipes of the production screen show, set from Rust (`controller::production`). The
+// drop-downs are built by Rust, so an index always means what Rust says it means.
+export global Recipes {
+    // The first load ended: what is missing is known.
+    in-out property <bool> loaded;
+    // What has to be added in Products before a recipe can be written: `finished_good`,
+    // `raw_material`, `both`, or empty.
+    in-out property <string> missing;
+    in-out property <[[StandardListViewItem]]> rows;
+    // Any change drops the highlighted row of the list.
+    in-out property <int> selection-epoch;
+    // A row is highlighted (Rust keeps which one, by id), and the name of its product.
+    in-out property <bool> row-selected;
+    in-out property <string> selected-name;
+    in-out property <bool> confirming-delete;
+
+    // The form, which takes the place of the list.
+    in-out property <bool> form-open;
+    // Changing the recipe of a product, which then stays the same, rather than adding one.
+    in-out property <bool> editing;
+    in-out property <[string]> product-names;
+    in-out property <int> product-index;
+    in-out property <string> yield-quantity;
+    // The unit of the chosen product; empty before one is chosen.
+    in-out property <string> yield-unit;
+    in-out property <string> notes;
+    in-out property <[string]> input-names;
+    in-out property <[RecipeLine]> lines;
+    in-out property <RecipeErrors> errors;
+
+    callback new-recipe();
+    // Row `row` of the list was highlighted (-1: none).
+    callback select(int);
+    callback open-recipe();
+    // The product the recipe makes was picked.
+    callback choose-product();
+    // The product of line `row` was picked.
+    callback choose-input(int);
+    // The quantity or the unit of line `row` changed.
+    callback line-edited(int);
+    callback add-line();
+    callback remove-line(int);
+    callback save();
+    // The deletion of the highlighted recipe was confirmed.
+    callback delete();
+}
+
+component FieldError inherits Text {
+    in property <string> code;
+    text: Messages.field-error(root.code);
+    color: Theme.cost-or-loss;
+    font-size: Theme.font-size-small;
+    wrap: word-wrap;
+}
+
+component FormField inherits VerticalLayout {
+    in property <string> label;
+    in property <string> error;
+    in property <bool> enabled: true;
+    in-out property <string> text;
+
+    spacing: Theme.spacing-xs;
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+    }
+    LineEdit {
+        text <=> root.text;
+        enabled: root.enabled;
+        accessible-label: root.label;
+    }
+    if root.error != "": FieldError {
+        code: root.error;
+    }
+}
+
+// The recipes, with what can be done with the highlighted one.
+component RecipeList inherits VerticalLayout {
+    in property <bool> busy;
+    in property <bool> can-write;
+
+    spacing: Theme.spacing-m;
+
+    HorizontalLayout {
+        spacing: Theme.spacing-s;
+        if root.can-write: Button {
+            text: @tr("New recipe");
+            accessible-label: self.text;
+            enabled: !root.busy && Recipes.loaded && Recipes.missing == "";
+            clicked => {
+                Recipes.new-recipe();
+            }
+        }
+        Text {
+            text: @tr("What each finished good is made of. Saving a recipe does not move your stock.");
+            color: Theme.text-muted;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        HelpButton {
+            topic: "recipe";
+        }
+    }
+
+    if root.can-write && Recipes.loaded && Recipes.missing != "": Text {
+        text: Recipes.missing == "both" ? @tr("To write your first recipe, open Products in the menu and add what you make (kind “Finished good”) and the ingredients you use (kind “Raw material”).") : Recipes.missing == "finished_good" ? @tr("To write a recipe, open Products in the menu and add what you make, with the kind “Finished good”.") : @tr("To write a recipe, open Products in the menu and add the ingredients you use, with the kind “Raw material”.");
+        font-weight: 700;
+        wrap: word-wrap;
+    }
+
+    DataTable {
+        min-height: 96px;
+        vertical-stretch: 1;
+        label: @tr("Recipes");
+        empty-text: Recipes.loaded ? @tr("No recipes yet.") : "";
+        columns: [
+            { title: @tr("Finished good") },
+            { title: @tr("Yields") },
+            { title: @tr("Ingredients") },
+            { title: @tr("Last changed") },
+        ];
+        rows: Recipes.rows;
+        reset: Recipes.selection-epoch;
+        current-row-changed(row) => {
+            Recipes.select(row);
+        }
+    }
+
+    if Recipes.confirming-delete: HorizontalLayout {
+        spacing: Theme.spacing-s;
+        Text {
+            text: @tr("Delete the recipe of {}? The product stays, and the production orders you already recorded do not change.", Recipes.selected-name);
+            font-weight: 700;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Button {
+            text: @tr("Keep the recipe");
+            accessible-label: self.text;
+            clicked => {
+                Recipes.confirming-delete = false;
+            }
+        }
+        Button {
+            text: @tr("Yes, delete it");
+            accessible-label: self.text;
+            enabled: !root.busy;
+            clicked => {
+                Recipes.delete();
+            }
+        }
+    }
+    if !Recipes.confirming-delete: HorizontalLayout {
+        spacing: Theme.spacing-s;
+        alignment: start;
+        Button {
+            text: root.can-write ? @tr("Edit recipe") : @tr("See recipe");
+            accessible-label: self.text;
+            enabled: !root.busy && Recipes.row-selected;
+            clicked => {
+                Recipes.open-recipe();
+            }
+        }
+        if root.can-write: Button {
+            text: @tr("Delete recipe");
+            accessible-label: self.text;
+            enabled: !root.busy && Recipes.row-selected;
+            clicked => {
+                Recipes.confirming-delete = true;
+            }
+        }
+    }
+}
+
+// The form of a recipe, with its actions always in view. A viewer reads it.
+component RecipeEditor inherits VerticalLayout {
+    in property <bool> busy;
+    in property <bool> can-write;
+
+    spacing: Theme.spacing-m;
+
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding-right: Theme.spacing-l;
+            spacing: Theme.spacing-s;
+            alignment: start;
+
+            HorizontalLayout {
+                spacing: Theme.spacing-s;
+                Text {
+                    text: !Recipes.editing ? @tr("New recipe") : root.can-write ? @tr("Edit recipe") : @tr("Recipe");
+                    font-weight: 700;
+                    color: Theme.brand-secondary;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                HelpButton {
+                    topic: "recipe";
+                }
+            }
+
+            HorizontalLayout {
+                spacing: Theme.spacing-m;
+                VerticalLayout {
+                    horizontal-stretch: 2;
+                    spacing: Theme.spacing-xs;
+                    Text {
+                        text: @tr("Finished good");
+                        color: Theme.text-muted;
+                    }
+                    ComboBox {
+                        model: Recipes.product-names;
+                        current-index <=> Recipes.product-index;
+                        enabled: root.can-write && !Recipes.editing;
+                        accessible-label: @tr("Finished good");
+                        selected => {
+                            Recipes.choose-product();
+                        }
+                    }
+                    if Recipes.errors.product != "": FieldError {
+                        code: Recipes.errors.product;
+                    }
+                }
+                FormField {
+                    horizontal-stretch: 1;
+                    label: Recipes.yield-unit == "" ? @tr("How much it yields") : @tr("How much it yields, in {}", Recipes.yield-unit);
+                    enabled: root.can-write;
+                    text <=> Recipes.yield-quantity;
+                    error: Recipes.errors.yield-quantity;
+                }
+            }
+
+            FormField {
+                label: @tr("Notes");
+                enabled: root.can-write;
+                text <=> Recipes.notes;
+                error: Recipes.errors.notes;
+            }
+
+            HorizontalLayout {
+                spacing: Theme.spacing-s;
+                Text {
+                    text: @tr("Ingredients");
+                    font-weight: 700;
+                    color: Theme.brand-secondary;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: @tr("Units of measure");
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+                HelpButton {
+                    topic: "units_of_measure";
+                }
+            }
+
+            for line[row] in Recipes.lines: VerticalLayout {
+                spacing: Theme.spacing-xs;
+                HorizontalLayout {
+                    spacing: Theme.spacing-s;
+                    ComboBox {
+                        horizontal-stretch: 3;
+                        model: Recipes.input-names;
+                        current-index <=> line.product-index;
+                        enabled: root.can-write;
+                        accessible-label: @tr("Ingredient, line {}", row + 1);
+                        selected => {
+                            Recipes.choose-input(row);
+                        }
+                    }
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        text <=> line.quantity;
+                        enabled: root.can-write;
+                        placeholder-text: @tr("Quantity");
+                        accessible-label: @tr("Quantity, line {}", row + 1);
+                        edited => {
+                            Recipes.line-edited(row);
+                        }
+                    }
+                    ComboBox {
+                        horizontal-stretch: 1;
+                        model: line.units;
+                        current-index <=> line.unit-index;
+                        enabled: root.can-write && line.units.length > 1;
+                        accessible-label: @tr("Unit, line {}", row + 1);
+                        selected => {
+                            Recipes.line-edited(row);
+                        }
+                    }
+                    if root.can-write: Button {
+                        text: @tr("Remove");
+                        accessible-label: @tr("Remove line {}", row + 1);
+                        enabled: !root.busy;
+                        clicked => {
+                            Recipes.remove-line(row);
+                        }
+                    }
+                }
+                if line.product-error != "": FieldError {
+                    code: line.product-error;
+                }
+                if line.quantity-error != "": FieldError {
+                    code: line.quantity-error;
+                }
+                if line.unit-error != "": FieldError {
+                    code: line.unit-error;
+                }
+            }
+            if Recipes.errors.lines != "": FieldError {
+                code: Recipes.errors.lines;
+            }
+        }
+    }
+
+    // The actions stay in view below the form, however many ingredients it has.
+    VerticalLayout {
+        padding-right: Theme.spacing-l;
+        spacing: Theme.spacing-s;
+        if Recipes.errors.form != "": Text {
+            text: Messages.error-text(Recipes.errors.form, Recipes.errors.form-detail);
+            color: Theme.cost-or-loss;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: Theme.spacing-s;
+            if root.can-write: Button {
+                text: @tr("Add ingredient");
+                accessible-label: self.text;
+                enabled: !root.busy;
+                clicked => {
+                    Recipes.add-line();
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: root.can-write ? @tr("Cancel") : @tr("Back to the recipes");
+                accessible-label: self.text;
+                enabled: !root.busy;
+                clicked => {
+                    Recipes.form-open = false;
+                }
+            }
+            if root.can-write: Button {
+                text: @tr("Save recipe");
+                accessible-label: self.text;
+                primary: true;
+                enabled: !root.busy;
+                clicked => {
+                    Recipes.save();
+                }
+            }
+        }
+    }
+}
+
+// The production screen: the recipes, or the form of one in their place.
+export component ProductionScreen inherits VerticalLayout {
+    in property <bool> busy;
+    in property <bool> can-write;
+
+    if !Recipes.form-open: RecipeList {
+        vertical-stretch: 1;
+        busy: root.busy;
+        can-write: root.can-write;
+    }
+    if Recipes.form-open: RecipeEditor {
+        vertical-stretch: 1;
+        busy: root.busy;
+        can-write: root.can-write;
+    }
+}

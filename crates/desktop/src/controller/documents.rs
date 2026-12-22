@@ -321,13 +321,23 @@ fn currency_field(errors: &mut FormErrors, text: &str) -> Option<Currency> {
 
 /// The memo, trimmed; `None` when blank.
 pub(super) fn memo_field(errors: &mut FormErrors, text: &str) -> Option<String> {
-    let memo = text.trim();
-    if memo.chars().count() > MAX_MEMO_CHARS {
-        errors.add("memo", "memo_too_long");
-    } else if memo.chars().any(char::is_control) {
-        errors.add("memo", "invalid_characters");
+    single_line_field(errors, "memo", text)
+}
+
+/// An optional text under the rules of a memo (one line, up to 500 characters), trimmed; `None`
+/// when blank. Its errors go under `field`.
+pub(super) fn single_line_field(
+    errors: &mut FormErrors,
+    field: &'static str,
+    text: &str,
+) -> Option<String> {
+    let text = text.trim();
+    if text.chars().count() > MAX_MEMO_CHARS {
+        errors.add(field, "memo_too_long");
+    } else if text.chars().any(char::is_control) {
+        errors.add(field, "invalid_characters");
     }
-    (!memo.is_empty()).then(|| memo.to_owned())
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 /// A line's description, trimmed and required, under `key`.
