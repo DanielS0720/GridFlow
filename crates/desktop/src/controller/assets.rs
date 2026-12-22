@@ -1177,7 +1177,7 @@ pub async fn post_opening(
 }
 
 /// The latest operations of `kind`, newest first.
-async fn recent_operations(
+pub(super) async fn recent_operations(
     client: &ApiClient,
     kind: OperationKind,
 ) -> Result<Vec<OperationDto>, ClientError> {
@@ -1546,6 +1546,26 @@ impl Controller {
         let shrinkage = kind == AdjustmentKind::Shrinkage;
         adjustments.set_shrinkage(shrinkage);
         adjustments.set_takes_value(!shrinkage && direction == AdjustmentDirection::In);
+    }
+
+    /// Chooses the shrinkage kind on the form. `false` when something is typed there under
+    /// another kind, which stays as it is: shrinkage would give it another meaning.
+    pub(super) fn choose_shrinkage(&self, app: &AppWindow) -> bool {
+        let adjustments = app.global::<Adjustments>();
+        let typed = |text: SharedString| !text.trim().is_empty();
+        let started = typed(adjustments.get_memo())
+            || adjustments.get_lines().iter().any(|line| {
+                line.product_index > 0
+                    || typed(line.quantity)
+                    || typed(line.value)
+                    || typed(line.serials)
+            });
+        if started && !adjustments.get_shrinkage() {
+            return false;
+        }
+        adjustments.set_kind_index(0);
+        self.refresh_adjustment(app);
+        true
     }
 
     fn adjustment_edited(&self, field: &str) {

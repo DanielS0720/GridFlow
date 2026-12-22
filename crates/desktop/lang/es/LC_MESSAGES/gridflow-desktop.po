@@ -2539,8 +2539,8 @@ msgstr "Volver a las recetas"
 msgid "Save recipe"
 msgstr "Guardar receta"
 
-msgid "This product is inactive, so the recipe cannot be saved with it. You can activate it again in Products."
-msgstr "Este producto está inactivo, así que la receta no se puede guardar con él. Puedes volver a activarlo en Productos."
+msgid "This product is inactive, so it cannot be used here. You can activate it again in Products."
+msgstr "Este producto está inactivo, así que no se puede usar aquí. Puedes volver a activarlo en Productos."
 
 msgid "A product cannot be an ingredient of itself."
 msgstr "Un producto no puede ser ingrediente de sí mismo."
@@ -2557,8 +2557,8 @@ msgstr "Convertida a la unidad en que se lleva este producto, la cantidad necesi
 msgid "A product counted in pieces is made in whole pieces."
 msgstr "Un producto que se cuenta en piezas se hace en piezas enteras."
 
-msgid "A recipe takes at most {} ingredients."
-msgstr "Una receta lleva como máximo {} ingredientes."
+msgid "Use at most {} ingredients."
+msgstr "Usa como máximo {} ingredientes."
 
 msgid "This product already has a recipe. Go back to the list to edit it."
 msgstr "Este producto ya tiene receta. Vuelve a la lista para editarla."
@@ -2568,3 +2568,72 @@ msgstr "El servidor no aceptó esta línea. El motivo está debajo del formulari
 
 msgid "The recipe was not saved. Fix what is marked in red above."
 msgstr "La receta no se guardó. Corrige lo que está marcado en rojo arriba."
+
+msgid "The order was not recorded. Fix what is marked in red above."
+msgstr "La orden no se registró. Corrige lo que está marcado en rojo arriba."
+
+msgid "The server did not confirm the order, so it may or may not be recorded. Look for it in the latest orders, or in Operations if its date is older, before you record it again."
+msgstr "El servidor no confirmó la orden, así que puede estar registrada o no. Búscala en las últimas órdenes, o en Operaciones si su fecha es anterior, antes de registrarla de nuevo."
+
+msgid "For this quantity the recipe needs less than 0.001 of this ingredient. Write what you used, or remove the line."
+msgstr "Para esta cantidad la receta necesita menos de 0.001 de este ingrediente. Escribe lo que usaste o quita la línea."
+
+msgid "Orders"
+msgstr "Órdenes"
+
+msgid "To record a production order, open Products in the menu and add what you make (kind “Finished good”) and the ingredients you use (kind “Raw material”, or “Finished good” if you also make them)."
+msgstr "Para registrar una orden de producción, abre Productos en el menú y agrega lo que haces (tipo «Producto terminado») y los ingredientes que usas (tipo «Materia prima», o «Producto terminado» si también los haces tú)."
+
+msgid "What you made"
+msgstr "Qué hiciste"
+
+msgid "How much came out"
+msgstr "Cuánto salió"
+
+msgid "How much came out, in {}"
+msgstr "Cuánto salió, en {}"
+
+msgid "What you really used"
+msgstr "Lo que de verdad usaste"
+
+msgid "Did something burn, fall or go bad?"
+msgstr "¿Algo se quemó, se cayó o se echó a perder?"
+
+msgid "Record shrinkage"
+msgstr "Registrar merma"
+
+msgid "This product has no recipe. Write the ingredients you used, or create its recipe so they fill in by themselves."
+msgstr "Este producto no tiene receta. Escribe los ingredientes que usaste, o crea su receta para que se llenen solos."
+
+msgid "Create its recipe"
+msgstr "Crear su receta"
+
+msgid "Recipe: {}"
+msgstr "Receta: {}"
+
+msgid "Recipe: {} ({})"
+msgstr "Receta: {} ({})"
+
+msgid "Recorded: {} of {} cost {}, {} each."
+msgstr "Se registró: {} de {} por {}, {} cada unidad."
+
+msgid "Record order"
+msgstr "Registrar orden"
+
+msgid "Latest orders"
+msgstr "Últimas órdenes"
+
+msgid "No production orders yet."
+msgstr "Aún no hay órdenes de producción."
+
+msgid "Total cost"
+msgstr "Costo total"
+
+msgid "Cost per unit"
+msgstr "Costo por unidad"
+
+msgid "Product"
+msgstr "Producto"
+
+msgid "Another inventory adjustment is being typed here, so it was left as it is. Record it or clear it first, then choose shrinkage."
+msgstr "Aquí hay otro ajuste de inventario a medio escribir, así que se dejó como está. Primero regístralo o límpialo, y luego elige la merma."
