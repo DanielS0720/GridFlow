@@ -85,13 +85,22 @@ pub(crate) fn unit(raw: &str) -> Result<String, ApiError> {
 /// An operation memo: at most 500 characters after trimming, without control characters. Left
 /// out means an empty memo.
 pub(crate) fn memo(raw: Option<&str>) -> Result<String, ApiError> {
+    optional_text("memo", raw)
+}
+
+/// The notes of a recipe, under the same rules as a [`memo`].
+pub(crate) fn notes(raw: Option<&str>) -> Result<String, ApiError> {
+    optional_text("notes", raw)
+}
+
+fn optional_text(field: &str, raw: Option<&str>) -> Result<String, ApiError> {
     let value = raw.unwrap_or_default().trim();
     if value.chars().count() > MAX_MEMO_CHARS {
         return Err(ApiError::Validation(format!(
-            "memo must be at most {MAX_MEMO_CHARS} characters"
+            "{field} must be at most {MAX_MEMO_CHARS} characters"
         )));
     }
-    no_control_characters("memo", value)?;
+    no_control_characters(field, value)?;
     Ok(value.to_owned())
 }
 

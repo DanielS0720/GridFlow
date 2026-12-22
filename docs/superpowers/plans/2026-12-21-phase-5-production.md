@@ -507,9 +507,11 @@ As built:
   - `GET /api/v1/recipes` (any role), `GET /api/v1/products/{id}/recipe` (any role; `404 not_found` without one), `PUT /api/v1/products/{id}/recipe` (Writer; 200 with the saved recipe), `DELETE /api/v1/products/{id}/recipe` (Writer; 204).
   - PUT rules (`422`, with `details.line` for line rules): the product exists, is active and `finished_good`; each input is active, not a service, `raw_material` or `finished_good` (D5-A), not the product itself, not serial tracked (D10-A), not repeated; `quantity` positive; `unit` converts exactly into the input's unit (`convert_quantity`), and is stored normalized (`normalize_unit`); `yield_quantity` positive and whole when the output's unit is `pza`.
 
-- [ ] **Step 1: Write the failing tests** (`engines()`): `put_and_get_recipe` (vanilla cake yields 2: 500 g harina (kept in kg), 400 g azúcar (kg), 6 huevo (pza), 0.25 kg mantequilla (g), 250 mL leche (L) → `stock_quantity` 0.5, 0.4, 6, 250, 0.25); `put_replaces`; `recipe_needs_a_finished_good` (resale → 422); `inputs_follow_d5` (service, resale, the product itself, a repeat → 422 with `details.line`); `inexact_unit_is_422_on_its_line` (2.5 g into kg → `details.line == 0`); `incompatible_unit_is_422` (500 g of a `pza` product); `serial_input_is_422`; `viewer_reads_but_cannot_write` (GET 200, PUT 403); `delete_then_404`; `list_recipes`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): recipes`.
+- [x] **Step 1: Write the failing tests** (`engines()`): `put_and_get_recipe` (vanilla cake yields 2: 500 g harina (kept in kg), 400 g azúcar (kg), 6 huevo (pza), 0.25 kg mantequilla (g), 250 mL leche (L) → `stock_quantity` 0.5, 0.4, 6, 250, 0.25); `put_replaces`; `recipe_needs_a_finished_good` (resale → 422); `inputs_follow_d5` (service, resale, the product itself, a repeat → 422 with `details.line`); `inexact_unit_is_422_on_its_line` (2.5 g into kg → `details.line == 0`); `incompatible_unit_is_422` (500 g of a `pza` product); `serial_input_is_422`; `viewer_reads_but_cannot_write` (GET 200, PUT 403); `delete_then_404`; `list_recipes`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): recipes`.
+
+- As built: the input and output rules are in `crates/api/src/ops/recipe.rs` (`check_input_count`, `check_output`, `check_inputs`), so Task 11 calls them. A serial-tracked finished good cannot have a recipe (`422`, D10-A): no order could make it. A `PUT` for an unknown product is `422`, as the rules above say; `GET` and `DELETE` are `404`. `notes` follows the memo's rules (trimmed, no control characters, so no line breaks) and is an empty string when there are none.
 
 > D5-B: inputs accept only `raw_material`. D1-C: `unit` must equal the input's unit.
 

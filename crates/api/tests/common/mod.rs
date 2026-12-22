@@ -427,6 +427,19 @@ pub async fn patch(app: &TestApp, path: &str, token: &str, body: &Value) -> (u16
     (status, response.json().await.unwrap())
 }
 
+pub async fn put(app: &TestApp, path: &str, token: &str, body: &Value) -> (u16, Value) {
+    let response = app
+        .client
+        .put(app.url(&format!("/api/v1{path}")))
+        .bearer_auth(token)
+        .json(body)
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap())
+}
+
 pub async fn created(app: &TestApp, path: &str, token: &str, key: &str, body: &Value) -> Value {
     let (status, mut body) = post(app, path, token, body).await;
     assert_eq!(status, 201, "{} {path}: {body}", app.engine);

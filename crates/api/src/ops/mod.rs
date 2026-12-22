@@ -40,6 +40,7 @@ pub mod fx_check;
 pub mod money;
 pub mod opening;
 pub mod purchase;
+pub mod recipe;
 pub mod returns;
 pub mod sale;
 pub mod settlement;

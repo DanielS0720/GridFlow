@@ -13,7 +13,7 @@ use crate::AppState;
 #[openapi(
     info(
         title = "GridFlow API",
-        description = "REST API of GridFlow, an open-source accounting tool for small businesses.\n\nEvery error is a JSON `{\"code\", \"message\"}`; a stock or serial number error about one line of the request adds `\"details\": {\"line\"}`, the 0-based index of that line. The `409` codes of operations are `period_closed`, `insufficient_stock`, `insufficient_stock_at_date`, `serial_taken`, `serial_unavailable`, `serial_unavailable_at_date`, `layer_consumed`, `has_dependents`, `already_cancelled`, `not_cancellable`, `asset_not_active` and `opening_exists`. A return, discount, collection or payment dated before its document is `422 before_source_date`. Exchange-rate suggestions add `409 fx_source_disabled` (no source is configured) and `502 fx_source_error` (the source failed)."
+        description = "REST API of GridFlow, an open-source accounting tool for small businesses.\n\nEvery error is a JSON `{\"code\", \"message\"}`; a stock, serial number or recipe input error about one line of the request adds `\"details\": {\"line\"}`, the 0-based index of that line. The `409` codes of operations are `period_closed`, `insufficient_stock`, `insufficient_stock_at_date`, `serial_taken`, `serial_unavailable`, `serial_unavailable_at_date`, `layer_consumed`, `has_dependents`, `already_cancelled`, `not_cancellable`, `asset_not_active` and `opening_exists`. A return, discount, collection or payment dated before its document is `422 before_source_date`. Exchange-rate suggestions add `409 fx_source_disabled` (no source is configured) and `502 fx_source_error` (the source failed)."
     ),
     tags(
         (name = "health", description = "Server liveness and compatibility"),
@@ -27,6 +27,7 @@ use crate::AppState;
         (name = "contacts", description = "Customers and suppliers: any signed-in user reads, owners and bookkeepers write"),
         (name = "money-accounts", description = "Cash, bank and card accounts: any signed-in user reads, owners and bookkeepers write"),
         (name = "products", description = "Products and services: any signed-in user reads, owners and bookkeepers write"),
+        (name = "recipes", description = "What a finished good is made of, and how many units one batch yields"),
         (name = "purchases", description = "Purchases of goods for stock, on credit or for cash: owners and bookkeepers"),
         (name = "sales", description = "Sales of goods and services, on credit or for cash, costed by FIFO or serial number: owners and bookkeepers"),
         (name = "customer-returns", description = "Goods customers return from sales, reducing the receivable or refunding: owners and bookkeepers"),

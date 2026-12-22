@@ -93,6 +93,9 @@ fn fold(text: &str) -> String {
 /// decision D3-A). Everything else, such as kilograms to liters, or a free-text unit to another
 /// unit, is [`CoreError::IncompatibleUnits`]. A result that does not fit is
 /// [`CoreError::Overflow`].
+///
+/// Two blank texts count as the same unit, so a caller that takes a unit from a request must
+/// refuse a blank one itself.
 pub fn convert_quantity(quantity: Quantity, from: &str, to: &str) -> Result<Quantity, CoreError> {
     if fold(from) == fold(to) {
         return Ok(quantity);
