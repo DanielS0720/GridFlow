@@ -177,7 +177,7 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 | T12 | Cancelar una orden de producción y verla en la lista de operaciones (D8) | [#123](https://github.com/DanielS0720/GridFlow/pull/123) | ✅ |
 | T13 | Reporte de inventario con unidades, tipos y subtotales | [#124](https://github.com/DanielS0720/GridFlow/pull/124) | ✅ |
 | T14 | Cliente de la API: recetas, producción y esquema 12 | [#125](https://github.com/DanielS0720/GridFlow/pull/125) | ✅ |
-| T15 | Ayuda de producción y unidades estándar en el formulario de productos | — | ✅ |
+| T15 | Ayuda de producción y unidades estándar en el formulario de productos | [#126](https://github.com/DanielS0720/GridFlow/pull/126) | ✅ |
 | T16 | Pantalla Producción I: recetas | — | ⬜ |
 | T17 | Pantalla Producción II: órdenes de producción | — | ⬜ |
 | T18 | Operaciones: producción en la lista, detalle, cancelar y "Corregir" | — | ⬜ |
