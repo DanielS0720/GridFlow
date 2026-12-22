@@ -262,6 +262,8 @@ async fn post(
     lines.append(&mut input_lines);
 
     ctx.record(&mut op, &lines, entry).await?;
+    // `WrittenOff` is only what `write` would give serial units it took, and none is ever taken:
+    // serial-tracked products are refused as inputs and outputs (D10-A).
     out.write(&mut ctx, SerialStatus::WrittenOff).await?;
     add_stock(&mut ctx, &op, 0, output.id, request.quantity, total, &[]).await?;
     ctx.commit(op.id).await

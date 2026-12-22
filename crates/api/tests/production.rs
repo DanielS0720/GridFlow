@@ -301,6 +301,20 @@ async fn sell(app: &TestApp, token: &str, date: &str, product_id: &str, quantity
     created(app, "/sales", token, "operation", &body).await
 }
 
+async fn buy_on(app: &TestApp, token: &str, date: &str, product_id: &str, goods: (&str, i64)) {
+    let (quantity, unit_price) = goods;
+    let body = json!({
+        "date": date,
+        "currency": "MXN",
+        "payment": { "type": "credit" },
+        "lines": [{
+            "product_id": product_id, "quantity": quantity, "unit_price": unit_price,
+            "tax": "exempt",
+        }],
+    });
+    created(app, "/purchases", token, "operation", &body).await;
+}
+
 async fn write_off(
     app: &TestApp,
     token: &str,
@@ -979,5 +993,136 @@ async fn list_operations_by_production_kind() {
         let reversals = of_kind(&app, &token, "kind=cancellation").await;
         assert_eq!(reversals.len(), 1, "{}", app.engine);
         assert_eq!(reversals[0]["cancels_id"], first["id"]);
+    }
+}
+
+#[tokio::test]
+async fn an_order_draws_from_layers_up_to_its_date() {
+    for app in engines_at(february()).await {
+        let token = app.owner_token().await;
+        let cake = add(&app, &token, "Pastel", "finished_good", "pza").await;
+        let flour = add(&app, &token, "Harina", "raw_material", "kg").await;
+        buy_on(&app, &token, "2027-01-02", &flour, ("2", 1_001)).await;
+        buy_on(&app, &token, "2027-01-04", &flour, ("3", 1_333)).await;
+        buy_on(&app, &token, "2027-01-10", &flour, ("5", 2_001)).await;
+        let value = inventory_value(&app, &token).await;
+        assert_eq!(value, (16_006, 16_006), "{}", app.engine);
+
+        let used = [input(&flour, "3.5", "kg")];
+        let body = order_with("2027-01-06", &cake, "1", &used);
+        let first = produced(&app, &token, &body).await;
+        assert_eq!(
+            line_facts(&first),
+            [
+                fact("output", &cake, "1", 4_002),
+                fact("input", &flour, "3.5", 4_002)
+            ],
+            "{}",
+            app.engine
+        );
+        assert_eq!(
+            consumptions(&app, &first).await,
+            [(1, "2".to_owned(), 2_002), (1, "1.5".to_owned(), 2_000)],
+            "{}",
+            app.engine
+        );
+        assert_eq!(net(&first, "inventory"), 0);
+        assert_eq!(
+            stock(&app, &token, &flour).await,
+            ("6.5".to_owned(), 12_004)
+        );
+        assert_eq!(inventory_value(&app, &token).await, value, "{}", app.engine);
+
+        let more = order_with("2027-01-06", &cake, "1", &[input(&flour, "2", "kg")]);
+        let expected = (409, "insufficient_stock_at_date", Some(0));
+        let message = refused(&app, &token, &more, expected).await;
+        assert_eq!(
+            message,
+            "insufficient stock for Harina on 2027-01-06: 1.5 available"
+        );
+
+        let used = [input(&flour, "3", "kg")];
+        let body = order_with("2027-01-10", &cake, "1", &used);
+        let second = produced(&app, &token, &body).await;
+        assert_eq!(
+            line_facts(&second),
+            [
+                fact("output", &cake, "1", 5_001),
+                fact("input", &flour, "3", 5_001)
+            ],
+            "{}",
+            app.engine
+        );
+        assert_eq!(
+            consumptions(&app, &second).await,
+            [(1, "1.5".to_owned(), 1_999), (1, "1.5".to_owned(), 3_002)],
+            "{}",
+            app.engine
+        );
+        assert_eq!(stock(&app, &token, &flour).await, ("3.5".to_owned(), 7_003));
+        assert_eq!(stock(&app, &token, &cake).await, ("2".to_owned(), 9_003));
+        assert_eq!(inventory_value(&app, &token).await, value, "{}", app.engine);
+    }
+}
+
+#[tokio::test]
+async fn an_order_can_use_the_goods_of_another_order() {
+    for app in engines_at(february()).await {
+        let token = app.owner_token().await;
+        let icing = add(&app, &token, "Betún", "finished_good", "kg").await;
+        let cake = add(&app, &token, "Pastel", "finished_good", "pza").await;
+        let sugar = add(&app, &token, "Azúcar", "raw_material", "kg").await;
+        let flour = add(&app, &token, "Harina", "raw_material", "kg").await;
+        buy_on(&app, &token, "2027-01-02", &sugar, ("10", 2_000)).await;
+        buy_on(&app, &token, "2027-01-02", &flour, ("1", 1_800)).await;
+        let all = [
+            icing.as_str(),
+            cake.as_str(),
+            sugar.as_str(),
+            flour.as_str(),
+        ];
+        let before = books(&app, &token, &all).await;
+        assert_eq!(before.1, (21_800, 21_800), "{}", app.engine);
+
+        let body = order_with("2027-01-05", &icing, "2", &[input(&sugar, "2", "kg")]);
+        let made_icing = produced(&app, &token, &body).await;
+        let used = [input(&icing, "1", "kg"), input(&flour, "1", "kg")];
+        let body = order_with("2027-01-06", &cake, "1", &used);
+        let made_cake = produced(&app, &token, &body).await;
+        assert_eq!(
+            line_facts(&made_cake),
+            [
+                fact("output", &cake, "1", 3_800),
+                fact("input", &icing, "1", 2_000),
+                fact("input", &flour, "1", 1_800)
+            ],
+            "{}",
+            app.engine
+        );
+        let stocked = books(&app, &token, &all).await;
+        assert_eq!(
+            stocked.0,
+            [
+                ("1".to_owned(), 2_000),
+                ("1".to_owned(), 3_800),
+                ("8".to_owned(), 16_000),
+                ("0".to_owned(), 0)
+            ],
+            "{}",
+            app.engine
+        );
+        assert_eq!(stocked.1, before.1, "{}", app.engine);
+
+        let date = "2027-02-03";
+        cancel_refused(&app, &token, &made_icing, date, "layer_consumed", &all).await;
+        cancelled(&app, &token, &made_cake, date).await;
+        assert_eq!(
+            stock(&app, &token, &icing).await,
+            ("2".to_owned(), 4_000),
+            "{}",
+            app.engine
+        );
+        cancelled(&app, &token, &made_icing, date).await;
+        assert_eq!(books(&app, &token, &all).await, before, "{}", app.engine);
     }
 }
