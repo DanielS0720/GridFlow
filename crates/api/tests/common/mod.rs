@@ -3,6 +3,7 @@
     reason = "each test binary uses a different part of this module"
 )]
 
+pub mod bakery;
 pub mod scenario;
 
 use std::net::SocketAddr;

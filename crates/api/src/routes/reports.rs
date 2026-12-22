@@ -19,7 +19,7 @@ use gridflow_core::{
     Currency, DateRange, FiscalCalendar, IncomeStatement, IsrEstimate, LineKey, PeriodSpec,
     Quantity, Section, TaxRegime, Trend, change_bp, margin_bp, trend,
 };
-use gridflow_store::{BusinessSettings, OpenItemKind, ReportReader};
+use gridflow_store::{BusinessSettings, OpenItemKind, ProductKind, ReportReader};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -31,7 +31,7 @@ use crate::extract::ApiQuery;
 use crate::reports::build::assets::{AssetState, fixed_assets as build_assets};
 use crate::reports::build::expenses::{Compared, ExpenseLevel, breakdown as expense_breakdown};
 use crate::reports::build::income::{income_statement as build_income, isr_config};
-use crate::reports::build::inventory::{inventory as build_inventory, unit_cost};
+use crate::reports::build::inventory::{inventory as build_inventory, unit_cost, value_by_kind};
 use crate::reports::build::money::{MOVEMENT_LIMIT, money_accounts as build_money};
 use crate::reports::build::open_items::{Bucket, open_items as build_open_items};
 use crate::reports::build::sales::{SalesFigures, sales as build_sales};
@@ -1772,9 +1772,16 @@ pub async fn sales(
     Ok(no_store(report))
 }
 
-/// Every product's name and SKU, by id: display data, read through the store before a snapshot
-/// opens.
-type Products = HashMap<Uuid, (String, Option<String>)>;
+/// What the reports show of a product.
+struct ProductInfo {
+    name: String,
+    sku: Option<String>,
+    kind: ProductKind,
+    unit: String,
+}
+
+/// Every product by id: display data, read through the store before a snapshot opens.
+type Products = HashMap<Uuid, ProductInfo>;
 
 async fn products(state: &AppState) -> Result<Products, ApiError> {
     Ok(state
@@ -1782,7 +1789,15 @@ async fn products(state: &AppState) -> Result<Products, ApiError> {
         .list_products()
         .await?
         .into_iter()
-        .map(|product| (product.id, (product.name, product.sku)))
+        .map(|product| {
+            let info = ProductInfo {
+                name: product.name,
+                sku: product.sku,
+                kind: product.kind,
+                unit: product.unit,
+            };
+            (product.id, info)
+        })
         .collect())
 }
 
@@ -2027,15 +2042,34 @@ pub struct InventoryRowDto {
     #[schema(example = "Cable")]
     pub name: String,
     pub sku: Option<String>,
+    /// One of `resale`, `raw_material` or `finished_good`.
+    #[schema(value_type = String, example = "resale")]
+    pub kind: ProductKind,
     /// As a decimal string with up to 3 decimals.
     #[schema(value_type = String, example = "60")]
     pub on_hand: Quantity,
+    /// The unit of measure of `on_hand`, as the product has it.
+    #[schema(example = "pza")]
+    pub unit: String,
     /// The cost of what is on hand, in minor units of the base currency.
     pub value: i64,
     /// `value × 1000 / on_hand` with `on_hand` in thousandths of a unit, rounded half away from
     /// zero: the cost of one unit in minor units, for display only. `null` when nothing is on
     /// hand.
     pub unit_cost: Option<i64>,
+}
+
+/// The value of the stock of one kind of product.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct InventoryKindTotalDto {
+    /// One of `resale`, `raw_material` or `finished_good`.
+    #[schema(value_type = String, example = "raw_material")]
+    pub kind: ProductKind,
+    /// The kind's name in the report's language: "Materias primas" / "Raw materials".
+    #[schema(example = "Materias primas")]
+    pub label: String,
+    /// In minor units of the base currency.
+    pub value: i64,
 }
 
 /// The shrinkage of one product over the period.
@@ -2045,6 +2079,9 @@ pub struct ShrinkageRowDto {
     pub name: String,
     #[schema(value_type = String, example = "5")]
     pub quantity: Quantity,
+    /// The unit of measure of `quantity`; `null` without a product.
+    #[schema(example = "pza")]
+    pub unit: Option<String>,
     /// The cost of the stock lost, in minor units of the base currency.
     pub amount: i64,
 }
@@ -2060,6 +2097,9 @@ pub struct UnclassifiedAdjustmentDto {
     pub name: String,
     #[schema(value_type = String, example = "2")]
     pub quantity: Quantity,
+    /// The unit of measure of `quantity`; `null` without a product.
+    #[schema(example = "pza")]
+    pub unit: Option<String>,
     /// The cost of the stock the line took out.
     pub cost_out: i64,
     /// The value of the stock the line brought in.
@@ -2094,6 +2134,10 @@ pub struct InventoryReport {
     pub lang: Lang,
     /// Products with something on hand or some value, by name.
     pub rows: Vec<InventoryRowDto>,
+    /// The value of `rows` by product kind, only the kinds that have some: resale goods, raw
+    /// materials, finished goods.
+    pub by_kind: Vec<InventoryKindTotalDto>,
+    /// The sum of `by_kind`.
     pub total_value: i64,
     /// The total value at the end of the previous period (`compare=previous` or `both`).
     pub previous_total_value: Option<i64>,
@@ -2102,8 +2146,12 @@ pub struct InventoryReport {
 }
 
 fn product_name(products: &Products, id: Option<Uuid>, lang: Lang) -> String {
-    id.and_then(|id| products.get(&id).map(|(name, _)| name.clone()))
+    id.and_then(|id| products.get(&id).map(|product| product.name.clone()))
         .unwrap_or_else(|| text(lang, Label::NoProduct).to_owned())
+}
+
+fn product_unit(products: &Products, id: Option<Uuid>) -> Option<String> {
+    id.and_then(|id| products.get(&id).map(|product| product.unit.clone()))
 }
 
 /// The stock at a date with its value, and the shrinkage of a period. Any signed-in user can
@@ -2166,20 +2214,30 @@ async fn inventory_report(
     let lang = resolved.lang;
     let mut rows = Vec::with_capacity(figures.stock.len());
     for row in &figures.stock {
-        let (name, sku) = products
-            .get(&row.product_id)
-            .cloned()
-            .unwrap_or_else(|| (text(lang, Label::NoProduct).to_owned(), None));
+        let id = Some(row.product_id);
+        let product = products.get(&row.product_id);
         rows.push(InventoryRowDto {
             product_id: row.product_id,
-            name,
-            sku,
+            name: product_name(products, id, lang),
+            sku: product.and_then(|product| product.sku.clone()),
+            // Only a product added after `products` was read is missing from it.
+            kind: product.map_or(ProductKind::Resale, |product| product.kind),
             on_hand: row.on_hand,
+            unit: product_unit(products, id).unwrap_or_default(),
             value: row.value_base,
             unit_cost: unit_cost(row.value_base, row.on_hand)?,
         });
     }
     rows.sort_by(|a, b| (a.name.as_bytes(), a.product_id).cmp(&(b.name.as_bytes(), b.product_id)));
+    let values: Vec<(ProductKind, i64)> = rows.iter().map(|row| (row.kind, row.value)).collect();
+    let by_kind = value_by_kind(&values)?
+        .into_iter()
+        .map(|(kind, value)| InventoryKindTotalDto {
+            kind,
+            label: text(lang, views::product_kind_label(kind)).to_owned(),
+            value,
+        })
+        .collect();
     let shrinkage = &figures.shrinkage;
     let mut shrinkage_rows: Vec<ShrinkageRowDto> = shrinkage
         .by_product
@@ -2188,6 +2246,7 @@ async fn inventory_report(
             product_id: *id,
             name: product_name(products, *id, lang),
             quantity: figures.quantity,
+            unit: product_unit(products, *id),
             amount: figures.amount,
         })
         .collect();
@@ -2206,6 +2265,7 @@ async fn inventory_report(
             product_id: line.product_id,
             name: product_name(products, line.product_id, lang),
             quantity: line.quantity,
+            unit: product_unit(products, line.product_id),
             cost_out: line.cost_out,
             value_in: line.value_in,
         })
@@ -2216,6 +2276,7 @@ async fn inventory_report(
         currency: prepared.currency(),
         lang,
         rows,
+        by_kind,
         total_value: figures.total_value,
         previous_total_value: figures.previous_total_value,
         previous_period: prepared.previous_period(),

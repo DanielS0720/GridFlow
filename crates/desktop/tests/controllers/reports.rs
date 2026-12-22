@@ -407,6 +407,76 @@ async fn each_report_view_builds() {
     books.close().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn inventory_table_shows_units_and_subtotals() {
+    let books = books().await;
+    let mut lines = Vec::new();
+    for (name, kind, unit, quantity, price) in [
+        ("Harina", ProductKind::RawMaterial, "kg", "22.5", "18.00"),
+        ("Pastel", ProductKind::FinishedGood, "pza", "10", "49.70"),
+        ("Azúcar", ProductKind::RawMaterial, "kg", "8", "26.00"),
+    ] {
+        let form = ProductForm {
+            name: name.into(),
+            kind,
+            unit: unit.into(),
+            ..ProductForm::default()
+        };
+        lines.push(LineForm {
+            product_id: Some(create_product(&books.client, &form).await.unwrap()),
+            quantity: quantity.into(),
+            unit_price: price.into(),
+            tax: TaxChoice::Exempt,
+            serials: Vec::new(),
+        });
+    }
+    let purchase = DocumentForm {
+        kind: DocumentKind::Purchase,
+        date: "2026-03-05".into(),
+        contact_id: None,
+        currency: "MXN".into(),
+        rate: String::new(),
+        memo: String::new(),
+        payment: credit(),
+        lines,
+    };
+    let products = books.client.products().await.unwrap().products;
+    post_document(&books.client, &purchase, mxn(), &products, &[])
+        .await
+        .unwrap();
+
+    let query = march(Lang::Es)
+        .to_query(&books.settings, today(), Report::Inventory.kind())
+        .unwrap();
+    let view = load_report(&books.client, Report::Inventory, &query)
+        .await
+        .unwrap();
+    let shown: Vec<(RowKind, &str, &str, &str)> = view.tables[0]
+        .rows
+        .iter()
+        .map(|row| {
+            (
+                row.kind,
+                row.cells[0].as_str(),
+                row.cells[2].as_str(),
+                row.cells[4].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (RowKind::Item, "Azúcar", "8 kg", "$208.00"),
+            (RowKind::Item, "Harina", "22.5 kg", "$405.00"),
+            (RowKind::Subtotal, "Materias primas", "", "$613.00"),
+            (RowKind::Item, "Pastel", "10 pza", "$497.00"),
+            (RowKind::Subtotal, "Productos terminados", "", "$497.00"),
+            (RowKind::Total, "Totales", "", "$1,110.00"),
+        ]
+    );
+    books.close().await;
+}
+
 fn template(report: Report) -> Template {
     match report {
         Report::IncomeStatement => Template::IncomeStatement,

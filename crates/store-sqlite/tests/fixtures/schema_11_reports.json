@@ -633,6 +633,13 @@
   },
   "inventory": {
     "as_of": "2027-04-15",
+    "by_kind": [
+      {
+        "kind": "resale",
+        "label": "Mercancía de reventa",
+        "value": 1602000
+      }
+    ],
     "currency": "MXN",
     "lang": "es",
     "period": {
@@ -648,18 +655,22 @@
     "previous_total_value": 1600000,
     "rows": [
       {
+        "kind": "resale",
         "name": "Cable",
         "on_hand": "65",
         "product_id": "01a29b3a-645d-7474-af75-1d53dec7a5a8",
         "sku": null,
+        "unit": "m",
         "unit_cost": 1569,
         "value": 102000
       },
       {
+        "kind": "resale",
         "name": "Laptop",
         "on_hand": "1",
         "product_id": "01a29b3a-6459-75a2-bf89-27913d9fe7b2",
         "sku": null,
+        "unit": "pza",
         "unit_cost": 1500000,
         "value": 1500000
       }
@@ -671,7 +682,8 @@
           "amount": 8750,
           "name": "Cable",
           "product_id": "01a29b3a-645d-7474-af75-1d53dec7a5a8",
-          "quantity": "5"
+          "quantity": "5",
+          "unit": "m"
         }
       ],
       "total": 8750,
