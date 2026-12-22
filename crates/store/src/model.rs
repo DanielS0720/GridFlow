@@ -530,6 +530,40 @@ pub struct NewProduct {
     pub revenue_category_id: Option<Uuid>,
 }
 
+/// One input of a [`Recipe`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecipeLine {
+    /// Starts at 0 and is unique within the recipe.
+    pub line_no: i32,
+    pub input_product_id: Uuid,
+    /// How much the whole recipe takes, in `unit`.
+    pub quantity: Quantity,
+    /// The unit `quantity` is written in, which may differ from the input product's.
+    pub unit: String,
+}
+
+/// How a finished good is made: what `yield_qty` units of it take. A product has at most one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recipe {
+    /// The finished good the recipe makes.
+    pub product_id: Uuid,
+    pub yield_qty: Quantity,
+    pub notes: String,
+    pub lines: Vec<RecipeLine>,
+    pub updated_at: DateTime<Utc>,
+    pub updated_by: Uuid,
+}
+
+/// The data needed to write a product's recipe, replacing the one it has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewRecipe {
+    pub product_id: Uuid,
+    pub yield_qty: Quantity,
+    pub notes: String,
+    pub lines: Vec<RecipeLine>,
+    pub updated_by: Uuid,
+}
+
 keyed_enum! {
     /// What an operation is. Every operation posts one journal entry (spec §7).
     OperationKind {
@@ -551,6 +585,8 @@ keyed_enum! {
         AssetDisposal => "asset_disposal",
         Depreciation => "depreciation",
         Cancellation => "cancellation",
+        /// Raw materials turned into a finished good (spec §7.6).
+        Production => "production",
     }
 }
 
@@ -575,6 +611,16 @@ keyed_enum! {
         /// A physical count that differs from the system: a shortage goes to Other expenses, a
         /// surplus to Other income.
         Count => "count",
+    }
+}
+
+keyed_enum! {
+    /// Which side of a production order a line is on (spec §7.6).
+    ProductionRole {
+        /// Goods the order took out of stock.
+        Input => "input",
+        /// The finished good the order put into stock.
+        Output => "output",
     }
 }
 
@@ -652,6 +698,8 @@ pub struct OperationLine {
     /// adjustment lines written before it was recorded whose kind could not be told from the
     /// ledger ("unclassified").
     pub adjustment_kind: Option<AdjustmentKind>,
+    /// Whether a `production` line went in or came out. `None` on every other line.
+    pub production_role: Option<ProductionRole>,
 }
 
 /// An amount owed to the business (receivable) or by it (payable) that settlements pay down.
@@ -1078,6 +1126,7 @@ mod tests {
                 "asset_disposal",
                 "depreciation",
                 "cancellation",
+                "production",
             ]
         );
     }

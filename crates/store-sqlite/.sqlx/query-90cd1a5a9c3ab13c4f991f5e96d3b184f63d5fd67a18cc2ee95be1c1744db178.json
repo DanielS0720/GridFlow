@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT l.operation_id AS \"operation_id!: Hyphenated\", l.line_no AS \"line_no!\",\n                  l.product_id AS \"product_id?: Hyphenated\",\n                  l.category_id AS \"category_id?: Hyphenated\",\n                  l.fixed_asset_id AS \"fixed_asset_id?: Hyphenated\",\n                  l.description AS \"description!\",\n                  l.quantity AS \"quantity?: i64\", l.unit_price AS \"unit_price?: i64\",\n                  l.subtotal AS \"subtotal!: i64\", l.tax_kind AS \"tax_kind!\",\n                  l.tax_bp AS \"tax_bp?: i64\", l.tax AS \"tax!: i64\", l.total AS \"total!: i64\",\n                  l.subtotal_base AS \"subtotal_base!: i64\", l.tax_base AS \"tax_base!: i64\",\n                  l.cost_base AS \"cost_base!: i64\",\n                  l.source_operation_id AS \"source_operation_id?: Hyphenated\",\n                  l.source_line_no AS \"source_line_no?: i64\",\n                  l.adjustment_kind AS \"adjustment_kind?\"\n           FROM operation_lines l JOIN operations o ON o.id = l.operation_id\n           WHERE l.source_operation_id = ? AND o.kind = ? AND o.status = 'active'\n           ORDER BY l.operation_id, l.line_no",
+  "query": "SELECT l.operation_id AS \"operation_id!: Hyphenated\", l.line_no AS \"line_no!\",\n                  l.product_id AS \"product_id?: Hyphenated\",\n                  l.category_id AS \"category_id?: Hyphenated\",\n                  l.fixed_asset_id AS \"fixed_asset_id?: Hyphenated\",\n                  l.description AS \"description!\",\n                  l.quantity AS \"quantity?: i64\", l.unit_price AS \"unit_price?: i64\",\n                  l.subtotal AS \"subtotal!: i64\", l.tax_kind AS \"tax_kind!\",\n                  l.tax_bp AS \"tax_bp?: i64\", l.tax AS \"tax!: i64\", l.total AS \"total!: i64\",\n                  l.subtotal_base AS \"subtotal_base!: i64\", l.tax_base AS \"tax_base!: i64\",\n                  l.cost_base AS \"cost_base!: i64\",\n                  l.source_operation_id AS \"source_operation_id?: Hyphenated\",\n                  l.source_line_no AS \"source_line_no?: i64\",\n                  l.adjustment_kind AS \"adjustment_kind?\",\n                  l.production_role AS \"production_role?\"\n           FROM operation_lines l JOIN operations o ON o.id = l.operation_id\n           WHERE l.source_operation_id = ? AND o.kind = ? AND o.status = 'active'\n           ORDER BY l.operation_id, l.line_no",
   "describe": {
     "columns": [
       {
@@ -211,6 +211,17 @@
             "name": "adjustment_kind"
           }
         }
+      },
+      {
+        "name": "production_role?",
+        "ordinal": 19,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "production_role"
+          }
+        }
       }
     ],
     "parameters": {
@@ -235,8 +246,9 @@
       false,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "8dc996f2742972e61037aaf7d9d681b9a12e4bac90deb4895043dc5e27fe851e"
+  "hash": "90cd1a5a9c3ab13c4f991f5e96d3b184f63d5fd67a18cc2ee95be1c1744db178"
 }

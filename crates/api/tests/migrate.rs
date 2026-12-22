@@ -5,16 +5,20 @@ use std::time::Instant;
 
 use chrono::NaiveDate;
 use common::scenario::quarter_scenario;
-use common::{PgDatabase, TestApp, get, pg_admin_url, spawn_app_at, spawn_postgres_app_on};
+use common::{
+    PgDatabase, TestApp, get, pg_admin_url, spawn_app_at, spawn_postgres_app_on,
+    spawn_sqlite_app_on,
+};
 use gridflow_api::migrate::{BACKUP_INFIX, MigrateError, MigrationSummary, sqlite_to_postgres};
 use gridflow_store::Store;
 use gridflow_store::transfer::TABLES;
 use gridflow_store_postgres::transfer::{TargetState, probe};
 use gridflow_store_sqlite::SqliteStore;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
-use sqlx::{AssertSqlSafe, Connection, PgConnection, SqlitePool};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, SqliteConnection, SqlitePool};
 use tempfile::TempDir;
 use url::Url;
 use uuid::Uuid;
@@ -38,6 +42,14 @@ const QUERIES: [&str; 5] = [
     "period=year&year=2027&compare=none&lang=es",
     "period=year&year=2026&lang=en",
 ];
+
+const RECIPE: &str = "
+    INSERT INTO recipes (product_id, yield_qty, notes, updated_at, updated_by)
+    SELECT p.id, 2000, 'Two at a time', '2027-01-05T10:00:00.000000Z', u.id
+    FROM products p, users u WHERE p.name = 'Laptop';
+    INSERT INTO recipe_lines (product_id, line_no, input_product_id, quantity, unit)
+    SELECT r.product_id, 0, p.id, 1500, 'm' FROM recipes r, products p WHERE p.name = 'Cable';
+";
 
 fn today() -> NaiveDate {
     NaiveDate::from_ymd_opt(2027, 4, 15).unwrap()
@@ -68,6 +80,16 @@ async fn sqlite_count(pool: &SqlitePool, table: &str) -> u64 {
         .await
         .unwrap();
     count as u64
+}
+
+async fn sqlite_execute(path: &Path, sql: &'static str) {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(true)
+        .foreign_keys(false);
+    let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+    sqlx::raw_sql(sql).execute(&mut conn).await.unwrap();
+    conn.close().await.unwrap();
 }
 
 async fn pg_scalar(url: &str, sql: &str) -> i64 {
@@ -155,6 +177,7 @@ async fn migrated_reports_are_identical() {
     let token = app.owner_token().await;
     quarter_scenario(&app, &token).await;
     let path = app.sqlite_path();
+    sqlite_execute(&path, RECIPE).await;
     let (database, url) = PgDatabase::create(&admin_url).await;
 
     let started = Instant::now();
@@ -176,7 +199,7 @@ async fn migrated_reports_are_identical() {
         sqlite_count(&pool, "sessions").await
     );
     assert!(summary.sessions_skipped > 0);
-    assert_eq!(summary.schema_version, 11);
+    assert_eq!(summary.schema_version, 12);
     assert_eq!(summary.years_checked, [2026, 2027]);
     assert_eq!(summary.source, path);
     assert!(summary.source_backup.is_file());
@@ -202,6 +225,29 @@ async fn migrated_reports_are_identical() {
     let (status, logo) = get(&server, "/business-profile", &server_token).await;
     assert_eq!(status, 200);
     assert_eq!(logo["has_logo"], true, "{logo}");
+}
+
+#[tokio::test]
+async fn upgraded_schema_11_reports_are_identical() {
+    let dir = TempDir::new().unwrap();
+    sqlite_execute(
+        &dir.path().join("test.db"),
+        include_str!("../../store-sqlite/tests/fixtures/schema_11.sql"),
+    )
+    .await;
+    let before: Value = serde_json::from_str(include_str!(
+        "../../store-sqlite/tests/fixtures/schema_11_reports.json"
+    ))
+    .unwrap();
+    let app = spawn_sqlite_app_on(dir, today()).await;
+    let token = app.owner_token().await;
+    assert_eq!(app.store().schema_version().await.unwrap(), 12);
+    for report in REPORTS {
+        let path = format!("/reports/{report}?period=year&year=2027");
+        let (status, after) = get(&app, &path, &token).await;
+        assert_eq!(status, 200, "{path}: {after}");
+        assert_eq!(after, before[report], "{path}");
+    }
 }
 
 #[tokio::test]
@@ -235,7 +281,7 @@ async fn source_file_is_untouched() {
         .await
         .unwrap();
     assert!(backup.is_initialized().await.unwrap());
-    assert_eq!(backup.schema_version().await.unwrap(), 11);
+    assert_eq!(backup.schema_version().await.unwrap(), 12);
 }
 
 #[tokio::test]
@@ -294,7 +340,7 @@ async fn outdated_source_is_refused() {
     Migrator::new(migrations)
         .await
         .unwrap()
-        .run_to(10, &pool)
+        .run_to(11, &pool)
         .await
         .unwrap();
     pool.close().await;
@@ -304,8 +350,8 @@ async fn outdated_source_is_refused() {
     assert_eq!(
         migrate(&path, &url).await,
         Err(MigrateError::SourceSchema {
-            found: 10,
-            expected: 11
+            found: 11,
+            expected: 12
         })
     );
 
@@ -321,9 +367,7 @@ async fn inexact_value_rolls_back() {
     let app = business().await;
     let path = app.sqlite_path();
     let options = SqliteConnectOptions::new().filename(&path);
-    let mut raw = sqlx::SqliteConnection::connect_with(&options)
-        .await
-        .unwrap();
+    let mut raw = SqliteConnection::connect_with(&options).await.unwrap();
     sqlx::query("UPDATE settings SET serial_threshold = '12a'")
         .execute(&mut raw)
         .await

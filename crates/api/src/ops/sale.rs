@@ -182,6 +182,7 @@ pub async fn sale(
             cost_base: cost,
             source: None,
             adjustment_kind: None,
+            production_role: None,
         });
         money.push(amounts);
     }

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO operation_lines\n                 (operation_id, line_no, product_id, category_id, fixed_asset_id, description,\n                  quantity, unit_price, subtotal, tax_kind, tax_bp, tax, total, subtotal_base,\n                  tax_base, cost_base, source_operation_id, source_line_no, adjustment_kind,\n                  production_role)\n             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 20
+    },
+    "nullable": []
+  },
+  "hash": "56f510bc3239d51d736134edaae32d990f5190c85349a6fdc74c00d031921c5c"
+}

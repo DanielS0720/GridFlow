@@ -167,6 +167,7 @@ mod tests {
                 cost_base,
                 source: None,
                 adjustment_kind: None,
+                production_role: None,
             },
         }
     }

@@ -284,7 +284,25 @@ async fn spawn_sqlite_app_with(
     clock: Arc<dyn Clock>,
     render: RenderLimiter,
 ) -> TestApp {
-    let dir = TempDir::new().unwrap();
+    spawn_sqlite_app_in(TempDir::new().unwrap(), fx, clock, render).await
+}
+
+pub async fn spawn_sqlite_app_on(dir: TempDir, today: NaiveDate) -> TestApp {
+    spawn_sqlite_app_in(
+        dir,
+        None,
+        Arc::new(FixedClock(today)),
+        RenderLimiter::default(),
+    )
+    .await
+}
+
+async fn spawn_sqlite_app_in(
+    dir: TempDir,
+    fx: Option<Arc<dyn FxSource>>,
+    clock: Arc<dyn Clock>,
+    render: RenderLimiter,
+) -> TestApp {
     let path = dir.path().join("test.db");
     let url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
     start(

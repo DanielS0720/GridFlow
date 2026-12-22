@@ -190,6 +190,7 @@ pub enum Label {
     OpAssetPurchase,
     OpAssetDisposal,
     OpCancellation,
+    OpProduction,
 }
 
 impl Label {
@@ -348,6 +349,7 @@ impl Label {
         Label::OpAssetPurchase,
         Label::OpAssetDisposal,
         Label::OpCancellation,
+        Label::OpProduction,
     ];
 
     /// The Spanish and the English text.
@@ -558,6 +560,7 @@ impl Label {
             Label::OpAssetPurchase => ("Compra de activo fijo", "Asset purchase"),
             Label::OpAssetDisposal => ("Baja de activo fijo", "Asset disposal"),
             Label::OpCancellation => ("Cancelación", "Cancellation"),
+            Label::OpProduction => ("Producción", "Production"),
         }
     }
 }

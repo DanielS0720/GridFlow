@@ -241,6 +241,7 @@ mod tests {
                 cost_base: cost,
                 source: None,
                 adjustment_kind: kind,
+                production_role: None,
             },
         }
     }

@@ -100,7 +100,8 @@ impl ReportReader for PgReader {
                       l.operation_id, l.line_no, l.product_id, l.category_id, l.fixed_asset_id,
                       l.description, l.quantity, l.unit_price, l.subtotal, l.tax_kind, l.tax_bp,
                       l.tax, l.total, l.subtotal_base, l.tax_base, l.cost_base,
-                      l.source_operation_id, l.source_line_no, l.adjustment_kind
+                      l.source_operation_id, l.source_line_no, l.adjustment_kind,
+                      l.production_role
                FROM operation_lines l
                JOIN operations o ON o.id = l.operation_id
                JOIN operation_spans s ON s.id = o.id
@@ -136,6 +137,7 @@ impl ReportReader for PgReader {
                 source_operation_id: row.source_operation_id,
                 source_line_no: row.source_line_no,
                 adjustment_kind: row.adjustment_kind,
+                production_role: row.production_role,
             }
             .into_line()?;
             for (date, sign) in counted_on(range, row.op_date, row.effective_until) {

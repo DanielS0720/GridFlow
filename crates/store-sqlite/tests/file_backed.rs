@@ -168,7 +168,7 @@ async fn file_backed_data_survives_reconnect() {
 
     let second = SqliteStore::connect(&url(&path)).await.unwrap();
     assert_eq!(second.is_initialized().await, Ok(true));
-    assert_eq!(second.schema_version().await, Ok(11));
+    assert_eq!(second.schema_version().await, Ok(12));
     assert_eq!(second.settings().await, Ok(settings));
     assert_eq!(second.user_by_id(created.id).await.unwrap(), created);
     drop(second);
@@ -275,7 +275,7 @@ async fn backs_up_before_a_pending_migration() {
     assert_eq!(phase_2_tables, 0, "the backup predates migration 2");
     backup.close().await.unwrap();
 
-    assert_eq!(store.schema_version().await, Ok(11));
+    assert_eq!(store.schema_version().await, Ok(12));
     assert_eq!(
         store.settings().await.unwrap().business_name,
         "Acme",
@@ -317,7 +317,7 @@ async fn no_backup_for_a_new_file_or_an_up_to_date_file() {
     drop(first);
 
     let second = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(second.schema_version().await, Ok(11));
+    assert_eq!(second.schema_version().await, Ok(12));
     assert_eq!(backups_in(&dir), Vec::<PathBuf>::new(), "up-to-date file");
     drop(second);
     std::fs::remove_dir_all(&dir).ok();
@@ -446,7 +446,7 @@ async fn migration_4_frees_cancelled_serials_and_keeps_references() {
     phase_2_database(&path).await;
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(11));
+    assert_eq!(store.schema_version().await, Ok(12));
     drop(store);
 
     let options = SqliteConnectOptions::from_str(&url(&path))
@@ -637,7 +637,7 @@ async fn backfill_renames_existing_duplicates() {
     v4_database_with_products(&path, &[(1, "Cable", None), (2, "CABLE", None)]).await;
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(11));
+    assert_eq!(store.schema_version().await, Ok(12));
     let names: Vec<String> = store
         .list_products()
         .await
@@ -862,7 +862,7 @@ async fn migration_6_frees_returned_and_written_off_serials() {
     }
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(11));
+    assert_eq!(store.schema_version().await, Ok(12));
     drop(store);
 
     let options = SqliteConnectOptions::from_str(&url(&path))
@@ -999,7 +999,7 @@ async fn migration_7_gives_a_populated_database_a_profile_and_default_report_set
     v6_database(&path, true).await;
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(11));
+    assert_eq!(store.schema_version().await, Ok(12));
     let settings = store.settings().await.unwrap();
     assert_eq!(settings.business_name, "Old Acme");
     assert_eq!(settings.serial_threshold, Some(777));
@@ -1037,7 +1037,7 @@ async fn migration_7_leaves_an_empty_database_without_a_profile_until_initialize
     v6_database(&path, false).await;
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(11));
+    assert_eq!(store.schema_version().await, Ok(12));
     let mut conn = open_read_only(&path).await;
     assert!(profile_rows(&mut conn).await.is_empty());
     store
@@ -1215,7 +1215,7 @@ async fn migration_11_gives_existing_settings_the_default_vat_rates() {
     let path = dir.join("books.db");
     phase_1_database(&path, "MXN").await;
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(11));
+    assert_eq!(store.schema_version().await, Ok(12));
     assert_eq!(
         store.settings().await.map(|settings| settings.vat_rates_bp),
         Ok(vec![1600, 800, 0])
@@ -1532,7 +1532,7 @@ async fn migration_8_backfills_adjustment_kind() {
     conn.close().await.unwrap();
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(11));
+    assert_eq!(store.schema_version().await, Ok(12));
     assert_eq!(backfilled_kinds(&store).await, expected_backfill());
     drop(store);
     std::fs::remove_dir_all(&dir).ok();
@@ -1849,7 +1849,7 @@ async fn migration_9_backfills_open_item_original_base() {
     conn.close().await.unwrap();
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(11));
+    assert_eq!(store.schema_version().await, Ok(12));
     assert_backfilled_open_items(&store).await;
     drop(store);
     std::fs::remove_dir_all(&dir).ok();
@@ -1866,7 +1866,7 @@ async fn migration_10_lets_stock_lookups_by_layer_and_serial_item_use_an_index()
     let dir = scratch_dir();
     let path = dir.join("books.db");
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
-    assert_eq!(store.schema_version().await, Ok(11));
+    assert_eq!(store.schema_version().await, Ok(12));
     drop(store);
     let mut conn = open_read_only(&path).await;
     for lookup in LAYER_LOOKUPS {
@@ -1990,5 +1990,186 @@ async fn a_rollback_mode_database_from_a_newer_gridflow_is_refused_untouched() {
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert_eq!(names, vec!["books.db".to_owned()]);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+async fn schema_11_database(path: &Path) {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(true)
+        .foreign_keys(false);
+    let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+    sqlx::raw_sql(include_str!("fixtures/schema_11.sql"))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    conn.close().await.unwrap();
+}
+
+type SchemaEntry = (String, String, String, Option<String>);
+
+async fn schema_entries(conn: &mut SqliteConnection) -> Vec<SchemaEntry> {
+    sqlx::query_as("SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name")
+        .fetch_all(conn)
+        .await
+        .unwrap()
+}
+
+type StoredTable = (String, Vec<String>, Vec<String>);
+
+async fn stored_tables(conn: &mut SqliteConnection) -> Vec<StoredTable> {
+    let names: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_schema WHERE type = 'table' AND name <> '_sqlx_migrations'
+         ORDER BY name",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .unwrap();
+    let mut tables = Vec::new();
+    for name in names {
+        let columns: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM pragma_table_info(?) ORDER BY cid")
+                .bind(&name)
+                .fetch_all(&mut *conn)
+                .await
+                .unwrap();
+        let rows = stored_rows(conn, &name, &columns).await;
+        tables.push((name, columns, rows));
+    }
+    tables
+}
+
+async fn stored_rows(conn: &mut SqliteConnection, table: &str, columns: &[String]) -> Vec<String> {
+    let cells: Vec<String> = columns
+        .iter()
+        .map(|column| format!("quote({column})"))
+        .collect();
+    sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT {} FROM {table} ORDER BY rowid",
+        cells.join(" || ',' || ")
+    )))
+    .fetch_all(conn)
+    .await
+    .unwrap()
+}
+
+async fn assert_sound(conn: &mut SqliteConnection) {
+    let dangling = sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(&mut *conn)
+        .await
+        .unwrap();
+    assert!(dangling.is_empty());
+    let integrity: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
+        .fetch_all(conn)
+        .await
+        .unwrap();
+    assert_eq!(integrity, ["ok"]);
+}
+
+#[tokio::test]
+async fn upgrade_from_11_keeps_every_row() {
+    let dir = scratch_dir();
+    let path = dir.join("books.db");
+    schema_11_database(&path).await;
+    let mut conn = open_read_only(&path).await;
+    let tables = stored_tables(&mut conn).await;
+    let schema = schema_entries(&mut conn).await;
+    conn.close().await.unwrap();
+    let operations = tables.iter().find(|table| table.0 == "operations").unwrap();
+    assert_eq!(operations.2.len(), 19);
+
+    let store = SqliteStore::connect(&url(&path)).await.unwrap();
+    assert_eq!(store.schema_version().await, Ok(12));
+    store.close().await;
+
+    let mut conn = open_read_only(&path).await;
+    for (table, columns, rows) in &tables {
+        assert_eq!(
+            &stored_rows(&mut conn, table, columns).await,
+            rows,
+            "{table}"
+        );
+    }
+    assert_sound(&mut conn).await;
+    let upgraded = schema_entries(&mut conn).await;
+    conn.close().await.unwrap();
+    let (kept, added): (Vec<SchemaEntry>, Vec<SchemaEntry>) = upgraded
+        .into_iter()
+        .partition(|entry| schema.iter().any(|old| old.1 == entry.1));
+    assert_eq!(
+        added
+            .iter()
+            .filter(|entry| entry.3.is_some())
+            .map(|entry| entry.1.as_str())
+            .collect::<Vec<_>>(),
+        ["recipe_lines", "recipes"]
+    );
+    let expected: Vec<SchemaEntry> = schema
+        .into_iter()
+        .map(|(kind, name, table, sql)| {
+            let sql = sql.map(|sql| match name.as_str() {
+                "operations" => sql.replace("'cancellation')", "'cancellation', 'production')"),
+                "operation_lines" => sql.replace(
+                    ",\n    PRIMARY KEY",
+                    ", production_role TEXT\n    CHECK (production_role IN ('input', 'output')),\n    PRIMARY KEY",
+                ),
+                _ => sql,
+            });
+            (kind, name, table, sql)
+        })
+        .collect();
+    assert_eq!(kept, expected);
+
+    let backups = backups_in(&dir);
+    assert_eq!(backups.len(), 1);
+    let mut backup = open_read_only(&backups[0]).await;
+    assert_eq!(stored_tables(&mut backup).await, tables);
+    backup.close().await.unwrap();
+    let restored = SqliteStore::connect_existing(&url(&backups[0]))
+        .await
+        .unwrap();
+    assert_eq!(restored.schema_version().await, Ok(12));
+    restored.close().await;
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn a_failed_upgrade_from_11_changes_nothing_and_can_be_retried() {
+    let dir = scratch_dir();
+    let path = dir.join("books.db");
+    schema_11_database(&path).await;
+    let mut conn = SqliteConnection::connect(&url(&path)).await.unwrap();
+    run(&mut conn, "CREATE TABLE recipe_lines (blocker)".to_owned())
+        .await
+        .unwrap();
+    let tables = stored_tables(&mut conn).await;
+    let schema = schema_entries(&mut conn).await;
+    conn.close().await.unwrap();
+
+    assert!(matches!(
+        SqliteStore::connect(&url(&path)).await.err(),
+        Some(StoreError::Backend(_))
+    ));
+
+    let mut conn = SqliteConnection::connect(&url(&path)).await.unwrap();
+    assert_eq!(stored_tables(&mut conn).await, tables);
+    assert_eq!(schema_entries(&mut conn).await, schema);
+    let version: i64 = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(version, 11);
+    assert_sound(&mut conn).await;
+    let backups = backups_in(&dir);
+    assert_eq!(backups.len(), 1);
+    std::fs::remove_file(&backups[0]).unwrap();
+    run(&mut conn, "DROP TABLE recipe_lines".to_owned())
+        .await
+        .unwrap();
+    conn.close().await.unwrap();
+
+    let store = SqliteStore::connect(&url(&path)).await.unwrap();
+    assert_eq!(store.schema_version().await, Ok(12));
+    store.close().await;
     std::fs::remove_dir_all(&dir).ok();
 }
