@@ -181,7 +181,7 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 | T16 | Pantalla Producción I: recetas | [#127](https://github.com/DanielS0720/GridFlow/pull/127) | ✅ |
 | T17 | Pantalla Producción II: órdenes de producción | [#128](https://github.com/DanielS0720/GridFlow/pull/128) | ✅ |
 | T18 | Operaciones: producción en la lista, detalle, cancelar y "Corregir" | [#129](https://github.com/DanielS0720/GridFlow/pull/129) | ✅ |
-| T19 | Escenario completo de la pastelería, tiempos y documentación | — | ✅ |
+| T19 | Escenario completo de la pastelería, tiempos y documentación | [#130](https://github.com/DanielS0720/GridFlow/pull/130) | ✅ |
 
 ## Decisiones pendientes del dueño
 
