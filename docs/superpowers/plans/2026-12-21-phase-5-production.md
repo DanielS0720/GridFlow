@@ -704,7 +704,7 @@ Each screen task follows Phase 4 Part D: a controller with plain Rust forms and 
 **Interfaces:**
 - Consumes: everything above.
 
-- [ ] **Step 1: Write the scenario test** (`engines()`, no comments, fixed clock 2027-02-15, base MXN, VAT exempt):
+- [x] **Step 1: Write the scenario test** (`engines()`, no comments, fixed clock 2027-02-15, base MXN, VAT exempt):
   1. Products harina (raw, kg), azúcar (raw, kg), huevo (raw, pza), mantequilla (raw, g), leche (raw, L), pastel de vainilla (finished, pza, revenue category "Pasteles").
   2. Purchases on 2027-01-04 as in Task 11 → inventory value 202 600.
   3. The Task 10 recipe.
@@ -715,10 +715,12 @@ Each screen task follows Phase 4 Part D: a controller with plain Rust forms and 
   8. Inventory report at 2027-01-31: total 136 455; finished goods 5 015 (1 pza); harina 21.4 kg.
   9. Cancel the 2027-01-06 order → `409 layer_consumed`. An order of 100 → `409 insufficient_stock`, `details.line == 0`.
   10. Close January; the January reports are byte-identical after a February order and its cancellation.
-- [ ] **Step 2:** `cargo test --workspace` (PG URL set) → pass.
-- [ ] **Step 3:** Docker CI `docker compose -f docker-compose.ci.yml run --rm ci` → exit 0. Note in the PR the warm run time (under 15 minutes, target 10), the time this phase added, and the GitHub `lint` / `test-linux` / `Desktop OS` times.
-- [ ] **Step 4:** READMEs (es/en): recipes, production orders, units (kg/g, L/mL, pza; keep pinch-sized ingredients in g or mL), mermas normal vs abnormal (the NIF C-4 rule in one paragraph), cancelling production. ROADMAP: Phase 5 ✅ when merged, the Phase 6 carry-overs of D11 listed in "Decisiones pendientes del dueño" or the Phase 6 row.
-- [ ] **Step 5:** Commit `test(api): pastry scenario and phase 5 docs`.
+- [x] **Step 2:** `cargo test --workspace` (PG URL set) → pass.
+- [x] **Step 3:** Docker CI `docker compose -f docker-compose.ci.yml run --rm ci` → exit 0. Note in the PR the warm run time (under 15 minutes, target 10), the time this phase added, and the GitHub `lint` / `test-linux` / `Desktop OS` times.
+- [x] **Step 4:** READMEs (es/en): recipes, production orders, units (kg/g, L/mL, pza; keep pinch-sized ingredients in g or mL), mermas normal vs abnormal (the NIF C-4 rule in one paragraph), cancelling production. ROADMAP: Phase 5 ✅ when merged, the Phase 6 carry-overs of D11 listed in "Decisiones pendientes del dueño" or the Phase 6 row.
+- [x] **Step 5:** Commit `test(api): pastry scenario and phase 5 docs`.
+
+- As built: the software gave every number above on the first run, on both engines. Extra checks: the ledger's Inventory balance equals the report's 136 455; the month is unchanged after the February order and again after its cancellation (the nine JSON reports, compared as text; the PDFs are not compared); the cake's stock ends at 1 pza worth 5 015. Docker CI: exit 0 twice, 1486 passed, 0 failed, 1 ignored (keyring); 374 s the first time and 339 s warm, 178 s of it running tests. Phase 4 ended at 191 s warm with 156 s running tests, but that run recompiled only the desktop, so the comparable figure is the test time: the phase added about 22 s. GitHub on the merge of PR #129: `lint` 143 s, `test-linux` 588 s, `Desktop OS` Windows 347 s and macOS 221 s; `test-linux` took 390 to 596 s in the last runs, depending on the runner. The phase stays 🔄 in the roadmap until the final review.
 
 ---
 

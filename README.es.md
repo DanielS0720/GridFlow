@@ -1,6 +1,6 @@
 # GridFlow
 
-GridFlow es una herramienta de contabilidad empresarial de código abierto que cubre ventas, compras, gastos, inventario, producción y activos fijos, con reportes de estilo corporativo. Está en construcción: la app de escritorio y la API REST ya cubren la compra-venta, cobros y pagos, inventario, activos fijos y los reportes (ver abajo); faltan la producción y los instaladores. Ejecuta las pruebas con `cargo test --workspace`.
+GridFlow es una herramienta de contabilidad empresarial de código abierto que cubre ventas, compras, gastos, inventario, producción y activos fijos, con reportes de estilo corporativo. Está en construcción: la app de escritorio y la API REST ya cubren la compra-venta, cobros y pagos, inventario, producción, activos fijos y los reportes (ver abajo); faltan los instaladores. Ejecuta las pruebas con `cargo test --workspace`.
 
 Read in English: [README.md](README.md)
 
@@ -12,7 +12,7 @@ cargo run -p gridflow-desktop --release
 
 La app está en español y en inglés (en el primer arranque usa el idioma del sistema; se cambia cuando quieras desde el encabezado) y necesita una ventana de al menos 1280 × 720. En el primer arranque pregunta dónde están los libros:
 
-- **En esta computadora (modo local).** La app arranca su propia copia de la API dentro del mismo programa, escuchando solo en `127.0.0.1`, sobre un archivo SQLite; no hay que instalar ni dejar corriendo nada más. Configuras el negocio (nombre, moneda principal como MXN, idioma de las categorías iniciales) y su primer dueño, y desde ahí todo (ventas, compras, gastos, cobros y pagos, ajustes de inventario, activos fijos, el tablero con su diagrama de Sankey, los reportes y sus PDF) se hace desde la app, sin terminal. "Buscar…" abre otro archivo de base de datos.
+- **En esta computadora (modo local).** La app arranca su propia copia de la API dentro del mismo programa, escuchando solo en `127.0.0.1`, sobre un archivo SQLite; no hay que instalar ni dejar corriendo nada más. Configuras el negocio (nombre, moneda principal como MXN, idioma de las categorías iniciales) y su primer dueño, y desde ahí todo (ventas, compras, gastos, cobros y pagos, ajustes de inventario, recetas y producción, activos fijos, el tablero con su diagrama de Sankey, los reportes y sus PDF) se hace desde la app, sin terminal. "Buscar…" abre otro archivo de base de datos.
 - **En un servidor (modo remoto).** Escribe la dirección de un `gridflow-api` en marcha. Debe usar `https://`, salvo que sea `localhost`, `127.0.0.1` o `::1`. Si el servidor no responde, o tiene una versión de GridFlow que no puede trabajar con esta app, se muestra un mensaje que lo dice y no se cambia nada.
 
 **Dónde se guardan los archivos.** La base local (`gridflow.db`) y las preferencias (`prefs.json`) viven en las carpetas estándar del sistema: `%LOCALAPPDATA%\GridFlow\data\` y `%LOCALAPPDATA%\GridFlow\config\` en Windows, `~/.local/share/gridflow/` y `~/.config/gridflow/` en Linux, y `~/Library/Application Support/GridFlow/` en macOS. Define `GRIDFLOW_DATA_DIR` para guardar ambas en una carpeta que elijas (una memoria USB, por ejemplo). La ventana **Acerca de** muestra las carpetas exactas. Solo una copia de la app puede usar una carpeta de datos a la vez.
@@ -27,6 +27,22 @@ La app está en español y en inglés (en el primer arranque usa el idioma del s
 
 La app está **hecha con Slint** ("Made with Slint"): consulta la ventana **Acerca de** y [Licencias de terceros](#licencias-de-terceros).
 
+## Producción
+
+Para un negocio que hace lo que vende, como una pastelería. En la app de escritorio es la pantalla **Producción**, con dos pestañas: **Órdenes** y **Recetas**.
+
+**Productos y unidades.** Los ingredientes son productos de tipo *materia prima* y lo que haces es un *producto terminado*. GridFlow convierte entre `kg` y `g` y entre `L` y `mL`; `pza` es una pieza. Cualquier otra unidad que escribas también funciona, pero solo consigo misma, y nunca se convierte peso en volumen. Se compra en la unidad del producto (25 kg a 18.00 el kg, no "un bulto") y la receta puede usar la otra (500 g). Las cantidades tienen 3 decimales y una conversión que no cabe exacta se rechaza, nunca se redondea: 2.5 g de levadura son 0.0025 kg, así que lleva en `g` o `mL` los ingredientes que se usan por pizcas. Los precios de compra son centavos enteros por unidad, así que lleva en `kg` o `L` un ingrediente barato a granel, como la harina.
+
+**Recetas.** Un producto terminado puede tener una receta: sus ingredientes (materias primas, u otros productos terminados, como un betún que haces tú) y cuántas unidades rinden. Puedes cambiarla cuando quieras; las órdenes pasadas conservan lo que usaron.
+
+**Órdenes de producción.** "Hice 10 pasteles el 5 de enero." La app llena los ingredientes con la receta, ajustada a lo que hiciste (esas cantidades se redondean a 3 decimales de la unidad en que se lleva cada ingrediente; lo que nunca se redondea es la conversión de unidades), y tú los corriges con lo que de verdad usaste. La orden saca los ingredientes del inventario a su costo PEPS y agrega los pasteles exactamente a la suma de esos costos: si los ingredientes costaron 497.00, los 10 pasteles valen 497.00. La utilidad no cambia hasta que los pasteles se venden o se desechan. Una orden se rechaza, sin registrar nada, si falta un ingrediente en esa fecha (el mensaje dice cuál), si su mes está cerrado o si sus ingredientes no tienen costo.
+
+**Mermas.** La norma mexicana NIF C-4 separa dos tipos. La merma *normal*, lo poco que siempre se pierde (la harina que se cae, la masa que se queda en el tazón), es parte del costo de lo que hiciste: escribe en la orden lo que de verdad usaste y no hace falta nada más. La merma *anormal*, un accidente (una charola quemada, un pastel que se cae, leche que se echa a perder), es una pérdida del mes y no debe hacer que los pasteles buenos parezcan más caros: déjala fuera de la orden y regístrala con **Registrar merma** en la misma pantalla, un ajuste de inventario de tipo merma. Su costo aparece en la línea **Mermas** del estado de resultados y en el diagrama de Sankey.
+
+**Cancelar y corregir.** Una orden se puede cancelar desde **Operaciones** mientras todo lo que produjo siga en el inventario: los ingredientes regresan al costo con el que salieron. **Corregir** la cancela y abre la orden ya llena para registrarla de nuevo. Cuando un pastel de esa orden ya se vendió, se desechó o se usó en otra orden, la cancelación se rechaza y el inventario se corrige con un ajuste. Si el mes de la orden está cerrado, la cancelación se registra en el periodo abierto y los reportes del mes cerrado no cambian.
+
+**Qué no cubre.** El costo de un producto terminado son solo sus ingredientes: la mano de obra y los gastos indirectos (gas, luz, renta) no se le suman y se registran como gastos. No hay producción en proceso (la orden se registra cuando el producto ya está hecho), ni subproductos o varios productos en una misma orden, y los productos con número de serie no se pueden producir ni usar como ingrediente.
+
 ## Ejecutar la API en local
 
 ```sh
@@ -35,15 +51,16 @@ cargo run -p gridflow-api
 
 Después abre <http://127.0.0.1:8080/docs> para ver la documentación interactiva de la API (Swagger UI, incluida en el programa, así que funciona sin internet). Por defecto la API guarda sus datos en `gridflow.db` (SQLite) dentro del directorio actual; define `GRIDFLOW_DATABASE_URL` con una URL `postgres://` para usar PostgreSQL y `GRIDFLOW_BIND` para cambiar la dirección.
 
-## Qué puede hacer la API hoy (Fase 3)
+## Qué puede hacer la API hoy (Fase 5)
 
-Con la API REST bajo `/api/v1`, un negocio puede llevar sus libros de compra-venta. Cada operación registra un asiento contable balanceado en una sola transacción, en SQLite y PostgreSQL, y después nunca se edita ni se borra: un error se corrige con una cancelación más una operación nueva. El dinero es un entero en unidades menores (`150000` es 1,500.00), las cantidades son cadenas decimales con hasta 3 decimales (`"12.5"`) y cada endpoint está documentado, con ejemplos, en `/docs`. Para leer basta con haber iniciado sesión; para registrar hace falta ser dueño o auxiliar contable (rol `bookkeeper`); la configuración, el cierre de periodo y el cambio de contraseñas requieren ser dueño.
+Con la API REST bajo `/api/v1`, un negocio puede llevar sus libros de compra-venta y registrar lo que produce. Cada operación registra un asiento contable balanceado en una sola transacción, en SQLite y PostgreSQL, y después nunca se edita ni se borra: un error se corrige con una cancelación más una operación nueva. El dinero es un entero en unidades menores (`150000` es 1,500.00), las cantidades son cadenas decimales con hasta 3 decimales (`"12.5"`) y cada endpoint está documentado, con ejemplos, en `/docs`. Para leer basta con haber iniciado sesión; para registrar hace falta ser dueño o auxiliar contable (rol `bookkeeper`); la configuración, el cierre de periodo y el cambio de contraseñas requieren ser dueño.
 
 | Grupo | Endpoints |
 |---|---|
 | Negocio y usuarios | `POST /setup`, `/auth/login`, `/auth/logout`, `/auth/me`, `/auth/sessions`, `/users`, `PUT /users/{id}/password`, `/settings` |
 | Catálogos | `/categories`, `/contacts`, `/money-accounts` (con saldos), `/products` (con existencias; `/products/{id}/serials` para las unidades con número de serie) |
 | Compra y venta | `POST /purchases`, `/sales`, `/expenses`, `/customer-returns`, `/supplier-returns`, `/sale-discounts`, `/purchase-discounts`, `/inventory-adjustments` |
+| Producción | `GET /recipes`; `GET`, `PUT` y `DELETE /products/{id}/recipe`; `POST /production-orders` (ver [Producción](#producción)) |
 | Contado y crédito | `POST /collections`, `/payments` (parciales, varios documentos a la vez, con la diferencia cambiaria), `/transfers`, `/owner-contributions`, `/owner-withdrawals`; `GET /open-items` (cuentas por cobrar y por pagar) |
 | Activos fijos | `GET` y `POST /fixed-assets`, `POST /fixed-assets/{id}/disposal` |
 | Libros y periodos | `POST /opening` (saldos de apertura), `GET /operations` (por páginas con `limit` y `cursor`), `GET /operations/{id}` (líneas, cobros y pagos, movimientos de dinero y asiento), `POST /operations/{id}/cancel`, `POST /periods/close` (registra la depreciación mensual y después rechaza todo lo fechado en los meses cerrados) |
@@ -52,9 +69,9 @@ Con la API REST bajo `/api/v1`, un negocio puede llevar sus libros de compra-ven
 
 El inventario se valúa PEPS, o por unidad identificada en los productos con número de serie. Los documentos en moneda extranjera toman el `rate` que envías, y un cobro o pago a otro tipo de cambio registra la ganancia o pérdida cambiaria. El IVA queda pendiente hasta que se cobra o se paga. Si ningún dueño puede iniciar sesión, consulta [Olvidé la contraseña del dueño](#olvidé-la-contraseña-del-dueño).
 
-La prueba del escenario de la ferretería (`crates/api/tests/scenario_hardware_store.rs`) recorre un mes de un negocio así por la API HTTP, en ambos motores, y comprueba que el libro coincida con las cuentas por cobrar, las cuentas por pagar, el inventario y los saldos de dinero. La prueba del escenario de un trimestre (`crates/api/tests/scenario_quarter_reports.rs`) recorre un trimestre, cierra enero, cancela en febrero una venta de enero, y comprueba que cada reporte coincida con el libro al centavo y que los reportes del mes cerrado no cambien.
+La prueba del escenario de la ferretería (`crates/api/tests/scenario_hardware_store.rs`) recorre un mes de un negocio así por la API HTTP, en ambos motores, y comprueba que el libro coincida con las cuentas por cobrar, las cuentas por pagar, el inventario y los saldos de dinero. La prueba del escenario de un trimestre (`crates/api/tests/scenario_quarter_reports.rs`) recorre un trimestre, cierra enero, cancela en febrero una venta de enero, y comprueba que cada reporte coincida con el libro al centavo y que los reportes del mes cerrado no cambien. La prueba del escenario de la pastelería (`crates/api/tests/scenario_pastry.rs`) recorre un mes de producción, desde comprar la harina hasta vender y desechar pasteles, y comprueba cada costo al centavo.
 
-Todavía no existe: producción (Fase 5) e instaladores (Fase 6). Aún no hay límite de intentos de inicio de sesión (está planeado antes del modo servidor), así que mantén la API en una red de confianza.
+Todavía no existen los instaladores (Fase 6). Aún no hay límite de intentos de inicio de sesión (está planeado antes del modo servidor), así que mantén la API en una red de confianza.
 
 ## Reportes
 
@@ -65,7 +82,7 @@ Cualquier usuario con sesión iniciada puede leer los ocho reportes del diseño,
 | Estado de resultados, con KPIs, comparativos y el modelo del Sankey | `GET /reports/income-statement` | `/reports/income-statement/pdf` |
 | Desglose de gastos por nivel y categoría | `GET /reports/expenses` | `/reports/expenses/pdf` |
 | Ventas por categoría y producto | `GET /reports/sales` | `/reports/sales/pdf` |
-| Existencias del inventario y su valor, mermas del periodo | `GET /reports/inventory` | `/reports/inventory/pdf` |
+| Existencias del inventario con su unidad y valor, subtotales por tipo de producto, mermas del periodo | `GET /reports/inventory` | `/reports/inventory/pdf` |
 | IVA cobrado y pagado (flujo de efectivo), mes por mes | `GET /reports/vat` | `/reports/vat/pdf` |
 | Cuentas por cobrar y por pagar, por antigüedad y vencimiento | `GET /reports/receivables`, `/reports/payables` | `/reports/receivables/pdf`, `/reports/payables/pdf` |
 | Cuentas de dinero: saldos y movimientos | `GET /reports/money-accounts` | `/reports/money-accounts/pdf` |
