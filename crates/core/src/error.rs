@@ -31,6 +31,10 @@ pub enum CoreError {
     InvalidTaxRegime(&'static str),
     #[error("insufficient stock: {available} available")]
     InsufficientStock { available: Quantity },
+    #[error("incompatible units")]
+    IncompatibleUnits,
+    #[error("inexact unit conversion")]
+    InexactConversion,
 }
 
 #[cfg(test)]
@@ -84,6 +88,14 @@ mod tests {
             }
             .to_string(),
             "insufficient stock: 4.5 available"
+        );
+        assert_eq!(
+            CoreError::IncompatibleUnits.to_string(),
+            "incompatible units"
+        );
+        assert_eq!(
+            CoreError::InexactConversion.to_string(),
+            "inexact unit conversion"
         );
     }
 }

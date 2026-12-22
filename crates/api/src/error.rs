@@ -166,6 +166,10 @@ impl From<CoreError> for ApiError {
             CoreError::InsufficientStock { .. } => {
                 return ApiError::Conflict("insufficient_stock");
             }
+            CoreError::IncompatibleUnits => "units cannot be converted".to_owned(),
+            CoreError::InexactConversion => {
+                "the quantity does not convert exactly; keep this product in g or mL".to_owned()
+            }
         };
         ApiError::Validation(message)
     }
@@ -490,6 +494,8 @@ mod tests {
             CoreError::InvalidPeriod => 11,
             CoreError::InvalidTaxRegime(_) => 12,
             CoreError::InsufficientStock { .. } => 13,
+            CoreError::IncompatibleUnits => 14,
+            CoreError::InexactConversion => 15,
         }
     }
 
@@ -538,6 +544,11 @@ mod tests {
                 CoreError::InvalidTaxRegime("custom requires a basis"),
                 "invalid tax regime: custom requires a basis",
             ),
+            (CoreError::IncompatibleUnits, "units cannot be converted"),
+            (
+                CoreError::InexactConversion,
+                "the quantity does not convert exactly; keep this product in g or mL",
+            ),
         ];
         let out_of_stock = CoreError::InsufficientStock {
             available: Quantity::from_milli(4500),
@@ -567,6 +578,23 @@ mod tests {
             body["message"],
             "the request conflicts with existing data (insufficient_stock)"
         );
+    }
+
+    #[tokio::test]
+    async fn core_unit_errors_are_422() {
+        let cases = [
+            (CoreError::IncompatibleUnits, "units cannot be converted"),
+            (
+                CoreError::InexactConversion,
+                "the quantity does not convert exactly; keep this product in g or mL",
+            ),
+        ];
+        for (error, message) in cases {
+            let (status, body) = render(ApiError::from(error)).await;
+            assert_eq!(status.as_u16(), 422, "{message}");
+            assert_eq!(body["code"], "validation_error");
+            assert_eq!(body["message"], message);
+        }
     }
 
     #[tokio::test]

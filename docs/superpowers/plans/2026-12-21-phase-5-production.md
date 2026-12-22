@@ -433,11 +433,12 @@ As built:
   - `pub fn scale_quantity(per_yield: Quantity, yield_qty: Quantity, output: Quantity) -> Result<Quantity, CoreError>`: `per_yield × output / yield_qty` in thousandths with `rust_decimal`, rounded half away from zero; a non-positive argument → `InvalidQuantity`; a result of zero → `InvalidQuantity`.
   - `CoreError::{IncompatibleUnits, InexactConversion}`; API messages `"units cannot be converted"` and `"the quantity does not convert exactly; keep this product in g or mL"` (`422 validation_error`).
 
-- [ ] **Step 1: Write the failing tests:** `kilos_to_grams_and_back` (`0.5 kg → 500 g`, `1250 g → 1.25 kg`); `liters_to_milliliters` (`0.25 L ↔ 250 mL`); `aliases_parse` (`"Kilos"`, `" gr "`, `"ml"`, `"Piezas"`); `same_free_text_unit_passes` (`"charola"` → `"Charola"` unchanged); `mass_to_volume_is_incompatible`; `piece_to_gram_is_incompatible`; `inexact_conversion_is_refused` (`2.5 g → kg`); `overflow_is_reported`; `scale_recipe` (flour 0.5 kg per 2 cakes, 10 cakes → 2.5 kg; eggs 6 per 2, 5 → 15; `0.001` per 3, 1 → `0.000` → `InvalidQuantity`; 1 per 3, 1 → `0.333`; 2 per 3, 1 → `0.667`); API `core_unit_errors_are_422`.
-- [ ] **Step 2:** `cargo test -p gridflow-core` → fail.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** `cargo test -p gridflow-core -p gridflow-api` → pass.
-- [ ] **Step 5:** Commit `feat(core): units of measure and recipe scaling`.
+- [x] **Step 1: Write the failing tests:** `kilos_to_grams_and_back` (`0.5 kg → 500 g`, `1250 g → 1.25 kg`); `liters_to_milliliters` (`0.25 L ↔ 250 mL`); `aliases_parse` (`"Kilos"`, `" gr "`, `"ml"`, `"Piezas"`); `same_free_text_unit_passes` (`"charola"` → `"Charola"` unchanged); `mass_to_volume_is_incompatible`; `piece_to_gram_is_incompatible`; `inexact_conversion_is_refused` (`2.5 g → kg`); `overflow_is_reported`; `scale_recipe` (flour 0.5 kg per 2 cakes, 10 cakes → 2.5 kg; eggs 6 per 2, 5 → 15; `0.001` per 3, 1 → `0.000` → `InvalidQuantity`; 1 per 3, 1 → `0.333`; 2 per 3, 1 → `0.667`); API `core_unit_errors_are_422`.
+- [x] **Step 2:** `cargo test -p gridflow-core` → fail.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** `cargo test -p gridflow-core -p gridflow-api` → pass.
+- [x] **Step 5:** Commit `feat(core): units of measure and recipe scaling`.
+- As built: `Unit` serializes in snake_case (`"kilogram"`), like the other core enums; the brief gave no wire form. Parsing and comparing share one fold (trim, Unicode `to_lowercase`), so `"CAJÓN"` equals `"cajón"` and `"kilo"` equals `"kg"`. `convert_quantity` is `i128` integer math and checks the remainder before the `i64` fit. `scale_quantity` uses `Decimal`, so operands whose product passes 7.9e28 (about 3e11 units each) report `Overflow`. Core messages: "incompatible units", "inexact unit conversion"; the API texts are the ones above.
 
 > D1-B: add a user unit table read by the API and pass its factors to `convert_quantity`. D3-B: this task also widens `Quantity` to 6 decimals.
 
