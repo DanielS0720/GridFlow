@@ -531,7 +531,7 @@ As built:
   - `POST /api/v1/production-orders` (Writer) → `201 PostedOperationResponse` (warnings always empty). OpenAPI lists 401, 403, 409 (`period_closed`, `insufficient_stock`, `insufficient_stock_at_date`, `not_initialized`), 422, 500.
   - `OperationLineDto.production_role: Option<ProductionRole>` (`skip_serializing_if` none).
 
-- [ ] **Step 1: Write the failing tests** (`engines()`, the Task 10 recipe, purchases dated 2027-01-04, exempt, cash: harina 25 kg @ 1 800, azúcar 10 kg @ 2 600, huevo 180 pza @ 300, mantequilla 2 000 g @ 22, leche 12 L @ 2 800):
+- [x] **Step 1: Write the failing tests** (`engines()`, the Task 10 recipe, purchases dated 2027-01-04, exempt, cash: harina 25 kg @ 1 800, azúcar 10 kg @ 2 600, huevo 180 pza @ 300, mantequilla 2 000 g @ 22, leche 12 L @ 2 800):
   - `order_from_recipe_costs_fifo` (2027-01-05, 10 pasteles, no `inputs` → input costs 4 500, 5 200, 9 000, 27 500, 3 500; output `cost_base` 49 700; a layer of 10 worth 49 700; entry Inventory 49 700 Dr and five Inventory Cr summing 49 700; the income statement of January is unchanged by the order);
   - `actual_quantities_absorb_normal_waste` (then 4 pasteles with harina 1.1 kg typed → harina cost 1 980, total 20 060);
   - `insufficient_flour_names_the_line` (100 pasteles → `409 insufficient_stock`, `details.line == 0`, nothing written);
@@ -543,8 +543,10 @@ As built:
   - `serial_products_are_refused` (D10-A);
   - `concurrent_orders_never_oversell` (a raw material with 1 kg, two orders of 1 kg each posted at once → one 201, one 409; on-hand 0);
   - `viewer_cannot_produce`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` (PG URL set) → pass.
-- [ ] **Step 5:** Commit `feat(api): production orders`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` (PG URL set) → pass.
+- [x] **Step 5:** Commit `feat(api): production orders`.
+
+- As built: the recipe names the inputs to lock, but it is only stable once the output is locked. `produce` reads it, locks everything in one `lock_products` call and reads it again under the lock. If the recipe now names a product that was not locked, the transaction is dropped and the order starts over, up to 5 times, and then answers `422 validation_error` ("the recipe changed while the order was being recorded; try again"). `an_order_uses_one_version_of_a_recipe_that_changes` covers it. An unknown product is `422` without a line, as in sales. `details.line` is the 0-based index in `inputs` or, without them, in the recipe, while the operation's own `line_no` is one more (line 0 is the output). A recipe line that scales to less than 0.001 is `422` on its line. A second commit adds the recipe tests the Task 10 review asked for.
 
 > D6-B: refuse `inputs` that differ from the scaled recipe. D7-B is not offered by this plan. D9-B: add `waste` lines posting to Shrinkage. D10-B: accept serials on inputs and outputs.
 

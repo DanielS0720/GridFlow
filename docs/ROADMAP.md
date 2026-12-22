@@ -24,7 +24,7 @@ flowchart LR
 | 2 | **Compra-venta** | Productos, compras, ventas, gastos, contado y crédito, cobros y pagos, cuentas de dinero, PEPS + costo identificado, tipo de cambio Banxico y diferencia cambiaria, devoluciones y descuentos, cancelaciones, cierre de periodo, apertura, activos fijos con depreciación | [phase-2-buy-sell](superpowers/plans/2026-12-17-phase-2-buy-sell.md) | ✅ 23/23 tareas |
 | 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA, régimen fiscal con ISR estimado, y los pendientes de la Fase 2 (fechas de salidas de inventario, avisos, series reutilizables, paginación) | [phase-3-reports](superpowers/plans/2026-12-17-phase-3-reports.md) | ✅ 25/25 tareas |
 | 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés, respaldo, sesiones de todos los usuarios para el dueño, mudanza de SQLite a PostgreSQL, y los pendientes de la Fase 3 (reportes sin caché, límite de renders, etiquetas del Sankey, `/docs` sin internet) | [phase-4-desktop](superpowers/plans/2026-12-18-phase-4-desktop.md) | ✅ 34/34 tareas |
-| 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida, y los pendientes de la Fase 4 (línea exacta en errores de existencia, código `before_source_date`, capacidades en `/health`, fechas de cuentas pendientes, ancho de etiquetas del Sankey, ayudante de reinicio, CI) | [phase-5-production](superpowers/plans/2026-12-21-phase-5-production.md) | 🔄 10/19 tareas |
+| 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida, y los pendientes de la Fase 4 (línea exacta en errores de existencia, código `before_source_date`, capacidades en `/health`, fechas de cuentas pendientes, ancho de etiquetas del Sankey, ayudante de reinicio, CI) | [phase-5-production](superpowers/plans/2026-12-21-phase-5-production.md) | 🔄 11/19 tareas |
 | 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue, README | — | 📝 |
 
 Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no lo ejecuta hasta que el dueño lo aprueba.
@@ -173,7 +173,7 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 | T8 | Migración 0012: tipo de operación "producción", recetas y papel de cada línea | [#119](https://github.com/DanielS0720/GridFlow/pull/119) | ✅ |
 | T9 | Almacenamiento de recetas | [#120](https://github.com/DanielS0720/GridFlow/pull/120) | ✅ |
 | T10 | API de recetas (D4, D5) | [#121](https://github.com/DanielS0720/GridFlow/pull/121) | ✅ |
-| T11 | Órdenes de producción: PEPS, capa del producto terminado a su costo exacto (D6, D7, D9, D10) | — | ⬜ |
+| T11 | Órdenes de producción: PEPS, capa del producto terminado a su costo exacto (D6, D7, D9, D10) | — | ✅ |
 | T12 | Cancelar una orden de producción y verla en la lista de operaciones (D8) | — | ⬜ |
 | T13 | Reporte de inventario con unidades, tipos y subtotales | — | ⬜ |
 | T14 | Cliente de la API: recetas, producción y esquema 12 | — | ⬜ |
