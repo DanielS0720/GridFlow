@@ -1,0 +1,572 @@
+# GridFlow Phase 6 — Distribution Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Anyone can install GridFlow without a Rust toolchain: an `.msi` on Windows, a `.dmg` on macOS (Apple Silicon and Intel), an AppImage, a `.deb` and an AUR recipe on Linux, and a Docker image for the server. The desktop app updates itself from signed packages, a server can be put on the internet safely, sending the same operation twice never records it twice, and a wrong opening cost can be corrected.
+
+**Architecture:** Two accounting changes come first because they need the only migration of the phase: an idempotency key claimed inside the posting transaction (`PostingContext`), and a new operation kind, `cost_correction`, that reprices what is left of an opening line. Server hardening is Axum state (login limiter, setup code) plus a non-root image behind Caddy. Packaging uses Velopack for `.msi`, macOS and AppImage, and `cargo-deb` for `.deb`. Velopack only checks hashes listed in its feed, so GridFlow signs that feed with minisign and refuses a feed without a valid signature or without SHA-256: one signature covers every package. A tag builds everything into a **draft** release that only the owner publishes (D4).
+
+**Tech Stack:** As Phase 5, plus `velopack =1.2.161` with the CLI `vpk` 1.2.161 (Velopack asks for the same version on both sides), `minisign-verify` 0.3, `tower-http` 0.6 (compression, `/docs` only), and as build tools `cargo-deb` 3.8, `cargo-about` 0.9 and `minisign`. Docker, Caddy 2, PostgreSQL 17.
+
+**Spec:** `docs/superpowers/specs/2026-12-16-gridflow-design.md` (Spanish; cited as §N), especially §4, §6, §7.7, §9, §10, §12, §12.1, §14 item 6, §17, §18 points 2, 13, 23, 30 and 48.
+
+## Decisiones del dueño
+
+Cada decisión trae opciones con ventajas (✅) y desventajas (❌), una recomendación y un ejemplo. Las tareas afectadas llevan "(D#)".
+
+### Ya decididas (2026-12-22)
+
+**D1 · Operaciones duplicadas (Tareas 2, 3 y 4): A.** Cada envío lleva una clave única. Si la conexión se corta y se vuelve a enviar, el servidor reconoce la clave y devuelve la operación que ya guardó.
+*Ejemplo:* registras una venta de $1,800.00, se va el internet y presionas Registrar otra vez: queda una sola venta. Si entre los dos intentos cambias el monto a $1,900.00 y la primera sí se había guardado, la app te avisa en vez de registrar una segunda.
+
+**D2 · Costo inicial equivocado (Tareas 2, 5 y 6): A.** Una operación nueva, "Corregir costo inicial", cambia el costo de lo que **todavía queda** de un renglón de los saldos iniciales. No toca ventas ni reportes anteriores.
+*Ejemplo:* cargaste 10 kg de harina a $0 y debían costar $180.00. Ya usaste 4 kg. La corrección pone los 6 kg restantes en $108.00. La diferencia va a la cuenta de capital inicial, no a tus ganancias. Los pasteles que ya hiciste con los 4 kg conservan su costo.
+
+### Pendientes de tu respuesta
+
+### D3 · Quién puede configurar un servidor recién instalado (Tarea 8)
+
+Hoy, la primera persona que abre un servidor nuevo crea al dueño. En tu PC no importa; en internet sí: alguien podría adelantarse mientras lo instalas.
+
+- **A. Código de configuración.** El servidor escribe un código en su registro al arrancar y la app lo pide al crear el negocio.
+  - ✅ Solo quien administra el servidor puede crear al dueño.
+  - ❌ Un paso más, una sola vez. El modo local no lo pide.
+- **B. Solo documentarlo** ("configúralo en cuanto lo prendas").
+  - ✅ Nada que construir.
+  - ❌ Hay un rato en que cualquiera puede quedarse con tu servidor.
+
+**Recomendación: A.**
+
+### D4 · Quién publica una versión (Tarea 19)
+
+El diseño (§12) dice que al crear la etiqueta se compila **y publica** todo.
+
+- **A. Se compila todo y queda como borrador;** tú lo revisas y presionas "Publish".
+  - ✅ Puedes probar el instalador antes de que las apps instaladas ofrezcan la actualización.
+  - ❌ Un clic más por versión.
+- **B. Se publica solo,** como dice el diseño.
+  - ✅ Cero pasos.
+  - ❌ Una versión mala se le ofrece a tu hermana en cuanto abra la app.
+
+**Recomendación: A.**
+
+### D5 · Actualizaciones en Linux (Tareas 14, 15 y 18)
+
+El diseño dejó pendiente verificar Velopack en Linux. Resultado: funciona, pero **solo con AppImage** (un programa en un solo archivo). No actualiza `.deb` ni AUR.
+
+- **A. AppImage se actualiza sola;** con `.deb` y AUR la app solo avisa que hay versión nueva y cómo instalarla.
+  - ✅ Respeta al instalador de cada sistema.
+  - ❌ Con `.deb` hay que descargar el archivo nuevo a mano.
+- **B. Sin actualización automática en Linux;** todos reciben solo el aviso.
+  - ✅ Menos que probar.
+  - ❌ AppImage pierde algo que Velopack ya sabe hacer.
+- **C. Un repositorio `apt` propio,** para que `.deb` se actualice con el sistema.
+  - ✅ La experiencia más cómoda en Ubuntu.
+  - ❌ Otra llave de firma y un sitio que mantener.
+
+**Recomendación: A.**
+
+### D6 · Arch (AUR) (Tarea 18)
+
+AUR es un catálogo de recetas de la comunidad de Arch. Publicar ahí requiere una cuenta a tu nombre.
+
+- **A. La receta (`gridflow-bin`) se genera en cada versión y tú la subes.**
+  - ✅ Ninguna llave de AUR guardada en GitHub.
+  - ❌ Un paso manual por versión, si quieres estar en AUR.
+- **B. GitHub la sube solo** con una llave tuya guardada como secreto.
+  - ✅ Sin pasos.
+  - ❌ Quien robe ese secreto puede publicar en tu nombre.
+- **C. Sin AUR por ahora;** en Arch se usa AppImage.
+  - ✅ Nada que mantener.
+  - ❌ Contradice el §12, que lista AUR.
+
+**Recomendación: A.**
+
+### D7 · Actualizaciones en macOS sin firma de Apple (Tareas 17 y 20)
+
+No firmamos con Apple (§3). Velopack documenta esa firma como requisito y no dice qué pasa sin ella. La primera vez, macOS bloquea la app y se abre desde Ajustes → Privacidad y seguridad → "Abrir de todos modos".
+
+- **A. Intentar la actualización automática con una firma local gratuita** y probarla en las Mac de GitHub (Tarea 20). Si la prueba no pasa, macOS queda como `.deb`: solo aviso.
+  - ✅ La mejor experiencia posible gratis, y solo si se demuestra que funciona.
+  - ❌ macOS puede volver a pedir permiso para leer la sesión guardada después de actualizar.
+- **B. Solo aviso en macOS.**
+  - ✅ Menos riesgo.
+  - ❌ Hay que descargar cada versión a mano y repetir el permiso.
+
+**Recomendación: A.**
+
+### D8 · Tiempo límite al compilar los instaladores (Tarea 19)
+
+Tu regla es 15 minutos por trabajo de CI. Compilar la versión optimizada puede tardar más que compilar las pruebas; todavía no lo he medido.
+
+- **A. 30 minutos solo para el flujo de versiones.** Las pruebas siguen en 15.
+  - ✅ No bloquea un release. Es gratis en repos públicos.
+  - ❌ Es una excepción a la regla.
+- **B. 15 minutos también ahí.**
+  - ✅ Una sola regla.
+  - ❌ Si no cabe tras optimizar, el loop se detiene y te pregunta.
+
+**Recomendación: A.**
+
+### D9 · Cómo se instala el servidor (Tareas 9 y 10)
+
+- **A. Docker Compose con tres piezas:** GridFlow, PostgreSQL y Caddy (un programa que pone el candado HTTPS solo). La imagen se publica en el registro de GitHub (GHCR), gratis. También se publica el programa suelto para quien no use Docker.
+  - ✅ Un archivo, un comando y tu dominio.
+  - ❌ Hace falta Docker y un dominio.
+- **B. Solo el programa suelto,** con instrucciones para `systemd`, PostgreSQL y Caddy por separado.
+  - ✅ Sin Docker.
+  - ❌ Muchos pasos manuales; el §12 pide Docker.
+
+**Recomendación: A.**
+
+### D10 · Pendientes de la Fase 5 (Tareas 12 y 13)
+
+- **Entran:** la lista de órdenes sin una petición por orden; conservar lo escrito si la sesión expira; que una venta corregida no reemplace lo que estabas escribiendo.
+- **Se resuelve con D1:** "Corregir" tras una cancelación que sí se guardó aunque se agotó el tiempo.
+- **Sigue fuera:** la pregunta al contador sobre qué FIX usar. No bloquea nada.
+
+**Recomendación:** así como está.
+
+### Lo que solo tú puedes hacer
+
+Nada de esto detiene el loop: las tareas se prueban con llaves de prueba.
+
+1. **Crear la llave que firma las actualizaciones,** antes del primer release: `minisign -G`. La parte privada y su contraseña van a los secretos de GitHub `MINISIGN_SECRET_KEY` y `MINISIGN_PASSWORD`; **no se las pases a ningún agente**. La pública va en `packaging/update-key.pub`. Guarda una copia de la privada fuera de GitHub: si se pierde, las apps instaladas no aceptarán más actualizaciones y habrá que reinstalar a mano. La guía queda en `docs/RELEASING.md` (Tarea 21).
+2. **Crear la etiqueta `v0.3.0` y publicar el borrador.**
+3. **Un logo,** cuando quieras. Mientras, el icono es una "G" sencilla (§8.4).
+4. **Una cuenta de AUR,** solo si quieres publicar ahí (D6).
+
+### Decisiones del agente (puedes vetarlas)
+
+1. **El identificador de instalación es `GridFlowApp`, nunca `GridFlow`.** Velopack instala en `%LocalAppData%\<id>` y tus datos viven en `%LocalAppData%\GridFlow\data`. Con el mismo nombre, desinstalar podría borrar tu contabilidad. Una prueba en Windows instala, desinstala y revisa que la base siga ahí (Tarea 16).
+2. **Límite de login (tu decisión 2A), números exactos,** cada uno en 15 minutos: 5 fallos del mismo usuario desde la misma dirección, 20 desde una dirección y 50 del mismo usuario desde cualquier lugar. Al llegar al límite, espera de 15 minutos y respuesta `429`. Con un solo tope de 5 por usuario, cualquiera podría dejarte fuera de tu cuenta escribiendo mal tu contraseña. Se cuenta en memoria: reiniciar el servidor lo borra.
+3. **En modo servidor, la app no ofrece una versión que tu servidor no entiende.** Antes de la 1.0 deben coincidir (0.3 con 0.3). Si sale la 0.4 y tu servidor sigue en 0.3, la app dice "actualiza primero el servidor" y no muestra el botón.
+4. **La app consulta GitHub una vez al abrir** para saber si hay versión nueva. No envía datos del negocio; GitHub ve tu dirección IP, como en cualquier visita. Se apaga en Mi cuenta.
+5. **Nunca se actualiza sin que presiones "Actualizar",** y no se puede mientras se registra una operación.
+6. **Windows se instala por usuario,** sin pedir administrador.
+7. **La clave de D1 es opcional en la API** (encabezado `Idempotency-Key`): otros programas siguen funcionando sin ella. La app siempre la envía. No caduca.
+8. **Una salida con fecha anterior a una corrección que subió el costo no puede usar ese renglón** (`409 insufficient_stock_at_date`). Si no, un mes pasado podría mostrar inventario con valor negativo.
+9. **Corregir el costo no ajusta los productos que ya se hicieron con ese ingrediente.** Solo cambia el ingrediente que queda.
+10. **La imagen Docker es para Intel/AMD y ARM;** corre sin permisos de administrador. La app de Linux solo se compila para Intel/AMD.
+11. **Requisito en Linux:** Ubuntu 22.04, Debian 12 o más nuevos.
+12. **El loop sube el número de versión a 0.3.0 en el código** (Tarea 21). La etiqueta, `main` y la publicación siguen siendo tuyas.
+13. **El registro de la app se corta en 5 MB** y guarda el anterior.
+
+### Fuentes consultadas
+
+- Velopack en cada plataforma: https://docs.velopack.io/packaging/operating-systems/linux, https://docs.velopack.io/packaging/operating-systems/macos, https://docs.velopack.io/packaging/installer, https://docs.velopack.io/packaging/signing, https://docs.velopack.io/packaging/cross-compiling, https://docs.velopack.io/packaging/channels
+- Código de Velopack 1.2.0 que comprueba los paquetes (SHA-256 si está en el índice; si falta, solo SHA-1; ninguna firma): https://docs.rs/crate/velopack/1.2.0/source/src/manager.rs
+- Máquinas de GitHub gratis en repos públicos: https://docs.github.com/en/actions/reference/runners/github-hosted-runners
+- Abrir una app sin firma en macOS: https://support.apple.com/en-us/102445
+- Caddy y `X-Forwarded-For`: https://caddyserver.com/docs/caddyfile/directives/reverse_proxy
+- Las reglas de envío de AUR **no se pudieron leer** (la página bloqueó la consulta). La Tarea 18 prueba la receta con `makepkg` y `namcap` en un contenedor de Arch; las reglas las revisas tú antes de subirla.
+
+## Global Constraints
+
+Phases 1–5 Global Constraints all still apply (English code, comments and API messages; `i64` minor units, `rust_decimal` for intermediate math, half away from zero; core without I/O; both engines for store and API changes; records never edited; the app never touches the database; every visible string `@tr` with its Spanish `msgstr`; UI never blocks on I/O). Verbatim from the spec:
+
+- §12: "Windows (`.msi`), macOS (`.dmg`, Apple Silicon e Intel), Ubuntu/Debian (`.deb`), Arch (AUR), cualquier distro (AppImage), API (Docker + binario)." "**Sin firma de código.**"
+- §12.1: "La app rechaza cualquier paquete sin una firma válida." "**antes de migrar**, crea un respaldo automático del archivo SQLite".
+- §4: "**Reportes ya entregados que cambian solos** después de una corrección" is a failure.
+- §6: "En modo remoto se exige HTTPS."
+
+In addition:
+- **Branches:** `feature/p6-tNN-<slug>` from `develop`.
+- **Never** create a tag or a release, or touch `main`. Release jobs are proven with the pull-request dry run of Task 19, which uploads workflow artifacts only.
+- **No private key, password or token in the repo, a log or a PR.** Tests generate a throwaway minisign key. If a step seems to need the owner's key, stop.
+- **One migration this phase:** `0013_distribution.sql` (Task 2) in both engines; `schema_version()`, `gridflow_store_sqlite::LATEST_SCHEMA_VERSION` and `gridflow_client::MIN_SCHEMA_VERSION` become 13. `.sqlx` regenerated with `bash scripts/sqlx-check.sh`.
+- **CI:** test jobs keep `timeout-minutes: 15`; **never raise it**. Release jobs use the limit of D8. `cargo test --workspace` stays under 15 minutes.
+- **Tests:** E2E and UI test files carry no comments and never sleep for a fixed time. PostgreSQL tests use `engines()`.
+- **Third-party GitHub Actions** in `release.yml` are pinned to a commit SHA: that workflow can write releases and packages.
+
+## Review Focus
+
+1. **Uninstalling or updating with real books on disk:** the database, preferences and session survive both, and an update that fails halfway leaves the old version working → Tasks 16 and 20.
+2. **The same submission twice at the same moment** (double click, or a retry while the first is still running) → one operation and both callers get it, never `insufficient_stock` because the first attempt took the goods → Task 3.
+3. **A tampered, unsigned, truncated or older feed; a signed feed with a missing SHA-256; no internet; GitHub answering with an HTML page** → no update offered or applied, the app opens normally, no blocking error → Task 14.
+4. **Login behind a proxy:** everybody arrives from Caddy's address, and a client can send its own `X-Forwarded-For` → one attacker does not lock out everybody, and a forged header does not evade the limit → Task 7.
+5. **A cost correction followed by backdated work:** a sale dated before the correction, a cancelled sale that returns goods, a correction cancelled after more goods were used → no month with negative value, closed months unchanged → Task 5.
+
+---
+
+## File Structure
+
+```
+crates/store/src/{model,tx,transfer,contract}.rs            # IdempotencyRecord, CostCorrection kind
+crates/store-{sqlite,postgres}/migrations/0013_distribution.sql
+crates/store-{sqlite,postgres}/src/{idempotency,tx,inventory}.rs
+crates/api/src/
+  ops/idempotency.rs         # Actor, IdempotencyKey, replay
+  ops/cost_correction.rs     # correct_opening_cost
+  routes/cost_corrections.rs
+  auth/limiter.rs            # LoginLimiter
+  client_ip.rs               # trusted proxies
+  setup_code.rs              # SetupGate
+  cli.rs                     # + healthcheck
+crates/client/src/{lib,ops,error,version}.rs
+crates/desktop/src/
+  update/{mod,feed,source}.rs  # policy, signed feed, Velopack source
+  log_file.rs                  # rotating writer
+  self_check.rs                # gridflow --self-check
+  controller/{updates,opening_cost}.rs
+crates/desktop/ui/screens/{updates,opening_cost}.slint
+packaging/
+  icon/{gridflow.svg,gridflow.png,gridflow.ico,gridflow.icns}
+  linux/{gridflow.desktop,PKGBUILD.in,render-pkgbuild.sh}
+  {build,test}-{windows,macos,linux}.*, sign-feeds.sh, test-update.sh
+  update-key.pub               # added by the owner
+  about.toml, about.hbs        # third-party notices
+docker/{api.Dockerfile,release-linux.Dockerfile}
+deploy/{docker-compose.yml,Caddyfile,.env.example}
+docs/{API,DEPLOYMENT,INSTALLING,RELEASING}.md, docs/es/{DESPLIEGUE,INSTALAR}.md
+.github/workflows/release.yml
+```
+
+---
+
+## Part A — Safe retries and the opening cost
+
+### Task 1: Record the owner's decisions and the Phase 6 roadmap
+
+**Files:** Modify the spec (§18, marks in §12 and §12.1), `docs/ROADMAP.md`, this plan.
+
+- [ ] **Step 1:** Append to spec §18 a block `**<fecha>, al aprobar el plan de la Fase 6** [Decisión del dueño]:`, numbered from 50, in Spanish: one item per D1–D10 with the choice and what was discarded, and one listing the agent decisions not vetoed. Mark §12.1 "Pendiente de verificar" as resolved, pointing to D5; mark the publishing line of §12 if D4 is A.
+- [ ] **Step 2:** Under each of D3–D10 write "**Decisión del dueño: X**". If one differs from the recommendation, change its tasks before Task 2 starts.
+- [ ] **Step 3:** ROADMAP: Phase 6 🔄 `0/21 tareas` and a detail table with one row per task.
+- [ ] **Step 4:** Commit `docs: record owner decisions for phase 6`.
+
+---
+
+### Task 2: Migration 0013 and storage (D1, D2)
+
+**Files:**
+- Create: `crates/store-{sqlite,postgres}/migrations/0013_distribution.sql`, `crates/store-{sqlite,postgres}/src/idempotency.rs`
+- Modify: `crates/store/src/{model,tx,transfer,contract}.rs`, both engines' `lib.rs`, `tx.rs`, `inventory.rs`, `crates/client/src/version.rs`
+
+**Interfaces — Produces:**
+- `OperationKind::CostCorrection` (key `cost_correction`).
+- `pub struct IdempotencyRecord { pub key: Uuid, pub user_id: Uuid, pub request_hash: [u8; 32], pub operation_id: Uuid, pub warnings_json: String }`.
+- `StoreTx::claim_idempotency_key(&mut self, key: Uuid) -> Result<Option<IdempotencyRecord>, StoreError>`: on PostgreSQL it first takes `pg_advisory_xact_lock` on the key, so a second transaction with the same key waits for the first and then sees its row. SQLite already serializes writers.
+- `StoreTx::insert_idempotency_record(&mut self, record: &IdempotencyRecord) -> Result<(), StoreError>`.
+- `CostAdjustment::amount` may be negative (the cost went **up**) but not zero. The report queries subtract the sum, so they need no change.
+- `StoreTx::layer_last_moved(&mut self, layer_id: Uuid) -> Result<Option<NaiveDate>, StoreError>`: the latest date on which a consumption of the layer took effect or was undone.
+- `StoreTx::layers_raised_on(&mut self, product_id: Uuid) -> Result<Vec<(Uuid, NaiveDate)>, StoreError>`: the open layers with an active negative adjustment, each with the latest date of one.
+
+Schema: table `idempotency_keys` (`key` primary key, `user_id`, `request_hash`, `operation_id` unique, `warnings`), all `NOT NULL`, with foreign keys; `operations.kind` accepts `cost_correction` (SQLite rebuilds the table as 0012 does, keeping the `rowid` order); `cost_adjustments.amount` becomes `CHECK (amount <> 0)` (SQLite rebuilds it with its three indexes). `TABLES` gains `idempotency_keys` after `operations`.
+
+- [ ] **Step 1: Write the failing tests:** contract `claimed_key_is_found_after_commit`, `rolled_back_key_is_free`, `negative_cost_adjustment_round_trips`, `zero_cost_adjustment_is_invalid`; PostgreSQL `second_claim_waits_for_the_first`; `upgrade_from_schema_12_keeps_every_row_and_report` with a committed schema-12 fixture (the method of Phase 5 Task 8: rows equal, `PRAGMA foreign_key_check` empty, stored report JSON byte-identical); the SQLite → PostgreSQL move copies a database with both new kinds of row.
+- [ ] **Step 2:** Run `cargo test -p gridflow-store-sqlite -p gridflow-store-postgres`. Expected: FAIL.
+- [ ] **Step 3:** Implement. **Step 4:** pass; `bash scripts/sqlx-check.sh` clean.
+- [ ] **Step 5:** Commit `feat(store): idempotency keys and cost correction schema`.
+
+---
+
+### Task 3: Idempotent recording in the API (D1)
+
+**Files:**
+- Create: `crates/api/src/ops/idempotency.rs`, `crates/api/tests/idempotency.rs`
+- Modify: `crates/api/src/ops/mod.rs` and every `ops/*.rs` that posts, the routes that call them, `extract.rs`, `error.rs`, `openapi.rs`
+
+**Interfaces — Produces:**
+- `pub struct IdempotencyKey { pub key: Uuid, pub request_hash: [u8; 32] }`: SHA-256 of the method, the path and the raw body.
+- `pub struct Actor { pub user_id: Uuid, pub key: Option<IdempotencyKey> }`, which replaces the `user_id: Uuid` parameter of every posting function and of `PostingContext::{begin, begin_locked}`.
+- `begin*` claims the key **before** reading the settings: it is the first lock of the transaction. `finish` writes the record with the warnings just before the commit.
+- `pub async fn replay(store: &Arc<dyn Store>, result: Result<Posted, ApiError>) -> Result<(Posted, bool), ApiError>`: turns the internal `ApiError::AlreadyRecorded(Box<IdempotencyRecord>)` into the operation as it stands now plus its stored warnings; `true` means replayed.
+- Header `Idempotency-Key` (a UUID; anything else is `422`). A replay answers with the usual status and `Idempotency-Replayed: true`. The same key with another user or another hash is `409 idempotency_key_reused`.
+- Routes covered: every `POST` that records one operation, including cancellation, asset disposal and the opening. Setup, login and `periods/close` are not. Each covered route documents the header.
+
+A refused request records nothing, so its key stays free.
+
+- [ ] **Step 1: Write the failing tests** (`engines()`): `retry_returns_the_same_operation` (a 180 000 sale sent twice → the same id, one operation listed, stock taken once, the same warnings, the replay header on the second); `same_key_other_body_is_refused`; `same_key_other_user_is_refused`; `refused_request_leaves_the_key_free`; `simultaneous_retries_record_once` (8 parallel requests for the last unit in stock → all succeed with one id); `retried_cancellation_returns_the_cancellation`; `every_recording_route_documents_the_header` (walks the OpenAPI document); `without_a_key_nothing_changes`.
+- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test -p gridflow-api` passes.
+- [ ] **Step 5:** Commit `feat(api): idempotency keys when recording`.
+
+---
+
+### Task 4: The app retries safely (D1)
+
+**Files:** Modify `crates/client/src/{lib,ops}.rs`, `crates/desktop/src/controller/{documents,assets,settlements,production_orders,operations}.rs`, `crates/desktop/ui/messages.slint`, the es `.po`. Test: `crates/client/tests/endpoints.rs`, `crates/desktop/tests/controllers/{documents,operations}.rs`.
+
+**Interfaces — Produces:**
+- Every recording method of `ApiClient` takes `key: Uuid` and sends the header.
+- `pub struct DraftKey(Uuid)` in `documents.rs`: created with an empty form, kept through refusals, timeouts and edits, replaced only after a recorded answer or when the form is cleared.
+- When `may_be_recorded(&error)`: "No supimos si se registró. Presiona Registrar otra vez: no se duplicará." On `idempotency_key_reused`: "Esta operación ya se registró con los datos anteriores. Búscala en Operaciones.", with a button that opens Operations.
+- The production-only warning is removed. A retried cancellation opens the corrected form as usual (closes the Phase 5 carry-over).
+
+- [ ] **Step 1: Write the failing tests:** `lost_answer_then_retry_records_once` (a test proxy drops the first response), for a sale, an expense, a collection and a production order; `edited_after_a_lost_answer_is_explained`; `cancel_with_a_lost_answer_still_opens_the_corrected_form`; `clearing_the_form_makes_a_new_key`.
+- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [ ] **Step 5:** Commit `feat(desktop): retrying never records twice`.
+
+---
+
+### Task 5: Opening cost correction in the API (D2)
+
+**Files:** Create `crates/api/src/ops/cost_correction.rs`, `crates/api/src/routes/cost_corrections.rs`, `crates/api/tests/cost_corrections.rs`. Modify `ops/{stock,cancel}.rs`, `routes/mod.rs`, `openapi.rs`, `reports/i18n.rs`.
+
+**Interfaces — Produces:** `POST /opening/cost-corrections` (owners only), idempotent as in Task 3; `correct_opening_cost(store: &Arc<dyn Store>, actor: Actor, request: CostCorrectionRequest) -> Result<Posted, ApiError>`.
+
+```rust
+pub struct CostCorrectionRequest { pub date: NaiveDate, pub memo: Option<String>, pub lines: Vec<CostCorrectionLine> }
+pub struct CostCorrectionLine { pub opening_line_no: i32, pub serial: Option<String>, pub cost_base: i64 }
+```
+
+`cost_base` is what the **whole** line should have cost; for a serial product it is that unit's cost and `serial` is required.
+
+Rules:
+- New remaining cost = `cost_base × qty_remaining / qty_in`, half away from zero. The change goes to the layer (`reprice_layer`, both costs by the same amount) or the serial item, to a `CostAdjustment`, and to the entry: Inventory against `OpeningBalanceEquity`. No income-statement account.
+- `related_id` is the opening, so cancelling the opening while a correction is active is `409 has_dependents`.
+- No active opening → `409 no_opening`. Nothing left of the line, or a unit not in stock → `409 layer_consumed`. No line changes its cost → `422`. An unknown or repeated line → `422` with `details.line`.
+- The date follows `check_date` and may not be before `layer_last_moved` (`409 insufficient_stock_at_date`).
+- `StockOut`: a layer whose cost was raised on day R gives nothing to an exit dated before R (agent decision 8).
+- Cancelling is allowed while the layer has exactly the quantity and cost the correction left; otherwise `409 layer_consumed`.
+
+- [ ] **Step 1: Write the failing tests** (`engines()`): `corrects_only_what_is_left` (10 kg at 0, 4 used, `cost_base` 18 000 → the layer has 6 kg worth 10 800, the entry is Inventory +10 800 / OpeningBalanceEquity −10 800, the earlier sale's cost is still 0); `next_sale_uses_the_new_cost` (1 kg → 1 800); `closed_months_do_not_change` (the nine JSON reports byte-identical); `lowering_a_cost_works`; `serial_unit_cost_is_corrected`; `backdated_exit_cannot_use_the_raised_layer`; `date_before_the_last_use_is_refused`; `cancel_restores_the_cost_and_is_refused_after_use`; `opening_with_a_correction_cannot_be_cancelled`; `only_owners`; and a property test: after any sequence of sales, corrections and cancellations, the inventory report equals the Inventory account and no product shows a negative value on any date.
+- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [ ] **Step 5:** Commit `feat(api): correct the cost of an opening line`.
+
+---
+
+### Task 6: Opening cost correction in the app (D2)
+
+**Files:** Create `crates/desktop/src/controller/opening_cost.rs`, `crates/desktop/ui/screens/opening_cost.slint`. Modify `controller/{mod,operations}.rs`, `ui/screens/operations.slint`, `ui/help.slint`, `src/help.rs`, `crates/client/src/ops.rs`, the es `.po`. Test: `crates/desktop/tests/controllers/opening_cost.rs`.
+
+**Interfaces — Produces:** `ApiClient::correct_opening_cost`. The detail of an opening has "Corregir costo inicial" (owners): one row per stock line with what was loaded, what is left, its current cost and the correct total cost; below, the new value of what is left. `HelpTopic::OpeningCost` explains, with the flour example, that past sales keep their cost.
+
+- [ ] **Step 1: Write the failing tests:** `shows_what_is_left_and_its_new_value`; `records_the_correction`; `used_up_line_is_disabled_with_a_reason`; `cancelling_an_opening_with_other_operations_warns` (the dialog says it cannot be loaded again while other operations are active, and offers the cost correction).
+- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [ ] **Step 5:** Commit `feat(desktop): correct the opening cost`.
+
+---
+
+## Part B — Server mode
+
+### Task 7: Login attempt limit (§18 point 2)
+
+**Files:** Create `crates/api/src/auth/limiter.rs`, `crates/api/src/client_ip.rs`, `crates/api/tests/login_limit.rs`. Modify `routes/auth.rs`, `config.rs`, `error.rs`, `lib.rs`, `crates/desktop/src/embedded.rs`, `crates/client/src/{lib,error}.rs`, the login screen and the es `.po`.
+
+**Interfaces — Produces:**
+- `LoginLimiter::check(&self, ip: IpAddr, username: &str, now: Instant) -> Result<(), Duration>`, with `record_failure` and `record_success` taking the same arguments; `AppState.login: LoginLimiter`.
+- Limits in a 15-minute window: 5 per (address, username), 20 per address, 50 per username; then 15 minutes blocked. IPv6 counts by /64. A success clears that (address, username) only. At most 10 000 entries, the oldest dropped first. Unknown usernames count the same as real ones.
+- `429 too_many_attempts` with `Retry-After`, answered before the password is checked. `ClientError::TooManyAttempts { retry_after: Option<u64> }`; the app says how many minutes to wait.
+- `GRIDFLOW_TRUSTED_PROXIES` (addresses or CIDR ranges, comma separated; default none). `client_ip(peer: IpAddr, headers: &HeaderMap, trusted: &TrustedProxies) -> IpAddr`: the peer, unless it is trusted; then the right-most `X-Forwarded-For` address that is not trusted. `serve` provides the peer address.
+
+- [ ] **Step 1: Write the failing tests:** unit tests for each limit, the end of the window (injected `Instant`), /64 grouping and the entry cap; `client_ip` with an untrusted peer that forges the header, a trusted proxy, a chain of two, and a malformed header; HTTP `sixth_attempt_is_429_even_with_the_right_password`, `another_address_can_still_log_in`, `login_after_the_wait_works`, `forged_header_does_not_evade_the_limit`.
+- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [ ] **Step 5:** Commit `feat(api): limit login attempts by address and user`.
+
+---
+
+### Task 8: Setup code on servers (D3)
+
+**Files:** Create `crates/api/src/setup_code.rs`. Modify `routes/{setup,health}.rs`, `main.rs`, `lib.rs`, `config.rs`, `error.rs`, `crates/client/src/auth.rs`, the desktop setup screen, its controller and the es `.po`. Test: `crates/api/tests/setup.rs`, `crates/desktop/tests/controllers/startup.rs`.
+
+**Interfaces — Produces:**
+- `pub enum SetupGate { Open, Code([u8; 32]) }` in `AppState` (a hash, compared in constant time). The embedded API is `Open`; the `gridflow-api` binary always uses `Code`, because behind a proxy it cannot tell whether it is exposed.
+- On start without a business, the binary makes a 12-character code (Crockford base 32, `XXXX-XXXX-XXXX`), or takes `GRIDFLOW_SETUP_CODE`, and logs it once. Each start makes a new one. Once there is a business it does nothing.
+- `SetupRequest.setup_code: Option<String>`; missing or wrong → `403 setup_code_required`. Wrong codes count in the per-address limit of Task 7. `/health` adds the capability `setup_code`, so the app shows the field only when needed, with help on where to find it.
+
+- [ ] **Step 1: Write the failing tests:** `setup_without_the_code_is_refused`; `setup_with_the_code_works_in_any_case_and_without_dashes`; `guessing_is_limited`; `embedded_setup_needs_no_code`; `debug_never_shows_the_code`; desktop `remote_setup_asks_for_the_code`.
+- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [ ] **Step 5:** Commit `feat(api): require a setup code on servers`.
+
+---
+
+### Task 9: Server hardening carry-overs (§18 point 48)
+
+**Files:** Modify `crates/api/src/{main,cli,openapi}.rs`, `routes/backup.rs`, `reports/limit.rs`, `crates/store-postgres/src/transfer.rs`, `crates/client/src/{lib,error}.rs`, desktop messages and the es `.po`, `Cargo.toml`. Test: `crates/api/tests/{backup,health,migrate}.rs`, `crates/client/tests/tls.rs`.
+
+**Interfaces — Produces:**
+- The server also stops cleanly on SIGTERM (`docker stop`), not only on Ctrl-C.
+- `gridflow-api healthcheck`: requests `/api/v1/health` on the port of `GRIDFLOW_BIND` over loopback; exit 0 or 1 within 3 s.
+- One backup at a time; a second waits up to 10 s, then `503 server_busy`. The permit lasts until the download ends.
+- The move to PostgreSQL sets `lock_timeout = '10s'`; when it expires, the message says that another program is using the target database.
+- `/docs` assets are sent with gzip. Nothing under `/api/v1` is compressed.
+- `ClientError::Tls(String)` (code `tls`) for certificate failures: "El certificado de seguridad del servidor no es válido o venció."
+
+- [ ] **Step 1: Write the failing tests:** `second_backup_waits_then_is_busy`; `healthcheck_reports_a_dead_server`; `sigterm_lets_a_request_finish` (Linux); `move_fails_fast_when_the_target_is_locked`; `docs_are_gzipped_and_reports_are_not`; `self_signed_and_expired_certificates_give_the_tls_code` (certificates made in the test with `rcgen`).
+- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [ ] **Step 5:** Commit `feat(api): server hardening`.
+
+---
+
+### Task 10: Docker image and deployment (D9)
+
+**Files:** Create `docker/api.Dockerfile` (+ `.dockerignore`), `deploy/docker-compose.yml`, `deploy/Caddyfile`, `deploy/.env.example`, `scripts/deploy-smoke.sh`, `docs/DEPLOYMENT.md`, `docs/es/DESPLIEGUE.md`.
+
+**Interfaces — Produces:**
+- An image with only the binary, CA certificates and licences; non-root user, port 8080, `HEALTHCHECK` with the command of Task 9; it works with a read-only root file system and a `/tmp` tmpfs.
+- Compose services `caddy` (the only one with published ports, 80 and 443), `api` (image `ghcr.io/daniels0720/gridflow-api:${GRIDFLOW_VERSION}`) and `postgres:17` (named volume). `.env` holds `GRIDFLOW_DOMAIN`, `GRIDFLOW_VERSION`, `POSTGRES_PASSWORD` and an optional `GRIDFLOW_BANXICO_TOKEN`; an empty domain or password stops the start with a message. `GRIDFLOW_TRUSTED_PROXIES` is the fixed subnet of the compose network.
+- The guide: a VPS from zero to the first login (DNS, `.env`, `up -d`, finding the setup code, connecting the app); **updating: `pg_dump` first**, then pull; restoring a dump; moving a local database (the move command over an SSH tunnel); the plain binary with `systemd`; resetting the owner's password.
+
+- [ ] **Step 1:** Write `scripts/deploy-smoke.sh`: it builds the image and starts the compose project under its own name (`gridflow-smoke`, own volumes and ports, Caddy's internal certificate); checks health over HTTPS, setup without the code (403) and with it (201), one sale, a restart that keeps the data, a clean `docker stop` in under 10 s, that `id -u` is not 0, and that 5432 and 8080 are not published; then removes only its own project.
+- [ ] **Step 2:** Run it: fails. **Step 3:** write the files. **Step 4:** it passes; note the image size and memory in the PR.
+- [ ] **Step 5:** Follow the guide's commands literally against the smoke project; fix every step that does not work as written.
+- [ ] **Step 6:** Commit `feat: docker image and server deployment`.
+
+---
+
+## Part C — The installed app
+
+### Task 11: Log rotation, icon and self-check
+
+**Files:** Create `crates/desktop/src/{log_file,self_check}.rs`, `packaging/icon/*`. Modify `crates/desktop/src/main.rs`, `build.rs`, `ui/app.slint`, the About screen.
+
+**Interfaces — Produces:**
+- `RotatingFile::open(path: &Path, max_bytes: u64) -> io::Result<RotatingFile>` (`impl Write`): past 5 MB it renames `gridflow.log` to `gridflow.log.1`, replacing it. About shows the version and a button that opens the log's folder.
+- The icon (a plain "G") as SVG, PNG 256, ICO and ICNS; in the Windows executable, the window and the packages.
+- `gridflow --self-check <FILE>`: no window; starts the embedded API in a temporary folder, sets up a business, renders one PDF, and writes `{"version","schema_version","ok"}` to FILE. Exit 0 or 1. It never touches the real data folder. The packaging tests use it.
+
+- [ ] **Step 1: Write the failing tests:** `rotates_at_the_limit_and_keeps_one`; `appends_to_an_existing_log`; `self_check_writes_its_report` and `self_check_leaves_the_data_folder_alone` (they run the binary with `GRIDFLOW_DATA_DIR` set).
+- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [ ] **Step 5:** Commit `feat(desktop): log rotation, icon and self-check`.
+
+---
+
+### Task 12: Production list in one request (D10)
+
+**Files:** Modify `crates/store/src/{model,contract}.rs`, both engines' `operations.rs`, `crates/api/src/routes/operations.rs`, `crates/desktop/src/controller/production_orders.rs`. Test: `crates/api/tests/operations_list.rs`, `crates/desktop/tests/controllers/production.rs`.
+
+**Interfaces — Produces:** `OperationDto.produced: Option<ProducedDto>`, `ProducedDto { product_id: Uuid, name: String, quantity: Quantity, unit: String, cost_base: i64 }`, only for `production`, read with the page in one query.
+
+- [ ] **Step 1: Write the failing tests:** `production_rows_say_what_they_made`; `other_kinds_have_no_produced`; desktop `order_list_needs_one_request` (a counting test server).
+- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [ ] **Step 5:** Commit `perf: list production orders in one request`.
+
+---
+
+### Task 13: Forms survive an expired session and a correction (D10)
+
+**Files:** Modify `crates/desktop/src/controller/{mod,startup,documents,assets,settlements,production_orders,operations}.rs`, the es `.po`. Test: `crates/desktop/tests/controllers/{shell,documents,operations}.rs`.
+
+**Interfaces — Produces:** when a session expires, unfinished forms and their `DraftKey`s stay in memory, never on disk. The same user signing in to the same server or file finds them. Another user, server or file, and an explicit sign-out, discard them. A corrected sale, purchase or expense waits with a notice while another is being typed, as production orders already do (Phase 5 Task 18).
+
+- [ ] **Step 1: Write the failing tests:** `typed_sale_survives_an_expired_session`; `another_user_does_not_see_the_form`; `signing_out_discards_the_forms`; `corrected_sale_waits_for_the_typed_one`.
+- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [ ] **Step 5:** Commit `feat(desktop): keep typed forms`.
+
+---
+
+### Task 14: Signed updates: feed and policy (§12.1, D5, D7)
+
+**Files:** Create `crates/desktop/src/update/{mod,feed,source}.rs`, `crates/desktop/tests/controllers/updates.rs`. Modify `crates/desktop/{Cargo.toml,build.rs,src/main.rs}`.
+
+**Interfaces — Produces:**
+- `verify_feed(json: &[u8], signature: &str, key: &PublicKey) -> Result<VelopackAssetFeed, UpdateError>`: the minisign signature is checked over the exact bytes before parsing; any asset without a 64-digit SHA-256, or with a path in its name, refuses the whole feed.
+- `SignedSource` (`impl velopack::sources::UpdateSource`): reads `releases.<channel>.json` and its `.minisig` from `https://github.com/DanielS0720/GridFlow/releases/latest/download/`, and packages from `.../releases/download/v<version>/`. HTTPS only, time limits, a 1 MB cap on the feed, and the signed size as the cap of each package.
+- After downloading, the full package on disk is hashed again and compared with the signed feed before it may be applied: Velopack 1.2.0 does not do this for a package rebuilt from deltas or already on disk. Check the same code in 1.2.161 first and note it in the PR.
+- `pub enum InstallKind { SelfUpdating, Packaged, Development }`: a Velopack install; `.deb` or AUR (a marker file next to the binary); anything else.
+- `pub enum UpdateOffer { None, Install { version: String, notes: String }, Notice { version: String }, ServerFirst { version: String, server: String } }` from `decide(current: &str, available: Option<&Available>, kind: InstallKind, server_version: Option<&str>) -> UpdateOffer`, with `pub struct Available { pub version: String, pub notes: String }`. In remote mode, a version whose major and minor differ from the server's gives `ServerFirst`.
+- The public key is compiled in from `packaging/update-key.pub`; `GRIDFLOW_UPDATE_KEY_FILE` at **build** time replaces it (tests). Without a key, updates are off. `GRIDFLOW_UPDATE_URL` at run time changes the address, never the key.
+- `VelopackApp::build().set_auto_apply_on_startup(false).run()` is the first statement of `main`.
+- Channels: `win-x64`, `osx-arm64`, `osx-x64`, `linux-x64`.
+
+- [ ] **Step 1: Write the failing tests** (a local HTTP server and a key made in the test): `valid_feed_is_offered`; `tampered_unsigned_and_wrong_key_feeds_are_refused`; `feed_without_sha256_is_refused`; `package_with_another_hash_is_not_applied`; `older_or_equal_version_is_ignored`; `offline_and_html_answers_are_quiet`; `server_mode_never_offers_an_incompatible_version`; `packaged_install_only_gets_a_notice`.
+- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [ ] **Step 5:** Commit `feat(desktop): signed update feed`.
+
+---
+
+### Task 15: Updates in the app
+
+**Files:** Create `crates/desktop/src/controller/updates.rs`, `crates/desktop/ui/screens/updates.slint`. Modify `controller/{mod,my_account}.rs`, `src/prefs.rs`, `ui/screens/{shell,my_account}.slint`, the es `.po`. Test: `crates/desktop/tests/controllers/updates.rs`, `tests/ui/shell.rs`.
+
+**Interfaces — Consumes:** Task 14. **Produces:** one check in the background after the window opens; a discreet notice in the header; a panel with the notes as plain text, a progress bar and "Actualizar"; `Prefs.check_updates: bool` (default true) in Mi cuenta, and "Buscar actualizaciones". "Actualizar" is disabled while something is being recorded; with typed forms it asks first. It stops the embedded API and releases the data folder before Velopack restarts the app. A failure leaves the app open with a message.
+
+- [ ] **Step 1: Write the failing tests:** `notice_appears_and_can_be_dismissed`; `update_waits_for_a_recording`; `update_asks_before_losing_a_form`; `failed_download_leaves_the_app_working`; `turned_off_makes_no_request`; `server_first_shows_no_button`.
+- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [ ] **Step 5:** Commit `feat(desktop): update from the app`.
+
+---
+
+## Part D — Packages and releases
+
+### Task 16: Third-party notices and the Windows installer
+
+**Files:** Create `packaging/{about.toml,about.hbs}`, `scripts/notices.sh`, `packaging/build-windows.sh`, `packaging/test-windows.ps1`. Modify the About screen, `Cargo.toml` (`[profile.release]`: thin LTO, stripped symbols), `scripts/ci.sh`.
+
+**Interfaces — Produces:**
+- `scripts/notices.sh` writes `THIRD_PARTY_NOTICES.html` with `cargo-about` (every crate of the app and the API, plus Inter, Swagger UI, Slint and the source links MPL-2.0 asks for). A licence outside the allow list fails the lint job. Every package includes the file and About opens it.
+- `packaging/build-windows.sh <version> <out>`: `vpk pack --packId GridFlowApp --channel win-x64 --msi --instLocation PerUser`; output `GridFlow-<version>-win-x64.msi`, the feed and the packages. `Setup.exe` is not published.
+
+- [ ] **Step 1:** Write `packaging/test-windows.ps1`, for a CI runner only (it refuses to run unless `CI` is set): silent install, `--self-check` of the installed program, a database placed in the real `%LocalAppData%\GridFlow\data`, uninstall; then the database is still there byte for byte and the program is gone.
+- [ ] **Step 2:** Run it in a temporary pull-request job: fails. **Step 3:** implement. **Step 4:** passes; note the size and build time.
+- [ ] **Step 5:** Commit `feat: windows installer and third-party notices`.
+
+---
+
+### Task 17: macOS disk image (D7)
+
+**Files:** Create `packaging/build-macos.sh`, `packaging/test-macos.sh`.
+
+**Interfaces — Produces:** `build-macos.sh <arm64|x64> <version> <out>` on `macos-15` / `macos-15-intel`: a `.app` (bundle id `io.github.daniels0720.gridflow`, icon, version), an ad-hoc signature over the whole bundle, Velopack's updater included (`codesign --sign -`), `vpk pack` for channel `osx-arm64` / `osx-x64`, and `GridFlow-<version>-macos-<arch>.dmg` made with `hdiutil` from the packed `.app`, with a link to Applications.
+
+- [ ] **Step 1:** Write `test-macos.sh`: it mounts the image, copies the app, and checks that `codesign --verify --deep --strict` passes, `--self-check` passes and the architecture is right.
+- [ ] **Step 2:** fails. **Step 3:** implement. **Step 4:** passes on both architectures. If `vpk` cannot pack without an Apple identity, build the `.dmg` directly and apply the fallback of D7 (notice only on macOS); record it in the PR and the roadmap.
+- [ ] **Step 5:** Commit `feat: macos disk image`.
+
+---
+
+### Task 18: Linux packages (D5, D6)
+
+**Files:** Create `docker/release-linux.Dockerfile` (Ubuntu 22.04, glibc 2.35), `packaging/build-linux.sh`, `packaging/linux/{gridflow.desktop,PKGBUILD.in,render-pkgbuild.sh}`, `packaging/test-linux.sh`. Modify `crates/desktop/Cargo.toml` (`[package.metadata.deb]`).
+
+**Interfaces — Produces:** `build-linux.sh <version> <out>`: `GridFlow-<version>-linux-x64.AppImage` (channel `linux-x64`), `gridflow_<version>_amd64.deb`, `gridflow-api-<version>-linux-x64.tar.gz`, and a rendered `PKGBUILD` with `.SRCINFO` for `gridflow-bin`, built from the `.deb` with its SHA-256. The `.deb` and the AUR package carry the `Packaged` marker. Starting dependency list: `libfontconfig1`, `libxkbcommon0`, `libxkbcommon-x11-0`; recommended `libgl1`, `gnome-keyring | kwalletmanager`, `xdg-desktop-portal`.
+
+- [ ] **Step 1:** Write `test-linux.sh`, in containers: the `.deb` installs with `apt` on Ubuntu 22.04, Ubuntu 24.04 and Debian 12, passes `--self-check`, opens a window under Xvfb, and uninstalls keeping the user's data; the AppImage does the same on Fedora and, separately, without FUSE (`--appimage-extract-and-run`); the `PKGBUILD` builds with `makepkg` and passes `namcap` on Arch.
+- [ ] **Step 2:** fails. **Step 3:** implement; correct the dependency list with what the clean containers really need. **Step 4:** passes.
+- [ ] **Step 5:** Commit `feat: linux packages`.
+
+---
+
+### Task 19: Release workflow (D4, D8)
+
+**Files:** Create `.github/workflows/release.yml`, `packaging/sign-feeds.sh`, `scripts/check-version.sh`.
+
+**Interfaces — Produces:**
+- On a tag `v*`: `check-version.sh` (the tag equals the workspace version, `CHANGELOG.md` has that section, the tag is on `main`), then builds for the four desktop channels and the API (Linux x64 and arm64, on native runners), then one job that signs the feeds, writes `SHA256SUMS`, pushes the multi-architecture image to GHCR and creates a **draft** release with the changelog section as notes.
+- On a pull request that touches `packaging/**`, `docker/**`, `deploy/**` or the workflow: the same builds with a throwaway key; workflow artifacts only, no release and no image push.
+- Default permissions `contents: read`. Only the last job gets `contents: write` and `packages: write`, and only that job sees the secrets, in the `release` environment. A tag without the secrets or without `packaging/update-key.pub` fails before building, with a message that points to `docs/RELEASING.md`.
+- The image gets the tag `<version>` in the draft step. `latest` moves in a second job, triggered by `release: published`.
+- Deltas come from the previous published release (`vpk download`); the first release has none.
+
+- [ ] **Step 1:** Write the test of `check-version.sh` (matching tag, wrong tag, missing changelog section): fails. **Step 2:** implement it and the workflow; `actionlint` is clean.
+- [ ] **Step 3:** The dry run of this PR passes in every job within the limit of D8; note each time and size.
+- [ ] **Step 4:** A signature made by `sign-feeds.sh` is accepted by `verify_feed` (Task 14).
+- [ ] **Step 5:** Commit `ci: build releases from tags`.
+
+---
+
+### Task 20: Update end to end on each system
+
+**Files:** Create `packaging/test-update.sh`. Modify `.github/workflows/release.yml` (dry run only), `crates/desktop/src/self_check.rs`.
+
+**Interfaces — Produces:** `gridflow --self-check <FILE> --update`: the same policy, download, verification and apply code as the app, without a window. It exists only in builds made with `GRIDFLOW_UPDATE_KEY_FILE`, so an installed release cannot be updated silently from a command line.
+
+- [ ] **Step 1:** Write `test-update.sh`: it builds versions 0.3.0-test.1 and 0.3.0-test.2 with a throwaway key; installs the first; creates a business; serves the second from a local HTTPS server; updates; then the version is the second and the business is still there. It repeats with a tampered feed, a tampered package and a download cut halfway: the first version still runs each time.
+- [ ] **Step 2:** fails. **Step 3:** implement. **Step 4:** passes on Windows, macOS (both) and AppImage. If macOS does not pass after 3 attempts, apply the fallback of D7 there and record it.
+- [ ] **Step 5:** Commit `test: update end to end`.
+
+---
+
+### Task 21: Documentation, version 0.3.0 and roadmap
+
+**Files:** Create `docs/{API,INSTALLING,RELEASING}.md`, `docs/es/INSTALAR.md`. Modify `README.md`, `README.es.md`, `CHANGELOG.md`, `Cargo.toml`, `Cargo.lock`, `docs/ROADMAP.md`.
+
+- [ ] **Step 1:** READMEs: what GridFlow is, with a screenshot of the dashboard and its Sankey (made with `seed_demo`, invented data), download links by system, the server in a few commands, then links to the guides. The long API sections move to `docs/API.md`. Remove "installers are still to come" and the "no login-attempt limit" warning.
+- [ ] **Step 2:** Installing guides: each system's steps with the warnings as they really appear (Windows SmartScreen; macOS: try to open it, then System Settings → Privacy & Security → "Open Anyway"), checking `SHA256SUMS`, where the data and the log live, updating, uninstalling (the data stays; how to delete it on purpose), and the keychain question on macOS after an update.
+- [ ] **Step 3:** `RELEASING.md` for the owner: making and keeping the minisign key, the two secrets and the `release` environment, `develop` → `main`, the tag, reviewing and publishing the draft, AUR (D6), a bad release (publish a fixed higher version; never replace files), and a lost or stolen key.
+- [ ] **Step 4:** Version 0.3.0 in the workspace. `CHANGELOG.md`: a `[0.3.0]` section for Phases 3 to 6 with the upgrade notes: schema 13, `pg_dump` before upgrading a server, and the app and the server must both be 0.3.
+- [ ] **Step 5:** Full local suite and `docker compose -f docker-compose.ci.yml run --rm ci` → exit 0, under 15 minutes. Note the times.
+- [ ] **Step 6:** Commit `docs: installation, releases and version 0.3.0`.
+
+---
+
+## Phase 6 done when
+
+- Tasks 1–21 are merged to `develop` with green CI, and the owner's answers are in spec §18.
+- Sending the same operation again never records it twice, from any form, on both engines.
+- The cost of what is left of an opening line can be corrected without changing any earlier report.
+- A new server cannot be claimed by a stranger, limits login attempts behind a proxy, and starts from the deployment guide as written.
+- The release dry run builds every package of §12, and each one was installed, run and removed on a clean system with the user's data intact.
+- An installed app updates itself on Windows and AppImage (and on macOS, or the fallback of D7 is recorded), and refuses anything without a valid signature.
+- Nothing was tagged, released or pushed to `main`: v0.3.0 is the owner's.
