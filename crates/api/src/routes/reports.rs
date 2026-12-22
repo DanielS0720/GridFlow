@@ -1175,6 +1175,17 @@ enum Built {
     Package(Box<PackageBuilt>),
 }
 
+impl Built {
+    /// The inventory report among the figures, if there is one.
+    fn inventory_mut(&mut self) -> Option<&mut InventoryReport> {
+        match self {
+            Built::Inventory(report) => Some(report),
+            Built::Package(package) => Some(&mut package.inventory),
+            _ => None,
+        }
+    }
+}
+
 /// The figures of every report of the package.
 struct PackageBuilt {
     income: IncomeBuilt,
@@ -1298,7 +1309,10 @@ pub async fn pdf_document(
     let mut reader = state.store.read_snapshot().await?;
     let built = build_report(reader.as_mut(), template, &prepared, &products, &accounts).await;
     drop(reader);
-    let built = built?;
+    let mut built = built?;
+    if let Some(report) = built.inventory_mut() {
+        describe_new_products(state, report, &products).await?;
+    }
 
     let lang = prepared.resolved.lang;
     let today = state.clock.today();
@@ -2190,8 +2204,9 @@ pub async fn inventory(
     let products = products(&state).await?;
 
     let mut reader = state.store.read_snapshot().await?;
-    let report = inventory_report(reader.as_mut(), &prepared, &products).await?;
+    let mut report = inventory_report(reader.as_mut(), &prepared, &products).await?;
     drop(reader);
+    describe_new_products(&state, &mut report, &products).await?;
 
     Ok(no_store(report))
 }
@@ -2214,48 +2229,29 @@ async fn inventory_report(
     let lang = resolved.lang;
     let mut rows = Vec::with_capacity(figures.stock.len());
     for row in &figures.stock {
-        let id = Some(row.product_id);
-        let product = products.get(&row.product_id);
         rows.push(InventoryRowDto {
             product_id: row.product_id,
-            name: product_name(products, id, lang),
-            sku: product.and_then(|product| product.sku.clone()),
-            // Only a product added after `products` was read is missing from it.
-            kind: product.map_or(ProductKind::Resale, |product| product.kind),
+            name: String::new(),
+            sku: None,
+            kind: ProductKind::Resale,
             on_hand: row.on_hand,
-            unit: product_unit(products, id).unwrap_or_default(),
+            unit: String::new(),
             value: row.value_base,
             unit_cost: unit_cost(row.value_base, row.on_hand)?,
         });
     }
-    rows.sort_by(|a, b| (a.name.as_bytes(), a.product_id).cmp(&(b.name.as_bytes(), b.product_id)));
-    let values: Vec<(ProductKind, i64)> = rows.iter().map(|row| (row.kind, row.value)).collect();
-    let by_kind = value_by_kind(&values)?
-        .into_iter()
-        .map(|(kind, value)| InventoryKindTotalDto {
-            kind,
-            label: text(lang, views::product_kind_label(kind)).to_owned(),
-            value,
-        })
-        .collect();
     let shrinkage = &figures.shrinkage;
-    let mut shrinkage_rows: Vec<ShrinkageRowDto> = shrinkage
+    let shrinkage_rows = shrinkage
         .by_product
         .iter()
         .map(|(id, figures)| ShrinkageRowDto {
             product_id: *id,
-            name: product_name(products, *id, lang),
+            name: String::new(),
             quantity: figures.quantity,
-            unit: product_unit(products, *id),
+            unit: None,
             amount: figures.amount,
         })
         .collect();
-    shrinkage_rows.sort_by(|a, b| {
-        b.amount
-            .cmp(&a.amount)
-            .then_with(|| a.name.as_bytes().cmp(b.name.as_bytes()))
-            .then_with(|| a.product_id.cmp(&b.product_id))
-    });
     let unclassified = shrinkage
         .unclassified
         .iter()
@@ -2263,20 +2259,20 @@ async fn inventory_report(
             date: line.date,
             operation_id: line.operation_id,
             product_id: line.product_id,
-            name: product_name(products, line.product_id, lang),
+            name: String::new(),
             quantity: line.quantity,
-            unit: product_unit(products, line.product_id),
+            unit: None,
             cost_out: line.cost_out,
             value_in: line.value_in,
         })
         .collect();
-    Ok(InventoryReport {
+    let mut report = InventoryReport {
         as_of: resolved.as_of,
         period: prepared.current_period(),
         currency: prepared.currency(),
         lang,
         rows,
-        by_kind,
+        by_kind: Vec::new(),
         total_value: figures.total_value,
         previous_total_value: figures.previous_total_value,
         previous_period: prepared.previous_period(),
@@ -2287,7 +2283,78 @@ async fn inventory_report(
             unclassified_label: text(lang, Label::UnclassifiedAdjustments).to_owned(),
             unclassified,
         },
-    })
+    };
+    report.describe(products)?;
+    Ok(report)
+}
+
+impl InventoryReport {
+    /// Fills in what `products` say of each row (name, SKU, kind and unit) and what follows from
+    /// it: the order of the rows and the value by kind. The figures do not change.
+    fn describe(&mut self, products: &Products) -> Result<(), ApiError> {
+        let lang = self.lang;
+        for row in &mut self.rows {
+            let id = Some(row.product_id);
+            let product = products.get(&row.product_id);
+            row.name = product_name(products, id, lang);
+            row.sku = product.and_then(|product| product.sku.clone());
+            // Only a product added after `products` was read is missing from it; then
+            // `describe_new_products` describes the report again.
+            row.kind = product.map_or(ProductKind::Resale, |product| product.kind);
+            row.unit = product_unit(products, id).unwrap_or_default();
+        }
+        self.rows.sort_by(|a, b| {
+            (a.name.as_bytes(), a.product_id).cmp(&(b.name.as_bytes(), b.product_id))
+        });
+        let values: Vec<(ProductKind, i64)> =
+            self.rows.iter().map(|row| (row.kind, row.value)).collect();
+        self.by_kind = value_by_kind(&values)?
+            .into_iter()
+            .map(|(kind, value)| InventoryKindTotalDto {
+                kind,
+                label: text(lang, views::product_kind_label(kind)).to_owned(),
+                value,
+            })
+            .collect();
+        for row in &mut self.shrinkage.rows {
+            row.name = product_name(products, row.product_id, lang);
+            row.unit = product_unit(products, row.product_id);
+        }
+        self.shrinkage.rows.sort_by(|a, b| {
+            b.amount
+                .cmp(&a.amount)
+                .then_with(|| a.name.as_bytes().cmp(b.name.as_bytes()))
+                .then_with(|| a.product_id.cmp(&b.product_id))
+        });
+        for line in &mut self.shrinkage.unclassified {
+            line.name = product_name(products, line.product_id, lang);
+            line.unit = product_unit(products, line.product_id);
+        }
+        Ok(())
+    }
+}
+
+/// Describes `report` again when it has a row of a product that `products` lack: one added
+/// between reading them and opening the snapshot. It reads the products through the store, so
+/// the snapshot must be closed by now (see `Prepared::new`).
+async fn describe_new_products(
+    state: &AppState,
+    report: &mut InventoryReport,
+    known: &Products,
+) -> Result<(), ApiError> {
+    let shrinkage = &report.shrinkage;
+    let mut shown = (report.rows.iter().map(|row| row.product_id))
+        .chain(shrinkage.rows.iter().filter_map(|row| row.product_id))
+        .chain(
+            shrinkage
+                .unclassified
+                .iter()
+                .filter_map(|line| line.product_id),
+        );
+    if shown.all(|id| known.contains_key(&id)) {
+        return Ok(());
+    }
+    report.describe(&products(state).await?)
 }
 
 /// One open item with its ageing.
@@ -3105,7 +3172,67 @@ pub async fn package_pdf(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use gridflow_store_sqlite::SqliteStore;
+    use sqlx::{Connection, SqliteConnection, sqlite::SqliteConnectOptions};
+
     use super::*;
+    use crate::clock::FixedClock;
+    use crate::reports::limit::RenderLimiter;
+
+    #[tokio::test]
+    async fn a_product_added_before_the_snapshot_is_described_from_a_second_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        let options = SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true)
+            .foreign_keys(false);
+        let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+        for sql in [
+            include_str!("../../../store-sqlite/tests/fixtures/schema_11.sql"),
+            "UPDATE products SET kind = 'finished_good' WHERE name = 'Cable'",
+        ] {
+            sqlx::raw_sql(sql).execute(&mut conn).await.unwrap();
+        }
+        conn.close().await.unwrap();
+        let state = AppState {
+            store: Arc::new(SqliteStore::open_file(&path).await.unwrap()),
+            fx: None,
+            clock: Arc::new(FixedClock(NaiveDate::from_ymd_opt(2027, 4, 15).unwrap())),
+            render: RenderLimiter::default(),
+        };
+        let request: ReportQuery = serde_urlencoded::from_str("period=year&year=2027").unwrap();
+        let prepared = Prepared::new(&state, request, ReportKind::PointInTime)
+            .await
+            .unwrap();
+        let all = products(&state).await.unwrap();
+        let mut before = products(&state).await.unwrap();
+        before.retain(|_, product| product.name != "Cable");
+
+        let mut reader = state.store.read_snapshot().await.unwrap();
+        let expected = inventory_report(reader.as_mut(), &prepared, &all)
+            .await
+            .unwrap();
+        let mut report = inventory_report(reader.as_mut(), &prepared, &before)
+            .await
+            .unwrap();
+        drop(reader);
+        describe_new_products(&state, &mut report, &before)
+            .await
+            .unwrap();
+
+        let row = report.rows.iter().find(|row| row.name == "Cable").unwrap();
+        assert_eq!(
+            (row.kind, row.unit.as_str()),
+            (ProductKind::FinishedGood, "m")
+        );
+        assert_eq!(
+            serde_json::to_value(&report).unwrap(),
+            serde_json::to_value(&expected).unwrap()
+        );
+    }
 
     fn printed(change_bp: Option<i64>, trend: TrendDto) -> (&'static str, &'static str, String) {
         let change = ChangeDto {

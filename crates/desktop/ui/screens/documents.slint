@@ -281,6 +281,11 @@ component CreditForm inherits VerticalLayout {
         color: Theme.text-muted;
         wrap: word-wrap;
     }
+    if !root.returning && !root.sale: Text {
+        text: @tr("If part of these goods was already sold or used, the discount lowers the cost of sales of the month in which you record it, not the cost of the stock.");
+        color: Theme.text-muted;
+        wrap: word-wrap;
+    }
     if root.returning && root.sale: HorizontalLayout {
         spacing: Theme.spacing-s;
         Text {

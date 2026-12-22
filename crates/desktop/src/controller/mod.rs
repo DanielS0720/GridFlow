@@ -354,8 +354,8 @@ struct Inner {
     connecting: Vec<JoinHandle<()>>,
     /// Set by [`Controller::shutdown`]: a connect that finishes afterwards stops its own server.
     closing: bool,
-    /// The user asked to close the window while the local server was restarting: it closes
-    /// when the restart ends.
+    /// The user asked to close the window while the local server was restarting or the mode was
+    /// changing: it closes when that ends.
     close_pending: bool,
     /// Counts sign-ins and sign-outs; a shell result (refresh, logo) whose number is no longer
     /// current belongs to a session that has ended.
@@ -407,6 +407,34 @@ pub struct Controller {
     bridge: Arc<Bridge>,
     paths: AppPaths,
     inner: Arc<Mutex<Inner>>,
+}
+
+/// Dropped with its controller still in it when the work of a [`Controller::with_backend`] did
+/// not finish.
+struct Unfinished {
+    controller: Option<Controller>,
+    generation: u64,
+}
+
+impl Unfinished {
+    /// The work ended by itself: nothing to report.
+    fn finished(mut self) {
+        self.controller = None;
+    }
+}
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        let Some(controller) = self.controller.take() else {
+            return;
+        };
+        let generation = self.generation;
+        if let Err(error) =
+            slint::invoke_from_event_loop(move || controller.restart_aborted(generation))
+        {
+            tracing::debug!(%error, "the UI is gone: an aborted restart was not reported");
+        }
+    }
 }
 
 impl Controller {
@@ -541,7 +569,8 @@ impl Controller {
         });
     }
 
-    /// The window's close button: the window closes, unless the local server is restarting.
+    /// The window's close button: the window closes, unless the local server is restarting or the
+    /// mode is changing.
     fn close_requested(&self) -> slint::CloseRequestResponse {
         if self.hold_close() {
             slint::CloseRequestResponse::KeepWindowShown
@@ -550,9 +579,10 @@ impl Controller {
         }
     }
 
-    /// While the local server restarts (a new Banxico token, a move to PostgreSQL, a switch to a
-    /// server), closing would leave the app running without a window until the work ends, still
-    /// holding the data folder. The window stays, says why, and closes once the restart ends.
+    /// While the local server restarts (a new Banxico token, a move to PostgreSQL) or the mode
+    /// changes (a switch to a server, "Change mode" in My account), closing would leave the app
+    /// running without a window until the work ends, still holding the data folder. The window
+    /// stays, says why, and closes once the work ends.
     fn hold_close(&self) -> bool {
         let Some(app) = self.window.upgrade() else {
             return false;
@@ -566,7 +596,7 @@ impl Controller {
         true
     }
 
-    /// Whether the embedded API is restarting (or stopping for good): navigation and the other
+    /// Whether the embedded API is restarting or the mode is changing: navigation and the other
     /// actions wait. The window's `restarting` property is the only flag.
     fn restarting(&self) -> bool {
         self.window
@@ -574,8 +604,8 @@ impl Controller {
             .is_some_and(|app| app.get_restarting())
     }
 
-    /// The local server's restart ended: the window closes now if the user asked to close it
-    /// during the restart. Closing the window ends the event loop, and the app then shuts down.
+    /// The work of [`Controller::with_backend`] ended: the window closes now if the user asked to
+    /// close it meanwhile. Closing the window ends the event loop, and the app then shuts down.
     fn restart_ended(&self, app: &AppWindow) {
         app.set_restarting(false);
         let close = std::mem::take(&mut self.lock().close_pending);
@@ -790,8 +820,9 @@ impl Controller {
     /// That backend is kept while the connection is still the one it was taken from (`generation`
     /// did not move); otherwise it is stopped. `None` on the same connection means that the
     /// server is lost, even when the session ended meanwhile; work that leaves the connection on
-    /// purpose moves `generation` itself. `done` always follows, on the UI thread, and checks for
-    /// itself whether its session is still current.
+    /// purpose moves `generation` itself. `done` follows, on the UI thread, and checks for itself
+    /// whether its session is still current. Work that panics or is dropped has no result, so
+    /// `done` does not run: [`Controller::restart_aborted`] does instead.
     fn with_backend<T, F, Fut>(&self, work: F, done: impl FnOnce(&Controller, T) + Send + 'static)
     where
         T: Send + 'static,
@@ -819,6 +850,10 @@ impl Controller {
             app.set_busy(true);
             app.set_restarting(true);
         });
+        let unfinished = Unfinished {
+            controller: Some(self.clone()),
+            generation,
+        };
         let work = work(backend, client.clone());
         let worker = self.clone();
         let this = self.clone();
@@ -828,6 +863,7 @@ impl Controller {
                 let (backend, value) = work.await;
                 let running = backend.is_some();
                 worker.store_backend(generation, backend, client).await;
+                unfinished.finished();
                 (running, value)
             },
             move |(running, value)| {
@@ -846,6 +882,27 @@ impl Controller {
             },
         );
         self.lock().connecting.push(handle);
+    }
+
+    /// The work of a [`Controller::with_backend`] over connection `generation` panicked or was
+    /// dropped, and its backend with it: the server is lost, unless another connection took its
+    /// place. The window no longer waits for it.
+    fn restart_aborted(&self, generation: u64) {
+        tracing::error!("the work that held the local server ended abnormally");
+        let Some(app) = self.window.upgrade() else {
+            return;
+        };
+        let lost = {
+            let inner = self.lock();
+            // Work that left the connection on purpose moved `generation`; the shell of the
+            // session it closed is still on screen.
+            let shell_left = app.get_screen() == StartupScreen::Ready && inner.session.is_none();
+            !inner.closing && (inner.generation == generation || shell_left)
+        };
+        if lost {
+            self.server_lost();
+        }
+        self.restart_ended(&app);
     }
 
     /// Keeps what a connect produced, unless that connect is stale or the app is closing; then
@@ -1427,6 +1484,7 @@ mod tests {
 
     use std::sync::Condvar;
 
+    use crate::embedded::EmbeddedApi;
     use crate::secrets::{MemoryStore, SecretError};
     use crate::ui_common::{WAIT, on_ui_thread, run_until, wait_for};
     use crate::{Maintenance, Settings};
@@ -1592,6 +1650,128 @@ mod tests {
             assert_eq!(app.get_screen(), StartupScreen::Setup);
             assert!(std::net::TcpStream::connect(address.recv().unwrap()).is_err());
             controller.shutdown();
+        });
+    }
+
+    #[test]
+    fn a_restart_that_panics_lets_the_window_close() {
+        on_ui_thread(|| {
+            let (_dir, app, controller) = signed_in_app(GateStore::new());
+            app.show().unwrap();
+            let (release, released) = tokio::sync::oneshot::channel::<()>();
+            controller.with_backend(
+                |backend, _| async move {
+                    released.await.expect("the test makes this work panic");
+                    (Some(backend), ())
+                },
+                |_, ()| panic!("work that panicked has no result"),
+            );
+            assert!(controller.hold_close());
+            drop(release);
+            wait_restarted(&controller);
+            assert!(!app.window().is_visible());
+            assert!(!app.get_busy() && !controller.hold_close());
+            assert_eq!(app.get_screen(), StartupScreen::Unreachable);
+            assert!(controller.client().is_none());
+            controller.shutdown();
+        });
+    }
+
+    /// Runs a change of mode that panics once it has left the connection.
+    fn abort_mode_change(controller: &Controller) {
+        let leaving = controller.clone();
+        let (release, released) = tokio::sync::oneshot::channel::<()>();
+        controller.with_backend(
+            |backend, _| {
+                let mut inner = leaving.lock();
+                inner.generation += 1;
+                inner.client = None;
+                inner.session = None;
+                async move {
+                    released.await.expect("the test makes this work panic");
+                    (Some(backend), ())
+                }
+            },
+            |_, ()| panic!("work that panicked has no result"),
+        );
+        drop(release);
+        wait_restarted(controller);
+    }
+
+    #[test]
+    fn a_change_of_mode_that_panics_does_not_wait_forever() {
+        on_ui_thread(|| {
+            let (_dir, app, controller) = signed_in_app(GateStore::new());
+            abort_mode_change(&controller);
+            assert!(!app.get_busy());
+            assert_eq!(app.get_screen(), StartupScreen::Unreachable);
+            controller.shutdown();
+        });
+    }
+
+    #[test]
+    fn a_remote_user_sees_why_the_mode_picker_is_back() {
+        on_ui_thread(|| {
+            let (_dir, app, controller) = signed_in_app(GateStore::new());
+            let url = "https://gridflow.example.com/";
+            controller.lock().mode = Some(Mode::Remote { url: url.into() });
+            abort_mode_change(&controller);
+            assert!(!app.get_busy() && !controller.hold_close());
+            assert_eq!(app.get_screen(), StartupScreen::Mode);
+            assert_eq!(app.get_server_url(), url);
+            assert_eq!(app.get_mode_error_code(), "change_interrupted");
+            controller.shutdown();
+        });
+    }
+
+    #[test]
+    fn a_switch_to_a_server_ends_on_its_login_with_the_local_one_stopped() {
+        on_ui_thread(|| {
+            let (_dir, app, controller) = signed_in_app(GateStore::new());
+            let other = tempfile::TempDir::new().unwrap();
+            let server = controller.bridge.block_on(async {
+                let database = other.path().join("server.db");
+                let server = EmbeddedApi::start(&database, None).await.unwrap();
+                let form = SetupForm {
+                    business_name: "Sucursal Norte".into(),
+                    base_currency: "MXN".into(),
+                    locale: "es".into(),
+                    username: "daniel".into(),
+                    display_name: "Daniel Suárez".into(),
+                    password: "correct horse battery".into(),
+                    password_again: "correct horse battery".into(),
+                };
+                let client = ApiClient::new(server.base_url()).unwrap();
+                startup::setup(&client, &form).await.unwrap();
+                server
+            });
+            let local = match &controller.lock().backend {
+                Some(Backend::Local(api)) => api.addr(),
+                other => panic!("expected the embedded API, got {other:?}"),
+            };
+            let tab = app.global::<Maintenance>();
+            tab.set_server_url(server.base_url().to_string().into());
+            tab.invoke_switch_to_remote();
+            assert!(controller.restarting() && app.get_busy());
+            wait_restarted(&controller);
+
+            assert_eq!(tab.get_switch_error(), "");
+            assert_eq!(app.get_screen(), StartupScreen::Login);
+            assert!(!app.get_busy() && !controller.hold_close());
+            let remote = Mode::Remote {
+                url: server.base_url().to_string(),
+            };
+            {
+                let inner = controller.lock();
+                assert!(matches!(inner.backend, Some(Backend::Remote)));
+                assert!(inner.session.is_none());
+                assert_eq!(inner.mode, Some(remote.clone()));
+            }
+            assert_eq!(Prefs::load(&controller.paths).mode, Some(remote));
+            assert!(std::net::TcpStream::connect(local).is_err());
+
+            controller.shutdown();
+            controller.bridge.block_on(server.stop()).unwrap();
         });
     }
 

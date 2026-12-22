@@ -124,6 +124,51 @@ pub enum ApiError {
     Backend(String),
 }
 
+/// What a refusal by date is about ([`ApiError::InsufficientStockAtDate`] and
+/// [`ApiError::SerialUnavailableAtDate`]), read back from its message, so that a client can say
+/// it in the user's language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MissingAtDate {
+    Stock {
+        product: String,
+        date: NaiveDate,
+        available: Quantity,
+    },
+    Serial {
+        serial: String,
+        date: NaiveDate,
+    },
+}
+
+impl MissingAtDate {
+    /// Reads the `message` of an error with `code`: the inverse of the texts of [`ApiError`].
+    /// `None` for any other code or text.
+    pub fn parse(code: &str, message: &str) -> Option<MissingAtDate> {
+        match code {
+            "insufficient_stock_at_date" => {
+                // The product's name may hold any text, so the rest is read from the end.
+                let rest = message.strip_prefix("insufficient stock for ")?;
+                let (rest, available) = rest.strip_suffix(" available")?.rsplit_once(": ")?;
+                let (product, date) = rest.rsplit_once(" on ")?;
+                Some(MissingAtDate::Stock {
+                    product: product.to_owned(),
+                    date: date.parse().ok()?,
+                    available: Quantity::parse(available).ok()?,
+                })
+            }
+            "serial_unavailable_at_date" => {
+                let rest = message.strip_prefix("serial ")?;
+                let (serial, date) = rest.rsplit_once(" was not in stock on ")?;
+                Some(MissingAtDate::Serial {
+                    serial: serial.to_owned(),
+                    date: date.parse().ok()?,
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
 impl From<StoreError> for ApiError {
     fn from(error: StoreError) -> Self {
         match error {
@@ -269,6 +314,40 @@ pub async fn method_not_allowed() -> ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refusals_by_date_are_read_back_from_their_message() {
+        let date = NaiveDate::from_ymd_opt(2027, 11, 10).unwrap();
+        let name = "Kit on 2026-01-01: 2 available";
+        let stock = ApiError::InsufficientStockAtDate {
+            product: name.into(),
+            date,
+            available: Quantity::from_milli(2_500),
+        };
+        let code = "insufficient_stock_at_date";
+        assert_eq!(
+            MissingAtDate::parse(code, &stock.to_string()),
+            Some(MissingAtDate::Stock {
+                product: name.into(),
+                date,
+                available: Quantity::from_milli(2_500),
+            })
+        );
+        let serial = "A was not in stock on B";
+        let unit = ApiError::SerialUnavailableAtDate {
+            serial: serial.into(),
+            date,
+        };
+        assert_eq!(
+            MissingAtDate::parse("serial_unavailable_at_date", &unit.to_string()),
+            Some(MissingAtDate::Serial {
+                serial: serial.into(),
+                date,
+            })
+        );
+        assert_eq!(MissingAtDate::parse(code, "something else"), None);
+        assert_eq!(MissingAtDate::parse("not_found", &stock.to_string()), None);
+    }
     use axum::body::to_bytes;
     use gridflow_core::{Currency, Quantity};
 

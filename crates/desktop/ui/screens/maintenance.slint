@@ -352,7 +352,7 @@ export component MaintenanceTab inherits VerticalLayout {
         spacing: Theme.spacing-s;
         vertical-stretch: 0;
         Text {
-            text: Maintenance.move-status == "moving" ? @tr("Moving the business: the local server is paused…") : root.restarting ? @tr("Restarting the local server…") : Maintenance.backup-status == "saving" ? @tr("Saving the backup…") : "";
+            text: Maintenance.move-status == "moving" ? @tr("Moving the business: the local server is paused…") : root.restarting ? @tr("One moment: GridFlow is applying the change…") : Maintenance.backup-status == "saving" ? @tr("Saving the backup…") : "";
             color: Theme.text-muted;
             vertical-alignment: center;
             overflow: elide;

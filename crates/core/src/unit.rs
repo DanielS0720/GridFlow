@@ -36,15 +36,16 @@ impl Unit {
     ];
 
     /// Reads a unit from text, ignoring case and surrounding whitespace. Besides the symbols it
-    /// knows the Spanish names: `kilo`, `kilos`, `kilogramo(s)`, `gr`, `gramo(s)`, `lt`,
-    /// `litro(s)`, `mililitro(s)`, `pz`, `pieza(s)`. Anything else is `None`.
+    /// knows the Spanish names and the usual plural abbreviations: `kgs`, `kilo(s)`,
+    /// `kilogramo(s)`, `gr(s)`, `gramo(s)`, `lt(s)`, `litro(s)`, `mls`, `mililitro(s)`, `pz`,
+    /// `pzas`, `pieza(s)`. Anything else is `None`.
     pub fn parse(text: &str) -> Option<Unit> {
         match fold(text).as_str() {
-            "kg" | "kilo" | "kilos" | "kilogramo" | "kilogramos" => Some(Unit::Kilogram),
-            "g" | "gr" | "gramo" | "gramos" => Some(Unit::Gram),
-            "l" | "lt" | "litro" | "litros" => Some(Unit::Liter),
-            "ml" | "mililitro" | "mililitros" => Some(Unit::Milliliter),
-            "pza" | "pz" | "pieza" | "piezas" => Some(Unit::Piece),
+            "kg" | "kgs" | "kilo" | "kilos" | "kilogramo" | "kilogramos" => Some(Unit::Kilogram),
+            "g" | "gr" | "grs" | "gramo" | "gramos" => Some(Unit::Gram),
+            "l" | "lt" | "lts" | "litro" | "litros" => Some(Unit::Liter),
+            "ml" | "mls" | "mililitro" | "mililitros" => Some(Unit::Milliliter),
+            "pza" | "pz" | "pzas" | "pieza" | "piezas" => Some(Unit::Piece),
             _ => None,
         }
     }
@@ -166,15 +167,21 @@ mod tests {
         let cases = [
             (
                 Unit::Kilogram,
-                ["kg", "kilo", "kilos", "kilogramo", "kilogramos"].as_slice(),
+                ["kg", "kgs", "kilo", "kilos", "kilogramo", "kilogramos"].as_slice(),
             ),
-            (Unit::Gram, ["g", "gr", "gramo", "gramos"].as_slice()),
-            (Unit::Liter, ["l", "lt", "litro", "litros"].as_slice()),
+            (Unit::Gram, ["g", "gr", "grs", "gramo", "gramos"].as_slice()),
+            (
+                Unit::Liter,
+                ["l", "lt", "lts", "litro", "litros"].as_slice(),
+            ),
             (
                 Unit::Milliliter,
-                ["ml", "mililitro", "mililitros"].as_slice(),
+                ["ml", "mls", "mililitro", "mililitros"].as_slice(),
             ),
-            (Unit::Piece, ["pza", "pz", "pieza", "piezas"].as_slice()),
+            (
+                Unit::Piece,
+                ["pza", "pz", "pzas", "pieza", "piezas"].as_slice(),
+            ),
         ];
         for (unit, aliases) in cases {
             for alias in aliases {
@@ -198,7 +205,7 @@ mod tests {
             "",
             " ",
             "charola",
-            "kgs",
+            "kgr",
             "k g",
             "kilo gramo",
             "caja",

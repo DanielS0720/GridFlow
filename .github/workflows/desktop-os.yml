@@ -70,8 +70,11 @@ jobs:
       # The `ui` target runs its tests one at a time on a single UI thread, so it runs next to the
       # other targets instead of between them. Its lines carry an `[ui]` prefix, and a failure on
       # either side fails the step. `--skip ui::` matches only the module that wraps every test of
-      # that target; both commands name the same packages, so nothing is built again.
+      # that target; both commands name the same packages, so nothing is built again. It matches any
+      # test path with `ui::` in it, so no module outside the `ui` target may have a name ending in
+      # `ui`: its tests would be skipped without a word.
       - name: Run tests
+        id: tests
         timeout-minutes: 3
         env:
           # Windows only (macOS reads TMPDIR). The tests spend much of their time waiting for small
@@ -86,3 +89,22 @@ jobs:
           cargo test $TEST_PACKAGES --lib --bins --tests -- --skip ui:: || status=$?
           wait "$ui" || status=$?
           exit "$status"
+      # A test binary that crashes (SIGTRAP, SIGSEGV) leaves only a signal number in the log. macOS
+      # writes the crash report a few seconds later, so wait for it a little.
+      - name: Print macOS crash reports
+        if: failure() && steps.tests.outcome == 'failure' && runner.os == 'macOS'
+        run: |
+          shopt -s nullglob
+          reports=()
+          for _ in {1..10}; do
+            reports=("$HOME"/Library/Logs/DiagnosticReports/{gridflow*,ui-*,controllers-*}.ips)
+            [ "${#reports[@]}" -gt 0 ] && break
+            sleep 3
+          done
+          echo "${#reports[@]} crash report(s) found"
+          for report in "${reports[@]:0:3}"; do
+            echo "::group::$report"
+            head -c 60000 "$report"
+            echo
+            echo "::endgroup::"
+          done

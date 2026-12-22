@@ -3,8 +3,8 @@ mod common;
 use chrono::NaiveDate;
 use common::bakery::{add, bakery, buy, input, save_recipe};
 use common::{
-    TestApp, assert_error, cancel, cancelled, consumptions, created, engines, engines_at, get, net,
-    operation_id, operations, post, status_of, stock,
+    TestApp, account, assert_error, cancel, cancelled, consumptions, created, engines, engines_at,
+    get, net, operation_id, operations, post, status_of, stock,
 };
 use gridflow_api::ops::production::{ProductionInput, ProductionRequest};
 use gridflow_api::routes::purchases::PostedOperationResponse;
@@ -1042,5 +1042,119 @@ async fn an_order_can_use_the_goods_of_another_order() {
         );
         cancelled(&app, &token, &made_icing, date).await;
         assert_eq!(books(&app, &token, &all).await, before, "{}", app.engine);
+    }
+}
+
+fn counted(date: &str, water: &str, sugar: &str, value: i64) -> Value {
+    let line = |product_id: &str, value: i64| {
+        json!({
+            "product_id": product_id, "kind": "count", "direction": "in", "quantity": "5",
+            "value_base": value,
+        })
+    };
+    json!({ "date": date, "lines": [line(water, value), line(sugar, 100)] })
+}
+
+#[tokio::test]
+async fn free_ingredients_get_a_cost_by_cancelling_their_adjustment() {
+    for (closed, used) in [(false, false), (true, false), (false, true)] {
+        for app in engines_at(february()).await {
+            let token = app.owner_token().await;
+            let b = bakery(&app, &token).await;
+            let water = add(&app, &token, "Agua", "raw_material", "L").await;
+            let path = "/inventory-adjustments";
+            let free = counted("2027-01-04", &water, &b.sugar, 0);
+            let free = created(&app, path, &token, "operation", &free).await;
+            let (asked, posted, day) = if closed {
+                ("2027-02-03", "2027-02-03", "2027-02-04")
+            } else {
+                ("2027-02-03", "2027-01-04", "2027-01-05")
+            };
+            let order = order_with(day, &b.cake, "1", &[input(&water, "1", "L")]);
+            if used {
+                let inputs = [input(&water, "1", "L"), input(&b.flour, "1", "kg")];
+                let mixed = produced(&app, &token, &order_with(day, &b.cake, "1", &inputs)).await;
+                let response = cancel(&app, &token, &free, asked).await;
+                assert_error(&app, response, 409, "layer_consumed");
+                cancelled(&app, &token, &mixed, asked).await;
+            }
+            if closed {
+                let through = json!({ "through": "2027-01-31" });
+                let (status, body) = post(&app, "/periods/close", &token, &through).await;
+                assert_eq!(status, 200, "{}: {body}", app.engine);
+            }
+            refused(&app, &token, &order, (422, "validation_error", None)).await;
+
+            let cancellation = cancelled(&app, &token, &free, asked).await;
+            assert_eq!(cancellation["date"], posted, "{}", app.engine);
+            let costed = counted(posted, &water, &b.sugar, 500);
+            created(&app, path, &token, "operation", &costed).await;
+            let made = produced(&app, &token, &order).await;
+            assert_eq!(made["lines"][0]["cost_base"], 100, "{}", app.engine);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_free_opening_is_redone_only_before_other_operations() {
+    for busy in [false, true] {
+        for app in engines().await {
+            let token = app.owner_token().await;
+            let cake = add(&app, &token, "Pastel", "finished_good", "pza").await;
+            let water = add(&app, &token, "Agua", "raw_material", "L").await;
+            let bank = account(&app, &token, "Banco", "MXN").await;
+            let opening = |cost: i64| {
+                json!({
+                    "date": "2026-12-31",
+                    "money": [{ "money_account_id": bank, "amount": 1_000 }],
+                    "inventory": [{ "product_id": water, "quantity": "5", "cost_base": cost }],
+                })
+            };
+            let free = created(&app, "/opening", &token, "operation", &opening(0)).await;
+            let order = order_with("2027-01-05", &cake, "1", &[input(&water, "1", "L")]);
+            refused(&app, &token, &order, (422, "validation_error", None)).await;
+            if busy {
+                let money =
+                    json!({ "date": "2027-01-02", "money_account_id": bank, "amount": 500 });
+                created(&app, "/owner-contributions", &token, "operation", &money).await;
+            }
+            cancelled(&app, &token, &free, "2026-12-31").await;
+            let again = post(&app, "/opening", &token, &opening(500)).await;
+            if busy {
+                assert_error(&app, again, 409, "opening_exists");
+            } else {
+                assert_eq!(again.0, 201, "{}: {}", app.engine, again.1);
+                let made = produced(&app, &token, &order).await;
+                assert_eq!(made["lines"][0]["cost_base"], 100, "{}", app.engine);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_purchase_brings_free_goods_only_through_a_full_discount() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cake = add(&app, &token, "Pastel", "finished_good", "pza").await;
+        let water = add(&app, &token, "Agua", "raw_material", "L").await;
+        let purchase = |price: i64| {
+            json!({
+                "date": "2027-01-04", "currency": "MXN", "payment": { "type": "credit" },
+                "lines": [{ "product_id": water, "quantity": "5", "unit_price": price, "tax": "exempt" }],
+            })
+        };
+        let response = post(&app, "/purchases", &token, &purchase(0)).await;
+        assert_error(&app, response, 422, "validation_error");
+        let bought = created(&app, "/purchases", &token, "operation", &purchase(100)).await;
+        let discount = json!({
+            "date": "2027-01-04", "operation_id": bought["id"],
+            "lines": [{ "source_line_no": 0, "subtotal": 500 }],
+        });
+        let gift = created(&app, "/purchase-discounts", &token, "operation", &discount).await;
+        let order = order_with("2027-01-05", &cake, "1", &[input(&water, "1", "L")]);
+        refused(&app, &token, &order, (422, "validation_error", None)).await;
+        cancelled(&app, &token, &gift, "2027-01-04").await;
+        let made = produced(&app, &token, &order).await;
+        assert_eq!(made["lines"][0]["cost_base"], 100, "{}", app.engine);
     }
 }

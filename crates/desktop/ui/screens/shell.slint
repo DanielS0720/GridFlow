@@ -37,7 +37,8 @@ export component Shell inherits Rectangle {
     // A correction (§7.7) is between its cancellation and its form: the screens stay closed,
     // so its form opens on its screen.
     in property <bool> correcting;
-    // The local server is restarting: the screens stay closed until it answers again.
+    // The local server is restarting or the mode is changing: the screens stay closed until it
+    // ends.
     in property <bool> restarting;
     in property <string> business-name;
     in property <bool> has-logo;

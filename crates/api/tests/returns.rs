@@ -1181,3 +1181,32 @@ async fn supplier_return_of_used_stock_names_its_line() {
         assert_error(&app, response, 409, "layer_consumed");
     }
 }
+
+#[tokio::test]
+async fn customer_return_serial_errors_name_their_line() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let laptop = product(&app, &token, "Laptop", true).await;
+        let lines = json!([
+            { "product_id": laptop, "quantity": "1", "unit_price": 1_000, "tax": "exempt", "serials": ["SN1"] },
+            { "product_id": laptop, "quantity": "2", "unit_price": 1_000, "tax": "exempt", "serials": ["SN2", "SN3"] },
+        ]);
+        purchase(&app, &token, "2027-01-10", credit(), lines.clone()).await;
+        let sold = sale(&app, &token, "2027-01-11", credit(), lines).await;
+        let back = |source_line_no: i32, serial: &str| json!({ "source_line_no": source_line_no, "quantity": "1", "serials": [serial] });
+        let body = customer_return("2027-01-12", &sold, json!([back(1, "SN2")]));
+        created(&app, "/customer-returns", &token, "operation", &body).await;
+
+        for (serial, status, code) in [
+            ("SN1", 422, "validation_error"),
+            ("SN9", 422, "validation_error"),
+            ("SN2", 409, "serial_unavailable"),
+        ] {
+            let lines = json!([back(0, "SN1"), back(1, serial)]);
+            let body = customer_return("2027-01-13", &sold, lines);
+            let response = post(&app, "/customer-returns", &token, &body).await;
+            assert_eq!(response.1["details"]["line"], 1, "{}: {serial}", app.engine);
+            assert_error(&app, response, status, code);
+        }
+    }
+}

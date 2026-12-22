@@ -78,11 +78,20 @@ export global Messages {
         if code == "name_taken" {
             return @tr("That name is already taken.");
         }
-        if code == "insufficient_stock" || code == "insufficient_stock_at_date" {
+        if code == "insufficient_stock" {
             return @tr("There is not enough stock: {}", fallback);
         }
+        if code == "insufficient_stock_at_date" && fallback != "" {
+            return @tr("There is not enough stock on that date. Product, date and quantity available that day: {}. Goods that came in or came back later do not count: use a later date, or first cancel the operation that used them.", fallback);
+        }
+        if code == "insufficient_stock_at_date" {
+            return @tr("There is not enough stock on that date. Goods that came in or came back later do not count: use a later date, or first cancel the operation that used them.");
+        }
+        if code == "serial_unavailable_at_date" && fallback != "" {
+            return @tr("A unit was not in stock on that date. Serial number and date: {}. It came in or came back later: use a later date, or first cancel the operation that used it.", fallback);
+        }
         if code == "serial_unavailable_at_date" {
-            return @tr("A serial number was not in stock on that date: {}", fallback);
+            return @tr("A unit was not in stock on that date. It came in or came back later: use a later date, or first cancel the operation that used it.");
         }
         if code == "serial_unavailable" {
             return @tr("A serial number is not in stock: it is unknown, already sold or written off.");
@@ -124,7 +133,7 @@ export global Messages {
             return @tr("The operation was cancelled. Its corrected form opens the next time you go to {}.", fallback);
         }
         if code == "wait_to_close" {
-            return @tr("Wait until it finishes: GridFlow closes on its own once the local server is ready again.");
+            return @tr("Wait until it finishes: GridFlow closes on its own once the change is applied.");
         }
         if code == "unsupported_document" {
             return @tr("This form cannot record that kind of document.");
@@ -200,6 +209,12 @@ export global Messages {
         }
         if code == "order_not_posted" {
             return @tr("The order was not recorded. Fix what is marked in red above.");
+        }
+        if code == "order_without_cost" {
+            return @tr("The ingredients of this order have no cost. If they came in with an inventory adjustment and you have used nothing that came in with it, cancel it in Operations and record it again in Inventory adjustments, with their cost and the date of the cancellation. If they came in with the Opening balances, do not cancel those once you have recorded other operations: they can only be loaded again when there is no other one.");
+        }
+        if code == "change_interrupted" {
+            return @tr("GridFlow could not finish the change. Choose again how you want to use it.");
         }
         if code == "adjustment_in_progress" {
             return @tr("Another inventory adjustment is being typed here, so it was left as it is. Record it or clear it first, then choose shrinkage.");

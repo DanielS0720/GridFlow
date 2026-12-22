@@ -9,7 +9,8 @@
 //! A stock-out takes only stock that existed on its own date (owner decision D1-A): layers dated
 //! on or before it and serial units that came in by then. Goods that a cancellation brings back
 //! exist again only from the date of that cancellation, and a stock-out leaves enough for every
-//! later day ([`Reserved`]). Later operations are never recalculated; a stock-out that cannot be met on its date is refused.
+//! later day ([`Reserved`]). Later operations are never recalculated; a stock-out that cannot be
+//! met on its date is refused.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -168,9 +169,14 @@ impl Reserved {
     ///
     /// The cost stays within `0..=cost_remaining`. A purchase discount changes the cost of a
     /// layer but not that of consumptions already recorded, so on the binding day the formula can
-    /// give less than nothing (a layer of 10 worth 1000, 4 of them away at 400, then a discount
-    /// of 700: 300 - 400) or, when a discount is cancelled or goods left at another cost, more
-    /// than what remains.
+    /// give less than nothing or, when a discount is cancelled or goods left at another cost,
+    /// more than what remains.
+    ///
+    /// The clamp keeps the total exact, but until the goods come back the layer can show a value
+    /// that does not match its quantity, by up to the discount and not just a cent. Example: a
+    /// layer of 10 worth 1000, 4 of them away at 400 until Dec 20, and a discount of 700 on
+    /// Dec 21. The formula gives 300 - 400, so an exit of the 6 free ones costs 0: from its date
+    /// to Dec 19 the layer shows 0 pieces worth 600, and from Dec 21 on 4 pieces worth 300.
     pub fn free(&self, layer: &InventoryLayer) -> Result<Layer, ApiError> {
         let (quantity, cost) = self
             .0
@@ -189,8 +195,9 @@ impl Reserved {
     }
 }
 
-/// Takes `quantity` from what `reserved` leaves free of `layers`, oldest first, and leaves the layers
-/// as they stand afterwards, so a later line of the same operation takes from what this one left.
+/// Takes `quantity` from what `reserved` leaves free of `layers`, oldest first, and leaves the
+/// layers as they stand afterwards, so a later line of the same operation takes from what this
+/// one left.
 /// Not enough stock is `409 insufficient_stock`, naming `product` and what is available.
 fn take_from_layers(
     layers: &mut [InventoryLayer],

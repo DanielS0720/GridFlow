@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 
+use gridflow_api::ops::adjustment::{AdjustmentDirection, AdjustmentKind};
 use gridflow_api::ops::cancel::CancelRequest;
 use gridflow_api::routes::products::ProductDto;
 use gridflow_api::routes::recipes::{RecipeDto, RecipeLineDto};
 use gridflow_api::routes::users::CreateUserRequest;
 use gridflow_client::{ApiClient, ClientError, parse_server_url};
 use gridflow_core::{Currency, Quantity, convert_quantity};
+use gridflow_desktop::controller::assets::{AdjustmentForm, AdjustmentLineForm, post_adjustment};
 use gridflow_desktop::controller::catalogs::{ProductForm, create_product, update_product};
 use gridflow_desktop::controller::documents::{
     DocumentForm, DocumentKind, LineForm, PaymentForm, PostError, RECENT_LIMIT, TaxChoice,
@@ -873,5 +875,43 @@ async fn posted_order_takes_its_place_in_the_list() {
     }
     assert_eq!(recent.len(), RECENT_LIMIT as usize);
     assert!(recent.iter().all(|order| order.id != earlier.operation_id));
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_order_of_free_ingredients_says_what_to_do() {
+    let books = books().await;
+    let client = &books.client;
+    let products = products(client).await;
+    let base = Currency::parse("MXN").unwrap();
+    let counted = AdjustmentForm {
+        date: "2026-01-04".into(),
+        kind: AdjustmentKind::Count,
+        direction: AdjustmentDirection::In,
+        memo: String::new(),
+        lines: [(MILK, "0"), (EGG, "10.00")]
+            .into_iter()
+            .map(|(index, value)| AdjustmentLineForm {
+                product_id: Some(products[index].id),
+                quantity: "5".into(),
+                value: value.into(),
+                serials: Vec::new(),
+            })
+            .collect(),
+    };
+    post_adjustment(client, &counted, base, &products)
+        .await
+        .unwrap();
+    let form = ProductionForm {
+        date: "2026-01-05".into(),
+        product_id: Some(products[CAKE].id),
+        quantity: "1".into(),
+        memo: String::new(),
+        inputs: vec![typed(&products[MILK], "1", "L")],
+        corrected: false,
+    };
+    let errors = refused_order(client, &form).await;
+    assert_eq!(errors.get("form"), Some("order_without_cost"));
+    assert_eq!(errors.get("form_detail"), None);
     books.close().await;
 }

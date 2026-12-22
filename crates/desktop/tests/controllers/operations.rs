@@ -1209,3 +1209,78 @@ async fn cancel_after_sale_explains_layer_consumed() {
     assert_eq!(invalid(refused).get("form"), Some("cancel_layer_consumed"));
     books.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn goods_back_only_later_are_explained_without_english() {
+    let books = books().await;
+    let client = &books.client;
+    let tracked = ProductForm {
+        name: "Laptop".into(),
+        unit: "pza".into(),
+        serial_tracked: true,
+        ..ProductForm::default()
+    };
+    let laptop = create_product(client, &tracked).await.unwrap();
+    let drill = drill(client).await;
+    let unit = |price: &str| LineForm {
+        serials: vec!["SN 1".into()],
+        ..line(laptop, "1", price, IVA16)
+    };
+    let mut bought = Vec::new();
+    let mut sold = Vec::new();
+    for goods in [line(drill, "5", "100.00", IVA16), unit("900.00")] {
+        let buy = document(
+            DocumentKind::Purchase,
+            "2026-03-01",
+            credit(""),
+            vec![goods],
+        );
+        bought.push(books.document(&buy).await);
+    }
+    for goods in [line(drill, "2", "150.00", IVA16), unit("950.00")] {
+        let sell = document(DocumentKind::Sale, "2026-03-05", credit(""), vec![goods]);
+        sold.push(books.document(&sell).await);
+    }
+    let through = day("2026-03-31");
+    client
+        .close_period(&ClosePeriodRequest { through })
+        .await
+        .unwrap();
+    for sale in sold {
+        cancel(client, sale, OperationKind::Sale, "2026-05-10")
+            .await
+            .unwrap();
+    }
+
+    let expected = [
+        ("insufficient_stock_at_date", "Taladro · 2026-04-20 · 3"),
+        ("serial_unavailable_at_date", "SN 1 · 2026-04-20"),
+    ];
+    for (purchase, (code, detail)) in bought.into_iter().zip(expected) {
+        let refused = cancel(client, purchase, OperationKind::Purchase, "2026-04-20").await;
+        let errors = invalid(refused);
+        assert_eq!(errors.get("form"), Some(code));
+        assert_eq!(errors.get("form_detail"), Some(detail));
+        assert_eq!(
+            errors.get("form_help"),
+            Some(HelpTopic::CancelAndCorrect.key())
+        );
+    }
+
+    let products = client.products().await.unwrap().products;
+    for (goods, (code, detail), field) in [
+        (line(drill, "4", "150.00", IVA16), expected[0], "quantity"),
+        (unit("950.00"), expected[1], "serials"),
+    ] {
+        let sell = document(DocumentKind::Sale, "2026-04-20", credit(""), vec![goods]);
+        let errors = invalid(post_document(client, &sell, mxn(), &products, &[]).await);
+        assert_eq!(errors.get(&format!("lines[0].{field}")), Some(code));
+        assert_eq!(errors.get("form"), Some(code));
+        assert_eq!(errors.get("form_detail"), Some(detail));
+        assert_eq!(
+            errors.get("form_help"),
+            Some(HelpTopic::CancelAndCorrect.key())
+        );
+    }
+    books.close().await;
+}

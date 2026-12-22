@@ -728,7 +728,8 @@ impl Goods {
     /// unknown or was not bought on that line is a `422`; one that is not in stock is
     /// `409 serial_unavailable`; one that came back into stock only after the return's date
     /// (a customer returned it later, or a later cancellation brought it back) is
-    /// `409 serial_unavailable_at_date`. `unit` is the units read, the dates they last came in and the return's date.
+    /// `409 serial_unavailable_at_date`. The first argument is the units read, the dates they last
+    /// came in and the return's date.
     fn serials_out(
         &mut self,
         (units, arrivals, date): (&Units, &BTreeMap<Uuid, NaiveDate>, NaiveDate),

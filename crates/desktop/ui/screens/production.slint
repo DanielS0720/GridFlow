@@ -269,8 +269,9 @@ component RecipeEditor inherits VerticalLayout {
                 spacing: Theme.spacing-xs;
                 HorizontalLayout {
                     spacing: Theme.spacing-s;
+                    // Fixed widths but for the ingredient, so that the columns line up between rows.
                     ComboBox {
-                        horizontal-stretch: 3;
+                        horizontal-stretch: 1;
                         model: Recipes.input-names;
                         current-index <=> line.product-index;
                         enabled: root.can-write;
@@ -280,7 +281,7 @@ component RecipeEditor inherits VerticalLayout {
                         }
                     }
                     LineEdit {
-                        horizontal-stretch: 1;
+                        width: 110px;
                         text <=> line.quantity;
                         enabled: root.can-write;
                         placeholder-text: @tr("Quantity");
@@ -290,7 +291,7 @@ component RecipeEditor inherits VerticalLayout {
                         }
                     }
                     ComboBox {
-                        horizontal-stretch: 1;
+                        width: 130px;
                         model: line.units;
                         current-index <=> line.unit-index;
                         enabled: root.can-write && line.units.length > 1;

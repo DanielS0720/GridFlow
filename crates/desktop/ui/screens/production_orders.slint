@@ -216,8 +216,9 @@ component OrderForm inherits ScrollView {
             spacing: Theme.spacing-xs;
             HorizontalLayout {
                 spacing: Theme.spacing-s;
+                // Fixed widths but for the ingredient, so that the columns line up between rows.
                 ComboBox {
-                    horizontal-stretch: 3;
+                    horizontal-stretch: 1;
                     model: Orders.input-names;
                     current-index <=> line.product-index;
                     accessible-label: @tr("Ingredient, line {}", row + 1);
@@ -226,7 +227,7 @@ component OrderForm inherits ScrollView {
                     }
                 }
                 LineEdit {
-                    horizontal-stretch: 1;
+                    width: 110px;
                     text <=> line.quantity;
                     placeholder-text: @tr("Quantity");
                     accessible-label: @tr("Quantity, line {}", row + 1);
@@ -235,7 +236,7 @@ component OrderForm inherits ScrollView {
                     }
                 }
                 ComboBox {
-                    horizontal-stretch: 1;
+                    width: 130px;
                     model: line.units;
                     current-index <=> line.unit-index;
                     enabled: line.units.length > 1;

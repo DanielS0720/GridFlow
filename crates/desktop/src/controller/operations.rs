@@ -25,7 +25,7 @@ use super::assets::{AssetForm, DisposalForm};
 use super::catalogs::copy;
 use super::documents::{
     DocumentForm, DocumentKind, ExpenseForm, OperationRow, PostError, contact_name, date_field,
-    id_at, index_of, left_behind, model, operation_rows, warning_notes,
+    id_at, index_of, left_behind, model, operation_rows, refusal_detail, warning_notes,
 };
 use super::production_orders::{ProductionForm, with_unit};
 use super::settlements::{OwnerMovementForm, SettlementForm, TransferForm};
@@ -612,9 +612,11 @@ fn cancel_refusal(kind: OperationKind, error: ClientError) -> PostError {
             "cancel_layer_consumed",
             Some(HelpTopic::InventoryAdjustment),
         ),
-        "already_cancelled" | "not_cancellable" | "has_dependents" => {
-            (code.as_str(), Some(HelpTopic::CancelAndCorrect))
-        }
+        "already_cancelled"
+        | "not_cancellable"
+        | "has_dependents"
+        | "insufficient_stock_at_date"
+        | "serial_unavailable_at_date" => (code.as_str(), Some(HelpTopic::CancelAndCorrect)),
         "validation_error" if message.contains("opening balance") => {
             errors.add("date", "before_opening");
             ("validation_error", Some(HelpTopic::Opening))
@@ -622,7 +624,7 @@ fn cancel_refusal(kind: OperationKind, error: ClientError) -> PostError {
         other => (other, None),
     };
     errors.add("form", shown);
-    errors.add("form_detail", message);
+    errors.add("form_detail", &refusal_detail(code, message));
     if let Some(topic) = help {
         errors.add("form_help", topic.key());
     }

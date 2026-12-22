@@ -50,7 +50,8 @@ export component AppWindow inherits Window {
     in-out property <bool> busy;
     // A correction (§7.7) is between its cancellation and its form: no other screen opens.
     in-out property <bool> correcting;
-    // The local server is restarting with a new exchange-rate setting: no other screen opens.
+    // The local server is restarting (a new exchange-rate setting, a move to PostgreSQL) or the
+    // mode is changing: no other screen opens and the window waits to close.
     in-out property <bool> restarting;
 
     // Mode picker.

@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use gridflow_api::ops::production::{ProductionInput, ProductionRequest};
+use gridflow_api::ops::production::{NO_COST_MESSAGE, ProductionInput, ProductionRequest};
 use gridflow_api::ops::recipe::MAX_INPUTS;
 use gridflow_api::reports::format::money;
 use gridflow_api::reports::i18n::Lang;
@@ -307,7 +307,8 @@ impl ProductionForm {
 
     /// The user picked `product` for input `index`, of an order made with `recipe`. An input of
     /// the recipe takes what it plans; for any other one, and in a corrected order, the line keeps
-    /// its quantity only in the unit it was written in. Picking the same product again changes nothing.
+    /// its quantity only in the unit it was written in. Picking the same product again changes
+    /// nothing.
     pub fn pick(&mut self, index: usize, product: Option<&ProductDto>, recipe: Option<&RecipeDto>) {
         let input = &mut self.inputs[index];
         let id = product.map(|product| product.id);
@@ -517,8 +518,13 @@ pub async fn post_production(
         .map(PostedProduction::from)
         .map_err(|error| {
             let error = on_form_line(error, form.sent().map(|(index, _)| index));
-            let mut refused = refusal_in("inputs", error, |_, _| None);
+            let mut refused = refusal_in("inputs", error);
             if let PostError::Invalid(errors) = &mut refused {
+                // The API has no code of its own for this one; the user has to be told what to do.
+                if errors.get("form_detail") == Some(NO_COST_MESSAGE) {
+                    errors.0.remove("form_detail");
+                    errors.0.insert("form".into(), "order_without_cost".into());
+                }
                 // Other documents show these on their serial numbers; an order has none.
                 for index in 0..form.inputs.len() {
                     let serials = list_key("inputs", index, "serials");
@@ -1193,7 +1199,8 @@ impl Controller {
         });
     }
 
-    /// Applies `change` to line `row`, which loses its errors.
+    /// Applies `change` to line `row`, which loses its errors. When the recipe is to fill the line
+    /// in but plans too little of it, the line says why it is empty.
     fn change_order_line(
         &self,
         row: i32,
@@ -1210,13 +1217,18 @@ impl Controller {
         else {
             return;
         };
-        {
+        let planned = {
             let inner = self.lock();
-            form.plan(inner.orders.recipe.as_ref());
+            let recipe = inner.orders.recipe.as_ref();
+            form.plan(recipe);
             change(&mut form, row, &line, &inner);
-        }
+            form.plan(recipe)
+        };
         line.product_error = "".into();
-        line.quantity_error = "".into();
+        line.quantity_error = planned
+            .get(&list_key("inputs", row, "quantity"))
+            .unwrap_or_default()
+            .into();
         line.unit_error = "".into();
         lines.set_row_data(row, line);
         self.show_order(&app, form, None);
@@ -1423,6 +1435,7 @@ mod tests {
     use crate::controller::tests::{GateStore, signed_in_app};
     use crate::paths::AppPaths;
     use crate::prefs::Prefs;
+    use crate::secrets::MemoryStore;
     use crate::ui_common::{on_ui_thread, wait_until};
     use crate::{Adjustments, Operations, Recipes};
 
@@ -1485,7 +1498,7 @@ mod tests {
             Arc::new(Bridge::new().unwrap()),
             AppPaths::at(dir.path()),
             Prefs::default(),
-            None,
+            Some(Arc::new(MemoryStore::new())),
         );
         let raw = ProductKind::RawMaterial;
         let products = vec![
@@ -1548,6 +1561,39 @@ mod tests {
             pick(&app, 0, FLOUR);
             cakes(&app, "20");
             assert_eq!(amount(&app, 0), is("5000", "g"));
+        });
+    }
+
+    #[test]
+    fn an_ingredient_picked_too_small_to_scale_says_why_it_is_empty() {
+        on_ui_thread(|| {
+            let (_dir, app, controller) = cake_form();
+            if let Some(recipe) = &mut controller.lock().orders.recipe {
+                recipe.yield_quantity = Quantity::from_milli(10_000);
+                recipe.lines[2].stock_quantity = Quantity::from_milli(1);
+            }
+            cakes(&app, "1");
+            let error = |row: usize| -> String {
+                let line = app.global::<Orders>().get_lines().row_data(row).unwrap();
+                line.quantity_error.into()
+            };
+            assert_eq!(error(2), "too_little");
+            pick(&app, 2, EGG);
+            assert_eq!(
+                (amount(&app, 2).0.as_str(), error(2)),
+                ("0.6", String::new())
+            );
+            pick(&app, 2, BUTTER);
+            assert_eq!(amount(&app, 2).0, "");
+            assert_eq!(error(2), "too_little");
+            assert_eq!(error(0), "");
+
+            let orders = app.global::<Orders>();
+            let mut line = orders.get_lines().row_data(2).unwrap();
+            line.quantity = "1".into();
+            orders.get_lines().set_row_data(2, line);
+            orders.invoke_line_edited(2);
+            assert_eq!(error(2), "");
         });
     }
 

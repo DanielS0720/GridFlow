@@ -332,7 +332,7 @@ component Section inherits HorizontalLayout {
 // The settings of the business: the form scrolls; "Save changes" stays in view.
 component GeneralSettings inherits VerticalLayout {
     in property <bool> busy;
-    // The local server is restarting with a new exchange-rate setting.
+    // The local server is restarting or the mode is changing.
     in property <bool> restarting;
     in property <bool> has-logo;
     in property <image> logo;
@@ -755,7 +755,7 @@ component GeneralSettings inherits VerticalLayout {
         spacing: Theme.spacing-s;
         vertical-stretch: 0;
         Text {
-            text: root.restarting ? @tr("Restarting the local server…") : Settings.status == "saved" ? @tr("The settings were saved.") : Settings.status == "unchanged" ? @tr("Nothing changed.") : Settings.status == "logo" ? @tr("The logo was updated.") : Settings.status == "token" ? @tr("The token was saved.") : Settings.status == "no_token" ? @tr("The token was removed.") : Settings.status == "closed" ? @tr("The periods were closed through {}.", Settings.closed-through) : "";
+            text: root.restarting ? @tr("One moment: GridFlow is applying the change…") : Settings.status == "saved" ? @tr("The settings were saved.") : Settings.status == "unchanged" ? @tr("Nothing changed.") : Settings.status == "logo" ? @tr("The logo was updated.") : Settings.status == "token" ? @tr("The token was saved.") : Settings.status == "no_token" ? @tr("The token was removed.") : Settings.status == "closed" ? @tr("The periods were closed through {}.", Settings.closed-through) : "";
             color: Theme.text-muted;
             vertical-alignment: center;
             overflow: elide;
@@ -796,7 +796,8 @@ component TabButton inherits Button {
 // sessions and the move to a server.
 export component SettingsScreen inherits VerticalLayout {
     in property <bool> busy;
-    // The local server is restarting (a new exchange-rate setting, or a move to a server).
+    // The local server is restarting (a new exchange-rate setting, a move to PostgreSQL) or the
+    // mode is changing.
     in property <bool> restarting;
     in property <bool> has-logo;
     in property <image> logo;

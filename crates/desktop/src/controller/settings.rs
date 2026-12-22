@@ -1335,8 +1335,8 @@ impl Controller {
     }
 
     /// Saves the Banxico token (local mode) and restarts the embedded API with it
-    /// ([`Controller::with_backend`]). The field is emptied at once, even when nothing is saved: the token stays on screen no
-    /// longer than needed.
+    /// ([`Controller::with_backend`]). The field is emptied at once, even when nothing is saved:
+    /// the token stays on screen no longer than needed.
     fn save_token(&self) {
         let Some(app) = self.window.upgrade() else {
             return;
@@ -1470,7 +1470,7 @@ impl Controller {
 
     /// The embedded API could not start again: the session cannot go on. The shell closes and
     /// the startup screen offers Retry (which starts the server again from the saved setting) or
-    /// another mode.
+    /// another mode. An app that uses a server elsewhere goes to the mode picker, which says why.
     pub(super) fn server_lost(&self) {
         let mode = {
             let mut inner = self.lock();
@@ -1483,12 +1483,13 @@ impl Controller {
             app.set_busy(false);
             self.clear_shell(app);
         });
-        if mode.is_some() {
+        if matches!(mode, Some(Mode::Local { .. })) {
             self.show(super::startup::StartupState::Unreachable {
                 message_code: "local_server".to_owned(),
             });
         } else {
             self.show_mode_picker();
+            self.show_mode_error("change_interrupted", "");
         }
     }
 
