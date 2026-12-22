@@ -295,9 +295,11 @@ Schema: table `idempotency_keys` (`key` primary key, `user_id`, `request_hash`, 
 
 A refused request records nothing, so its key stays free.
 
-- [ ] **Step 1: Write the failing tests** (`engines()`): `retry_returns_the_same_operation` (a 180 000 sale sent twice → the same id, one operation listed, stock taken once, the same warnings, the replay header on the second); `same_key_other_body_is_refused`; `same_key_other_user_is_refused`; `refused_request_leaves_the_key_free`; `simultaneous_retries_record_once` (8 parallel requests for the last unit in stock → all succeed with one id); `retried_cancellation_returns_the_cancellation`; `every_recording_route_documents_the_header` (walks the OpenAPI document); `without_a_key_nothing_changes`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test -p gridflow-api` passes.
-- [ ] **Step 5:** Commit `feat(api): idempotency keys when recording`.
+- [x] **Step 1: Write the failing tests** (`engines()`): `retry_returns_the_same_operation` (a 180 000 sale sent twice → the same id, one operation listed, stock taken once, the same warnings, the replay header on the second); `same_key_other_body_is_refused`; `same_key_other_user_is_refused`; `refused_request_leaves_the_key_free`; `simultaneous_retries_record_once` (8 parallel requests for the last unit in stock → all succeed with one id); `retried_cancellation_returns_the_cancellation`; `every_recording_route_documents_the_header` (walks the OpenAPI document); `without_a_key_nothing_changes`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test -p gridflow-api` passes.
+- [x] **Step 5:** Commit `feat(api): idempotency keys when recording`.
+
+**As built:** a disposal also answers with the depreciation it posted first, and no other stored data tells that apart from the depreciation of a period close, so `warnings_json` holds an object: `{"warnings": […]}`, plus `depreciation_ids` for a disposal. The disposal route uses `replay_disposal`, the twin of `replay`. The extractor `Recording<T>` (`extract.rs`) reads the header and the body; `recorded` (`routes/purchases.rs`) answers for every other route.
 
 ---
 

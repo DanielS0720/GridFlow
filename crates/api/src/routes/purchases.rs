@@ -1,17 +1,20 @@
 //! `/api/v1/purchases`: buying goods for stock.
 
+use std::sync::Arc;
+
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
+use gridflow_store::Store;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::AppState;
 use crate::auth::extract::Writer;
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::ApiJson;
-use crate::ops::Warning;
+use crate::extract::{IdempotencyHeader, Recording, Replayed};
 use crate::ops::purchase::{PurchaseRequest, purchase};
+use crate::ops::{Actor, Posted, Warning, replay};
 use crate::routes::operations::OperationDetailDto;
 
 /// A recorded operation and the warnings it raised.
@@ -20,6 +23,25 @@ pub struct PostedOperationResponse {
     pub operation: OperationDetailDto,
     /// Empty when there is nothing to point out.
     pub warnings: Vec<Warning>,
+}
+
+/// The answer of a route that records an operation.
+pub type RecordedResponse = (StatusCode, Replayed, Json<PostedOperationResponse>);
+
+/// Answers with the operation `result` recorded, or the one a retry had already recorded.
+pub(crate) async fn recorded(
+    store: &Arc<dyn Store>,
+    result: Result<Posted, ApiError>,
+) -> Result<RecordedResponse, ApiError> {
+    let ((detail, warnings), replayed) = replay(store, result).await?;
+    Ok((
+        StatusCode::CREATED,
+        Replayed(replayed),
+        Json(PostedOperationResponse {
+            operation: detail.into(),
+            warnings,
+        }),
+    ))
 }
 
 /// Records a purchase of goods for stock. Owners and bookkeepers only.
@@ -36,6 +58,7 @@ pub struct PostedOperationResponse {
     path = "/purchases",
     tag = "purchases",
     security(("bearer" = [])),
+    params(IdempotencyHeader),
     request_body = PurchaseRequest,
     responses(
         (status = 201, description = "The purchase was recorded", body = PostedOperationResponse),
@@ -49,14 +72,12 @@ pub struct PostedOperationResponse {
 pub async fn create_purchase(
     State(state): State<AppState>,
     Writer(user): Writer,
-    ApiJson(request): ApiJson<PurchaseRequest>,
-) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let (detail, warnings) = purchase(&state.store, user.user.id, request).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(PostedOperationResponse {
-            operation: detail.into(),
-            warnings,
-        }),
-    ))
+    Recording { key, request }: Recording<PurchaseRequest>,
+) -> Result<RecordedResponse, ApiError> {
+    let actor = Actor {
+        user_id: user.user.id,
+        key,
+    };
+    let result = purchase(&state.store, actor, request).await;
+    recorded(&state.store, result).await
 }

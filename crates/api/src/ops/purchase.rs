@@ -19,7 +19,7 @@ use crate::ops::document::{
 };
 use crate::ops::settlement::write_settlement;
 use crate::ops::stock::{add_stock, check_free, read_units};
-use crate::ops::{LineMoney, PaymentTerms, Posted, PostingContext, Warning, referenced};
+use crate::ops::{Actor, LineMoney, PaymentTerms, Posted, PostingContext, Warning, referenced};
 
 /// A purchase of goods for stock.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -97,7 +97,7 @@ fn above_threshold(subtotal_base: i64, quantity: Quantity, threshold: i64) -> bo
 /// layers, serial items, the payable and, for cash, its payment → commit.
 pub async fn purchase(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     request: PurchaseRequest,
 ) -> Result<Posted, ApiError> {
     let inputs: Vec<LineInput<'_>> = request.lines.iter().map(LineInput::from).collect();
@@ -110,7 +110,7 @@ pub async fn purchase(
     )?;
     let currency = parse_currency(&request.currency)?;
 
-    let mut ctx = PostingContext::begin(store, user_id).await?;
+    let mut ctx = PostingContext::begin(store, actor).await?;
     ctx.check_date(request.date)?;
     let rate = ctx.doc_currency(currency, request.rate.as_deref())?;
     check_contact(&mut ctx, request.contact_id).await?;

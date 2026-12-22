@@ -26,7 +26,7 @@ use crate::ops::document::{
     plan_full_settlement,
 };
 use crate::ops::settlement::write_settlement;
-use crate::ops::{PaymentTerms, Posted, PostingContext, Warning, referenced};
+use crate::ops::{Actor, PaymentTerms, Posted, PostingContext, Warning, referenced};
 use crate::validate;
 
 /// The highest annual depreciation rate: 100 % a year.
@@ -125,7 +125,7 @@ pub(crate) fn annual_rate(
 /// and pending input VAT with the tax, and credits Accounts payable with the total.
 pub async fn asset_purchase(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     request: AssetPurchaseRequest,
 ) -> Result<Posted, ApiError> {
     let memo = check_header(
@@ -145,7 +145,7 @@ pub async fn asset_purchase(
     }
     let currency = parse_currency(&request.currency)?;
 
-    let mut ctx = PostingContext::begin(store, user_id).await?;
+    let mut ctx = PostingContext::begin(store, actor).await?;
     ctx.check_date(request.date)?;
     let rate = ctx.doc_currency(currency, request.rate.as_deref())?;
     check_contact(&mut ctx, request.contact_id).await?;
@@ -390,7 +390,7 @@ pub struct Disposal {
 /// value is a loss.
 pub async fn dispose(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     asset_id: Uuid,
     request: DisposalRequest,
 ) -> Result<Disposal, ApiError> {
@@ -403,7 +403,7 @@ pub async fn dispose(
         return invalid("proceeds.subtotal must not be negative");
     }
 
-    let mut ctx = PostingContext::begin(store, user_id).await?;
+    let mut ctx = PostingContext::begin(store, actor).await?;
     ctx.check_date(request.date)?;
     let found = ctx.tx.fixed_asset(asset_id).await?;
     let purchase = ctx.tx.lock_operation(found.operation_id).await?;
@@ -546,10 +546,11 @@ pub async fn dispose(
             Some(op.id),
         )
         .await?;
-    let depreciation_ids = depreciation
+    let depreciation_ids: Vec<Uuid> = depreciation
         .iter()
         .map(|detail| detail.operation.id)
         .collect();
+    ctx.depreciation_ids.clone_from(&depreciation_ids);
     let (detail, warnings) = ctx.finish(op.id).await?;
     Ok(Disposal {
         detail,

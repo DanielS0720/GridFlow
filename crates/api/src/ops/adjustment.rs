@@ -18,7 +18,7 @@ use crate::ops::document::{
     check_active, check_memo_and_lines, check_serials, distinct_serials, invalid,
 };
 use crate::ops::stock::{StockOut, add_stock, check_free, moves_stock, read_units};
-use crate::ops::{PostingContext, checked_sum, referenced};
+use crate::ops::{Actor, PostingContext, checked_sum, referenced};
 
 /// Why stock changes. The request-side mirror of [`gridflow_store::AdjustmentKind`], which the
 /// lines record; this one only adds the OpenAPI schema.
@@ -173,12 +173,12 @@ fn check_product(index: usize, product: &Product, line: &CheckedLine) -> Result<
 /// is a `422`: an entry needs at least two lines.
 pub async fn adjust(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     request: AdjustmentRequest,
 ) -> Result<OperationDetail, ApiError> {
     let (memo, lines) = check_request(&request)?;
 
-    let mut ctx = PostingContext::begin(store, user_id).await?;
+    let mut ctx = PostingContext::begin(store, actor).await?;
     ctx.check_date(request.date)?;
     let ids: Vec<Uuid> = lines.iter().map(|line| line.product_id).collect();
     let products: HashMap<Uuid, Product> =

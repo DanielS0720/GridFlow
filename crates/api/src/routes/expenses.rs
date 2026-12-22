@@ -1,15 +1,14 @@
 //! `/api/v1/expenses`: costs, fees and taxes.
 
-use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
 
 use crate::AppState;
 use crate::auth::extract::Writer;
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::ApiJson;
+use crate::extract::{IdempotencyHeader, Recording};
+use crate::ops::Actor;
 use crate::ops::expense::{ExpenseRequest, expense};
-use crate::routes::purchases::PostedOperationResponse;
+use crate::routes::purchases::{PostedOperationResponse, RecordedResponse, recorded};
 
 /// Records an expense. Owners and bookkeepers only.
 ///
@@ -26,6 +25,7 @@ use crate::routes::purchases::PostedOperationResponse;
     path = "/expenses",
     tag = "expenses",
     security(("bearer" = [])),
+    params(IdempotencyHeader),
     request_body = ExpenseRequest,
     responses(
         (status = 201, description = "The expense was recorded", body = PostedOperationResponse),
@@ -39,14 +39,12 @@ use crate::routes::purchases::PostedOperationResponse;
 pub async fn create_expense(
     State(state): State<AppState>,
     Writer(user): Writer,
-    ApiJson(request): ApiJson<ExpenseRequest>,
-) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let (detail, warnings) = expense(&state.store, user.user.id, request).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(PostedOperationResponse {
-            operation: detail.into(),
-            warnings,
-        }),
-    ))
+    Recording { key, request }: Recording<ExpenseRequest>,
+) -> Result<RecordedResponse, ApiError> {
+    let actor = Actor {
+        user_id: user.user.id,
+        key,
+    };
+    let result = expense(&state.store, actor, request).await;
+    recorded(&state.store, result).await
 }

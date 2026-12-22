@@ -35,7 +35,7 @@ use crate::ops::asset::annual_rate;
 use crate::ops::document::{check_active, check_serials, invalid, parse_currency};
 use crate::ops::money::base_value;
 use crate::ops::stock::{check_free, read_units};
-use crate::ops::{Posted, PostingContext, checked_sum, referenced};
+use crate::ops::{Actor, Posted, PostingContext, checked_sum, referenced};
 use crate::validate;
 
 /// The most entries each list of an opening may hold.
@@ -392,12 +392,12 @@ fn base_line(op_id: Uuid, line_no: usize, description: String, value: i64) -> Op
 /// numbered from 0) followed by one per asset.
 pub async fn opening(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     request: OpeningRequest,
 ) -> Result<Posted, ApiError> {
     let (memo, stock, names) = check_request(&request)?;
 
-    let mut ctx = PostingContext::begin_locked(store, user_id).await?;
+    let mut ctx = PostingContext::begin_locked(store, actor).await?;
     if ctx.opening_date().is_some() {
         return Err(ApiError::OpeningExists("an opening balance already exists"));
     }

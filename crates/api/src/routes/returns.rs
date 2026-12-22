@@ -1,18 +1,17 @@
 //! `/api/v1/customer-returns` and `/api/v1/supplier-returns`: goods coming back from a sale or
 //! going back from a purchase.
 
-use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
 
 use crate::AppState;
 use crate::auth::extract::Writer;
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::ApiJson;
+use crate::extract::{IdempotencyHeader, Recording};
+use crate::ops::Actor;
 use crate::ops::returns::{
     CustomerReturnRequest, SupplierReturnRequest, customer_return, supplier_return,
 };
-use crate::routes::purchases::PostedOperationResponse;
+use crate::routes::purchases::{PostedOperationResponse, RecordedResponse, recorded};
 
 /// Records goods a customer returns from a sale. Owners and bookkeepers only.
 ///
@@ -33,6 +32,7 @@ use crate::routes::purchases::PostedOperationResponse;
     path = "/customer-returns",
     tag = "customer-returns",
     security(("bearer" = [])),
+    params(IdempotencyHeader),
     request_body = CustomerReturnRequest,
     responses(
         (status = 201, description = "The return was recorded", body = PostedOperationResponse),
@@ -46,16 +46,14 @@ use crate::routes::purchases::PostedOperationResponse;
 pub async fn create_customer_return(
     State(state): State<AppState>,
     Writer(user): Writer,
-    ApiJson(request): ApiJson<CustomerReturnRequest>,
-) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let (detail, warnings) = customer_return(&state.store, user.user.id, request).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(PostedOperationResponse {
-            operation: detail.into(),
-            warnings,
-        }),
-    ))
+    Recording { key, request }: Recording<CustomerReturnRequest>,
+) -> Result<RecordedResponse, ApiError> {
+    let actor = Actor {
+        user_id: user.user.id,
+        key,
+    };
+    let result = customer_return(&state.store, actor, request).await;
+    recorded(&state.store, result).await
 }
 
 /// Records goods sent back to the supplier of a purchase. Owners and bookkeepers only.
@@ -78,6 +76,7 @@ pub async fn create_customer_return(
     path = "/supplier-returns",
     tag = "supplier-returns",
     security(("bearer" = [])),
+    params(IdempotencyHeader),
     request_body = SupplierReturnRequest,
     responses(
         (status = 201, description = "The return was recorded", body = PostedOperationResponse),
@@ -91,14 +90,12 @@ pub async fn create_customer_return(
 pub async fn create_supplier_return(
     State(state): State<AppState>,
     Writer(user): Writer,
-    ApiJson(request): ApiJson<SupplierReturnRequest>,
-) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let (detail, warnings) = supplier_return(&state.store, user.user.id, request).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(PostedOperationResponse {
-            operation: detail.into(),
-            warnings,
-        }),
-    ))
+    Recording { key, request }: Recording<SupplierReturnRequest>,
+) -> Result<RecordedResponse, ApiError> {
+    let actor = Actor {
+        user_id: user.user.id,
+        key,
+    };
+    let result = supplier_return(&state.store, actor, request).await;
+    recorded(&state.store, result).await
 }

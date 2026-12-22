@@ -892,7 +892,8 @@ pub struct IdempotencyRecord {
     /// The SHA-256 of the request, to tell a retry from another request with the same key.
     pub request_hash: [u8; 32],
     pub operation_id: Uuid,
-    /// The warnings the operation was answered with, as JSON. The store does not read it.
+    /// The warnings the operation was answered with, and the ids of the depreciation a disposal
+    /// posted first, as JSON. The store does not read it.
     pub warnings_json: String,
 }
 

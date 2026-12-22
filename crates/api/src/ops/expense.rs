@@ -16,7 +16,7 @@ use crate::ops::document::{
     plan_full_settlement,
 };
 use crate::ops::settlement::write_settlement;
-use crate::ops::{LineMoney, PaymentTerms, Posted, PostingContext, referenced};
+use crate::ops::{Actor, LineMoney, PaymentTerms, Posted, PostingContext, referenced};
 use crate::validate;
 
 /// An expense: what the business spent on services, taxes, fees and the like.
@@ -111,13 +111,13 @@ fn check_category(category: &Category) -> Result<(), ApiError> {
 /// record → the payable and, for cash, its payment → commit.
 pub async fn expense(
     store: &Arc<dyn Store>,
-    user_id: Uuid,
+    actor: Actor,
     request: ExpenseRequest,
 ) -> Result<Posted, ApiError> {
     let (memo, lines) = check_request(&request)?;
     let currency = parse_currency(&request.currency)?;
 
-    let mut ctx = PostingContext::begin(store, user_id).await?;
+    let mut ctx = PostingContext::begin(store, actor).await?;
     ctx.check_date(request.date)?;
     let rate = ctx.doc_currency(currency, request.rate.as_deref())?;
     check_contact(&mut ctx, request.contact_id).await?;

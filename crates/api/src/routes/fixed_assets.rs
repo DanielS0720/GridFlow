@@ -13,11 +13,11 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::auth::extract::{AuthUser, Writer};
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::{ApiJson, ApiPath};
-use crate::ops::Warning;
+use crate::extract::{ApiPath, IdempotencyHeader, Recording, Replayed};
 use crate::ops::asset::{AssetPurchaseRequest, DisposalRequest, asset_purchase, dispose};
+use crate::ops::{Actor, Warning, replay_disposal};
 use crate::routes::operations::OperationDetailDto;
-use crate::routes::purchases::PostedOperationResponse;
+use crate::routes::purchases::{PostedOperationResponse, RecordedResponse, recorded};
 
 /// A fixed asset with its cost, accumulated depreciation and book value, all in minor units of
 /// the base currency.
@@ -122,6 +122,7 @@ pub async fn list_fixed_assets(
     path = "/fixed-assets",
     tag = "fixed-assets",
     security(("bearer" = [])),
+    params(IdempotencyHeader),
     request_body = AssetPurchaseRequest,
     responses(
         (status = 201, description = "The asset purchase was recorded", body = PostedOperationResponse),
@@ -135,16 +136,14 @@ pub async fn list_fixed_assets(
 pub async fn create_fixed_asset(
     State(state): State<AppState>,
     Writer(user): Writer,
-    ApiJson(request): ApiJson<AssetPurchaseRequest>,
-) -> Result<(StatusCode, Json<PostedOperationResponse>), ApiError> {
-    let (detail, warnings) = asset_purchase(&state.store, user.user.id, request).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(PostedOperationResponse {
-            operation: detail.into(),
-            warnings,
-        }),
-    ))
+    Recording { key, request }: Recording<AssetPurchaseRequest>,
+) -> Result<RecordedResponse, ApiError> {
+    let actor = Actor {
+        user_id: user.user.id,
+        key,
+    };
+    let result = asset_purchase(&state.store, actor, request).await;
+    recorded(&state.store, result).await
 }
 
 /// Disposes of a fixed asset: a sale with `proceeds`, or a write-off without. Owners and
@@ -162,7 +161,7 @@ pub async fn create_fixed_asset(
     path = "/fixed-assets/{id}/disposal",
     tag = "fixed-assets",
     security(("bearer" = [])),
-    params(("id" = Uuid, Path, description = "The id of the fixed asset")),
+    params(("id" = Uuid, Path, description = "The id of the fixed asset"), IdempotencyHeader),
     request_body = DisposalRequest,
     responses(
         (status = 201, description = "The disposal was recorded", body = DisposalResponse),
@@ -178,11 +177,17 @@ pub async fn dispose_fixed_asset(
     State(state): State<AppState>,
     Writer(user): Writer,
     ApiPath(id): ApiPath<Uuid>,
-    ApiJson(request): ApiJson<DisposalRequest>,
-) -> Result<(StatusCode, Json<DisposalResponse>), ApiError> {
-    let disposal = dispose(&state.store, user.user.id, id, request).await?;
+    Recording { key, request }: Recording<DisposalRequest>,
+) -> Result<(StatusCode, Replayed, Json<DisposalResponse>), ApiError> {
+    let actor = Actor {
+        user_id: user.user.id,
+        key,
+    };
+    let result = dispose(&state.store, actor, id, request).await;
+    let (disposal, replayed) = replay_disposal(&state.store, result).await?;
     Ok((
         StatusCode::CREATED,
+        Replayed(replayed),
         Json(DisposalResponse {
             operation: disposal.detail.into(),
             depreciation_operation_ids: disposal.depreciation_ids,
