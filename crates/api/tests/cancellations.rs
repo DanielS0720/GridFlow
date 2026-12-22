@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use chrono::NaiveDate;
 use common::{
-    TestApp, account, assert_error, category_id, created, engines, get, net, operation_id, post,
-    product, stock, vat16,
+    TestApp, account, assert_error, assert_reverses, cancel, cancelled, category_id, created,
+    engines, get, net, operation_id, post, product, status_of, stock, vat16,
 };
 use gridflow_core::{AccountRef, Quantity, SystemAccount};
 use serde_json::{Value, json};
@@ -63,49 +63,6 @@ async fn reduce(
 
 fn path(operation: &Value) -> String {
     format!("/operations/{}/cancel", operation["id"].as_str().unwrap())
-}
-
-async fn cancel(app: &TestApp, token: &str, operation: &Value, date: &str) -> (u16, Value) {
-    post(app, &path(operation), token, &json!({ "date": date })).await
-}
-
-async fn cancelled(app: &TestApp, token: &str, operation: &Value) -> Value {
-    let (status, mut body) = cancel(app, token, operation, "2027-03-01").await;
-    assert_eq!(status, 201, "{}: {body}", app.engine);
-    assert_eq!(body["warnings"], json!([]));
-    let cancellation = body["operation"].take();
-    assert_eq!(cancellation["kind"], "cancellation");
-    assert_eq!(cancellation["cancels_id"], operation["id"]);
-    assert_eq!(cancellation["related_id"], Value::Null);
-    assert_eq!(cancellation["status"], "active");
-    assert_eq!(cancellation["lines"], json!([]));
-    assert_eq!(cancellation["settlements"], json!([]));
-    assert_reverses(operation, &cancellation);
-    assert_eq!(status_of(app, token, operation).await, "cancelled");
-    cancellation
-}
-
-fn assert_reverses(original: &Value, cancellation: &Value) {
-    let entry = &cancellation["entry"];
-    assert_eq!(entry["reverses"], original["entry"]["id"]);
-    assert_eq!(entry["date"], cancellation["date"]);
-    let before = original["entry"]["lines"].as_array().unwrap();
-    let after = entry["lines"].as_array().unwrap();
-    assert_eq!(before.len(), after.len());
-    for (x, y) in before.iter().zip(after) {
-        assert_eq!(x["account"], y["account"]);
-        assert_eq!(x["money_account_id"], y["money_account_id"]);
-        assert_eq!(x["category_id"], y["category_id"]);
-        assert_eq!(x["debit"], y["credit"]);
-        assert_eq!(x["credit"], y["debit"]);
-    }
-}
-
-async fn status_of(app: &TestApp, token: &str, operation: &Value) -> String {
-    let id = operation["id"].as_str().unwrap();
-    let (status, body) = get(app, &format!("/operations/{id}"), token).await;
-    assert_eq!(status, 200, "{}: {body}", app.engine);
-    body["operation"]["status"].as_str().unwrap().to_owned()
 }
 
 async fn layers(app: &TestApp, operation: &Value) -> Vec<LayerView> {
@@ -273,7 +230,7 @@ async fn cancel_credit_purchase_restores_nothing_left() {
         )
         .await;
 
-        let cancellation = cancelled(&app, &token, &bought).await;
+        let cancellation = cancelled(&app, &token, &bought, "2027-03-01").await;
         assert_eq!(cancellation["date"], "2027-01-10", "{}", app.engine);
         assert_eq!(cancellation["currency"], "MXN");
         assert_eq!(cancellation["movements"], json!([]));
@@ -344,7 +301,7 @@ async fn cancel_sale_then_purchase_works() {
         )
         .await;
 
-        let cancellation = cancelled(&app, &token, &sold).await;
+        let cancellation = cancelled(&app, &token, &sold, "2027-03-01").await;
         assert_eq!(cancellation["date"], "2027-01-12", "{}", app.engine);
         assert_eq!(net(&cancellation, "revenue"), 100_000);
         assert_eq!(net(&cancellation, "vat_output_pending"), 16_000);
@@ -361,7 +318,7 @@ async fn cancel_sale_then_purchase_works() {
             (0, 0, 0, false)
         );
 
-        cancelled(&app, &token, &bought).await;
+        cancelled(&app, &token, &bought, "2027-03-01").await;
         assert_eq!(stock(&app, &token, &cable).await, ("0".to_owned(), 0));
         assert_eq!(
             layers(&app, &bought).await,
@@ -411,7 +368,7 @@ async fn cancel_collection_reopens_invoice() {
         let token = app.owner_token().await;
         let (sold, collection, dollars) = usd_sale_with_collection(&app, &token).await;
 
-        let cancellation = cancelled(&app, &token, &collection).await;
+        let cancellation = cancelled(&app, &token, &collection, "2027-03-01").await;
         assert_eq!(cancellation["date"], "2027-01-20", "{}", app.engine);
         assert_eq!(cancellation["currency"], "USD");
         assert_eq!(cancellation["rate"], "18.000000");
@@ -430,7 +387,7 @@ async fn cancel_collection_reopens_invoice() {
         );
         assert_eq!(balance(&app, &token, &dollars).await, (0, 0));
 
-        cancelled(&app, &token, &sold).await;
+        cancelled(&app, &token, &sold, "2027-03-01").await;
         assert_eq!(
             owed(&app, &token, "receivable", &sold).await,
             (0, 0, 0, false)
@@ -496,7 +453,7 @@ async fn cancel_twice_rejected() {
             json!([line(&cable, "1", 40_000, json!("exempt"))]),
         )
         .await;
-        let cancellation = cancelled(&app, &token, &bought).await;
+        let cancellation = cancelled(&app, &token, &bought, "2027-03-01").await;
 
         refused(
             &app,
@@ -581,7 +538,7 @@ async fn cancel_cash_expense() {
         let expense = created(&app, "/expenses", &token, "operation", &body).await;
         assert_eq!(balance(&app, &token, &pesos).await, (-11_600, -11_600));
 
-        let cancellation = cancelled(&app, &token, &expense).await;
+        let cancellation = cancelled(&app, &token, &expense, "2027-03-01").await;
         assert_eq!(net(&cancellation, "operating_expenses"), -10_000);
         assert_eq!(net(&cancellation, "money"), 11_600);
         assert_eq!(
@@ -611,7 +568,7 @@ async fn cancel_usd_to_mxn_transfer() {
         });
         let transfer = created(&app, "/transfers", &token, "operation", &body).await;
 
-        let cancellation = cancelled(&app, &token, &transfer).await;
+        let cancellation = cancelled(&app, &token, &transfer, "2027-03-01").await;
         assert_eq!(cancellation["date"], "2027-03-01", "{}", app.engine);
         let mut expected = vec![
             (dollars.clone(), 100_000, 1_750_000),
@@ -632,7 +589,7 @@ async fn cancel_owner_contribution() {
         let body = json!({ "date": "2027-03-02", "money_account_id": pesos, "amount": 50_000 });
         let contribution = created(&app, "/owner-contributions", &token, "operation", &body).await;
 
-        let cancellation = cancelled(&app, &token, &contribution).await;
+        let cancellation = cancelled(&app, &token, &contribution, "2027-03-01").await;
         assert_eq!(net(&cancellation, "owner_equity"), 50_000, "{}", app.engine);
         assert_eq!(net(&cancellation, "money"), -50_000);
         assert_eq!(
@@ -662,7 +619,7 @@ async fn cancel_adjustments_in_and_out() {
         )
         .await;
         assert_eq!(stock(&app, &token, &cable).await, ("3".to_owned(), 7_500));
-        let cancellation = cancelled(&app, &token, &out).await;
+        let cancellation = cancelled(&app, &token, &out, "2027-03-01").await;
         assert_eq!(net(&cancellation, "shrinkage"), -2_500, "{}", app.engine);
         assert_eq!(net(&cancellation, "inventory"), 2_500);
         assert_eq!(stock(&app, &token, &cable).await, ("4".to_owned(), 10_000));
@@ -674,7 +631,7 @@ async fn cancel_adjustments_in_and_out() {
         let wire = product(&app, &token, "Wire", false).await;
         let surplus = json!([{ "product_id": wire, "kind": "count", "direction": "in", "quantity": "3", "value_base": 4_500 }]);
         let found = adjust(&app, &token, surplus.clone()).await;
-        let cancellation = cancelled(&app, &token, &found).await;
+        let cancellation = cancelled(&app, &token, &found, "2027-03-01").await;
         assert_eq!(net(&cancellation, "inventory"), -4_500);
         assert_eq!(net(&cancellation, "other_income"), 4_500);
         assert_eq!(
@@ -720,7 +677,7 @@ async fn cancel_serial_adjustments() {
                 unit("SN2", 30_000, "in_stock")
             ]
         );
-        cancelled(&app, &token, &out).await;
+        cancelled(&app, &token, &out, "2027-03-01").await;
         assert_eq!(
             serials(&app, &token, &phone).await,
             vec![
@@ -737,7 +694,7 @@ async fn cancel_serial_adjustments() {
             json!([{ "product_id": phone, "kind": "count", "direction": "in", "quantity": "1", "value_base": 20_000, "serials": ["SN3"] }]),
         )
         .await;
-        cancelled(&app, &token, &found).await;
+        cancelled(&app, &token, &found, "2027-03-01").await;
         assert_eq!(
             serials(&app, &token, &phone).await,
             vec![
@@ -786,7 +743,7 @@ async fn cancel_customer_return() {
         assert_eq!(stock(&app, &token, &cable).await, ("2".to_owned(), 80_000));
         refused(&app, &token, &sold, "2027-03-01", "has_dependents", &[]).await;
 
-        let cancellation = cancelled(&app, &token, &back).await;
+        let cancellation = cancelled(&app, &token, &back, "2027-03-01").await;
         assert_eq!(net(&cancellation, "revenue"), -100_000, "{}", app.engine);
         assert_eq!(net(&cancellation, "inventory"), -40_000);
         assert_eq!(net(&cancellation, "cost_of_sales"), 40_000);
@@ -825,7 +782,7 @@ async fn a_cancelled_purchase_frees_its_serials() {
             json!([serial_line(&phone, 30_000, &["SN1", "SN2"])]),
         )
         .await;
-        cancelled(&app, &token, &first).await;
+        cancelled(&app, &token, &first, "2027-03-01").await;
         purchase(
             &app,
             &token,
@@ -917,7 +874,7 @@ async fn cancel_serial_customer_return() {
             lines.clone(),
         )
         .await;
-        cancelled(&app, &token, &back).await;
+        cancelled(&app, &token, &back, "2027-03-01").await;
         assert_eq!(
             serials(&app, &token, &phone).await,
             vec![unit("SN1", 30_000, "sold"), unit("SN2", 30_000, "in_stock")],
@@ -976,7 +933,7 @@ async fn cancel_supplier_return() {
             (92_800, 92_800, 12_800, true)
         );
 
-        let cancellation = cancelled(&app, &token, &back).await;
+        let cancellation = cancelled(&app, &token, &back, "2027-03-01").await;
         assert_eq!(net(&cancellation, "inventory"), 40_000, "{}", app.engine);
         assert_eq!(net(&cancellation, "accounts_payable"), -46_400);
         assert_eq!(
@@ -987,7 +944,7 @@ async fn cancel_supplier_return() {
             owed(&app, &token, "payable", &bought).await,
             (139_200, 139_200, 19_200, true)
         );
-        cancelled(&app, &token, &bought).await;
+        cancelled(&app, &token, &bought, "2027-03-01").await;
         assert_eq!(stock(&app, &token, &cable).await, ("0".to_owned(), 0));
 
         let phone = product(&app, &token, "Phone", true).await;
@@ -1012,7 +969,7 @@ async fn cancel_supplier_return() {
             serials(&app, &token, &phone).await[0],
             unit("SN1", 30_000, "returned")
         );
-        cancelled(&app, &token, &back).await;
+        cancelled(&app, &token, &back, "2027-03-01").await;
         assert_eq!(
             serials(&app, &token, &phone).await,
             vec![
@@ -1063,8 +1020,8 @@ async fn cancel_supplier_return_when_serial_reused() {
         refused(&app, &token, &back, "2027-03-01", "serial_taken", &[&phone]).await;
         assert_eq!(status_of(&app, &token, &back).await, "active");
 
-        cancelled(&app, &token, &again).await;
-        cancelled(&app, &token, &back).await;
+        cancelled(&app, &token, &again, "2027-03-01").await;
+        cancelled(&app, &token, &back, "2027-03-01").await;
         assert_eq!(
             serials(&app, &token, &phone).await,
             vec![
@@ -1112,8 +1069,8 @@ async fn cancel_write_off_when_serial_reused() {
 
         refused(&app, &token, &out, "2027-03-01", "serial_taken", &[&phone]).await;
 
-        cancelled(&app, &token, &again).await;
-        cancelled(&app, &token, &out).await;
+        cancelled(&app, &token, &again, "2027-03-01").await;
+        cancelled(&app, &token, &out, "2027-03-01").await;
         assert_eq!(
             serials(&app, &token, &phone).await,
             vec![
@@ -1175,7 +1132,7 @@ async fn an_older_unit_brought_back_is_the_live_one() {
             ]
         );
 
-        cancelled(&app, &token, &first_back).await;
+        cancelled(&app, &token, &first_back, "2027-03-01").await;
         assert_eq!(
             serials(&app, &token, &phone).await,
             vec![
@@ -1243,14 +1200,14 @@ async fn cancel_sale_discount() {
             (208_800, 208_800, 28_800, true)
         );
 
-        let cancellation = cancelled(&app, &token, &discount).await;
+        let cancellation = cancelled(&app, &token, &discount, "2027-03-01").await;
         assert_eq!(net(&cancellation, "revenue"), -20_000, "{}", app.engine);
         assert_eq!(net(&cancellation, "accounts_receivable"), 23_200);
         assert_eq!(
             owed(&app, &token, "receivable", &sold).await,
             (232_000, 232_000, 32_000, true)
         );
-        cancelled(&app, &token, &sold).await;
+        cancelled(&app, &token, &sold, "2027-03-01").await;
         assert_eq!(stock(&app, &token, &cable).await, ("3".to_owned(), 120_000));
     }
 }
@@ -1282,7 +1239,7 @@ async fn cancel_purchase_discount_that_repriced_a_layer() {
             vec![layer("2", 90_000, "2", 90_000, true)]
         );
 
-        let cancellation = cancelled(&app, &token, &discount).await;
+        let cancellation = cancelled(&app, &token, &discount, "2027-03-01").await;
         assert_eq!(net(&cancellation, "inventory"), 10_000, "{}", app.engine);
         assert_eq!(net(&cancellation, "accounts_payable"), -10_000);
         assert_eq!(
@@ -1340,7 +1297,7 @@ async fn cancel_purchase_discount_that_repriced_serial_units() {
         let repriced = serials(&app, &token, &phone).await;
         assert_eq!(repriced[0].1 + repriced[1].1, 49_999, "{}", app.engine);
 
-        cancelled(&app, &token, &discount).await;
+        cancelled(&app, &token, &discount, "2027-03-01").await;
         assert_eq!(
             serials(&app, &token, &phone).await,
             vec![

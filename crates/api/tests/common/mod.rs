@@ -516,6 +516,53 @@ pub fn operation_id(operation: &Value) -> Uuid {
     Uuid::parse_str(operation["id"].as_str().unwrap()).unwrap()
 }
 
+pub async fn status_of(app: &TestApp, token: &str, operation: &Value) -> String {
+    let id = operation["id"].as_str().unwrap();
+    let (status, body) = get(app, &format!("/operations/{id}"), token).await;
+    assert_eq!(status, 200, "{}: {body}", app.engine);
+    body["operation"]["status"].as_str().unwrap().to_owned()
+}
+
+pub async fn cancel(app: &TestApp, token: &str, operation: &Value, date: &str) -> (u16, Value) {
+    let id = operation["id"].as_str().unwrap();
+    let path = format!("/operations/{id}/cancel");
+    post(app, &path, token, &json!({ "date": date })).await
+}
+
+pub async fn cancelled(app: &TestApp, token: &str, operation: &Value, date: &str) -> Value {
+    let (status, mut body) = cancel(app, token, operation, date).await;
+    assert_eq!(status, 201, "{}: {body}", app.engine);
+    assert_eq!(body["warnings"], json!([]));
+    let cancellation = body["operation"].take();
+    assert_eq!(cancellation["kind"], "cancellation");
+    assert_eq!(cancellation["cancels_id"], operation["id"]);
+    assert_eq!(cancellation["related_id"], Value::Null);
+    assert_eq!(cancellation["status"], "active");
+    assert_eq!(cancellation["lines"], json!([]));
+    assert_eq!(cancellation["settlements"], json!([]));
+    assert_reverses(operation, &cancellation);
+    assert_eq!(status_of(app, token, operation).await, "cancelled");
+    cancellation
+}
+
+pub fn assert_reverses(original: &Value, cancellation: &Value) {
+    let entry = &cancellation["entry"];
+    assert_eq!(entry["reverses"], original["entry"]["id"]);
+    assert_eq!(entry["date"], cancellation["date"]);
+    let before = original["entry"]["lines"].as_array().unwrap();
+    let after = entry["lines"].as_array().unwrap();
+    assert_eq!(before.len(), after.len());
+    for (x, y) in before.iter().zip(after) {
+        assert_eq!(x["account"], y["account"]);
+        assert_eq!(x["money_account_id"], y["money_account_id"]);
+        assert_eq!(x["category_id"], y["category_id"]);
+        assert_eq!(x["debit"], y["credit"]);
+        assert_eq!(x["credit"], y["debit"]);
+    }
+    let sum = |side: &str| -> i64 { after.iter().map(|line| line[side].as_i64().unwrap()).sum() };
+    assert_eq!(sum("debit"), sum("credit"));
+}
+
 pub async fn consumptions(app: &TestApp, operation: &Value) -> Vec<(i32, String, i64)> {
     let mut tx = app.store().begin().await.unwrap();
     tx.consumptions_for_operation(operation_id(operation))
