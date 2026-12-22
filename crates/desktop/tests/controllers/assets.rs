@@ -15,8 +15,8 @@ use gridflow_desktop::controller::catalogs::{
     create_product,
 };
 use gridflow_desktop::controller::documents::{
-    DocumentForm, DocumentKind, LineForm, PaymentForm, PostError, PostedDocument, TaxChoice,
-    post_document,
+    DocumentForm, DocumentKind, DraftKey, LineForm, PaymentForm, PostError, PostedDocument,
+    TaxChoice, post_document,
 };
 use gridflow_desktop::controller::startup::{Backend, FormErrors, SetupForm, connect, setup};
 use gridflow_desktop::help::HelpTopic;
@@ -99,20 +99,28 @@ impl Books {
             }],
         };
         let products = self.products().await;
-        post_document(&self.client, &form, mxn(), &products, &[])
+        post_document(&self.client, DraftKey::new(), &form, mxn(), &products, &[])
             .await
             .unwrap();
     }
 
     async fn adjust(&self, form: &AdjustmentForm) -> Result<PostedAdjustment, PostError> {
         let products = self.products().await;
-        post_adjustment(&self.client, form, mxn(), &products).await
+        post_adjustment(&self.client, DraftKey::new(), form, mxn(), &products).await
     }
 
     async fn open(&self, form: &OpeningForm) -> Result<PostedDocument, PostError> {
         let accounts = self.accounts().await;
         let products = self.products().await;
-        post_opening(&self.client, form, mxn(), &accounts, &products).await
+        post_opening(
+            &self.client,
+            DraftKey::new(),
+            form,
+            mxn(),
+            &accounts,
+            &products,
+        )
+        .await
     }
 }
 
@@ -285,7 +293,7 @@ async fn asset_with_suggested_rate() {
     assert_eq!(suggested_rate(AssetCategory::Furniture), "10");
 
     let laptop = asset("Laptop", AssetCategory::Computer, "20,000.00");
-    let posted = post_asset(&books.client, &laptop, mxn(), &[])
+    let posted = post_asset(&books.client, DraftKey::new(), &laptop, mxn(), &[])
         .await
         .unwrap();
     assert_eq!(posted.totals.subtotal, 2_000_000);
@@ -293,7 +301,9 @@ async fn asset_with_suggested_rate() {
 
     let mut desk = asset("Escritorio", AssetCategory::Furniture, "5,000.00");
     desk.annual_rate = "12.5".into();
-    post_asset(&books.client, &desk, mxn(), &[]).await.unwrap();
+    post_asset(&books.client, DraftKey::new(), &desk, mxn(), &[])
+        .await
+        .unwrap();
 
     let assets = books.assets().await;
     assert_eq!(assets.len(), 2);
@@ -328,6 +338,7 @@ async fn dispose_sold_asset_shows_gain_or_loss() {
     let dollars = account(&books.client, "Cuenta USD", "USD").await;
     post_asset(
         &books.client,
+        DraftKey::new(),
         &asset("Laptop", AssetCategory::Computer, "20,000.00"),
         mxn(),
         &[],
@@ -336,6 +347,7 @@ async fn dispose_sold_asset_shows_gain_or_loss() {
     .unwrap();
     post_asset(
         &books.client,
+        DraftKey::new(),
         &asset("Escritorio", AssetCategory::Furniture, "5,000.00"),
         mxn(),
         &[],
@@ -357,14 +369,14 @@ async fn dispose_sold_asset_shows_gain_or_loss() {
     let errors = sale.to_request(mxn(), &accounts).unwrap_err();
     assert_eq!(errors.get("money_account_id"), Some("base_account"));
     sale.money_account_id = Some(till);
-    let sold = post_disposal(&books.client, &sale, mxn(), &accounts)
+    let sold = post_disposal(&books.client, DraftKey::new(), &sale, mxn(), &accounts)
         .await
         .unwrap();
     assert_eq!(sold.gain_or_loss, 50_000);
     assert_eq!(sold.depreciation_months, 2);
     assert_eq!(books.balance(till).await, 2_262_000);
 
-    let again = post_disposal(&books.client, &sale, mxn(), &accounts).await;
+    let again = post_disposal(&books.client, DraftKey::new(), &sale, mxn(), &accounts).await;
     assert_eq!(invalid(again).get("form"), Some("asset_not_active"));
 
     let write_off = DisposalForm {
@@ -376,7 +388,7 @@ async fn dispose_sold_asset_shows_gain_or_loss() {
         price: String::new(),
         tax: TaxChoice::Exempt,
     };
-    let written = post_disposal(&books.client, &write_off, mxn(), &accounts)
+    let written = post_disposal(&books.client, DraftKey::new(), &write_off, mxn(), &accounts)
         .await
         .unwrap();
     let assets = books.assets().await;
@@ -569,7 +581,8 @@ async fn opening_serial_error_lands_on_its_stock_line() {
         money: Vec::new(),
         ..money_only(phone, "")
     };
-    let errors = invalid(post_opening(&books.client, &form, mxn(), &[], &stale).await);
+    let errors =
+        invalid(post_opening(&books.client, DraftKey::new(), &form, mxn(), &[], &stale).await);
     assert_eq!(errors.get("stock[1].serials"), Some("validation_error"));
     assert_eq!(errors.get("lines[0].serials"), None);
 

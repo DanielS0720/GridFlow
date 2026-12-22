@@ -8,6 +8,7 @@ use gridflow_api::reports::i18n::Lang;
 use gridflow_api::reports::query::{PeriodKind, ReportQuery};
 use gridflow_client::{ApiClient, ClientError, ReportFile};
 use serde_json::json;
+use uuid::Uuid;
 
 fn march(lang: Option<Lang>) -> ReportQuery {
     ReportQuery {
@@ -29,7 +30,7 @@ async fn seed_march(client: &ApiClient) {
         .product
         .id;
     client
-        .purchase(&req(json!({
+        .purchase(Uuid::now_v7(), &req(json!({
             "date": "2026-03-02",
             "currency": "MXN",
             "payment": { "type": "credit" },
@@ -38,7 +39,7 @@ async fn seed_march(client: &ApiClient) {
         .await
         .unwrap();
     client
-        .sale(&req(json!({
+        .sale(Uuid::now_v7(), &req(json!({
             "date": "2026-03-10",
             "currency": "MXN",
             "payment": { "type": "credit" },
@@ -55,7 +56,7 @@ async fn seed_march(client: &ApiClient) {
         .category
         .id;
     client
-        .expense(&req(json!({
+        .expense(Uuid::now_v7(), &req(json!({
             "date": "2026-03-12",
             "currency": "MXN",
             "payment": { "type": "credit" },

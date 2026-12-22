@@ -219,8 +219,17 @@ export global Messages {
         if code == "adjustment_in_progress" {
             return @tr("Another inventory adjustment is being typed here, so it was left as it is. Record it or clear it first, then choose shrinkage.");
         }
-        if code == "order_unconfirmed" {
-            return @tr("The server did not confirm the order, so it may or may not be recorded. Look for it in the latest orders, or in Operations if its date is older, before you record it again.");
+        if code == "unconfirmed" {
+            return @tr("We do not know if it was recorded. Post it again: it will not be recorded twice.");
+        }
+        if code == "unconfirmed_gone" {
+            return @tr("We do not know if the operation you left was recorded. Look for it in Operations before you record it again.");
+        }
+        if code == "cancel_unconfirmed" {
+            return @tr("We do not know if the operation was cancelled. Cancel or correct it again in Operations: it will not be cancelled twice.");
+        }
+        if code == "idempotency_key_reused" {
+            return @tr("This operation was already recorded with the earlier data. Look for it in Operations.");
         }
         if code == "not_posted" {
             return @tr("The document you left was not recorded: it had errors. Open its screen again to fix them.");

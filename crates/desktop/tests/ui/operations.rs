@@ -9,8 +9,8 @@ use gridflow_desktop::controller::catalogs::{
     create_product,
 };
 use gridflow_desktop::controller::documents::{
-    DocumentForm, DocumentKind, ExpenseForm, ExpenseLineForm, LineForm, PaymentForm, TaxChoice,
-    expense_categories, post_document, post_expense,
+    DocumentForm, DocumentKind, DraftKey, ExpenseForm, ExpenseLineForm, LineForm, PaymentForm,
+    TaxChoice, expense_categories, post_document, post_expense,
 };
 use gridflow_desktop::controller::settlements::{
     OwnerDirection, OwnerMovementForm, post_owner_movement,
@@ -119,7 +119,7 @@ fn books() -> Books {
                 serials: Vec::new(),
             }],
         };
-        post_document(&client, &purchase, mxn, &products, &[])
+        post_document(&client, DraftKey::new(), &purchase, mxn, &products, &[])
             .await
             .unwrap();
         let long = DocumentForm {
@@ -130,7 +130,7 @@ fn books() -> Books {
             lines: sale_lines(drill),
             ..purchase.clone()
         };
-        post_document(&client, &long, mxn, &products, &[])
+        post_document(&client, DraftKey::new(), &long, mxn, &products, &[])
             .await
             .unwrap();
         let april = DocumentForm {
@@ -145,7 +145,7 @@ fn books() -> Books {
             }],
             ..purchase.clone()
         };
-        post_document(&client, &april, mxn, &products, &[])
+        post_document(&client, DraftKey::new(), &april, mxn, &products, &[])
             .await
             .unwrap();
         let accounts = client.money_accounts().await.unwrap().money_accounts;
@@ -157,7 +157,7 @@ fn books() -> Books {
             rate: String::new(),
             memo: "Aporte".into(),
         };
-        post_owner_movement(&client, &contribution, mxn, &accounts)
+        post_owner_movement(&client, DraftKey::new(), &contribution, mxn, &accounts)
             .await
             .unwrap();
         client
@@ -506,9 +506,15 @@ fn switching_kind_keeps_the_unposted_correction() {
                     tax: TaxChoice::Rate(1600),
                 }],
             };
-            post_expense(&client, &expense, Currency::parse("MXN").unwrap(), &[])
-                .await
-                .unwrap();
+            post_expense(
+                &client,
+                DraftKey::new(),
+                &expense,
+                Currency::parse("MXN").unwrap(),
+                &[],
+            )
+            .await
+            .unwrap();
         });
         let documents = app.global::<Documents>();
         let operations = app.global::<Operations>();

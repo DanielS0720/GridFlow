@@ -18,8 +18,8 @@ use gridflow_desktop::controller::catalogs::{
     CategoryForm, ProductForm, create_category, create_product,
 };
 use gridflow_desktop::controller::documents::{
-    DocumentForm, DocumentKind, ExpenseForm, ExpenseLineForm, LineForm, PaymentForm, TaxChoice,
-    post_document, post_expense,
+    DocumentForm, DocumentKind, DraftKey, ExpenseForm, ExpenseLineForm, LineForm, PaymentForm,
+    TaxChoice, post_document, post_expense,
 };
 use gridflow_desktop::controller::startup::{Backend, SetupForm, connect, setup};
 use gridflow_desktop::paths::AppPaths;
@@ -295,7 +295,7 @@ async fn fill(client: &ApiClient) -> Result<(), String> {
                             })
                             .collect(),
                     };
-                    post_document(client, &form, mxn, &dtos, &[])
+                    post_document(client, DraftKey::new(), &form, mxn, &dtos, &[])
                         .await
                         .map_err(|error| format!("sale {date}: {error:?}"))?;
                     counts[1] += 1;
@@ -318,7 +318,7 @@ async fn fill(client: &ApiClient) -> Result<(), String> {
                             tax: VAT,
                         }],
                     };
-                    post_expense(client, &form, mxn, &[])
+                    post_expense(client, DraftKey::new(), &form, mxn, &[])
                         .await
                         .map_err(|error| format!("expense {date}: {error:?}"))?;
                     counts[2] += 1;
@@ -358,7 +358,7 @@ async fn purchase(
             serials: Vec::new(),
         }],
     };
-    post_document(client, &form, mxn, dtos, &[])
+    post_document(client, DraftKey::new(), &form, mxn, dtos, &[])
         .await
         .map_err(|error| format!("purchase {date}: {error:?}"))?;
     products[product].stock += quantity;

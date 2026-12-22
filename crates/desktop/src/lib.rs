@@ -19,6 +19,9 @@ extern crate self as gridflow_desktop;
 #[allow(dead_code)]
 #[path = "../tests/ui/common.rs"]
 mod ui_common;
+#[cfg(test)]
+#[path = "../tests/ui/proxy.rs"]
+mod ui_proxy;
 
 /// The environment variable that forces a renderer: `GRIDFLOW_RENDERER=software` or `=femtovg`.
 pub const RENDERER_ENV: &str = "GRIDFLOW_RENDERER";

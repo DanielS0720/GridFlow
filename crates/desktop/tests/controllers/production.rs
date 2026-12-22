@@ -10,8 +10,8 @@ use gridflow_core::{Currency, Quantity, convert_quantity};
 use gridflow_desktop::controller::assets::{AdjustmentForm, AdjustmentLineForm, post_adjustment};
 use gridflow_desktop::controller::catalogs::{ProductForm, create_product, update_product};
 use gridflow_desktop::controller::documents::{
-    DocumentForm, DocumentKind, LineForm, PaymentForm, PostError, RECENT_LIMIT, TaxChoice,
-    post_document,
+    DocumentForm, DocumentKind, DraftKey, LineForm, PaymentForm, PostError, RECENT_LIMIT,
+    TaxChoice, may_be_recorded, post_document,
 };
 use gridflow_desktop::controller::my_account::local_time;
 use gridflow_desktop::controller::production::{
@@ -19,8 +19,8 @@ use gridflow_desktop::controller::production::{
     recipe_outputs, recipe_rows, remove_recipe, save_recipe, unit_options,
 };
 use gridflow_desktop::controller::production_orders::{
-    ProductionForm, ProductionInputForm, keep_posted, latest_orders, made_by, may_be_recorded,
-    order_rows, post_production, unit_cost,
+    ProductionForm, ProductionInputForm, keep_posted, latest_orders, made_by, order_rows,
+    post_production, unit_cost,
 };
 use gridflow_desktop::controller::startup::{Backend, FormErrors, SetupForm, connect, setup};
 use gridflow_desktop::controller::{Screen, can_write, screens_for};
@@ -523,13 +523,13 @@ async fn stocked(client: &ApiClient, products: &[ProductDto]) {
             .collect(),
     };
     let base = Currency::parse("MXN").unwrap();
-    post_document(client, &purchase, base, products, &[])
+    post_document(client, DraftKey::new(), &purchase, base, products, &[])
         .await
         .unwrap();
 }
 
 async fn refused_order(client: &ApiClient, form: &ProductionForm) -> FormErrors {
-    match post_production(client, form).await {
+    match post_production(client, DraftKey::new(), form).await {
         Err(PostError::Invalid(errors)) => errors,
         other => panic!("expected form errors, got {other:?}"),
     }
@@ -739,7 +739,9 @@ async fn posted_order_shows_unit_cost() {
         .unwrap();
     let mut form = ProductionForm::from_recipe(&recipe, "10", "2026-01-05").unwrap();
     form.memo = " Pedido de Ana ".into();
-    let first = post_production(client, &form).await.unwrap();
+    let first = post_production(client, DraftKey::new(), &form)
+        .await
+        .unwrap();
     assert_eq!((first.total_cost, first.unit_cost), (49_700, Some(4_970)));
     assert_eq!(first.operation.header.memo, "Pedido de Ana");
 
@@ -753,14 +755,16 @@ async fn posted_order_shows_unit_cost() {
         ],
         ..form.clone()
     };
-    let second = post_production(client, &butter_and_flour).await.unwrap();
+    let second = post_production(client, DraftKey::new(), &butter_and_flour)
+        .await
+        .unwrap();
     assert_eq!((second.total_cost, second.unit_cost), (4_000, Some(1_000)));
     let cancel = CancelRequest {
         date: butter_and_flour.date.parse().unwrap(),
         memo: None,
     };
     client
-        .cancel_operation(second.operation_id, &cancel)
+        .cancel_operation(second.operation_id, Uuid::now_v7(), &cancel)
         .await
         .unwrap();
 
@@ -827,7 +831,7 @@ async fn short_flour_lands_on_its_line() {
 async fn unanswered_order_may_be_recorded() {
     let products = pantry();
     let form = ProductionForm::from_recipe(&cake_recipe(&products), "10", "2026-01-05").unwrap();
-    match post_production(&unreachable(), &form).await {
+    match post_production(&unreachable(), DraftKey::new(), &form).await {
         Err(PostError::Failed(error)) => assert!(may_be_recorded(&error), "{error:?}"),
         other => panic!("expected a failure, got {other:?}"),
     }
@@ -859,9 +863,13 @@ async fn posted_order_takes_its_place_in_the_list() {
         inputs: vec![typed(&products[EGG], "3", "pza")],
         corrected: false,
     };
-    let first = post_production(client, &form).await.unwrap();
+    let first = post_production(client, DraftKey::new(), &form)
+        .await
+        .unwrap();
     form.date = "2026-01-05".into();
-    let earlier = post_production(client, &form).await.unwrap();
+    let earlier = post_production(client, DraftKey::new(), &form)
+        .await
+        .unwrap();
     let mut recent = Vec::new();
     for order in [&earlier, &first, &first] {
         keep_posted(&mut recent, order.operation.header.clone());
@@ -899,7 +907,7 @@ async fn an_order_of_free_ingredients_says_what_to_do() {
             })
             .collect(),
     };
-    post_adjustment(client, &counted, base, &products)
+    post_adjustment(client, DraftKey::new(), &counted, base, &products)
         .await
         .unwrap();
     let form = ProductionForm {

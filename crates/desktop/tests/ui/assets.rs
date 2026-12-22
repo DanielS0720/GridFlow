@@ -6,7 +6,7 @@ use gridflow_desktop::controller::catalogs::{
     MoneyAccountForm, ProductForm, create_money_account, create_product,
 };
 use gridflow_desktop::controller::documents::{
-    DocumentForm, DocumentKind, LineForm, PaymentForm, TaxChoice, post_document,
+    DocumentForm, DocumentKind, DraftKey, LineForm, PaymentForm, TaxChoice, post_document,
 };
 use gridflow_desktop::controller::startup::{Backend, SetupForm, connect, setup};
 use gridflow_desktop::paths::AppPaths;
@@ -104,6 +104,7 @@ async fn stock_a_drill(client: &gridflow_client::ApiClient) {
     };
     post_document(
         client,
+        DraftKey::new(),
         &purchase,
         Currency::parse("MXN").unwrap(),
         &products,

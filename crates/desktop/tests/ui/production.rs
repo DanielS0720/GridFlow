@@ -6,7 +6,7 @@ use gridflow_desktop::bridge::Bridge;
 use gridflow_desktop::controller::Controller;
 use gridflow_desktop::controller::catalogs::{ProductForm, create_product};
 use gridflow_desktop::controller::documents::{
-    DocumentForm, DocumentKind, LineForm, PaymentForm, TaxChoice, post_document,
+    DocumentForm, DocumentKind, DraftKey, LineForm, PaymentForm, TaxChoice, post_document,
 };
 use gridflow_desktop::controller::production::{RecipeForm, RecipeLineForm, create_recipe};
 use gridflow_desktop::controller::startup::{Backend, SetupForm, connect, setup};
@@ -303,7 +303,7 @@ async fn stock_the_bakery(client: &ApiClient) {
         lines: bought,
     };
     let base = Currency::parse("MXN").unwrap();
-    post_document(client, &purchase, base, &products, &[])
+    post_document(client, DraftKey::new(), &purchase, base, &products, &[])
         .await
         .unwrap();
     let line = |index: usize, quantity: &str, unit: &str| RecipeLineForm {

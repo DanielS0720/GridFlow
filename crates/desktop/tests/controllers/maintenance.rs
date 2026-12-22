@@ -13,7 +13,7 @@ use gridflow_client::{ApiClient, ClientError};
 use gridflow_core::Currency;
 use gridflow_desktop::controller::catalogs::{ProductForm, create_product};
 use gridflow_desktop::controller::documents::{
-    DocumentForm, DocumentKind, LineForm, PaymentForm, TaxChoice, post_document,
+    DocumentForm, DocumentKind, DraftKey, LineForm, PaymentForm, TaxChoice, post_document,
 };
 use gridflow_desktop::controller::maintenance::{
     MaintenanceView, MoveForm, backup, close_any_session, load_all_sessions, move_to_postgres,
@@ -150,6 +150,7 @@ async fn record_sale(client: &ApiClient) {
     let products = client.products().await.unwrap().products;
     post_document(
         client,
+        DraftKey::new(),
         &form,
         Currency::parse("MXN").unwrap(),
         &products,

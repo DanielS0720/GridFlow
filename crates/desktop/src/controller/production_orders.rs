@@ -27,8 +27,8 @@ use uuid::Uuid;
 use super::assets::recent_operations;
 use super::catalogs::{copy, format_quantity};
 use super::documents::{
-    PostError, RECENT_LIMIT, date_field, id_at, index_of, left_behind, list_key, memo_field, model,
-    on_form_line, parse_quantity, refusal_in, today,
+    DraftKey, PostError, RECENT_LIMIT, date_field, id_at, index_of, left_behind, list_key,
+    memo_field, model, not_recorded, on_form_line, parse_quantity, refusal_in, today,
 };
 use super::operations::{CorrectionDraft, CorrectionForm};
 use super::production::{
@@ -509,11 +509,12 @@ impl From<PostedOperationResponse> for PostedProduction {
 /// `inputs[i].quantity` when there is not enough stock, on `inputs[i].product` otherwise.
 pub async fn post_production(
     client: &ApiClient,
+    key: DraftKey,
     form: &ProductionForm,
 ) -> Result<PostedProduction, PostError> {
     let request = form.to_request().map_err(PostError::Invalid)?;
     client
-        .production(&request)
+        .production(key.uuid(), &request)
         .await
         .map(PostedProduction::from)
         .map_err(|error| {
@@ -535,16 +536,6 @@ pub async fn post_production(
             }
             refused
         })
-}
-
-/// Whether an order that failed with `error` may be recorded all the same: the server did not
-/// say, so sending it again could record it twice.
-pub fn may_be_recorded(error: &ClientError) -> bool {
-    match error {
-        ClientError::Timeout | ClientError::Network(_) | ClientError::Decode(_) => true,
-        ClientError::Api { status, .. } => *status >= 500,
-        _ => false,
-    }
 }
 
 /// The latest production orders, newest first, cancelled ones included.
@@ -704,6 +695,8 @@ pub(super) struct OrderData {
     /// What each order of `recent` made, once asked for. It never changes: cancelling an order
     /// only changes its status.
     made: HashMap<Uuid, Made>,
+    /// The key of the order on the form.
+    key: DraftKey,
     /// Counts loads; a load whose number is no longer current is dropped.
     generation: u64,
 }
@@ -892,6 +885,7 @@ impl Controller {
     /// Puts a new, empty order on the form: today, one line.
     pub(super) fn new_order(&self, app: &AppWindow) {
         self.correction_left_form(CorrectionForm::Production);
+        self.lock().orders.key.renew();
         let form = ProductionForm {
             date: today(),
             ..ProductionForm::default()
@@ -933,6 +927,7 @@ impl Controller {
             return;
         };
         let errors = form.check_products(&self.lock().production.products);
+        self.lock().orders.key.renew();
         self.put_order(app, form);
         self.show_order_errors(app, &errors);
         self.correction_on_form(CorrectionForm::Production, Screen::Production);
@@ -1305,9 +1300,8 @@ impl Controller {
     /// a second click sends nothing. Once recorded, the order is in the list at once and the form
     /// is empty for the next one.
     ///
-    /// When the server did not say whether it recorded the order, the form stays as it was, its
-    /// message says so and the list is reloaded: the user sees whether the order is there before
-    /// sending it again.
+    /// When the server did not say whether it recorded the order, the form stays as it was, with
+    /// its key: posting it again never records it twice.
     fn post_order(&self) {
         let Some(app) = self.window.upgrade() else {
             return;
@@ -1319,6 +1313,7 @@ impl Controller {
             return;
         };
         let form = self.read_order(&app);
+        let key = self.lock().orders.key;
         let products: Vec<ProductDto> = self
             .lock()
             .production
@@ -1338,20 +1333,14 @@ impl Controller {
         let this = self.clone();
         self.bridge.spawn_ui(
             async move {
-                match post_production(&client, &form).await {
+                match post_production(&client, key, &form).await {
                     Ok(posted) => Ok(posted),
-                    Err(PostError::Invalid(errors)) => Err(Err(errors)),
-                    Err(PostError::Failed(error)) if may_be_recorded(&error) => {
-                        let mut errors = FormErrors::default();
-                        errors.add("form", "order_unconfirmed");
-                        Err(Err(errors))
-                    }
-                    Err(PostError::Failed(error)) => Err(Ok(resolve_error(
-                        &error,
+                    Err(error) => Err(not_recorded(
+                        error,
                         used_token.as_deref(),
                         secrets.as_ref(),
                         &mode,
-                    ))),
+                    )),
                 }
             },
             move |result: Result<PostedProduction, Result<UiError, FormErrors>>| {
@@ -1376,11 +1365,11 @@ impl Controller {
                     Err(Err(errors)) => {
                         this.show_order_errors(&app, &errors);
                         if on_screen {
-                            // The server knows something the app does not.
+                            // The server may know something the app does not.
                             this.load_production();
                             this.load_orders();
                         } else {
-                            this.fail(left_behind(&errors));
+                            this.fail(left_behind(&errors, true));
                         }
                     }
                     Err(Ok(error)) => this.fail(error),
@@ -1416,12 +1405,7 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use axum::Router;
-    use axum::extract::Request;
-    use axum::http::{Method, StatusCode};
-    use axum::response::{IntoResponse, Response};
     use chrono::DateTime;
     use gridflow_store::ProductKind;
 
@@ -1437,6 +1421,7 @@ mod tests {
     use crate::prefs::Prefs;
     use crate::secrets::MemoryStore;
     use crate::ui_common::{on_ui_thread, wait_until};
+    use crate::ui_proxy::Proxy;
     use crate::{Adjustments, Operations, Recipes};
 
     const FLOUR: i32 = 2;
@@ -1740,33 +1725,9 @@ mod tests {
             }],
         };
         let base = Currency::parse("MXN").unwrap();
-        post_document(client, &purchase, base, &products, &[])
+        post_document(client, DraftKey::new(), &purchase, base, &products, &[])
             .await
             .unwrap();
-    }
-
-    /// Passes `request` on to the server at `origin`; the answer to a new order is lost.
-    async fn lose_the_answer(
-        origin: String,
-        posts: Arc<AtomicUsize>,
-        request: Request,
-    ) -> Response {
-        let (parts, body) = request.into_parts();
-        let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
-        let answer = reqwest::Client::new()
-            .request(parts.method.clone(), format!("{origin}{}", parts.uri))
-            .headers(parts.headers)
-            .body(body)
-            .send()
-            .await
-            .unwrap();
-        let status = answer.status();
-        if parts.method == Method::POST && parts.uri.path().ends_with("/production-orders") {
-            assert_eq!(status, StatusCode::CREATED);
-            posts.fetch_add(1, Ordering::SeqCst);
-            return (StatusCode::GATEWAY_TIMEOUT, "<html>timeout</html>").into_response();
-        }
-        (status, answer.bytes().await.unwrap()).into_response()
     }
 
     #[test]
@@ -1774,22 +1735,10 @@ mod tests {
         on_ui_thread(|| {
             let (_dir, app, controller) = signed_in_app(GateStore::new());
             let client = controller.client().unwrap();
-            let posts = Arc::new(AtomicUsize::new(0));
-            let origin = client.base_url().origin().ascii_serialization();
-            let counted = posts.clone();
-            let address = controller.bridge.block_on(async {
+            let (lossy, proxy) = controller.bridge.block_on(async {
                 stock_eggs(&client).await;
-                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-                let address = listener.local_addr().unwrap();
-                let router = Router::new().fallback(move |request: Request| {
-                    lose_the_answer(origin.clone(), counted.clone(), request)
-                });
-                tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-                address
+                Proxy::before(&client).await
             });
-            let url = gridflow_client::parse_server_url(&format!("http://{address}")).unwrap();
-            let lossy = ApiClient::new(url).unwrap();
-            lossy.set_token(client.token());
             controller.lock().session.as_mut().unwrap().client = lossy;
 
             app.set_current_screen("production".into());
@@ -1808,13 +1757,14 @@ mod tests {
             orders.get_lines().set_row_data(0, line);
             orders.invoke_line_edited(0);
 
+            proxy.lose_next();
             orders.invoke_post();
             assert!(app.get_busy());
             wait_until(&app, |app| {
                 !app.get_busy() && app.global::<Orders>().get_rows().row_count() == 1
             });
-            assert_eq!(posts.load(Ordering::SeqCst), 1);
-            assert_eq!(orders.get_errors().form, "order_unconfirmed");
+            assert_eq!(proxy.take_posts().len(), 1);
+            assert_eq!(orders.get_errors().form, "unconfirmed");
             assert_eq!(orders.get_quantity(), "1");
             assert_eq!(amount(&app, 0), is("3", "pza"));
             assert_eq!(orders.get_posted_quantity(), "");
@@ -1854,7 +1804,9 @@ mod tests {
                 }],
                 corrected: false,
             };
-            post_production(client, &order).await.unwrap();
+            post_production(client, DraftKey::new(), &order)
+                .await
+                .unwrap();
         }
         products.remove(1)
     }

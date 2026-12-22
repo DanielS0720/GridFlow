@@ -20,9 +20,9 @@ use uuid::Uuid;
 
 use super::catalogs::copy;
 use super::documents::{
-    PostError, PostedDocument, RECENT_LIMIT, RateGuard, amount_text, contact_name, date_field,
-    id_at, index_of, left_behind, memo_field, model, operation_rows, rate_text, refusal,
-    suggest_rate, today, warning_notes,
+    DraftKey, PostError, PostedDocument, RECENT_LIMIT, RateGuard, amount_text, contact_name,
+    date_field, id_at, index_of, left_behind, memo_field, model, not_recorded, operation_rows,
+    rate_text, refusal, suggest_rate, today, unsettled, warning_notes,
 };
 use super::operations::{CorrectionDraft, CorrectionForm};
 use super::startup::FormErrors;
@@ -557,6 +557,7 @@ impl OwnerMovementForm {
 /// message, as for returns: the API has no code of its own for it).
 pub async fn post_settlement(
     client: &ApiClient,
+    key: DraftKey,
     form: &SettlementForm,
     base: Currency,
     accounts: &[MoneyAccountDto],
@@ -566,8 +567,8 @@ pub async fn post_settlement(
         .to_request(base, accounts, rows)
         .map_err(PostError::Invalid)?;
     let response = match form.kind {
-        OpenItemKind::Receivable => client.collection(&request).await,
-        OpenItemKind::Payable => client.payment(&request).await,
+        OpenItemKind::Receivable => client.collection(key.uuid(), &request).await,
+        OpenItemKind::Payable => client.payment(key.uuid(), &request).await,
     };
     response.map(PostedDocument::from).map_err(refusal)
 }
@@ -575,6 +576,7 @@ pub async fn post_settlement(
 /// Checks and records the transfer `form`.
 pub async fn post_transfer(
     client: &ApiClient,
+    key: DraftKey,
     form: &TransferForm,
     base: Currency,
     accounts: &[MoneyAccountDto],
@@ -583,7 +585,7 @@ pub async fn post_transfer(
         .to_request(base, accounts)
         .map_err(PostError::Invalid)?;
     client
-        .transfer(&request)
+        .transfer(key.uuid(), &request)
         .await
         .map(PostedDocument::from)
         .map_err(refusal)
@@ -592,6 +594,7 @@ pub async fn post_transfer(
 /// Checks and records the owner contribution or withdrawal `form`.
 pub async fn post_owner_movement(
     client: &ApiClient,
+    key: DraftKey,
     form: &OwnerMovementForm,
     base: Currency,
     accounts: &[MoneyAccountDto],
@@ -600,8 +603,8 @@ pub async fn post_owner_movement(
         .to_request(base, accounts)
         .map_err(PostError::Invalid)?;
     let response = match form.direction {
-        OwnerDirection::Contribution => client.owner_contribution(&request).await,
-        OwnerDirection::Withdrawal => client.owner_withdrawal(&request).await,
+        OwnerDirection::Contribution => client.owner_contribution(key.uuid(), &request).await,
+        OwnerDirection::Withdrawal => client.owner_withdrawal(key.uuid(), &request).await,
     };
     response.map(PostedDocument::from).map_err(refusal)
 }
@@ -671,9 +674,13 @@ pub(super) struct SettlementData {
     account_ids: Vec<Uuid>,
     /// The ids of the items on screen, in order (the rows they were drawn from).
     item_ids: Vec<Uuid>,
+    /// The key of the form.
+    key: DraftKey,
+    /// The form was sent and is or may be recorded: `rows` stay as they were then.
+    unsettled: bool,
     /// Counts loads; a load whose number is no longer current is dropped.
     generation: u64,
-    rate: RateGuard,
+    pub(super) rate: RateGuard,
 }
 
 /// A form read from the screen.
@@ -745,10 +752,14 @@ impl Controller {
         settlements.on_post(move || this.post_settlement());
         let this = self.clone();
         settlements.on_clear(move || {
+            let stale = this.lock().settlements.unsettled;
             this.with_window(|app| {
                 this.new_settlement(app);
                 this.render_settlements(app);
             });
+            if stale {
+                this.load_settlements();
+            }
         });
     }
 
@@ -814,18 +825,25 @@ impl Controller {
                 }
                 match result {
                     Ok((accounts, contacts, rows, recent)) => {
-                        {
+                        let draft =
+                            this.take_correction(|draft| draft_movement(draft) == Some(movement));
+                        let unsettled = {
                             let mut inner = this.lock();
                             let data = &mut inner.settlements;
+                            if draft.is_some() {
+                                data.key.renew();
+                                data.unsettled = false;
+                            }
                             data.accounts = accounts.money_accounts;
                             data.contacts = contacts.contacts;
-                            data.rows = rows;
                             data.recent = recent;
-                        }
+                            if !data.unsettled {
+                                data.rows = rows;
+                            }
+                            data.unsettled
+                        };
                         this.with_window(|app| {
                             this.render_settlements(app);
-                            let draft = this
-                                .take_correction(|draft| draft_movement(draft) == Some(movement));
                             if let Some(draft) = draft {
                                 this.put_settlement(app, &draft);
                                 this.correction_on_form(
@@ -833,7 +851,10 @@ impl Controller {
                                     Screen::Settlements,
                                 );
                             }
-                            this.ask_for_settlement_rate(app);
+                            // Another rate would make it another operation.
+                            if !unsettled {
+                                this.ask_for_settlement_rate(app);
+                            }
                         });
                     }
                     Err(error) => this.fail(error),
@@ -988,7 +1009,12 @@ impl Controller {
     fn new_settlement(&self, app: &AppWindow) {
         self.correction_left_form(CorrectionForm::Settlements);
         let base = self.base_currency().map(|base| base.code()).unwrap_or("");
-        self.lock().settlements.rate.invalidate();
+        {
+            let data = &mut self.lock().settlements;
+            data.key.renew();
+            data.unsettled = false;
+            data.rate.invalidate();
+        }
         let settlements = app.global::<Settlements>();
         settlements.set_base_currency(base.into());
         settlements.set_date(today().into());
@@ -1480,7 +1506,8 @@ impl Controller {
 
     /// Records the form on screen, like [`Controller::post_document`]: `busy` guards a second
     /// click, the warnings are shown, a new form starts and the lists reload; a refusal that comes
-    /// back after the user left the screen is a toast.
+    /// back after the user left the screen is a toast. While the form is or may be recorded, a
+    /// reload leaves its items alone, so that a retry sends the same ones.
     fn post_settlement(&self) {
         let Some(app) = self.window.upgrade() else {
             return;
@@ -1497,10 +1524,11 @@ impl Controller {
         let Some(draft) = self.read_settlement(&app) else {
             return;
         };
-        let (movement, accounts) = {
+        let (key, movement, accounts) = {
             let inner = self.lock();
             let data = &inner.settlements;
             (
+                data.key,
                 data.movement,
                 data.accounts.iter().filter_map(copy).collect::<Vec<_>>(),
             )
@@ -1514,20 +1542,23 @@ impl Controller {
             async move {
                 let posted = match &draft {
                     Draft::Settlement(form, rows) => {
-                        post_settlement(&client, form, base, &accounts, rows).await
+                        post_settlement(&client, key, form, base, &accounts, rows).await
                     }
-                    Draft::Transfer(form) => post_transfer(&client, form, base, &accounts).await,
-                    Draft::Owner(form) => post_owner_movement(&client, form, base, &accounts).await,
+                    Draft::Transfer(form) => {
+                        post_transfer(&client, key, form, base, &accounts).await
+                    }
+                    Draft::Owner(form) => {
+                        post_owner_movement(&client, key, form, base, &accounts).await
+                    }
                 };
                 match posted {
                     Ok(posted) => Ok(posted),
-                    Err(PostError::Invalid(errors)) => Err(Err(errors)),
-                    Err(PostError::Failed(error)) => Err(Ok(resolve_error(
-                        &error,
+                    Err(error) => Err(not_recorded(
+                        error,
                         used_token.as_deref(),
                         secrets.as_ref(),
                         &mode,
-                    ))),
+                    )),
                 }
             },
             move |result: Result<PostedDocument, Result<UiError, FormErrors>>| {
@@ -1540,7 +1571,8 @@ impl Controller {
                 app.set_busy(false);
                 let still_shown = {
                     let inner = this.lock();
-                    inner.settlements.shown && inner.settlements.movement == movement
+                    let data = &inner.settlements;
+                    data.shown && data.movement == movement && data.key == key
                 };
                 let on_screen = still_shown
                     && Screen::from_key(&app.get_current_screen()) == Some(Screen::Settlements);
@@ -1560,6 +1592,10 @@ impl Controller {
                     }
                     Err(Err(errors)) => {
                         if still_shown {
+                            {
+                                let data = &mut this.lock().settlements;
+                                data.unsettled = unsettled(data.unsettled, &errors);
+                            }
                             this.show_settlement_errors(&app, &errors);
                         }
                         if on_screen {
@@ -1567,7 +1603,7 @@ impl Controller {
                             // reload keeps the typed amounts and their errors by id.
                             this.load_settlements();
                         } else {
-                            this.fail(left_behind(&errors));
+                            this.fail(left_behind(&errors, still_shown));
                         }
                     }
                     Err(Ok(error)) => this.fail(error),

@@ -1,10 +1,11 @@
 mod common;
 
 use std::io::Cursor;
+use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::body::{Body, Bytes};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use common::{TestServer, owner, req, spawn_api};
@@ -67,7 +68,7 @@ async fn account(client: &ApiClient, name: &str) -> Uuid {
 
 async fn buy(client: &ApiClient, product_id: Uuid, date: &str) -> Uuid {
     client
-        .purchase(&req(json!({
+        .purchase(Uuid::now_v7(), &req(json!({
             "date": date,
             "currency": "MXN",
             "payment": { "type": "credit" },
@@ -178,7 +179,7 @@ async fn credit_sale_then_collection() {
     buy(&client, cable, "2026-12-01").await;
 
     let sale = client
-        .sale(&req(json!({
+        .sale(Uuid::now_v7(), &req(json!({
             "date": "2026-12-02",
             "currency": "MXN",
             "payment": { "type": "credit" },
@@ -196,12 +197,15 @@ async fn credit_sale_then_collection() {
     assert_eq!(item.outstanding, 100000);
 
     let collection = client
-        .collection(&req(json!({
-            "date": "2026-12-03",
-            "money_account_id": bank,
-            "amount": 100000,
-            "allocations": [{ "open_item_id": item.id, "amount": 100000 }],
-        })))
+        .collection(
+            Uuid::now_v7(),
+            &req(json!({
+                "date": "2026-12-03",
+                "money_account_id": bank,
+                "amount": 100000,
+                "allocations": [{ "open_item_id": item.id, "amount": 100000 }],
+            })),
+        )
         .await
         .unwrap();
     assert_eq!(text(&collection.operation.header.kind), json!("collection"));
@@ -221,7 +225,11 @@ async fn cancel_and_list_operations_pages() {
         purchases.push(buy(&client, cable, &format!("2026-12-0{day}")).await);
     }
     let cancelled = client
-        .cancel_operation(purchases[3], &req(json!({ "date": "2026-12-05" })))
+        .cancel_operation(
+            purchases[3],
+            Uuid::now_v7(),
+            &req(json!({ "date": "2026-12-05" })),
+        )
         .await
         .unwrap();
     assert_eq!(cancelled.operation.header.cancels_id, Some(purchases[3]));
@@ -371,7 +379,7 @@ async fn conflict_codes_reach_the_caller() {
     let client = owner(&server).await;
     let cable = product(&client, "Cable").await;
     let error = client
-        .sale(&req(json!({
+        .sale(Uuid::now_v7(), &req(json!({
             "date": "2026-12-02",
             "currency": "MXN",
             "payment": { "type": "credit" },
@@ -501,12 +509,15 @@ async fn details_reach_the_caller() {
     buy(&client, cable, "2026-12-01").await;
     let line = |quantity: &str| json!({ "product_id": cable, "quantity": quantity, "unit_price": 100000, "tax": "exempt" });
     let error = client
-        .sale(&req(json!({
-            "date": "2026-12-02",
-            "currency": "MXN",
-            "payment": { "type": "credit" },
-            "lines": [line("1"), line("5")],
-        })))
+        .sale(
+            Uuid::now_v7(),
+            &req(json!({
+                "date": "2026-12-02",
+                "currency": "MXN",
+                "payment": { "type": "credit" },
+                "lines": [line("1"), line("5")],
+            })),
+        )
         .await
         .unwrap_err();
     match error {
@@ -601,9 +612,10 @@ async fn production_posts_and_lists() {
         .unwrap();
 
     let posted = client
-        .production(&req(
-            json!({ "date": "2026-12-02", "product_id": cake, "quantity": "4" }),
-        ))
+        .production(
+            Uuid::now_v7(),
+            &req(json!({ "date": "2026-12-02", "product_id": cake, "quantity": "4" })),
+        )
         .await
         .unwrap();
     assert_eq!(text(&posted.operation.header.kind), json!("production"));
@@ -631,9 +643,10 @@ async fn insufficient_stock_carries_the_line() {
         .await
         .unwrap();
     let error = client
-        .production(&req(
-            json!({ "date": "2026-12-02", "product_id": cake, "quantity": "4" }),
-        ))
+        .production(
+            Uuid::now_v7(),
+            &req(json!({ "date": "2026-12-02", "product_id": cake, "quantity": "4" })),
+        )
         .await
         .unwrap_err();
     match error {
@@ -666,9 +679,10 @@ async fn recipes_and_production_need_a_writer_to_change() {
     forbidden(viewer.delete_recipe(cake).await.unwrap_err());
     forbidden(
         viewer
-            .production(&req(
-                json!({ "date": "2026-12-02", "product_id": cake, "quantity": "1" }),
-            ))
+            .production(
+                Uuid::now_v7(),
+                &req(json!({ "date": "2026-12-02", "product_id": cake, "quantity": "1" })),
+            )
             .await
             .unwrap_err(),
     );
@@ -699,4 +713,96 @@ async fn server_on_schema_12_needs_update() {
             app: env!("CARGO_PKG_VERSION").into(),
         }
     );
+}
+
+#[tokio::test]
+async fn every_recording_request_carries_its_key() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let kept = seen.clone();
+    let router = Router::new().fallback(move |uri: Uri, headers: HeaderMap| {
+        let key = headers
+            .get("Idempotency-Key")
+            .map(|key| key.to_str().unwrap().to_owned());
+        kept.lock().unwrap().push((uri.path().to_owned(), key));
+        async { StatusCode::INTERNAL_SERVER_ERROR }
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let client = ApiClient::new(url).unwrap();
+
+    let id = Uuid::from_u128(7);
+    let on = "2026-12-05";
+    let sale =
+        json!({ "date": on, "currency": "MXN", "payment": { "type": "credit" }, "lines": [] });
+    let discount = json!({ "date": on, "operation_id": id, "lines": [] });
+    let owner = json!({ "date": on, "money_account_id": id, "amount": 1 });
+    let settlement = json!({ "date": on, "money_account_id": id, "amount": 1, "allocations": [] });
+    let mut sent = Vec::new();
+    macro_rules! send {
+        ($path:expr, $method:ident($($id:expr)?), $body:expr) => {{
+            let key = Uuid::now_v7();
+            let failed = client.$method($($id,)? key, &req($body.clone())).await;
+            assert!(failed.is_err(), "{}", $path);
+            sent.push((format!("/api/v1/{}", $path), Some(key.to_string())));
+        }};
+    }
+    send!("purchases", purchase(), sale);
+    send!("sales", sale(), sale);
+    send!("expenses", expense(), sale);
+    let returned = json!({ "date": on, "sale_id": id, "lines": [] });
+    send!("customer-returns", customer_return(), returned);
+    let returned = json!({ "date": on, "purchase_id": id, "lines": [] });
+    send!("supplier-returns", supplier_return(), returned);
+    send!("sale-discounts", sale_discount(), discount);
+    send!("purchase-discounts", purchase_discount(), discount);
+    let adjustment = json!({ "date": on, "lines": [] });
+    send!("inventory-adjustments", inventory_adjustment(), adjustment);
+    let asset = json!({
+        "date": on, "currency": "MXN", "payment": { "type": "credit" }, "name": "Laptop",
+        "category": "computer", "subtotal": 1, "tax": "exempt", "in_service_date": on,
+    });
+    send!("fixed-assets", fixed_asset(), asset);
+    send!("collections", collection(), settlement);
+    send!("payments", payment(), settlement);
+    let transfer = json!({
+        "date": on, "from_account_id": id, "to_account_id": id, "amount_sent": 1, "amount_received": 1,
+    });
+    send!("transfers", transfer(), transfer);
+    send!("owner-contributions", owner_contribution(), owner);
+    send!("owner-withdrawals", owner_withdrawal(), owner);
+    send!("opening", opening(), json!({ "date": on }));
+    let order = json!({ "date": on, "product_id": id, "quantity": "1" });
+    send!("production-orders", production(), order);
+    let dated = json!({ "date": on });
+    send!(
+        format!("operations/{id}/cancel"),
+        cancel_operation(id),
+        dated
+    );
+    send!(
+        format!("fixed-assets/{id}/disposal"),
+        dispose_fixed_asset(id),
+        dated
+    );
+    assert_eq!(sent.len(), 18);
+    assert_eq!(*seen.lock().unwrap(), sent);
+}
+
+#[tokio::test]
+async fn a_key_records_its_operation_once() {
+    let server = spawn_api().await;
+    let client = owner(&server).await;
+    let till = account(&client, "Caja").await;
+    let key = Uuid::now_v7();
+    let mut body = json!({ "date": "2026-12-05", "money_account_id": till, "amount": 50000 });
+    let first = client.owner_contribution(key, &req(body.clone())).await;
+    let again = client.owner_contribution(key, &req(body.clone())).await;
+    let first = first.unwrap().operation.header.id;
+    assert_eq!(again.unwrap().operation.header.id, first);
+    body["amount"] = json!(60000);
+    let other = client.owner_contribution(key, &req(body)).await;
+    assert_eq!(other.unwrap_err().code(), "idempotency_key_reused");
+    let recorded = client.operations(&req(json!({}))).await.unwrap().operations;
+    assert_eq!(recorded.len(), 1);
 }

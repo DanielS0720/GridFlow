@@ -313,9 +313,17 @@ A refused request records nothing, so its key stays free.
 - When `may_be_recorded(&error)`: "No supimos si se registró. Presiona Registrar otra vez: no se duplicará." On `idempotency_key_reused`: "Esta operación ya se registró con los datos anteriores. Búscala en Operaciones.", with a button that opens Operations.
 - The production-only warning is removed. A retried cancellation opens the corrected form as usual (closes the Phase 5 carry-over).
 
-- [ ] **Step 1: Write the failing tests:** `lost_answer_then_retry_records_once` (a test proxy drops the first response), for a sale, an expense, a collection and a production order; `edited_after_a_lost_answer_is_explained`; `cancel_with_a_lost_answer_still_opens_the_corrected_form`; `clearing_the_form_makes_a_new_key`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(desktop): retrying never records twice`.
+- [x] **Step 1: Write the failing tests:** `lost_answer_then_retry_records_once` (a test proxy drops the first response), for a sale, an expense, a collection and a production order; `edited_after_a_lost_answer_is_explained`; `cancel_with_a_lost_answer_still_opens_the_corrected_form`; `clearing_the_form_makes_a_new_key`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(desktop): retrying never records twice`.
+
+**As built:**
+- The rule for a key lives in `DraftKey` (`documents.rs`): only an emptied form or another operation put on it (a corrected one, a return or discount just opened) gets a new key. `not_recorded` (same file) turns every failure of every form into what it shows, and `may_be_recorded` moved there from `production_orders.rs`.
+- After `idempotency_key_reused` the form and its key stay: posting again gives the same message and never a second operation; putting the earlier data back gives the recorded operation; "Limpiar" starts another operation.
+- While a collection, payment or disposal is or may be recorded, a reload does not replace its open items or assets, nor ask for the exchange rate again: the retry would send something else.
+- A corrected document parked by opening another kind keeps its key.
+- A cancellation has no form, so its key, its date and the operation as it was stay in the operations screen, by operation, until the server answers. Its message is its own ("No supimos si se canceló la operación…"), as is the one for a sale, purchase or expense whose form was left while it was being sent ("No supimos si se registró la operación que dejaste…").
+- The tests of the forms themselves are in `crates/desktop/src/controller/retry_tests.rs`, over the proxy in `crates/desktop/tests/ui/proxy.rs`.
 
 ---
 

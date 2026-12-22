@@ -32,6 +32,8 @@ pub use version::{Compatibility, MIN_SCHEMA_VERSION, check_compatibility};
 
 use gridflow_api::API_PREFIX;
 use gridflow_api::error::ErrorBody;
+use gridflow_api::extract::IDEMPOTENCY_KEY;
+use uuid::Uuid;
 
 /// How long connecting to the server may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -203,6 +205,21 @@ impl ApiClient {
         body: &B,
     ) -> Result<T, ClientError> {
         let request = self.request(method, path)?.json(body);
+        self.json(request, On401::Unauthenticated).await
+    }
+
+    /// `POST path` with a JSON body that records one operation, under the idempotency `key`, and
+    /// decodes the JSON answer.
+    async fn record_json<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        key: Uuid,
+        body: &B,
+    ) -> Result<T, ClientError> {
+        let request = self
+            .request(Method::POST, path)?
+            .header(IDEMPOTENCY_KEY, key.to_string())
+            .json(body);
         self.json(request, On401::Unauthenticated).await
     }
 }

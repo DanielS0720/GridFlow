@@ -3,6 +3,7 @@ import { Theme } from "../theme.slint";
 import { Messages } from "../messages.slint";
 import { DataTable } from "../widgets/data_table.slint";
 import { DateField } from "../widgets/date_field.slint";
+import { FormMessage } from "../widgets/form_message.slint";
 import { HelpButton } from "../widgets/help_button.slint";
 
 // An open receivable or payable, already formatted by Rust, with the amount the user applies to
@@ -342,10 +343,10 @@ export component SettlementScreen inherits VerticalLayout {
             }
         }
 
-        if Settlements.errors.form != "": Text {
-            text: Messages.error-text(Settlements.errors.form, Settlements.errors.form-detail);
-            color: Theme.cost-or-loss;
-            wrap: word-wrap;
+        if Settlements.errors.form != "": FormMessage {
+            code: Settlements.errors.form;
+            detail: Settlements.errors.form-detail;
+            busy: root.busy;
         }
 
         HorizontalLayout {

@@ -180,13 +180,16 @@ async fn create_and_edit_each_catalog() {
     .await
     .unwrap();
     client
-        .owner_contribution(&OwnerMovementRequest {
-            date: NaiveDate::from_ymd_opt(2026, 1, 15).unwrap(),
-            money_account_id: account_id,
-            amount: 123_456,
-            rate: Some("17.500000".into()),
-            memo: None,
-        })
+        .owner_contribution(
+            Uuid::now_v7(),
+            &OwnerMovementRequest {
+                date: NaiveDate::from_ymd_opt(2026, 1, 15).unwrap(),
+                money_account_id: account_id,
+                amount: 123_456,
+                rate: Some("17.500000".into()),
+                memo: None,
+            },
+        )
         .await
         .unwrap();
     let accounts = client.money_accounts().await.unwrap().money_accounts;

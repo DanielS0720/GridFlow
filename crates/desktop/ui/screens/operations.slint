@@ -96,6 +96,9 @@ export global Operations {
     // The screen key of a corrected form that is not recorded yet; "" when there is none. While
     // one is pending, no other operation can be corrected.
     in-out property <string> pending-correction;
+    // The server did not say whether it cancelled the operation shown: confirming again sends the
+    // same cancellation, so its date is not asked for again.
+    in-out property <bool> retrying;
     // The date the last cancellation was recorded on; empty for none.
     in-out property <string> result;
     in-out property <OperationErrors> errors;
@@ -559,12 +562,12 @@ export component OperationScreen inherits VerticalLayout {
                     color: Theme.text-muted;
                     wrap: word-wrap;
                 }
-                if Operations.blocked == "" && root.can-write && !Operations.period-closed: Text {
+                if Operations.blocked == "" && root.can-write && !Operations.period-closed && !Operations.retrying: Text {
                     text: @tr("A cancellation is recorded on the operation's own date, {}.", Operations.date);
                     color: Theme.text-muted;
                     wrap: word-wrap;
                 }
-                if Operations.blocked == "" && root.can-write && Operations.period-closed: HorizontalLayout {
+                if Operations.blocked == "" && root.can-write && Operations.period-closed && !Operations.retrying: HorizontalLayout {
                     spacing: Theme.spacing-s;
                     Text {
                         text: @tr("This operation is in a closed period (closed through {}). Its cancellation is recorded in the open period, on the date below.", Operations.closed-through);
@@ -577,7 +580,7 @@ export component OperationScreen inherits VerticalLayout {
                         topic: "period_close";
                     }
                 }
-                if Operations.blocked == "" && root.can-write && Operations.period-closed: DateField {
+                if Operations.blocked == "" && root.can-write && Operations.period-closed && !Operations.retrying: DateField {
                     label: @tr("Cancellation date");
                     text <=> Operations.cancel-date;
                     error: Operations.errors.date;
