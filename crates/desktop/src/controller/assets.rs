@@ -1785,7 +1785,7 @@ impl Controller {
                             this.load_adjustments();
                         } else {
                             let kept = still_shown.then_some(Screen::Adjustments);
-                            this.fail(left_behind(&app, &errors, kept));
+                            this.fail(left_behind(&errors, kept));
                         }
                     }
                     Err(Ok(error)) => {
@@ -2576,7 +2576,7 @@ impl Controller {
                             this.load_fixed_assets();
                         } else {
                             let kept = same.then_some(Screen::FixedAssets);
-                            this.fail(left_behind(&app, &errors, kept));
+                            this.fail(left_behind(&errors, kept));
                         }
                     }
                     Err(Ok(error)) => {
@@ -3451,7 +3451,7 @@ impl Controller {
                             this.load_opening();
                         } else {
                             let kept = still_shown.then_some(Screen::Opening);
-                            this.fail(left_behind(&app, &errors, kept));
+                            this.fail(left_behind(&errors, kept));
                         }
                     }
                     Err(Ok(error)) => {

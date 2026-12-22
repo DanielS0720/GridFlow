@@ -742,10 +742,20 @@ fn lost_answer_of_a_form_off_screen_sends_the_user_back_to_it() {
             &desk.app,
             "We do not know if it was recorded. Go back to Collections and payments and post it again: it will not be recorded twice."
         ));
+        desk.open("dashboard");
+        assert_eq!(desk.app.get_toast_code(), "unconfirmed_kept");
         desk.open("settlements");
+        assert_eq!(desk.app.get_toast_code(), "");
         assert_eq!(settlement_error(&desk.app), "unconfirmed");
         desk.post(post_settlement_form);
         desk.replayed();
+        assert_eq!(desk.app.get_toast_code(), "");
+
+        desk.app.set_toast_detail("settlements".into());
+        desk.app.set_toast_code("period_closed".into());
+        desk.open("sales");
+        desk.open("settlements");
+        assert_eq!(desk.app.get_toast_code(), "period_closed");
         desk.controller.shutdown();
     });
 }
@@ -813,6 +823,52 @@ fn late_answer_leaves_another_asset_on_the_form_alone() {
         wait_until(&desk.app, |app| {
             app.global::<FixedAssets>().get_asset_rows().row_count() == 2
         });
+        desk.controller.shutdown();
+    });
+}
+
+#[test]
+fn toast_of_a_discarded_sale_stops_sending_the_user_back() {
+    on_ui_thread(|| {
+        let desk = Desk::new();
+        desk.product("Afilado", ProductKind::Service);
+        desk.account("Caja");
+        desk.type_sale("1,800.00");
+        let release = desk.send_and_hold(post_document_form);
+        desk.open("dashboard");
+        desk.release(release);
+        assert_eq!(desk.app.get_toast_code(), "unconfirmed_kept");
+        desk.open("expenses");
+        assert_eq!(desk.app.get_toast_code(), "unconfirmed_gone");
+        desk.open("sales");
+        assert_eq!(desk.app.get_toast_code(), "unconfirmed_gone");
+        desk.controller.shutdown();
+    });
+}
+
+#[test]
+fn toast_of_an_unanswered_cancellation_goes_once_it_is_answered() {
+    on_ui_thread(|| {
+        let desk = Desk::new();
+        let service = desk.product("Afilado", ProductKind::Service);
+        desk.account("Caja");
+        desk.document(DocumentKind::Sale, service, "3", "Ana");
+        let operations = desk.app.global::<Operations>();
+        let confirm = |app: &AppWindow| app.global::<Operations>().invoke_confirm();
+        desk.ask_to_correct("Ana");
+        operations.invoke_ask("cancel".into());
+        let release = desk.send_and_hold(confirm);
+        desk.open("sales");
+        desk.release(release);
+        assert_eq!(desk.app.get_toast_code(), "cancel_unconfirmed");
+        desk.open("operations");
+        wait_until(&desk.app, |app| {
+            app.global::<Operations>().get_errors().form == "cancel_unconfirmed"
+        });
+        operations.invoke_ask("cancel".into());
+        desk.post(confirm);
+        desk.replayed();
+        assert_eq!(desk.app.get_toast_code(), "");
         desk.controller.shutdown();
     });
 }

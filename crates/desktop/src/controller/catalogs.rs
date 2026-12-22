@@ -16,7 +16,7 @@ use gridflow_store::{ContactKind, MoneyAccountKind, ProductKind};
 use slint::{ComponentHandle, ModelRc, SharedString, StandardListViewItem, VecModel};
 use uuid::Uuid;
 
-use super::documents::DocumentKind;
+use super::documents::{DocumentKind, doubt_toast_of};
 use super::startup::FormErrors;
 use super::{Controller, Screen, UiError, resolve_error};
 use crate::{AppWindow, CatalogErrors, Catalogs, Messages};
@@ -942,6 +942,9 @@ impl Controller {
     pub(super) fn navigate(&self, key: &str) {
         self.release_corrections();
         self.with_window(|app| {
+            if doubt_toast_of(app, key) {
+                app.set_toast_code("".into());
+            }
             let catalogs = app.global::<Catalogs>();
             catalogs.set_form_open(false);
             catalogs.set_serials_open(false);

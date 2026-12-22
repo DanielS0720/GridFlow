@@ -1515,7 +1515,13 @@ impl Controller {
                         this.lock().operations.unanswered.insert(id, sent);
                     }
                     Ok(_) | Err(Err(_)) => {
-                        this.lock().operations.unanswered.remove(&id);
+                        let settled = {
+                            let unanswered = &mut this.lock().operations.unanswered;
+                            unanswered.remove(&id).is_some() && unanswered.is_empty()
+                        };
+                        if settled && app.get_toast_code() == "cancel_unconfirmed" {
+                            app.set_toast_code("".into());
+                        }
                     }
                     // It says nothing about the cancellation, such as a server that is busy.
                     Err(Ok(_)) => {}
@@ -1552,7 +1558,7 @@ impl Controller {
                                 .set_errors(operation_errors(&errors));
                             this.load_operations(true);
                         } else {
-                            this.fail(left_behind(&app, &errors, Some(Screen::Operations)));
+                            this.fail(left_behind(&errors, Some(Screen::Operations)));
                         }
                     }
                     Err(Ok(error)) => {

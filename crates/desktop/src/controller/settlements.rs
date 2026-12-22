@@ -1598,7 +1598,7 @@ impl Controller {
                             this.load_settlements();
                         } else {
                             let kept = still_shown.then_some(Screen::Settlements);
-                            this.fail(left_behind(&app, &errors, kept));
+                            this.fail(left_behind(&errors, kept));
                         }
                     }
                     Err(Ok(error)) => {

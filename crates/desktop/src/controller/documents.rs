@@ -2015,15 +2015,12 @@ fn credit_errors(errors: &FormErrors) -> CreditErrors {
 /// The toast for a refusal that came back after its form left the screen. `kept` is the screen
 /// that still has the form with what was typed, if any: when nobody knows whether the operation
 /// was recorded, the toast sends the user back there, because the form on view is another one.
-pub(super) fn left_behind(app: &AppWindow, errors: &FormErrors, kept: Option<Screen>) -> UiError {
+pub(super) fn left_behind(errors: &FormErrors, kept: Option<Screen>) -> UiError {
     match errors.get("form") {
         Some("unconfirmed") => match kept {
             Some(screen) => UiError::Message {
                 code: "unconfirmed_kept".to_owned(),
-                fallback: app
-                    .global::<Messages>()
-                    .invoke_screen_title(screen.key().into())
-                    .into(),
+                fallback: screen.key().to_owned(),
             },
             None => UiError::Message {
                 code: "unconfirmed_gone".to_owned(),
@@ -2039,6 +2036,13 @@ pub(super) fn left_behind(app: &AppWindow, errors: &FormErrors, kept: Option<Scr
             fallback: String::new(),
         },
     }
+}
+
+/// Whether the toast on view sends the user back to the form kept on the screen `key`. It has to
+/// go once that screen opens, where the form says it itself: after the retry the form is empty and
+/// has a new key, and typing the operation again would record it twice.
+pub(super) fn doubt_toast_of(app: &AppWindow, key: &str) -> bool {
+    app.get_toast_code() == "unconfirmed_kept" && app.get_toast_detail() == key
 }
 
 /// Today on this computer, `YYYY-MM-DD`.
@@ -2118,11 +2122,18 @@ impl Controller {
             return;
         };
         self.with_window(|app| self.park_correction(app, kind));
-        let (generation, switching) = {
+        let (generation, switching, discarded) = {
             let mut inner = self.lock();
             let data = &mut inner.documents;
             data.generation += 1;
             let switching = data.shown != Some(kind);
+            // What is left behind without an answer, other than a parked form.
+            let parked = data.parked.as_ref().map(|(of, ..)| *of);
+            let discarded = data.shown.filter(|shown| {
+                switching
+                    && ((data.key.unsettled() && parked != Some(*shown))
+                        || (data.credit.is_some() && data.credit_key.unsettled()))
+            });
             if switching {
                 let mut rate = std::mem::take(&mut data.rate);
                 rate.invalidate();
@@ -2134,8 +2145,16 @@ impl Controller {
                     ..DocumentData::default()
                 };
             }
-            (data.generation, switching)
+            (data.generation, switching, discarded)
         };
+        if let Some(discarded) = discarded {
+            self.with_window(|app| {
+                if doubt_toast_of(app, discarded.screen().key()) {
+                    app.set_toast_detail("".into());
+                    app.set_toast_code("unconfirmed_gone".into());
+                }
+            });
+        }
         if switching {
             self.with_window(|app| {
                 close_credit(app);
@@ -3008,7 +3027,7 @@ impl Controller {
                         }
                         if !on_screen {
                             let kept = (still_shown || parked).then(|| kind.screen());
-                            this.fail(left_behind(&app, &errors, kept));
+                            this.fail(left_behind(&errors, kept));
                         }
                     }
                     Err(Ok(error)) => {
@@ -3383,7 +3402,7 @@ impl Controller {
                         }
                         if !on_screen {
                             let kept = still_open.then(|| kind.screen());
-                            this.fail(left_behind(&app, &errors, kept));
+                            this.fail(left_behind(&errors, kept));
                         }
                     }
                     Err(Ok(error)) => {

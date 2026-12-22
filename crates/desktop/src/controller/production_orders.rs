@@ -1380,7 +1380,7 @@ impl Controller {
                             this.load_orders();
                         } else {
                             let kept = same.then_some(Screen::Production);
-                            this.fail(left_behind(&app, &errors, kept));
+                            this.fail(left_behind(&errors, kept));
                         }
                     }
                     Err(Ok(error)) => {
