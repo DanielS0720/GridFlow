@@ -40,7 +40,7 @@ use uuid::Uuid;
 
 use crate::{
     AssetStatus, BusinessSettings, Category, Consumption, Contact, CostAdjustment, FixedAsset,
-    HeldConsumption, InventoryLayer, MoneyAccount, MoneyMovement, OpenItem, Operation,
+    InventoryLayer, LaterConsumption, MoneyAccount, MoneyMovement, OpenItem, Operation,
     OperationKind, OperationLine, OperationStatus, Product, Recipe, SerialItem, SerialMovement,
     SerialStatus, SettlementRow, StoreError,
 };
@@ -316,18 +316,19 @@ pub trait StoreTx: Send {
         operation_id: Uuid,
     ) -> Result<Vec<Consumption>, StoreError>;
 
-    /// What cancelled operations took from the open layers of `product_id` (active, with something
-    /// remaining) and gave back only after `date`: the consumptions whose cancellation is dated
-    /// after both `date` and the operation it cancels. One cancelled on its own date held nothing
-    /// and is left out. By layer id, then the day used, the day back, quantity and cost.
+    /// The consumptions of the open layers of `product_id` (active, with something remaining) that
+    /// matter to what those layers had on `date` and later: the ones of active operations dated
+    /// after `date`, and the ones whose cancellation is dated after both `date` and the operation
+    /// it cancels. One cancelled on its own date never counted and is left out. By layer id, then
+    /// the day used, operation id and line number.
     ///
     /// A plain read, one query over the product's open layers: the caller holds the product's
     /// lock, as for [`StoreTx::open_layers`].
-    async fn held_consumptions(
+    async fn later_consumptions(
         &mut self,
         product_id: Uuid,
         date: NaiveDate,
-    ) -> Result<Vec<HeldConsumption>, StoreError>;
+    ) -> Result<Vec<LaterConsumption>, StoreError>;
 
     /// The items of `product_id` whose serial is in `serials`, in the order of `serials`: for each
     /// serial, the live item (`in_stock` or `sold`) if there is one, else the newest item by id

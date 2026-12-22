@@ -819,15 +819,17 @@ pub struct Consumption {
     pub cost: i64,
 }
 
-/// What a consumption whose operation was cancelled on a later day keeps out of its layer: the
-/// goods were gone from `used_on` until `back_on`, and are on the layer again from that day.
+/// A consumption that makes what its layer had on some day from a given date on differ from what
+/// remains of it now: an active one dated after that date, whose goods were still there, or one
+/// whose cancellation is dated after that date, whose goods were gone from `used_on` until the
+/// day before `back_on`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeldConsumption {
+pub struct LaterConsumption {
     pub layer_id: Uuid,
-    /// The date of the cancelled operation.
+    /// The date of the operation.
     pub used_on: NaiveDate,
-    /// The date of its cancellation, always after `used_on`.
-    pub back_on: NaiveDate,
+    /// The date of the cancellation, after `used_on`; `None` for an active operation.
+    pub back_on: Option<NaiveDate>,
     /// Positive.
     pub quantity: Quantity,
     /// In the base currency. Not negative.

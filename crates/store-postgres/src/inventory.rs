@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap};
 use chrono::NaiveDate;
 use gridflow_core::Quantity;
 use gridflow_store::{
-    Consumption, CostAdjustment, CostTarget, Direction, HeldConsumption, InventoryLayer,
+    Consumption, CostAdjustment, CostTarget, Direction, InventoryLayer, LaterConsumption,
     SerialItem, SerialMovement, SerialStatus, StockRow, StoreError,
 };
 use sqlx::error::ErrorKind;
@@ -282,20 +282,21 @@ pub(crate) async fn consumptions_for_operation<'e>(
     .collect())
 }
 
-pub(crate) async fn held_consumptions<'e>(
+pub(crate) async fn later_consumptions<'e>(
     executor: impl Executor<'e, Database = Postgres>,
     product_id: Uuid,
     date: NaiveDate,
-) -> Result<Vec<HeldConsumption>, StoreError> {
+) -> Result<Vec<LaterConsumption>, StoreError> {
     Ok(sqlx::query!(
-        "SELECT c.layer_id, o.op_date AS used_on, back.op_date AS back_on, c.quantity, c.cost
+        r#"SELECT c.layer_id, o.op_date AS used_on, back.op_date AS "back_on?", c.quantity, c.cost
          FROM inventory_layers l
          JOIN inventory_consumptions c ON c.layer_id = l.id
          JOIN operations o ON o.id = c.operation_id
-         JOIN operations back ON back.cancels_id = o.id
+         LEFT JOIN operations back ON back.cancels_id = o.id
          WHERE l.product_id = $1 AND l.active AND l.qty_remaining > 0
-               AND back.op_date > $2 AND back.op_date > o.op_date
-         ORDER BY c.layer_id, o.op_date, back.op_date, c.quantity, c.cost",
+               AND ((o.status = 'active' AND o.op_date > $2)
+                    OR (back.op_date > $2 AND back.op_date > o.op_date))
+         ORDER BY c.layer_id, o.op_date, c.operation_id, c.line_no"#,
         product_id,
         date
     )
@@ -303,7 +304,7 @@ pub(crate) async fn held_consumptions<'e>(
     .await
     .map_err(backend)?
     .into_iter()
-    .map(|row| HeldConsumption {
+    .map(|row| LaterConsumption {
         layer_id: row.layer_id,
         used_on: row.used_on,
         back_on: row.back_on,

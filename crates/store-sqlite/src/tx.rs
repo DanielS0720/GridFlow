@@ -10,7 +10,7 @@ use chrono::NaiveDate;
 use gridflow_core::{Currency, ExchangeRate, JournalEntry, Quantity};
 use gridflow_store::{
     AssetStatus, BusinessSettings, Category, Consumption, Contact, CostAdjustment, FixedAsset,
-    HeldConsumption, InventoryLayer, MoneyAccount, MoneyMovement, OpenItem, Operation,
+    InventoryLayer, LaterConsumption, MoneyAccount, MoneyMovement, OpenItem, Operation,
     OperationKind, OperationLine, OperationStatus, Product, REVERSED_ENTRY_NOT_FOUND, Recipe,
     SerialItem, SerialMovement, SerialStatus, SettlementRow, StoreError, StoreTx, validate_entry,
 };
@@ -266,12 +266,12 @@ impl StoreTx for SqliteTx {
         inventory::consumptions_for_operation(&mut *self.tx, operation_id).await
     }
 
-    async fn held_consumptions(
+    async fn later_consumptions(
         &mut self,
         product_id: Uuid,
         date: NaiveDate,
-    ) -> Result<Vec<HeldConsumption>, StoreError> {
-        inventory::held_consumptions(&mut *self.tx, product_id, date).await
+    ) -> Result<Vec<LaterConsumption>, StoreError> {
+        inventory::later_consumptions(&mut *self.tx, product_id, date).await
     }
 
     async fn serial_items(

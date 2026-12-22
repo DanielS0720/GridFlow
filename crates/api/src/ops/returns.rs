@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::error::ApiError;
 use crate::ops::document::{check_memo_and_lines, check_serials, distinct_serials, invalid};
 use crate::ops::settlement::{plan_reduction, write_settlement};
-use crate::ops::stock::{HeldStock, Units, check_arrival, moves_stock};
+use crate::ops::stock::{Reserved, Units, check_arrival, moves_stock};
 use crate::ops::{Posted, PostingContext, checked_sum, referenced};
 use crate::validate;
 
@@ -434,15 +434,15 @@ async fn record_return(
             layers.insert(layer.line_no, layer);
         }
     }
-    let held = match side {
-        Side::Customer => HeldStock::default(),
+    let reserved = match side {
+        Side::Customer => Reserved::default(),
         Side::Supplier => {
             let layered: BTreeSet<Uuid> = products
                 .values()
                 .filter(|product| moves_stock(product) && !product.serial_tracked)
                 .map(|product| product.id)
                 .collect();
-            HeldStock::read(&mut ctx, &layered, header.date).await?
+            Reserved::read(&mut ctx, &layered, header.date).await?
         }
     };
 
@@ -519,7 +519,7 @@ async fn record_return(
                     })?;
                     goods
                         .take_from_layer(
-                            (layer, &held),
+                            (layer, &reserved),
                             (product, header.date),
                             op.id,
                             line_no,
@@ -760,12 +760,12 @@ impl Goods {
     }
 
     /// Takes `quantity` from the purchase line's own layer at its remaining unit cost; a layer
-    /// with less left is `409 layer_consumed`. Goods that a later cancellation brings back are
-    /// `held` until then: a layer that has enough only with them is
-    /// `409 insufficient_stock_at_date`, about `product` on the return's `date`.
+    /// with less left is `409 layer_consumed`. A layer that has enough now but had less on
+    /// some day from the return's `date` on, because a later cancellation brought goods back, is
+    /// `409 insufficient_stock_at_date`, about `product`.
     fn take_from_layer(
         &mut self,
-        (layer, held): (&mut InventoryLayer, &HeldStock),
+        (layer, reserved): (&mut InventoryLayer, &Reserved),
         (product, date): (&Product, NaiveDate),
         op_id: Uuid,
         line_no: i32,
@@ -774,7 +774,7 @@ impl Goods {
         if !layer.active || layer.qty_remaining < quantity {
             return Err(ApiError::Conflict("layer_consumed"));
         }
-        let free = held.free(layer)?;
+        let free = reserved.free(layer)?;
         if free.qty_remaining < quantity {
             return Err(ApiError::InsufficientStockAtDate {
                 product: product.name.clone(),

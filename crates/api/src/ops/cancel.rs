@@ -9,7 +9,7 @@
 //!   unless a unit returned to the supplier or written off would then share its serial number
 //!   with another live unit (`409 serial_taken`: the serial was bought or counted in again).
 //!   They are available again from the date of the cancellation, not from the date of the
-//!   original: see [`HeldStock`] and [`gridflow_store::StoreTx::serial_stock_dates`];
+//!   original: see [`Reserved`] and [`gridflow_store::StoreTx::serial_stock_dates`];
 //! - for the same reason, a cancellation that takes goods out of stock is refused when it posts
 //!   before the date on which another cancellation brought some of them back
 //!   (`409 insufficient_stock_at_date`, `409 serial_unavailable_at_date`): until that date they
@@ -44,7 +44,7 @@ use uuid::Uuid;
 
 use crate::error::ApiError;
 use crate::ops::opening::month_end;
-use crate::ops::stock::{HeldStock, check_arrival};
+use crate::ops::stock::{Reserved, check_arrival};
 use crate::ops::{Posted, PostingContext};
 use crate::validate;
 
@@ -332,8 +332,12 @@ pub async fn cancel(
         }
     }
     let layered: BTreeSet<Uuid> = created.iter().map(|layer| layer.product_id).collect();
-    let held = HeldStock::read(&mut ctx, &layered, date).await?;
-    if let Some(layer) = created.iter().find(|layer| held.holds(layer.id)) {
+    let reserved = Reserved::read(&mut ctx, &layered, date).await?;
+    for layer in &created {
+        let available = reserved.free(layer)?.qty_remaining;
+        if available == layer.qty_remaining {
+            continue;
+        }
         let product = products
             .iter()
             .find(|product| product.id == layer.product_id)
@@ -341,7 +345,7 @@ pub async fn cancel(
         return Err(ApiError::InsufficientStockAtDate {
             product: product.name.clone(),
             date,
-            available: held.free(layer)?.qty_remaining,
+            available,
         });
     }
     let brought_in: Vec<Uuid> = movements

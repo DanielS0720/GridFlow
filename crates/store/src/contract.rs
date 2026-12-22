@@ -22,7 +22,7 @@ use uuid::Uuid;
 use crate::{
     AdjustmentKind, AssetStatus, BusinessProfile, BusinessSettings, Category, Consumption, Contact,
     ContactKind, CostAdjustment, CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD, Direction, FixedAsset,
-    FixedAssetAt, HeldConsumption, InventoryLayer, Logo, MoneyAccount, MoneyAccountKind,
+    FixedAssetAt, InventoryLayer, LaterConsumption, Logo, MoneyAccount, MoneyAccountKind,
     MoneyMovement, MoneyMovementRow, NewCategory, NewContact, NewMoneyAccount, NewProduct,
     NewRecipe, NewUser, OpenItem, OpenItemAt, OpenItemKind, Operation, OperationDetail,
     OperationFilter, OperationKind, OperationLine, OperationStatus, Product, ProductKind,
@@ -109,7 +109,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(serial_movements_round_trip);
     run_check!(serial_stock_dates_follow_the_latest_active_arrival);
     run_check!(serial_stock_dates_count_later_cancellations);
-    run_check!(held_consumptions_read_later_cancellations);
+    run_check!(later_consumptions_follow_dates_and_cancellations);
     run_check!(tx_serial_item_locks_serialize);
     run_check!(stock_sums_layers_and_serials);
     run_check!(stock_layer_cost_overflow_fails_loudly);
@@ -5606,7 +5606,7 @@ async fn serial_stock_dates_count_later_cancellations<S: Store>(store: &S) {
     );
 }
 
-async fn held_consumptions_read_later_cancellations<S: Store>(store: &S) {
+async fn later_consumptions_follow_dates_and_cancellations<S: Store>(store: &S) {
     let owner = init_owner(store).await;
     let bolts = stocked_product(store, "BOLT", false).await;
     let nuts = stocked_product(store, "NUT", false).await;
@@ -5656,37 +5656,53 @@ async fn held_consumptions_read_later_cancellations<S: Store>(store: &S) {
         tx.commit().await.expect("commit");
     }
 
-    let held = |layer: &InventoryLayer, used_on, back_on, quantity, cost| HeldConsumption {
+    let later_row = |layer: &InventoryLayer, used_on, back_on, quantity, cost| LaterConsumption {
         layer_id: layer.id,
         used_on,
         back_on,
         quantity: milli(quantity),
         cost,
     };
-    let first = held(&open, date(2026, 12, 5), date(2027, 1, 20), 1_000, 500);
-    let last = held(&open, date(2026, 12, 6), date(2027, 1, 25), 2_000, 1_000);
-    let beside = held(&second, date(2026, 12, 5), date(2027, 1, 20), 1_000, 500);
+    let back = Some(date(2027, 1, 20));
+    let first = later_row(&open, date(2026, 12, 5), back, 1_000, 500);
+    let back = Some(date(2027, 1, 25));
+    let last = later_row(&open, date(2026, 12, 6), back, 2_000, 1_000);
+    let ahead = later_row(&open, date(2026, 12, 8), None, 4_000, 2_000);
+    let beside = LaterConsumption {
+        layer_id: second.id,
+        ..first.clone()
+    };
     let mut tx = begin(store).await;
-    for on in [date(2026, 12, 2), date(2027, 1, 19)] {
+    for (on, expected, why) in [
+        (
+            date(2026, 12, 7),
+            vec![first.clone(), last.clone(), ahead, beside.clone()],
+            "open layers of the product only; not the one cancelled on its own day",
+        ),
+        (
+            date(2026, 12, 8),
+            vec![first.clone(), last.clone(), beside.clone()],
+            "an active operation dated on the day is not after it",
+        ),
+        (
+            date(2027, 1, 19),
+            vec![first, last.clone(), beside],
+            "until the day before the cancellation",
+        ),
+        (
+            date(2027, 1, 20),
+            vec![last],
+            "goods are back on the day of the cancellation",
+        ),
+        (date(2027, 1, 25), Vec::new(), "everything is back"),
+        (NaiveDate::MAX, Vec::new(), "nothing is dated after it"),
+    ] {
         assert_eq!(
-            tx.held_consumptions(bolts.id, on).await,
-            Ok(vec![first.clone(), last.clone(), beside.clone()]),
-            "open layers of the product only; not the active nor the same-day cancelled ({on})"
+            tx.later_consumptions(bolts.id, on).await,
+            Ok(expected),
+            "{on}: {why}"
         );
     }
-    assert_eq!(
-        tx.held_consumptions(bolts.id, date(2027, 1, 20)).await,
-        Ok(vec![last]),
-        "goods are back on the day of the cancellation"
-    );
-    assert_eq!(
-        tx.held_consumptions(bolts.id, date(2027, 1, 25)).await,
-        Ok(Vec::new())
-    );
-    assert_eq!(
-        tx.held_consumptions(bolts.id, NaiveDate::MAX).await,
-        Ok(Vec::new())
-    );
 }
 
 async fn tx_serial_item_locks_serialize<S: Store>(store: &S) {
