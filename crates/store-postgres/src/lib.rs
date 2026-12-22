@@ -4,6 +4,7 @@ mod assets;
 mod inventory;
 mod keys;
 mod operations;
+mod recipes;
 mod report;
 pub mod transfer;
 mod tx;
@@ -18,11 +19,11 @@ use gridflow_core::{
 };
 use gridflow_store::{
     BusinessProfile, BusinessSettings, Category, Contact, ContactKind, FixedAsset, Logo,
-    MoneyAccount, MoneyAccountKind, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser,
-    OpenItem, OpenItemKind, Operation, OperationDetail, OperationFilter, Product, ProductKind,
-    ReportReader, Role, SerialItem, SerialStatus, Session, StockRow, Store, StoreError, StoreTx,
-    User, isr_columns, isr_from_columns, normalize_username, product_key, vat_rates_column,
-    vat_rates_from_column,
+    MoneyAccount, MoneyAccountKind, NewCategory, NewContact, NewMoneyAccount, NewProduct,
+    NewRecipe, NewUser, OpenItem, OpenItemKind, Operation, OperationDetail, OperationFilter,
+    Product, ProductKind, Recipe, ReportReader, Role, SerialItem, SerialStatus, Session, StockRow,
+    Store, StoreError, StoreTx, User, isr_columns, isr_from_columns, normalize_username,
+    product_key, vat_rates_column, vat_rates_from_column,
 };
 use sqlx::error::ErrorKind;
 use sqlx::postgres::PgPoolOptions;
@@ -1365,6 +1366,30 @@ impl Store for PgStore {
     async fn list_fixed_assets(&self) -> Result<Vec<FixedAsset>, StoreError> {
         assets::list_fixed_assets(&self.pool).await
     }
+
+    async fn put_recipe(&self, recipe: NewRecipe) -> Result<Recipe, StoreError> {
+        let mut tx = self.begin_read_committed().await?;
+        let saved = recipes::put_recipe(&mut tx, recipe).await?;
+        tx.commit().await.map_err(backend)?;
+        Ok(saved)
+    }
+
+    async fn recipe(&self, product_id: Uuid) -> Result<Recipe, StoreError> {
+        recipes::fetch_recipe(&self.pool, product_id)
+            .await?
+            .ok_or(StoreError::NotFound)
+    }
+
+    async fn list_recipes(&self) -> Result<Vec<Recipe>, StoreError> {
+        recipes::list_recipes(&self.pool).await
+    }
+
+    async fn delete_recipe(&self, product_id: Uuid) -> Result<(), StoreError> {
+        let mut tx = self.begin_read_committed().await?;
+        recipes::delete_recipe(&mut tx, product_id).await?;
+        tx.commit().await.map_err(backend)
+    }
+
     /// PostgreSQL is backed up with its own tools (`pg_dump`), never by the API.
     async fn backup_to(&self, _target: &Path) -> Result<(), StoreError> {
         Err(StoreError::Unsupported("backup"))

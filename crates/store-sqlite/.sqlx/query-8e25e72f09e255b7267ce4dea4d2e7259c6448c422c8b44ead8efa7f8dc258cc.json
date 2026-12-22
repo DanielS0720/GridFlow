@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO recipe_lines (product_id, line_no, input_product_id, quantity, unit)\n             VALUES (?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "8e25e72f09e255b7267ce4dea4d2e7259c6448c422c8b44ead8efa7f8dc258cc"
+}

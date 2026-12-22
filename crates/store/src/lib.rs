@@ -379,6 +379,28 @@ pub trait Store: Send + Sync {
     /// were bought in, as ids are time-ordered).
     async fn list_fixed_assets(&self) -> Result<Vec<FixedAsset>, StoreError>;
 
+    /// Writes the recipe of `recipe.product_id`, replacing the whole of any recipe it has, in one
+    /// transaction, and returns it. Each line's `line_no` becomes its position in `recipe.lines`,
+    /// whatever the given one is, and `updated_at` becomes now.
+    ///
+    /// Of two concurrent calls for one product both succeed and one of the two recipes is kept
+    /// whole, never a mix. An unknown product, input product or user, or a quantity that is not
+    /// positive, fails with [`StoreError::Invalid`] and nothing is written. Checking the kinds of
+    /// the products, whether they are active and the units is the caller's job.
+    async fn put_recipe(&self, recipe: NewRecipe) -> Result<Recipe, StoreError>;
+
+    /// The recipe of a product, lines by `line_no`. [`StoreError::NotFound`] if it has none or
+    /// there is no such product.
+    async fn recipe(&self, product_id: Uuid) -> Result<Recipe, StoreError>;
+
+    /// Every recipe, by the name of its product and with its lines by `line_no`. Names are
+    /// compared by [`product_key`], so without regard to upper/lower case.
+    async fn list_recipes(&self) -> Result<Vec<Recipe>, StoreError>;
+
+    /// Deletes the recipe of a product with its lines. [`StoreError::NotFound`] if it has none or
+    /// there is no such product.
+    async fn delete_recipe(&self, product_id: Uuid) -> Result<(), StoreError>;
+
     /// Whether [`Store::backup_to`] can copy this engine's database to a file. `false` unless the
     /// engine says otherwise.
     fn supports_backup(&self) -> bool {

@@ -1,0 +1,124 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.product_id, r.yield_qty, r.notes, r.updated_at, r.updated_by,\n                  l.line_no AS \"line_no?\", l.input_product_id AS \"input_product_id?\",\n                  l.quantity AS \"quantity?\", l.unit AS \"unit?\"\n           FROM recipes r LEFT JOIN recipe_lines l ON l.product_id = r.product_id\n           WHERE r.product_id = $1 ORDER BY l.line_no",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "product_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "recipes",
+            "name": "product_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "yield_qty",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "recipes",
+            "name": "yield_qty"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "notes",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "recipes",
+            "name": "notes"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "recipes",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "updated_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "recipes",
+            "name": "updated_by"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "line_no?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "recipe_lines",
+            "name": "line_no"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "input_product_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "recipe_lines",
+            "name": "input_product_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "quantity?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "recipe_lines",
+            "name": "quantity"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "unit?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "recipe_lines",
+            "name": "unit"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b06b4131884d4de3d863aa147e8d980309893463205bcb0851fffe669198dd0f"
+}

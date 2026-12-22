@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO recipes (product_id, yield_qty, notes, updated_at, updated_by)\n         VALUES (?, ?, ?, ?, ?)\n         ON CONFLICT (product_id) DO UPDATE\n         SET yield_qty = excluded.yield_qty, notes = excluded.notes,\n             updated_at = excluded.updated_at, updated_by = excluded.updated_by",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "dfe48d574d06b460a1da32ec5963433a86353d41c2ff4c27490b9edb99ee8531"
+}

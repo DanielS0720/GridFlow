@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT r.product_id AS \"product_id!: Hyphenated\", r.yield_qty AS \"yield_qty!: i64\",\n                  r.notes AS \"notes!\", r.updated_at AS \"updated_at!\",\n                  r.updated_by AS \"updated_by!: Hyphenated\", l.line_no AS \"line_no?: i32\",\n                  l.input_product_id AS \"input_product_id?: Hyphenated\",\n                  l.quantity AS \"quantity?: i64\", l.unit AS \"unit?\"\n           FROM recipes r JOIN products p ON p.id = r.product_id\n                LEFT JOIN recipe_lines l ON l.product_id = r.product_id\n           ORDER BY p.name_key, r.product_id, l.line_no",
+  "describe": {
+    "columns": [
+      {
+        "name": "product_id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "recipes",
+            "name": "product_id"
+          }
+        }
+      },
+      {
+        "name": "yield_qty!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "recipes",
+            "name": "yield_qty"
+          }
+        }
+      },
+      {
+        "name": "notes!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "recipes",
+            "name": "notes"
+          }
+        }
+      },
+      {
+        "name": "updated_at!",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "recipes",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "name": "updated_by!: Hyphenated",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "recipes",
+            "name": "updated_by"
+          }
+        }
+      },
+      {
+        "name": "line_no?: i32",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "recipe_lines",
+            "name": "line_no"
+          }
+        }
+      },
+      {
+        "name": "input_product_id?: Hyphenated",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "recipe_lines",
+            "name": "input_product_id"
+          }
+        }
+      },
+      {
+        "name": "quantity?: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "recipe_lines",
+            "name": "quantity"
+          }
+        }
+      },
+      {
+        "name": "unit?",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "recipe_lines",
+            "name": "unit"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "32c0eff170cd4f5020559876833a0044ce1d225dcf7a7b0e195720d8535cf10a"
+}

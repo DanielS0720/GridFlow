@@ -11,8 +11,8 @@ use gridflow_core::{Currency, ExchangeRate, JournalEntry, Quantity};
 use gridflow_store::{
     AssetStatus, BusinessSettings, Category, Consumption, Contact, CostAdjustment, FixedAsset,
     InventoryLayer, MoneyAccount, MoneyMovement, OpenItem, Operation, OperationKind, OperationLine,
-    OperationStatus, Product, REVERSED_ENTRY_NOT_FOUND, SerialItem, SerialMovement, SerialStatus,
-    SettlementRow, StoreError, StoreTx, validate_entry,
+    OperationStatus, Product, REVERSED_ENTRY_NOT_FOUND, Recipe, SerialItem, SerialMovement,
+    SerialStatus, SettlementRow, StoreError, StoreTx, validate_entry,
 };
 use sqlx::{Sqlite, Transaction};
 use uuid::Uuid;
@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::{
     assets, backend, encode_account, encode_date, encode_timestamp, fetch_category, fetch_contact,
     fetch_journal_entry, fetch_money_account, fetch_product, fetch_settings, inventory, now,
-    operations,
+    operations, recipes,
 };
 
 /// A write transaction that owns its pooled connection. Dropping it rolls back.
@@ -78,6 +78,10 @@ impl StoreTx for SqliteTx {
             products.push(fetch_product(&mut *self.tx, id).await?);
         }
         Ok(products)
+    }
+
+    async fn recipe(&mut self, product_id: Uuid) -> Result<Option<Recipe>, StoreError> {
+        recipes::fetch_recipe(&mut *self.tx, product_id).await
     }
 
     async fn insert_operation(&mut self, operation: &Operation) -> Result<(), StoreError> {

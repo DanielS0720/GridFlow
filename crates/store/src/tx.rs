@@ -25,6 +25,11 @@
 //! ascending id, but a cancellation may call `serial_items` after `lock_serial_items` and so lock
 //! units with lower ids after higher ones; that cannot deadlock because the product lock, taken
 //! first, already serializes every transaction that touches that product's serial items.
+//!
+//! **Recipes.** On PostgreSQL [`Store::put_recipe`](crate::Store::put_recipe) and
+//! [`Store::delete_recipe`](crate::Store::delete_recipe) follow the same order: they take shared
+//! locks on the products they name, by ascending id, and then lock the recipe row. A shared lock
+//! and [`StoreTx::lock_products`] wait for each other; two shared locks do not.
 
 use std::collections::BTreeMap;
 
@@ -36,7 +41,8 @@ use uuid::Uuid;
 use crate::{
     AssetStatus, BusinessSettings, Category, Consumption, Contact, CostAdjustment, FixedAsset,
     InventoryLayer, MoneyAccount, MoneyMovement, OpenItem, Operation, OperationKind, OperationLine,
-    OperationStatus, Product, SerialItem, SerialMovement, SerialStatus, SettlementRow, StoreError,
+    OperationStatus, Product, Recipe, SerialItem, SerialMovement, SerialStatus, SettlementRow,
+    StoreError,
 };
 
 /// An open write transaction, from [`Store::begin`](crate::Store::begin).
@@ -85,6 +91,13 @@ pub trait StoreTx: Send {
     /// PostgreSQL the rows are taken with `FOR UPDATE` in that order, so concurrent callers queue
     /// instead of deadlocking; on SQLite this is a plain read.
     async fn lock_products(&mut self, ids: &[Uuid]) -> Result<Vec<Product>, StoreError>;
+
+    /// The recipe of a product, lines by `line_no`, or `None` if it has none or there is no such
+    /// product.
+    ///
+    /// A plain read. Call [`StoreTx::lock_products`] with the product first: writing or deleting
+    /// a recipe waits for that lock, so the recipe cannot change until this transaction ends.
+    async fn recipe(&mut self, product_id: Uuid) -> Result<Option<Recipe>, StoreError>;
 
     /// Writes an operation header.
     ///
