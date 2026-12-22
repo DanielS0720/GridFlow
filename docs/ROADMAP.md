@@ -169,7 +169,7 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 | T4 | Sankey: ocultar etiquetas largas que cruzan la siguiente columna, calculado en `core` (M9) | [#115](https://github.com/DanielS0720/GridFlow/pull/115) | ✅ |
 | T5 | App: un solo ayudante para reiniciar la API incrustada (M7) y correcciones que sobreviven al cambiar de tipo de documento | [#116](https://github.com/DanielS0720/GridFlow/pull/116) | ✅ |
 | T6 | CI de Windows/macOS también con cambios de la API y del almacenamiento; limpieza de pruebas (M14) | [#117](https://github.com/DanielS0720/GridFlow/pull/117) | ✅ |
-| T7 | Unidades de medida (kg ↔ g, L ↔ mL, pza) y escalado de recetas en `core` (D1, D3) | — | ✅ |
+| T7 | Unidades de medida (kg ↔ g, L ↔ mL, pza) y escalado de recetas en `core` (D1, D3) | [#118](https://github.com/DanielS0720/GridFlow/pull/118) | ✅ |
 | T8 | Migración 0012: tipo de operación "producción", recetas y papel de cada línea | — | ⬜ |
 | T9 | Almacenamiento de recetas | — | ⬜ |
 | T10 | API de recetas (D4, D5) | — | ⬜ |
