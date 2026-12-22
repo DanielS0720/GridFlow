@@ -31,10 +31,11 @@ use super::documents::{
     on_form_line, parse_quantity, refusal_in, today,
 };
 use super::production::{
-    active_product, check_unit, choice_name, recipe_inputs, recipe_outputs, unit_at, unit_choice,
+    active_product, check_unit, choice_name, keep_amount, recipe_inputs, recipe_outputs, unit_at,
+    unit_choice,
 };
 use super::startup::FormErrors;
-use super::{Controller, Screen, UiError, resolve_error};
+use super::{Controller, Inner, Screen, UiError, resolve_error};
 use crate::{AppWindow, Messages, OrderErrors, OrderLine, Orders};
 
 /// How many orders are asked for at the same time.
@@ -48,6 +49,9 @@ pub struct ProductionInputForm {
     pub quantity: String,
     /// The unit `quantity` is in; blank is the input's own.
     pub unit: String,
+    /// The unit the user picked for this input, which the plan is filled in when that is exact;
+    /// blank for the recipe's.
+    pub chosen_unit: String,
     /// The recipe scaled to the order, in `planned_unit`; `None` when the recipe does not have
     /// this input or the order has no quantity yet.
     pub planned: Option<Quantity>,
@@ -72,12 +76,22 @@ impl ProductionInputForm {
         self.product_id.is_none() && self.quantity.trim().is_empty()
     }
 
-    /// The user changed the quantity or the unit: the line keeps them from now on, unless they
-    /// are the planned ones again.
-    pub fn typed(&mut self) {
-        self.edited = self.planned.is_none()
-            || parse_quantity(&self.quantity).is_err()
-            || self.variance().is_some();
+    /// Writes the plan on the line, in the unit the user picked if that is exact, or nothing
+    /// when there is no plan.
+    fn fill(&mut self) {
+        let Some(planned) = self.planned else {
+            self.quantity = String::new();
+            return;
+        };
+        let chosen = Some(self.chosen_unit.as_str())
+            .filter(|unit| !unit.is_empty())
+            .and_then(|unit| {
+                let quantity = convert_quantity(planned, &self.planned_unit, unit).ok()?;
+                Some((quantity, unit))
+            });
+        let (quantity, unit) = chosen.unwrap_or((planned, &self.planned_unit));
+        self.quantity = quantity.to_string();
+        self.unit = unit.to_owned();
     }
 
     /// How far what was used is from the plan, such as `+0.1 kg`; `None` when it is the same or
@@ -223,18 +237,57 @@ impl ProductionForm {
     pub fn scale(&mut self, recipe: Option<&RecipeDto>) -> FormErrors {
         let errors = self.plan(recipe);
         for input in &mut self.inputs {
-            if input.edited || recipe_line(recipe, input.product_id).is_none() {
-                continue;
+            if !input.edited && recipe_line(recipe, input.product_id).is_some() {
+                input.fill();
             }
-            input.quantity = match input.planned {
-                Some(planned) => {
-                    input.unit.clone_from(&input.planned_unit);
-                    planned.to_string()
-                }
-                None => String::new(),
-            };
         }
         errors
+    }
+
+    /// The user changed the quantity or the unit of input `index`, of an order made with
+    /// `recipe`: the line keeps them from now on, unless they are the planned ones again or the
+    /// recipe is still to fill the line in.
+    pub fn typed(&mut self, index: usize, recipe: Option<&RecipeDto>) {
+        self.plan(recipe);
+        let input = &mut self.inputs[index];
+        let to_fill =
+            input.quantity.trim().is_empty() && recipe_line(recipe, input.product_id).is_some();
+        input.edited = match input.planned {
+            Some(_) => parse_quantity(&input.quantity).is_err() || input.variance().is_some(),
+            None => !to_fill,
+        };
+    }
+
+    /// The user picked `product` for input `index`, of an order made with `recipe`. An input of
+    /// the recipe takes what it plans; for any other one the line keeps its quantity only in the
+    /// unit it was written in. Picking the same product again changes nothing.
+    pub fn pick(&mut self, index: usize, product: Option<&ProductDto>, recipe: Option<&RecipeDto>) {
+        let input = &mut self.inputs[index];
+        let id = product.map(|product| product.id);
+        if input.product_id == id {
+            return;
+        }
+        // Without a product before, the quantity has no unit yet: the user typed it first.
+        let typed_first = input.product_id.is_none() && !input.quantity.trim().is_empty();
+        input.product_id = id;
+        input.chosen_unit = String::new();
+        match recipe_line(recipe, id) {
+            Some(line) if typed_first => {
+                input.unit.clone_from(&line.unit);
+                self.typed(index, recipe);
+            }
+            Some(line) => {
+                input.unit.clone_from(&line.unit);
+                input.edited = false;
+                self.plan(recipe);
+                self.inputs[index].fill();
+            }
+            None => {
+                keep_amount(product, &mut input.quantity, &mut input.unit);
+                input.edited = true;
+                self.plan(recipe);
+            }
+        }
     }
 
     /// The recipe of the product went from `old` to `new`: inputs it no longer has leave the
@@ -634,6 +687,8 @@ impl Controller {
         let this = self.clone();
         orders.on_line_edited(move |row| this.order_line_edited(row));
         let this = self.clone();
+        orders.on_choose_unit(move |row| this.choose_order_unit(row));
+        let this = self.clone();
         orders.on_add_line(move || this.add_order_line());
         let this = self.clone();
         orders.on_remove_line(move |row| this.remove_order_line(row));
@@ -861,6 +916,7 @@ impl Controller {
                     product_id: id_at(&data.input_ids, line.product_index, 1),
                     unit: unit_at(&line.units, line.unit_index),
                     quantity: line.quantity.into(),
+                    chosen_unit: line.chosen_unit.into(),
                     edited: line.edited,
                     ..ProductionInputForm::default()
                 })
@@ -918,8 +974,11 @@ impl Controller {
             let planned = input
                 .planned
                 .map(|planned| format!("{} {}", format_quantity(planned), input.planned_unit));
+            let product_index = index_of(&data.input_ids, input.product_id, 1);
             OrderLine {
-                product_index: index_of(&data.input_ids, input.product_id, 1),
+                product_index,
+                picked_index: product_index,
+                chosen_unit: input.chosen_unit.as_str().into(),
                 quantity: input.quantity.as_str().into(),
                 product_error: error("product", &old.product_error),
                 quantity_error: error("quantity", &old.quantity_error),
@@ -1001,26 +1060,36 @@ impl Controller {
         });
     }
 
-    /// The user picked the input of line `row`: the line offers its units, and keeps the one
-    /// chosen before if it is among them.
+    /// The user picked the input of line `row`. The drop-down also says so when the choice is
+    /// the one it had, which changes nothing.
     fn choose_order_input(&self, row: i32) {
-        self.change_order_line(row, |products, input| {
-            let product = find_product(products, input.product_id);
-            let (units, index) = unit_choice(product, &input.unit);
-            input.unit = unit_at(&model(units), index);
-            input.edited = true;
+        self.change_order_line(row, |form, row, line, data| {
+            let picked = form.inputs[row].product_id;
+            form.inputs[row].product_id = id_at(&data.orders.input_ids, line.picked_index, 1);
+            let product = find_product(&data.production.products, picked);
+            form.pick(row, product, data.orders.recipe.as_ref());
+        });
+    }
+
+    fn choose_order_unit(&self, row: i32) {
+        self.change_order_line(row, |form, row, _, data| {
+            let input = &mut form.inputs[row];
+            input.chosen_unit.clone_from(&input.unit);
+            form.typed(row, data.orders.recipe.as_ref());
         });
     }
 
     fn order_line_edited(&self, row: i32) {
-        self.change_order_line(row, |_, input| input.typed());
+        self.change_order_line(row, |form, row, _, data| {
+            form.typed(row, data.orders.recipe.as_ref());
+        });
     }
 
     /// Applies `change` to line `row`, which loses its errors.
     fn change_order_line(
         &self,
         row: i32,
-        change: impl FnOnce(&[ProductDto], &mut ProductionInputForm),
+        change: impl FnOnce(&mut ProductionForm, usize, &OrderLine, &Inner),
     ) {
         let Some(app) = self.window.upgrade() else {
             return;
@@ -1036,7 +1105,7 @@ impl Controller {
         {
             let inner = self.lock();
             form.plan(inner.orders.recipe.as_ref());
-            change(&inner.production.products, &mut form.inputs[row]);
+            change(&mut form, row, &line, &inner);
         }
         line.product_error = "".into();
         line.quantity_error = "".into();
@@ -1092,7 +1161,8 @@ impl Controller {
     }
 
     /// Abnormal waste is not part of an order (owner decision D9-A): opens the inventory
-    /// adjustments with the shrinkage kind chosen. The order on the form stays there.
+    /// adjustments with the shrinkage kind chosen, or says that another adjustment is being typed
+    /// there. The order on the form stays there.
     fn record_shrinkage(&self) {
         let Some(app) = self.window.upgrade() else {
             return;
@@ -1103,7 +1173,12 @@ impl Controller {
         let key = Screen::Adjustments.key();
         app.set_current_screen(key.into());
         self.navigate(key);
-        self.choose_shrinkage(&app);
+        if !self.choose_shrinkage(&app) {
+            self.fail(UiError::Message {
+                code: "adjustment_in_progress".to_owned(),
+                fallback: String::new(),
+            });
+        }
     }
 
     /// Records the order on the form. `busy` is set before anything is sent and checked first, so
@@ -1214,5 +1289,334 @@ impl Controller {
         }
         keep_posted(&mut self.lock().orders.recent, posted.operation.header);
         self.render_order_rows(app);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use axum::Router;
+    use axum::extract::Request;
+    use axum::http::{Method, StatusCode};
+    use axum::response::{IntoResponse, Response};
+    use chrono::DateTime;
+    use gridflow_store::ProductKind;
+
+    use super::*;
+    use crate::bridge::Bridge;
+    use crate::controller::catalogs::{ProductForm, create_product};
+    use crate::controller::documents::{
+        DocumentForm, DocumentKind, LineForm, PaymentForm, TaxChoice, post_document,
+    };
+    use crate::controller::tests::{GateStore, signed_in_app};
+    use crate::paths::AppPaths;
+    use crate::prefs::Prefs;
+    use crate::ui_common::{on_ui_thread, wait_until};
+    use crate::{Adjustments, Recipes};
+
+    const FLOUR: i32 = 2;
+    const EGG: i32 = 3;
+    const BUTTER: i32 = 4;
+    const MARGARINE: i32 = 5;
+
+    fn product(name: &str, kind: ProductKind, unit: &str) -> ProductDto {
+        ProductDto {
+            id: Uuid::now_v7(),
+            sku: None,
+            name: name.into(),
+            kind,
+            serial_tracked: false,
+            unit: unit.into(),
+            revenue_category_id: None,
+            active: true,
+            on_hand: Quantity::ZERO,
+            stock_value_base: 0,
+        }
+    }
+
+    fn recipe(products: &[ProductDto]) -> RecipeDto {
+        let line = |line_no: i32, index: i32, quantity: &str, unit: &str| {
+            let product = &products[index as usize - 1];
+            let quantity = Quantity::parse(quantity).unwrap();
+            RecipeLineDto {
+                line_no,
+                product_id: product.id,
+                name: product.name.clone(),
+                quantity,
+                unit: unit.into(),
+                stock_quantity: convert_quantity(quantity, unit, &product.unit).unwrap(),
+                stock_unit: product.unit.clone(),
+            }
+        };
+        RecipeDto {
+            product_id: products[0].id,
+            name: products[0].name.clone(),
+            unit: "pza".into(),
+            yield_quantity: Quantity::parse("2").unwrap(),
+            notes: String::new(),
+            lines: vec![
+                line(0, FLOUR, "500", "g"),
+                line(1, EGG, "6", "pza"),
+                line(2, BUTTER, "0.25", "kg"),
+            ],
+            updated_at: DateTime::UNIX_EPOCH,
+            updated_by: Uuid::nil(),
+        }
+    }
+
+    /// The order form over a catalog in memory, with nobody signed in, and the cake picked.
+    fn cake_form() -> (tempfile::TempDir, AppWindow, Controller) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let app = AppWindow::new().unwrap();
+        let controller = Controller::install(
+            &app,
+            Arc::new(Bridge::new().unwrap()),
+            AppPaths::at(dir.path()),
+            Prefs::default(),
+            None,
+        );
+        let raw = ProductKind::RawMaterial;
+        let products = vec![
+            product("Pastel", ProductKind::FinishedGood, "pza"),
+            product("Harina", raw, "kg"),
+            product("Huevo", raw, "pza"),
+            product("Mantequilla", raw, "g"),
+            product("Margarina", raw, "g"),
+        ];
+        {
+            let mut inner = controller.lock();
+            inner.production.recipes = vec![recipe(&products)];
+            inner.production.products = products;
+        }
+        controller.new_order(&app);
+        let orders = app.global::<Orders>();
+        orders.set_product_index(1);
+        orders.invoke_choose_product();
+        (dir, app, controller)
+    }
+
+    fn cakes(app: &AppWindow, quantity: &str) {
+        let orders = app.global::<Orders>();
+        orders.set_quantity(quantity.into());
+        orders.invoke_quantity_edited();
+    }
+
+    fn pick(app: &AppWindow, row: usize, index: i32) {
+        let orders = app.global::<Orders>();
+        let mut line = orders.get_lines().row_data(row).unwrap();
+        line.product_index = index;
+        orders.get_lines().set_row_data(row, line);
+        orders.invoke_choose_input(row as i32);
+    }
+
+    fn pick_unit(app: &AppWindow, row: usize, index: i32) {
+        let orders = app.global::<Orders>();
+        let mut line = orders.get_lines().row_data(row).unwrap();
+        line.unit_index = index;
+        orders.get_lines().set_row_data(row, line);
+        orders.invoke_choose_unit(row as i32);
+    }
+
+    fn amount(app: &AppWindow, row: usize) -> (String, String) {
+        let line = app.global::<Orders>().get_lines().row_data(row).unwrap();
+        let unit = unit_at(&line.units, line.unit_index);
+        (line.quantity.into(), unit)
+    }
+
+    fn is(quantity: &str, unit: &str) -> (String, String) {
+        (quantity.into(), unit.into())
+    }
+
+    #[test]
+    fn same_ingredient_picked_again_still_follows_the_recipe() {
+        on_ui_thread(|| {
+            let (_dir, app, _controller) = cake_form();
+            cakes(&app, "10");
+            assert_eq!(amount(&app, 0), is("2500", "g"));
+            pick(&app, 0, FLOUR);
+            cakes(&app, "20");
+            assert_eq!(amount(&app, 0), is("5000", "g"));
+        });
+    }
+
+    #[test]
+    fn number_and_unit_stay_together_through_another_ingredient() {
+        on_ui_thread(|| {
+            let (_dir, app, _controller) = cake_form();
+            cakes(&app, "10");
+            for through in [EGG, 0] {
+                pick(&app, 2, through);
+                pick(&app, 2, BUTTER);
+                assert_eq!(amount(&app, 2), is("1.25", "kg"));
+            }
+            pick(&app, 2, MARGARINE);
+            assert_eq!(amount(&app, 2), is("1.25", "kg"));
+            cakes(&app, "20");
+            assert_eq!(amount(&app, 2), is("1.25", "kg"));
+            pick(&app, 2, EGG);
+            pick(&app, 2, MARGARINE);
+            assert_eq!(amount(&app, 2).0, "");
+            pick(&app, 2, BUTTER);
+            assert_eq!(amount(&app, 2), is("2.5", "kg"));
+        });
+    }
+
+    #[test]
+    fn unit_picked_before_the_quantity_is_the_one_filled() {
+        on_ui_thread(|| {
+            let (_dir, app, _controller) = cake_form();
+            pick_unit(&app, 0, 0);
+            assert_eq!(amount(&app, 0), is("", "kg"));
+            cakes(&app, "10");
+            assert_eq!(amount(&app, 0), is("2.5", "kg"));
+            cakes(&app, "");
+            assert_eq!(amount(&app, 0).0, "");
+            cakes(&app, "4");
+            assert_eq!(amount(&app, 0), is("1", "kg"));
+        });
+    }
+
+    #[test]
+    fn shrinkage_leaves_a_count_being_typed_alone() {
+        on_ui_thread(|| {
+            let (_dir, app, controller) = cake_form();
+            app.set_can_write(true);
+            let orders = app.global::<Orders>();
+            let adjustments = app.global::<Adjustments>();
+            orders.invoke_record_shrinkage();
+            assert!(adjustments.get_shrinkage());
+            assert_eq!(app.get_toast_code(), "");
+
+            adjustments.set_kind_index(1);
+            adjustments.invoke_edited("kind".into());
+            orders.invoke_record_shrinkage();
+            assert!(adjustments.get_shrinkage());
+
+            adjustments.set_kind_index(1);
+            adjustments.set_direction_index(1);
+            adjustments.invoke_edited("kind".into());
+            adjustments.invoke_edit_line(0, "value".into(), "250.00".into());
+            orders.invoke_record_shrinkage();
+            assert_eq!(app.get_current_screen(), "adjustments");
+            assert_eq!(adjustments.get_kind_index(), 1);
+            assert!(adjustments.get_takes_value());
+            assert_eq!(app.get_toast_code(), "adjustment_in_progress");
+            drop(controller);
+        });
+    }
+
+    async fn stock_eggs(client: &ApiClient) {
+        let form = |name: &str, kind| ProductForm {
+            name: name.into(),
+            kind,
+            unit: "pza".into(),
+            ..ProductForm::default()
+        };
+        let cake = form("Pastel", ProductKind::FinishedGood);
+        create_product(client, &cake).await.unwrap();
+        let egg = form("Huevo", ProductKind::RawMaterial);
+        let egg = create_product(client, &egg).await.unwrap();
+        let products = client.products().await.unwrap().products;
+        let purchase = DocumentForm {
+            kind: DocumentKind::Purchase,
+            date: "2026-01-04".into(),
+            contact_id: None,
+            currency: "MXN".into(),
+            rate: String::new(),
+            memo: String::new(),
+            payment: PaymentForm::Credit {
+                due_date: String::new(),
+            },
+            lines: vec![LineForm {
+                product_id: Some(egg),
+                quantity: "30".into(),
+                unit_price: "3.00".into(),
+                tax: TaxChoice::Exempt,
+                serials: Vec::new(),
+            }],
+        };
+        let base = Currency::parse("MXN").unwrap();
+        post_document(client, &purchase, base, &products, &[])
+            .await
+            .unwrap();
+    }
+
+    /// Passes `request` on to the server at `origin`; the answer to a new order is lost.
+    async fn lose_the_answer(
+        origin: String,
+        posts: Arc<AtomicUsize>,
+        request: Request,
+    ) -> Response {
+        let (parts, body) = request.into_parts();
+        let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+        let answer = reqwest::Client::new()
+            .request(parts.method.clone(), format!("{origin}{}", parts.uri))
+            .headers(parts.headers)
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        let status = answer.status();
+        if parts.method == Method::POST && parts.uri.path().ends_with("/production-orders") {
+            assert_eq!(status, StatusCode::CREATED);
+            posts.fetch_add(1, Ordering::SeqCst);
+            return (StatusCode::GATEWAY_TIMEOUT, "<html>timeout</html>").into_response();
+        }
+        (status, answer.bytes().await.unwrap()).into_response()
+    }
+
+    #[test]
+    fn unanswered_order_keeps_the_form_and_reloads_the_list() {
+        on_ui_thread(|| {
+            let (_dir, app, controller) = signed_in_app(GateStore::new());
+            let client = controller.client().unwrap();
+            let posts = Arc::new(AtomicUsize::new(0));
+            let origin = client.base_url().origin().ascii_serialization();
+            let counted = posts.clone();
+            let address = controller.bridge.block_on(async {
+                stock_eggs(&client).await;
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let address = listener.local_addr().unwrap();
+                let router = Router::new().fallback(move |request: Request| {
+                    lose_the_answer(origin.clone(), counted.clone(), request)
+                });
+                tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+                address
+            });
+            let url = gridflow_client::parse_server_url(&format!("http://{address}")).unwrap();
+            let lossy = ApiClient::new(url).unwrap();
+            lossy.set_token(client.token());
+            controller.lock().session.as_mut().unwrap().client = lossy;
+
+            app.set_current_screen("production".into());
+            app.invoke_navigate("production".into());
+            wait_until(&app, |app| {
+                app.global::<Orders>().get_loaded() && app.global::<Recipes>().get_loaded()
+            });
+            let orders = app.global::<Orders>();
+            orders.set_product_index(1);
+            orders.invoke_choose_product();
+            orders.set_date("2026-01-05".into());
+            cakes(&app, "1");
+            pick(&app, 0, 2);
+            let mut line = orders.get_lines().row_data(0).unwrap();
+            line.quantity = "3".into();
+            orders.get_lines().set_row_data(0, line);
+            orders.invoke_line_edited(0);
+
+            orders.invoke_post();
+            assert!(app.get_busy());
+            wait_until(&app, |app| {
+                !app.get_busy() && app.global::<Orders>().get_rows().row_count() == 1
+            });
+            assert_eq!(posts.load(Ordering::SeqCst), 1);
+            assert_eq!(orders.get_errors().form, "order_unconfirmed");
+            assert_eq!(orders.get_quantity(), "1");
+            assert_eq!(amount(&app, 0), is("3", "pza"));
+            assert_eq!(orders.get_posted_quantity(), "");
+            controller.shutdown();
+        });
     }
 }

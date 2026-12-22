@@ -2572,8 +2572,8 @@ msgstr "La receta no se guardó. Corrige lo que está marcado en rojo arriba."
 msgid "The order was not recorded. Fix what is marked in red above."
 msgstr "La orden no se registró. Corrige lo que está marcado en rojo arriba."
 
-msgid "The server did not confirm the order, so it may or may not be recorded. Look for it in the latest orders before you record it again."
-msgstr "El servidor no confirmó la orden, así que puede estar registrada o no. Búscala en las últimas órdenes antes de registrarla de nuevo."
+msgid "The server did not confirm the order, so it may or may not be recorded. Look for it in the latest orders, or in Operations if its date is older, before you record it again."
+msgstr "El servidor no confirmó la orden, así que puede estar registrada o no. Búscala en las últimas órdenes, o en Operaciones si su fecha es anterior, antes de registrarla de nuevo."
 
 msgid "For this quantity the recipe needs less than 0.001 of this ingredient. Write what you used, or remove the line."
 msgstr "Para esta cantidad la receta necesita menos de 0.001 de este ingrediente. Escribe lo que usaste o quita la línea."
@@ -2634,3 +2634,6 @@ msgstr "Costo por unidad"
 
 msgid "Product"
 msgstr "Producto"
+
+msgid "Another inventory adjustment is being typed here, so it was left as it is. Record it or clear it first, then choose shrinkage."
+msgstr "Aquí hay otro ajuste de inventario a medio escribir, así que se dejó como está. Primero regístralo o límpialo, y luego elige la merma."

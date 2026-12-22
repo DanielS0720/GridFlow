@@ -11,10 +11,14 @@ import { HelpButton } from "../widgets/help_button.slint";
 export struct OrderLine {
     // In `Orders.input-names`: 0 is "Choose a product".
     product-index: int,
+    // The same, as Rust last set it: what was chosen before the user picks another one.
+    picked-index: int,
     quantity: string,
     // The units the chosen product can be written in; none before one is chosen.
     units: [string],
     unit-index: int,
+    // The unit the user picked for this ingredient; empty for the recipe's.
+    chosen-unit: string,
     // The user wrote something other than the recipe, so a new quantity leaves the line alone.
     edited: bool,
     // What the recipe asks for, such as "2,500 g", and how far the line is from it, such as
@@ -74,8 +78,10 @@ export global Orders {
     callback quantity-edited();
     // The product of line `row` was picked.
     callback choose-input(int);
-    // The quantity or the unit of line `row` changed.
+    // The quantity of line `row` changed.
     callback line-edited(int);
+    // The unit of line `row` was picked.
+    callback choose-unit(int);
     callback add-line();
     callback remove-line(int);
     callback clear();
@@ -233,7 +239,7 @@ component OrderForm inherits ScrollView {
                     enabled: line.units.length > 1;
                     accessible-label: @tr("Unit, line {}", row + 1);
                     selected => {
-                        Orders.line-edited(row);
+                        Orders.choose-unit(row);
                     }
                 }
                 Text {
@@ -242,7 +248,7 @@ component OrderForm inherits ScrollView {
                     color: line.variance == "" ? Theme.text-muted : Theme.text;
                     font-weight: line.variance == "" ? 400 : 700;
                     vertical-alignment: center;
-                    overflow: elide;
+                    wrap: word-wrap;
                 }
                 Button {
                     text: @tr("Remove");

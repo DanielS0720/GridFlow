@@ -198,8 +198,11 @@ export global Messages {
         if code == "order_not_posted" {
             return @tr("The order was not recorded. Fix what is marked in red above.");
         }
+        if code == "adjustment_in_progress" {
+            return @tr("Another inventory adjustment is being typed here, so it was left as it is. Record it or clear it first, then choose shrinkage.");
+        }
         if code == "order_unconfirmed" {
-            return @tr("The server did not confirm the order, so it may or may not be recorded. Look for it in the latest orders before you record it again.");
+            return @tr("The server did not confirm the order, so it may or may not be recorded. Look for it in the latest orders, or in Operations if its date is older, before you record it again.");
         }
         if code == "not_posted" {
             return @tr("The document you left was not recorded: it had errors. Open its screen again to fix them.");

@@ -36,6 +36,13 @@ pub struct RecipeLineForm {
 }
 
 impl RecipeLineForm {
+    /// The user picked `product` for the line, which keeps its quantity only in the unit it was
+    /// written in.
+    pub fn pick(&mut self, product: Option<&ProductDto>) {
+        self.product_id = product.map(|product| product.id);
+        keep_amount(product, &mut self.quantity, &mut self.unit);
+    }
+
     /// Neither a product nor a quantity: the line is left out of the recipe.
     fn is_blank(&self) -> bool {
         self.product_id.is_none() && self.quantity.trim().is_empty()
@@ -252,6 +259,22 @@ pub fn unit_options(unit: &str) -> Vec<String> {
             .collect(),
         None => vec![normalize_unit(unit)],
     }
+}
+
+/// A line gets `product`: it keeps its `unit` if `product` can be written in it. Otherwise it
+/// takes the product's own unit, and a quantity written in another one goes away, because the
+/// number alone would mean something else.
+pub(super) fn keep_amount(product: Option<&ProductDto>, quantity: &mut String, unit: &mut String) {
+    let offered = product.map(|product| unit_options(&product.unit));
+    if offered.is_some_and(|units| units.contains(&normalize_unit(unit))) {
+        return;
+    }
+    if !unit.trim().is_empty() {
+        quantity.clear();
+    }
+    *unit = product
+        .map(|product| normalize_unit(&product.unit))
+        .unwrap_or_default();
 }
 
 /// What the business has to add before it can write a recipe, which takes a finished good and
@@ -814,15 +837,22 @@ impl Controller {
         });
     }
 
-    /// The user picked the ingredient of line `row`: the line offers its units, and keeps the
-    /// one chosen before if it is among them.
+    /// The user picked the ingredient of line `row`: the line offers its units, and keeps its
+    /// amount if it can be written in them.
     fn choose_recipe_input(&self, row: i32) {
         self.change_recipe_line(row, |this, line| {
             let inner = this.lock();
             let data = &inner.production;
             let id = id_at(&data.input_ids, line.product_index, 1);
             let product = data.products.iter().find(|product| Some(product.id) == id);
-            let (units, index) = unit_choice(product, &unit_at(&line.units, line.unit_index));
+            let mut form = RecipeLineForm {
+                product_id: None,
+                quantity: line.quantity.as_str().into(),
+                unit: unit_at(&line.units, line.unit_index),
+            };
+            form.pick(product);
+            let (units, index) = unit_choice(product, &form.unit);
+            line.quantity = form.quantity.into();
             line.units = model(units);
             line.unit_index = index;
         });

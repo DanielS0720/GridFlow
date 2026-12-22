@@ -1548,10 +1548,24 @@ impl Controller {
         adjustments.set_takes_value(!shrinkage && direction == AdjustmentDirection::In);
     }
 
-    /// Chooses the shrinkage kind on the form, which keeps the rest of what is typed.
-    pub(super) fn choose_shrinkage(&self, app: &AppWindow) {
-        app.global::<Adjustments>().set_kind_index(0);
+    /// Chooses the shrinkage kind on the form. `false` when something is typed there under
+    /// another kind, which stays as it is: shrinkage would give it another meaning.
+    pub(super) fn choose_shrinkage(&self, app: &AppWindow) -> bool {
+        let adjustments = app.global::<Adjustments>();
+        let typed = |text: SharedString| !text.trim().is_empty();
+        let started = typed(adjustments.get_memo())
+            || adjustments.get_lines().iter().any(|line| {
+                line.product_index > 0
+                    || typed(line.quantity)
+                    || typed(line.value)
+                    || typed(line.serials)
+            });
+        if started && !adjustments.get_shrinkage() {
+            return false;
+        }
+        adjustments.set_kind_index(0);
         self.refresh_adjustment(app);
+        true
     }
 
     fn adjustment_edited(&self, field: &str) {

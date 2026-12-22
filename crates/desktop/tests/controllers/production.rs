@@ -319,6 +319,27 @@ fn pickers_offer_what_the_api_accepts() {
 }
 
 #[test]
+fn ingredient_change_keeps_number_and_unit_together() {
+    let products = pantry();
+    let mut butter = line(&products[BUTTER], "1.25", "kg");
+    butter.pick(Some(&products[BUTTER]));
+    assert_eq!(butter, line(&products[BUTTER], "1.25", "kg"));
+    butter.pick(Some(&products[FLOUR]));
+    assert_eq!(butter, line(&products[FLOUR], "1.25", "kg"));
+    butter.pick(Some(&products[EGG]));
+    assert_eq!(butter, line(&products[EGG], "", "pza"));
+    let mut none = line(&products[BUTTER], "1.25", "kg");
+    none.pick(None);
+    assert_eq!(none, RecipeLineForm::default());
+    let mut typed_first = RecipeLineForm {
+        quantity: "500".into(),
+        ..RecipeLineForm::default()
+    };
+    typed_first.pick(Some(&products[BUTTER]));
+    assert_eq!(typed_first, line(&products[BUTTER], "500", "g"));
+}
+
+#[test]
 fn saved_recipe_takes_its_place_in_the_list() {
     let recipe = |id: u128, name: &str, quantity: i64| RecipeDto {
         product_id: Uuid::from_u128(id),
@@ -572,7 +593,7 @@ fn edited_input_shows_variance() {
     let mut variance = |quantity: &str, unit: &str| {
         form.inputs[0].quantity = quantity.into();
         form.inputs[0].unit = unit.into();
-        form.inputs[0].typed();
+        form.typed(0, Some(&recipe));
         (form.variance()[0].clone(), form.inputs[0].edited)
     };
     assert_eq!(variance("2600", "g"), (Some("+100 g".into()), true));
@@ -594,7 +615,7 @@ fn new_quantity_keeps_what_the_user_typed() {
     let recipe = cake_recipe(&products);
     let mut form = ProductionForm::from_recipe(&recipe, "10", "2026-01-05").unwrap();
     form.inputs[0].quantity = "2600".into();
-    form.inputs[0].typed();
+    form.typed(0, Some(&recipe));
     form.inputs.remove(4);
     form.inputs.push(typed(&products[CAKE], "1", "pza"));
 
@@ -641,7 +662,7 @@ fn form_follows_a_changed_recipe() {
     assert_eq!(amounts(&form), [("600", "g"), ("250", "mL")]);
 
     form.inputs[0].quantity = "700".into();
-    form.inputs[0].typed();
+    form.typed(0, Some(&new));
     form.inputs.push(typed(&products[SUGAR], "1", "kg"));
     form.choose(Some(&new), None);
     assert_eq!(amounts(&form), [("1", "kg")]);

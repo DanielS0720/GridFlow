@@ -1432,14 +1432,14 @@ mod tests {
     use crate::{Maintenance, Settings};
 
     /// A secret store whose calls wait while the gate is closed, which holds a restart.
-    struct GateStore {
+    pub(super) struct GateStore {
         store: MemoryStore,
         open: Mutex<bool>,
         opened: Condvar,
     }
 
     impl GateStore {
-        fn new() -> Arc<GateStore> {
+        pub(super) fn new() -> Arc<GateStore> {
             Arc::new(GateStore {
                 store: MemoryStore::new(),
                 open: Mutex::new(true),
@@ -1495,7 +1495,9 @@ mod tests {
     }
 
     /// [`open_app`], with the business set up and its owner signed in.
-    fn signed_in_app(secrets: Arc<GateStore>) -> (tempfile::TempDir, AppWindow, Controller) {
+    pub(super) fn signed_in_app(
+        secrets: Arc<GateStore>,
+    ) -> (tempfile::TempDir, AppWindow, Controller) {
         let (dir, app, controller) = open_app(secrets);
         app.set_setup_business_name("Ferretería López".into());
         app.set_setup_base_currency("MXN".into());
