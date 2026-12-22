@@ -23,6 +23,7 @@ pub mod open_items;
 pub mod opening;
 pub mod operations;
 pub mod periods;
+pub mod production;
 pub mod products;
 pub mod purchases;
 pub mod recipes;
@@ -84,6 +85,7 @@ pub fn router() -> OpenApiRouter<AppState> {
             recipes::put_recipe,
             recipes::delete_recipe
         ))
+        .routes(routes!(production::create_production_order))
         .routes(routes!(purchases::create_purchase))
         .routes(routes!(sales::create_sale))
         .routes(routes!(returns::create_customer_return))

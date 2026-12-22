@@ -355,3 +355,81 @@ async fn list_recipes() {
         assert_eq!(serde_json::to_value(&typed).unwrap(), body);
     }
 }
+
+#[tokio::test]
+async fn recipes_are_read_after_their_products_change() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cake = add(&app, &token, "Pastel", "finished_good", "pza").await;
+        let flour = add(&app, &token, "Harina", "raw_material", "kg").await;
+        let lines = [line(&flour, "500", "g")];
+        let mut expected = saved(&app, &token, &cake, &recipe("2", &lines)).await;
+        expected["lines"][0]["name"] = json!("Harina de trigo");
+        for (id, change) in [
+            (&flour, json!({ "name": "Harina de trigo" })),
+            (&flour, json!({ "active": false })),
+            (&cake, json!({ "active": false })),
+        ] {
+            let (status, body) = patch(&app, &format!("/products/{id}"), &token, &change).await;
+            assert_eq!(status, 200, "{}: {body}", app.engine);
+            let answer = get(&app, &path(&cake), &token).await;
+            assert_eq!(
+                answer,
+                (200, json!({ "recipe": expected })),
+                "{}",
+                app.engine
+            );
+            let answer = get(&app, "/recipes", &token).await;
+            assert_eq!(
+                answer,
+                (200, json!({ "recipes": [expected] })),
+                "{}",
+                app.engine
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn recipes_need_a_signed_in_user() {
+    for app in engines().await {
+        let token = app.owner_token().await;
+        let cake = add(&app, &token, "Pastel", "finished_good", "pza").await;
+        let flour = add(&app, &token, "Harina", "raw_material", "kg").await;
+        let body = recipe("1", &[line(&flour, "1", "kg")]);
+        for answer in [
+            get(&app, "/recipes", "not-a-token").await,
+            get(&app, &path(&cake), "not-a-token").await,
+            put(&app, &path(&cake), "not-a-token", &body).await,
+        ] {
+            assert_error(&app, answer, 401, "unauthenticated");
+        }
+        assert_eq!(delete(&app, &cake, "not-a-token").await, 401);
+    }
+}
+
+#[tokio::test]
+async fn the_openapi_document_describes_recipes() {
+    for app in engines().await {
+        let (_, document) = get(&app, "/openapi.json", "").await;
+        let list = &document["paths"]["/api/v1/recipes"];
+        let one = &document["paths"]["/api/v1/products/{id}/recipe"];
+        for (operation, statuses) in [
+            (&list["get"], vec!["200", "401", "409", "500"]),
+            (&one["get"], vec!["200", "401", "404", "409", "422", "500"]),
+            (&one["put"], vec!["200", "401", "403", "409", "422", "500"]),
+            (
+                &one["delete"],
+                vec!["204", "401", "403", "404", "409", "422", "500"],
+            ),
+        ] {
+            assert_eq!(operation["tags"], json!(["recipes"]), "{}", app.engine);
+            assert_eq!(operation["security"], json!([{ "bearer": [] }]));
+            for status in statuses {
+                assert!(operation["responses"][status].is_object(), "{status}");
+            }
+        }
+        let tags = document["tags"].as_array().unwrap();
+        assert!(tags.iter().any(|tag| tag["name"] == "recipes"));
+    }
+}

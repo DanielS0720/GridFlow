@@ -7,7 +7,7 @@ use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use gridflow_core::{AccountRef, ExchangeRate, JournalEntry, Quantity, TaxTreatment};
 use gridflow_store::{
     MoneyMovement, Operation, OperationDetail, OperationFilter, OperationKind, OperationLine,
-    OperationStatus, SettlementRow,
+    OperationStatus, ProductionRole, SettlementRow,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -100,11 +100,17 @@ pub struct OperationLineDto {
     pub total: i64,
     pub subtotal_base: i64,
     pub tax_base: i64,
-    /// The inventory cost the line took out of stock, in the base currency.
+    /// The inventory cost the line took out of stock, in the base currency. On the `output` line
+    /// of a production order, what the goods it put into stock are worth.
     pub cost_base: i64,
     /// The operation and line this line reduces or reverses.
     pub source_operation_id: Option<Uuid>,
     pub source_line_no: Option<i32>,
+    /// Which side of a production order the line is on, `input` or `output`. Left out on the
+    /// lines of every other operation.
+    #[schema(value_type = Option<String>, example = "input")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub production_role: Option<ProductionRole>,
 }
 
 impl From<OperationLine> for OperationLineDto {
@@ -126,6 +132,7 @@ impl From<OperationLine> for OperationLineDto {
             cost_base: line.cost_base,
             source_operation_id: line.source.map(|(id, _)| id),
             source_line_no: line.source.map(|(_, line_no)| line_no),
+            production_role: line.production_role,
         }
     }
 }
