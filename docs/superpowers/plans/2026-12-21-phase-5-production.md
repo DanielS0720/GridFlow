@@ -747,7 +747,7 @@ The final review found one Important defect, fixed on its own in PR #131. The mi
 - W5: the SQLite to PostgreSQL move is tested with one active and one cancelled production order.
 - W6: the 409 texts of sales, adjustments and production orders name goods that a later cancellation brings back; the `Reserved::free` comment gives the discount case; a test takes two lines of one product while stock is reserved.
 - W7: the app no longer looks for the line of an error in the API's English message; `details.line` is the only source.
-- W8: an order whose inputs cost nothing gets its own text in the app, recognised by the shared constant `NO_COST_MESSAGE`; the API contract is unchanged.
+- W8: an order whose inputs cost nothing gets its own text in the app, recognised by the shared constant `NO_COST_MESSAGE`; the API contract is unchanged. The text only advises what works, pinned by API tests: cancel the unused adjustment and record it again with its cost. An opening can be redone only while no other operation is active.
 - W9: refusals by date show the product or serial number, the date and what to do, with the "Cancel and correct" help. `gridflow_api::error::MissingAtDate` reads them back from the message, next to the texts it reads.
 - W10: the wait while the server restarts or the mode changes no longer mentions a local server.
 - W11: `with_backend` work that panics or is dropped clears `restarting`, so the window can close, and the app says that the server was lost.
@@ -758,4 +758,4 @@ The final review found one Important defect, fixed on its own in PR #131. The mi
 - W16: long doc comments rewrapped; `hold_close` and `app.slint` mention the mode change.
 - W17: the order form's unit tests use `MemoryStore`, never the system keychain.
 - W18: `desktop-os.yml` states the naming limit of `--skip ui::`.
-- W19: `desktop-os.yml` prints the macOS crash reports when a run fails.
+- W19: `desktop-os.yml` prints the macOS crash reports of the desktop test binaries when "Run tests" fails.

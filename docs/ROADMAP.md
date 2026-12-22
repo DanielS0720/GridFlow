@@ -185,7 +185,7 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 
 **Corrección de la revisión final:** lo que regresa al inventario por una cancelación registrada en una fecha posterior (por ejemplo, de una operación de un mes cerrado) ya no se puede usar en operaciones con fecha anterior a esa cancelación; antes, un mes podía quedar con existencia negativa. Por lo mismo, cancelar una compra (o cualquier entrada de mercancía) ahora puede rechazarse si, en la fecha de la cancelación, parte de lo que entró seguía fuera y regresó después: hay que usar una fecha posterior. PR [#131](https://github.com/DanielS0720/GridFlow/pull/131).
 
-**Revisión final de la Fase 5:** hecha sobre toda la fase, sin hallazgos críticos. El único importante se corrigió en el PR #131 y los menores en una sola ronda de correcciones; el detalle está en las notas "As built" al final del [plan](superpowers/plans/2026-12-21-phase-5-production.md).
+**Revisión final de la Fase 5:** hecha sobre toda la fase, sin hallazgos críticos. El único importante se corrigió en el PR #131 y los menores en una sola ronda de correcciones, el PR [#132](https://github.com/DanielS0720/GridFlow/pull/132); el detalle está en las notas "As built" al final del [plan](superpowers/plans/2026-12-21-phase-5-production.md).
 
 **Pendientes menores que pasan a la Fase 6:**
 
