@@ -5,8 +5,8 @@
 //! and base currency, both of which the report carries.
 
 use chrono::NaiveDate;
-use gridflow_core::{AssetCategory, Currency};
-use gridflow_store::OperationKind;
+use gridflow_core::{AssetCategory, Currency, Quantity};
+use gridflow_store::{OperationKind, ProductKind};
 use serde::Serialize;
 
 use super::{
@@ -37,8 +37,8 @@ pub struct SalesBody {
     pub by_product: DataTable,
 }
 
-/// The inventory: its value and the shrinkage, the stock at the date, the shrinkage of the
-/// period and the unclassified adjustments (only when there are some).
+/// The inventory: its value and the shrinkage, the stock at the date with a subtotal per product
+/// kind, the shrinkage of the period and the unclassified adjustments (only when there are some).
 #[derive(Debug, Clone, Serialize)]
 pub struct InventoryBody {
     pub kpis: Vec<KpiCard>,
@@ -136,6 +136,25 @@ pub fn asset_category_label(category: AssetCategory) -> Label {
         AssetCategory::Machinery => Label::AssetMachinery,
         AssetCategory::Vehicle => Label::AssetVehicle,
         AssetCategory::Other => Label::AssetOther,
+    }
+}
+
+/// The printed name of a group of products of one kind.
+pub fn product_kind_label(kind: ProductKind) -> Label {
+    match kind {
+        ProductKind::Resale => Label::KindResale,
+        ProductKind::RawMaterial => Label::KindRawMaterial,
+        ProductKind::FinishedGood => Label::KindFinishedGood,
+        ProductKind::Service => Label::KindService,
+    }
+}
+
+/// `22.5 kg`: a quantity in its product's own unit, or alone without one.
+fn quantity_in(quantity: Quantity, unit: &str) -> String {
+    if unit.is_empty() {
+        quantity.to_string()
+    } else {
+        format!("{quantity} {unit}")
     }
 }
 
@@ -407,7 +426,8 @@ pub fn sales(report: &SalesReport) -> Result<SalesBody, ApiError> {
 }
 
 /// The inventory: its value and the shrinkage, the stock at the date, the shrinkage of the
-/// period and the unclassified adjustments.
+/// period and the unclassified adjustments. The stock is grouped by product kind, each group
+/// closed by its subtotal; quantities carry their unit.
 pub fn inventory(report: &InventoryReport) -> Result<InventoryBody, ApiError> {
     let p = Printer::new(report.lang, &report.currency)?;
     let lang = p.lang;
@@ -426,28 +446,37 @@ pub fn inventory(report: &InventoryReport) -> Result<InventoryBody, ApiError> {
     let columns = vec![
         column(p.text(Label::ColumnProduct), 0, Align::Left),
         column(p.text(Label::ColumnSku), 26, Align::Left),
-        column(p.text(Label::ColumnOnHand), 20, Align::Right),
+        column(p.text(Label::ColumnOnHand), 30, Align::Right),
         column(p.text(Label::ColumnUnitCost), 24, Align::Right),
         column(p.text(Label::ColumnValue), 28, Align::Right),
     ];
-    let mut rows: Vec<TableRow> = report
-        .rows
-        .iter()
-        .map(|stock| {
-            row(
+    let mut rows: Vec<TableRow> = Vec::new();
+    for group in &report.by_kind {
+        for stock in report.rows.iter().filter(|stock| stock.kind == group.kind) {
+            rows.push(row(
                 RowKind::Item,
                 vec![
                     stock.name.clone(),
                     stock.sku.clone().unwrap_or_else(|| "—".to_owned()),
-                    stock.on_hand.to_string(),
+                    quantity_in(stock.on_hand, &stock.unit),
                     stock
                         .unit_cost
                         .map_or_else(|| "—".to_owned(), |cost| p.money(cost)),
                     p.money(stock.value),
                 ],
-            )
-        })
-        .collect();
+            ));
+        }
+        rows.push(row(
+            RowKind::Subtotal,
+            vec![
+                group.label.clone(),
+                String::new(),
+                String::new(),
+                String::new(),
+                p.money(group.value),
+            ],
+        ));
+    }
     if rows.is_empty() {
         rows.push(p.no_data(columns.len()));
     }
@@ -474,7 +503,7 @@ pub fn inventory(report: &InventoryReport) -> Result<InventoryBody, ApiError> {
 
     let columns = vec![
         column(p.text(Label::ColumnProduct), 0, Align::Left),
-        column(p.text(Label::ColumnQuantity), 20, Align::Right),
+        column(p.text(Label::ColumnQuantity), 30, Align::Right),
         column(p.text(Label::ColumnAmount), 28, Align::Right),
     ];
     let mut rows: Vec<TableRow> = shrinkage
@@ -485,7 +514,7 @@ pub fn inventory(report: &InventoryReport) -> Result<InventoryBody, ApiError> {
                 RowKind::Item,
                 vec![
                     lost.name.clone(),
-                    lost.quantity.to_string(),
+                    quantity_in(lost.quantity, lost.unit.as_deref().unwrap_or_default()),
                     p.money(lost.amount),
                 ],
             )
@@ -514,7 +543,7 @@ pub fn inventory(report: &InventoryReport) -> Result<InventoryBody, ApiError> {
         columns: vec![
             column(p.text(Label::ColumnDate), 22, Align::Left),
             column(p.text(Label::ColumnProduct), 0, Align::Left),
-            column(p.text(Label::ColumnQuantity), 18, Align::Right),
+            column(p.text(Label::ColumnQuantity), 30, Align::Right),
             column(p.text(Label::ColumnCostOut), 26, Align::Right),
             column(p.text(Label::ColumnValueIn), 26, Align::Right),
         ],
@@ -527,7 +556,7 @@ pub fn inventory(report: &InventoryReport) -> Result<InventoryBody, ApiError> {
                     vec![
                         short_date(line.date),
                         line.name.clone(),
-                        line.quantity.to_string(),
+                        quantity_in(line.quantity, line.unit.as_deref().unwrap_or_default()),
                         p.money(line.cost_out),
                         p.money(line.value_in),
                     ],

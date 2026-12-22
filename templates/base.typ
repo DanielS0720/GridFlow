@@ -193,6 +193,21 @@
   }
 }
 
+// A right-aligned cell of `data-table`. It wraps between words; a word wider than its column, as
+// a long free-text unit can be, would run into the next one, so the cell is set smaller until it
+// fits. Only cells with a long word are measured.
+#let fitted-cell(cell, style) = {
+  let words = cell.split(" ")
+  if words.all(word => word.clusters().len() <= 9) {
+    style(cell)
+  } else {
+    layout(size => {
+      let wide = calc.max(..words.map(word => measure(style(word)).width))
+      if wide <= size.width { style(cell) } else { text(size: 1em * (size.width / wide) * 0.98, style(cell)) }
+    })
+  }
+}
+
 // A table of any columns under its title. `spec.columns` gives each column's title, its width in
 // millimetres (0 takes what the others leave) and its alignment (`left` or `right`); each of
 // `spec.rows` has a kind as in `money-table`, or `item` (a plain row), and one cell per column.
@@ -225,7 +240,11 @@
     ..rows
       .map(row => {
         let cells = row.cells.enumerate().map(((index, cell)) => {
-          let body = style(row.kind, cell)
+          let body = if cols.at(index).align == "right" {
+            fitted-cell(cell, body => style(row.kind, body))
+          } else {
+            style(row.kind, cell)
+          }
           if index == 0 and row.kind in ("line", "informative") { pad(left: 8pt, body) } else { body }
         })
         if row.kind == "total" {

@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 
 use chrono::NaiveDate;
 use gridflow_core::{CoreError, DateRange, Quantity};
-use gridflow_store::{AdjustmentKind, OperationKind, ReportLine, ReportReader, StockRow};
+use gridflow_store::{
+    AdjustmentKind, OperationKind, ProductKind, ReportLine, ReportReader, StockRow,
+};
 use uuid::Uuid;
 
 use super::income::data_error;
@@ -151,6 +153,27 @@ fn total_value(stock: &[StockRow]) -> Result<i64, ApiError> {
         sum.checked_add(row.value_base)
             .ok_or_else(|| data_error("inventory value", CoreError::Overflow))
     })
+}
+
+/// Adds up the value of the stock by product kind: only the kinds in `rows`, in
+/// [`ProductKind::ALL`] order. The totals add up to the value of every row.
+pub fn value_by_kind(rows: &[(ProductKind, i64)]) -> Result<Vec<(ProductKind, i64)>, ApiError> {
+    let mut totals = Vec::new();
+    for kind in ProductKind::ALL {
+        let mut values = rows
+            .iter()
+            .filter(|(of, _)| of == kind)
+            .map(|(_, value)| *value)
+            .peekable();
+        if values.peek().is_none() {
+            continue;
+        }
+        let total = values
+            .try_fold(0i64, i64::checked_add)
+            .ok_or_else(|| data_error("inventory value by kind", CoreError::Overflow))?;
+        totals.push((*kind, total));
+    }
+    Ok(totals)
 }
 
 /// The stock at `as_of` ([`ReportReader::stock_at`]), its total value, the total value at

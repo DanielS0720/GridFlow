@@ -1,9 +1,10 @@
 mod common;
 
 use chrono::NaiveDate;
+use common::bakery::{add, bakery, buy, input, save_recipe};
 use common::{
-    TestApp, account, assert_error, consumptions, created, engines, engines_at, get, net,
-    operation_id, operations, post, put, stock,
+    TestApp, assert_error, cancel, cancelled, consumptions, created, engines, engines_at, get, net,
+    operation_id, operations, post, status_of, stock,
 };
 use gridflow_api::ops::production::{ProductionInput, ProductionRequest};
 use gridflow_api::routes::purchases::PostedOperationResponse;
@@ -17,95 +18,10 @@ fn february() -> NaiveDate {
     NaiveDate::from_ymd_opt(2027, 2, 10).unwrap()
 }
 
-struct Bakery {
-    cake: String,
-    flour: String,
-    sugar: String,
-    egg: String,
-    butter: String,
-    milk: String,
-}
-
-impl Bakery {
-    fn products(&self) -> [&str; 6] {
-        [
-            &self.cake,
-            &self.flour,
-            &self.sugar,
-            &self.egg,
-            &self.butter,
-            &self.milk,
-        ]
-    }
-}
-
-async fn add(app: &TestApp, token: &str, name: &str, kind: &str, unit: &str) -> String {
-    let body = json!({ "name": name, "kind": kind, "unit": unit });
-    let product = created(app, "/products", token, "product", &body).await;
-    product["id"].as_str().unwrap().to_owned()
-}
-
 async fn add_serial(app: &TestApp, token: &str, name: &str, kind: &str) -> String {
     let body = json!({ "name": name, "kind": kind, "unit": "pza", "serial_tracked": true });
     let product = created(app, "/products", token, "product", &body).await;
     product["id"].as_str().unwrap().to_owned()
-}
-
-fn input(product_id: &str, quantity: &str, unit: &str) -> Value {
-    json!({ "product_id": product_id, "quantity": quantity, "unit": unit })
-}
-
-async fn buy(app: &TestApp, token: &str, goods: &[(&str, &str, i64)]) {
-    let bank = account(app, token, "Banco", "MXN").await;
-    let lines: Vec<Value> = goods
-        .iter()
-        .map(|(id, quantity, unit_price)| {
-            json!({
-                "product_id": id, "quantity": quantity, "unit_price": unit_price, "tax": "exempt",
-            })
-        })
-        .collect();
-    let body = json!({
-        "date": "2027-01-04",
-        "currency": "MXN",
-        "payment": { "type": "cash", "money_account_id": bank },
-        "lines": lines,
-    });
-    created(app, "/purchases", token, "operation", &body).await;
-}
-
-async fn save_recipe(app: &TestApp, token: &str, id: &str, yield_quantity: &str, lines: &[Value]) {
-    let body = json!({ "yield_quantity": yield_quantity, "lines": lines });
-    let (status, body) = put(app, &format!("/products/{id}/recipe"), token, &body).await;
-    assert_eq!(status, 200, "{}: {body}", app.engine);
-}
-
-async fn bakery(app: &TestApp, token: &str) -> Bakery {
-    let bakery = Bakery {
-        cake: add(app, token, "Pastel de vainilla", "finished_good", "pza").await,
-        flour: add(app, token, "Harina", "raw_material", "kg").await,
-        sugar: add(app, token, "Azúcar", "raw_material", "kg").await,
-        egg: add(app, token, "Huevo", "raw_material", "pza").await,
-        butter: add(app, token, "Mantequilla", "raw_material", "g").await,
-        milk: add(app, token, "Leche", "raw_material", "L").await,
-    };
-    let lines = [
-        input(&bakery.flour, "500", "g"),
-        input(&bakery.sugar, "400", "g"),
-        input(&bakery.egg, "6", "pza"),
-        input(&bakery.butter, "0.25", "kg"),
-        input(&bakery.milk, "250", "mL"),
-    ];
-    save_recipe(app, token, &bakery.cake, "2", &lines).await;
-    let goods = [
-        (bakery.flour.as_str(), "25", 1_800),
-        (bakery.sugar.as_str(), "10", 2_600),
-        (bakery.egg.as_str(), "180", 300),
-        (bakery.butter.as_str(), "2000", 22),
-        (bakery.milk.as_str(), "12", 2_800),
-    ];
-    buy(app, token, &goods).await;
-    bakery
 }
 
 fn order(date: &str, product_id: &str, quantity: &str) -> Value {
@@ -196,64 +112,11 @@ async fn books(app: &TestApp, token: &str, products: &[&str]) -> Books {
     (stocks, inventory_value(app, token).await)
 }
 
-async fn cancel(app: &TestApp, token: &str, operation: &Value, date: &str) -> (u16, Value) {
-    let id = operation["id"].as_str().unwrap();
-    let path = format!("/operations/{id}/cancel");
-    post(app, &path, token, &json!({ "date": date })).await
-}
-
-fn entry_lines(operation: &Value) -> Vec<(String, i64, i64)> {
-    operation["entry"]["lines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|line| {
-            (
-                line["account"].as_str().unwrap().to_owned(),
-                line["debit"].as_i64().unwrap(),
-                line["credit"].as_i64().unwrap(),
-            )
-        })
-        .collect()
-}
-
-fn assert_reverses(original: &Value, cancellation: &Value) {
-    assert_eq!(cancellation["kind"], "cancellation");
-    assert_eq!(cancellation["cancels_id"], original["id"]);
-    assert_eq!(cancellation["lines"], json!([]));
-    assert_eq!(cancellation["entry"]["reverses"], original["entry"]["id"]);
-    assert_eq!(cancellation["entry"]["date"], cancellation["date"]);
-    let swapped: Vec<(String, i64, i64)> = entry_lines(original)
-        .into_iter()
-        .map(|(account, debit, credit)| (account, credit, debit))
-        .collect();
-    let reversal = entry_lines(cancellation);
-    assert_eq!(reversal, swapped);
-    let debit: i64 = reversal.iter().map(|line| line.1).sum();
-    let credit: i64 = reversal.iter().map(|line| line.2).sum();
-    assert_eq!(debit, credit);
-}
-
 async fn detail(app: &TestApp, token: &str, operation: &Value) -> Value {
     let id = operation["id"].as_str().unwrap();
     let (status, body) = get(app, &format!("/operations/{id}"), token).await;
     assert_eq!(status, 200, "{}: {body}", app.engine);
     body["operation"].clone()
-}
-
-async fn status_of(app: &TestApp, token: &str, operation: &Value) -> String {
-    let detail = detail(app, token, operation).await;
-    detail["status"].as_str().unwrap().to_owned()
-}
-
-async fn cancelled(app: &TestApp, token: &str, operation: &Value, date: &str) -> Value {
-    let (status, mut answer) = cancel(app, token, operation, date).await;
-    assert_eq!(status, 201, "{}: {answer}", app.engine);
-    assert_eq!(answer["warnings"], json!([]));
-    let cancellation = answer["operation"].take();
-    assert_reverses(operation, &cancellation);
-    assert_eq!(status_of(app, token, operation).await, "cancelled");
-    cancellation
 }
 
 async fn cancel_refused(
@@ -301,7 +164,13 @@ async fn sell(app: &TestApp, token: &str, date: &str, product_id: &str, quantity
     created(app, "/sales", token, "operation", &body).await
 }
 
-async fn buy_on(app: &TestApp, token: &str, date: &str, product_id: &str, goods: (&str, i64)) {
+async fn buy_on(
+    app: &TestApp,
+    token: &str,
+    date: &str,
+    product_id: &str,
+    goods: (&str, i64),
+) -> Value {
     let (quantity, unit_price) = goods;
     let body = json!({
         "date": date,
@@ -312,7 +181,20 @@ async fn buy_on(app: &TestApp, token: &str, date: &str, product_id: &str, goods:
             "tax": "exempt",
         }],
     });
-    created(app, "/purchases", token, "operation", &body).await;
+    created(app, "/purchases", token, "operation", &body).await
+}
+
+async fn layer_left(app: &TestApp, purchase: &Value) -> (String, i64) {
+    let mut tx = app.store().begin().await.unwrap();
+    let layers = tx
+        .layers_for_operation(operation_id(purchase))
+        .await
+        .unwrap();
+    assert_eq!(layers.len(), 1, "{}", app.engine);
+    (
+        layers[0].qty_remaining.to_string(),
+        layers[0].cost_remaining,
+    )
 }
 
 async fn write_off(
@@ -650,6 +532,14 @@ async fn zero_cost_inputs_are_422() {
         assert_eq!(operation["lines"].as_array().unwrap().len(), 3);
         assert_eq!(operation["entry"]["lines"].as_array().unwrap().len(), 2);
         assert_eq!(stock(&app, &token, &water).await, ("4".to_owned(), 0));
+
+        cancelled(&app, &token, &operation, "2027-02-03").await;
+        assert_eq!(stock(&app, &token, &water).await, ("5".to_owned(), 0));
+        assert_eq!(
+            stock(&app, &token, &b.flour).await,
+            ("25".to_owned(), 45_000)
+        );
+        assert_eq!(stock(&app, &token, &b.cake).await, ("0".to_owned(), 0));
     }
 }
 
@@ -798,7 +688,7 @@ async fn cancel_untouched_order_restores_stock() {
 
         let cancellation = cancelled(&app, &token, &placed, "2027-02-03").await;
         assert_eq!(cancellation["date"], "2027-01-05");
-        assert_eq!(entry_lines(&cancellation).len(), 6);
+        assert_eq!(cancellation["entry"]["lines"].as_array().unwrap().len(), 6);
         assert_eq!(
             books(&app, &token, &b.products()).await,
             before,
@@ -937,14 +827,8 @@ async fn cancel_order_of_closed_month_posts_in_open_period() {
             "{}",
             app.engine
         );
-        assert_eq!(
-            books(&app, &token, &b.products()).await.1,
-            stocked.1,
-            "{}",
-            app.engine
-        );
         let after = books(&app, &token, &b.products()).await;
-        assert_eq!(after.0, before.0, "{}", app.engine);
+        assert_eq!(after, (before.0, stocked.1), "{}", app.engine);
         let in_february = "period=month&year=2027&month=2";
         let shown = report_in(&app, &token, "inventory", in_february).await;
         assert_eq!(shown["total_value"], 202_600, "{}", app.engine);
@@ -1002,9 +886,10 @@ async fn an_order_draws_from_layers_up_to_its_date() {
         let token = app.owner_token().await;
         let cake = add(&app, &token, "Pastel", "finished_good", "pza").await;
         let flour = add(&app, &token, "Harina", "raw_material", "kg").await;
-        buy_on(&app, &token, "2027-01-02", &flour, ("2", 1_001)).await;
-        buy_on(&app, &token, "2027-01-04", &flour, ("3", 1_333)).await;
-        buy_on(&app, &token, "2027-01-10", &flour, ("5", 2_001)).await;
+        let mut layers = Vec::new();
+        layers.push(buy_on(&app, &token, "2027-01-02", &flour, ("2", 1_001)).await);
+        layers.push(buy_on(&app, &token, "2027-01-04", &flour, ("3", 1_333)).await);
+        layers.push(buy_on(&app, &token, "2027-01-10", &flour, ("5", 2_001)).await);
         let value = inventory_value(&app, &token).await;
         assert_eq!(value, (16_006, 16_006), "{}", app.engine);
 
@@ -1061,6 +946,39 @@ async fn an_order_draws_from_layers_up_to_its_date() {
         );
         assert_eq!(stock(&app, &token, &flour).await, ("3.5".to_owned(), 7_003));
         assert_eq!(stock(&app, &token, &cake).await, ("2".to_owned(), 9_003));
+        assert_eq!(inventory_value(&app, &token).await, value, "{}", app.engine);
+
+        cancelled(&app, &token, &first, "2027-02-03").await;
+        assert_eq!(
+            [
+                layer_left(&app, &layers[0]).await,
+                layer_left(&app, &layers[1]).await,
+                layer_left(&app, &layers[2]).await,
+            ],
+            [
+                ("2".to_owned(), 2_002),
+                ("1.5".to_owned(), 2_000),
+                ("3.5".to_owned(), 7_003)
+            ],
+            "{}",
+            app.engine
+        );
+        cancelled(&app, &token, &second, "2027-02-03").await;
+        assert_eq!(
+            [
+                layer_left(&app, &layers[0]).await,
+                layer_left(&app, &layers[1]).await,
+                layer_left(&app, &layers[2]).await,
+            ],
+            [
+                ("2".to_owned(), 2_002),
+                ("3".to_owned(), 3_999),
+                ("5".to_owned(), 10_005)
+            ],
+            "{}",
+            app.engine
+        );
+        assert_eq!(stock(&app, &token, &cake).await, ("0".to_owned(), 0));
         assert_eq!(inventory_value(&app, &token).await, value, "{}", app.engine);
     }
 }

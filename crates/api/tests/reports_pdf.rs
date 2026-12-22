@@ -4,6 +4,7 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 use chrono::{NaiveDate, Utc};
+use common::bakery::bakery;
 use common::{TestApp, account, category_id, created, patch, post, spawn_app_at, vat16};
 use gridflow_api::clock::FixedClock;
 use gridflow_api::reports::pdf::{DocumentSummary, PdfDocument, Template};
@@ -545,7 +546,7 @@ const REPORTS: [Report; 9] = [
         en: "Inventory",
         es_file: "inventario",
         en_file: "inventory",
-        sample: "CableCAB-17$10.00$70.00",
+        sample: "CableCAB-17 pza$10.00$70.00",
     },
     Report {
         template: Template::Vat,
@@ -858,5 +859,83 @@ async fn nine_digit_amounts_stay_inside_cards_columns_and_margins() {
             "{lang}: {:?}",
             package.overlaps
         );
+    }
+}
+
+#[tokio::test]
+async fn inventory_pdf_shows_units() {
+    let app = spawn_app_at(today()).await;
+    let token = app.owner_token().await;
+    let b = bakery(&app, &token).await;
+    let order = json!({ "date": "2027-01-05", "product_id": b.cake, "quantity": "10" });
+    created(&app, "/production-orders", &token, "operation", &order).await;
+
+    let january = "period=month&year=2027&month=1&compare=none";
+    let document = report_document(&app, Template::Inventory, january).await;
+    let text = document.inspect().unwrap().text;
+    for expected in [
+        "22.5 kg",
+        "750 g",
+        "10 pza",
+        "Materias primas$1,529.00",
+        "Productos terminados$497.00",
+        "Totales$2,026.00",
+    ] {
+        assert!(text.contains(expected), "{expected:?} not in {text}");
+    }
+    assert!(!text.contains("Mercancía de reventa"), "{text}");
+}
+
+#[tokio::test]
+async fn long_units_stay_inside_their_column() {
+    let app = spawn_app_at(today()).await;
+    let token = app.owner_token().await;
+    let mut lines = Vec::new();
+    let mut lost = Vec::new();
+    for (index, unit) in ["caja veinticuatr", "WWWWWWWWWWWW", "WWWWWWWWWWWWWWWW"]
+        .into_iter()
+        .enumerate()
+    {
+        let body = json!({
+            "name": format!("Harina de trigo integral {index}"),
+            "sku": format!("HARINA-TRIGO- INTEGRAL-{index}00"),
+            "kind": "raw_material",
+            "unit": unit,
+        });
+        let product = id(&created(&app, "/products", &token, "product", &body).await);
+        lines.push(json!({
+            "product_id": product, "quantity": "12345.678", "unit_price": 100, "tax": "exempt",
+        }));
+        lost.push(json!({
+            "product_id": product, "kind": "shrinkage", "direction": "out", "quantity": "1234.567",
+        }));
+    }
+    let purchase = json!({
+        "date": "2027-03-02", "currency": "MXN", "payment": { "type": "credit" }, "lines": lines,
+    });
+    created(&app, "/purchases", &token, "operation", &purchase).await;
+    let shrinkage = json!({ "date": "2027-03-03", "lines": lost });
+    created(
+        &app,
+        "/inventory-adjustments",
+        &token,
+        "operation",
+        &shrinkage,
+    )
+    .await;
+
+    for template in [Template::Inventory, Template::Package] {
+        let inspected = report_document(&app, template, MARCH)
+            .await
+            .inspect()
+            .unwrap();
+        for unit in ["caja veinticuatr", "WWWWWWWWWWWW", "WWWWWWWWWWWWWWWW"] {
+            assert!(
+                compact(&inspected.text).contains(&compact(&format!("11111.111 {unit}"))),
+                "{}",
+                inspected.text
+            );
+        }
+        assert!(inspected.overlaps.is_empty(), "{:?}", inspected.overlaps);
     }
 }

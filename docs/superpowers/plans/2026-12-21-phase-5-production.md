@@ -408,9 +408,9 @@ As built:
 
 - [x] **Step 1:** Move the helpers; delete the copies.
 - [x] **Step 2:** `cargo test -p gridflow-desktop --test ui` → pass; `cargo tree -i slint` shows exactly 1.19.1.
-- [ ] **Step 3:** Push and confirm the PR triggers `Desktop OS` only through the new paths when a test commit touches `crates/api/` (note the run in the PR). No `timeout-minutes` changes.
+- [x] **Step 3:** Push and confirm the PR triggers `Desktop OS` only through the new paths when a test commit touches `crates/api/` (note the run in the PR). No `timeout-minutes` changes.
 - [x] **Step 4:** Commit `ci: run the os legs for api and store changes`.
-- As built: `wait_until(app, test)` and `rect(element)` keep the signatures the six files already had, not the `(condition, timeout) -> bool` form above. The `slint` pins are in `crates/desktop/Cargo.toml`, the only manifest that names them. Step 3 stays open: this task's PR edits `desktop-os.yml`, itself in the filter, so the new paths show only on the first later PR that touches just `crates/api/` or a store crate.
+- As built: `wait_until(app, test)` and `rect(element)` keep the signatures the six files already had, not the `(condition, timeout) -> bool` form above. The `slint` pins are in `crates/desktop/Cargo.toml`, the only manifest that names them. This task's PR edits `desktop-os.yml`, itself in the filter, so step 3 waited for a later PR: confirmed on PR #123, which touched only crates/api and docs: the Desktop OS workflow ran (50965934524).
 - Also in this task: the "Run tests" step kept hitting its 3-minute limit on Windows with every test passing. The `ui` target now runs next to the other targets, and the Windows temporary files are on the runner's work drive. No limit changed.
 
 ---
@@ -582,9 +582,11 @@ As built:
   - `InventoryReport` gains `by_kind: Vec<InventoryKindTotalDto { kind: ProductKind, label: String, value: i64 }>` (only kinds with rows, in `ProductKind::ALL` order; labels es "Mercancía de reventa", "Materias primas", "Productos terminados", en "Resale goods", "Raw materials", "Finished goods"); `total_value` = sum of `by_kind`.
   - PDF and app: quantities print with the unit ("21.4 kg"); a subtotal row per kind.
 
-- [ ] **Step 1: Write the failing tests:** `inventory_rows_carry_kind_and_unit`; `kind_subtotals_add_up` (the Task 11 data after the first order: raw materials 152 900, finished goods 49 700, total 202 600); PDF `inventory_pdf_shows_units` (the extracted text contains `22.5 kg`, the flour left after the first order); desktop `inventory_table_shows_units_and_subtotals`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` → pass.
-- [ ] **Step 5:** Commit `feat(api): inventory report by kind with units`.
+- [x] **Step 1: Write the failing tests:** `inventory_rows_carry_kind_and_unit`; `kind_subtotals_add_up` (the Task 11 data after the first order: raw materials 152 900, finished goods 49 700, total 202 600); PDF `inventory_pdf_shows_units` (the extracted text contains `22.5 kg`, the flour left after the first order); desktop `inventory_table_shows_units_and_subtotals`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` → pass.
+- [x] **Step 5:** Commit `feat(api): inventory report by kind with units`.
+
+- As built: the desktop needed no source change and no `.po` entry: its report screen shows the tables of `views::inventory`, the same as the PDF. The stock table is grouped by kind, each group closed by its subtotal; `rows` in the JSON stay by name. Shrinkage and unclassified lines also gained `unit` (`null` without a product), so every quantity of the report prints with its unit. The quantity columns went from 20 mm (18 for unclassified lines) to 30 mm, and `data-table` in `templates/base.typ` sets a right-aligned cell smaller when one of its words is wider than the column, which a 16-character unit in wide letters is. The cake and its supplies of Task 11 moved to `crates/api/tests/common/bakery.rs`. `schema_11_reports.json` gained only `kind`, `unit` and `by_kind`, taken from the rows of `schema_11.sql`.
 
 ---
 

@@ -3,6 +3,7 @@ mod common;
 use std::sync::Arc;
 
 use chrono::NaiveDate;
+use common::bakery::bakery;
 use common::{
     TestApp, account, assert_error, category_id, created, engines_at, get, post, spawn_app_at,
 };
@@ -260,6 +261,95 @@ async fn inventory_value_equals_ledger_at_as_of() {
         assert_eq!(now["as_of"], "2027-04-15");
         assert_eq!(now["total_value"], february["total_value"]);
         assert_eq!(now["previous_total_value"], Value::Null);
+    }
+}
+
+#[tokio::test]
+async fn inventory_rows_carry_kind_and_unit() {
+    let app = spawn_app_at(today()).await;
+    let token = app.owner_token().await;
+    let b = bakery(&app, &token).await;
+    let candle = goods(&app, &token, "Vela", None).await;
+    buy(&app, &token, "2027-01-04", json!([line(&candle, "3", 500)])).await;
+    adjust(
+        &app,
+        &token,
+        "2027-01-06",
+        json!([{ "product_id": b.flour, "kind": "shrinkage", "direction": "out", "quantity": "0.5" }]),
+    )
+    .await;
+
+    let body = report(&app, &token, "inventory", "period=month&year=2027&month=1").await;
+    let rows: Vec<(&str, &str, &str, &str)> = body["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            let text = |key: &str| row[key].as_str().unwrap();
+            (text("name"), text("kind"), text("on_hand"), text("unit"))
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Azúcar", "raw_material", "10", "kg"),
+            ("Harina", "raw_material", "24.5", "kg"),
+            ("Huevo", "raw_material", "180", "pza"),
+            ("Leche", "raw_material", "12", "L"),
+            ("Mantequilla", "raw_material", "2000", "g"),
+            ("Vela", "resale", "3", "pza"),
+        ]
+    );
+    let lost = find(&body["shrinkage"]["rows"], "name", "Harina");
+    assert_eq!(
+        (&lost["quantity"], &lost["unit"]),
+        (&json!("0.5"), &json!("kg"))
+    );
+}
+
+#[tokio::test]
+async fn kind_subtotals_add_up() {
+    for app in engines_at(today()).await {
+        let token = app.owner_token().await;
+        let january = "period=month&year=2027&month=1";
+        let empty = report(&app, &token, "inventory", january).await;
+        assert_eq!(empty["by_kind"], json!([]), "{}", app.engine);
+
+        let b = bakery(&app, &token).await;
+        let order = json!({ "date": "2027-01-05", "product_id": b.cake, "quantity": "10" });
+        created(&app, "/production-orders", &token, "operation", &order).await;
+        for (lang, raw, finished) in [
+            ("es", "Materias primas", "Productos terminados"),
+            ("en", "Raw materials", "Finished goods"),
+        ] {
+            let query = format!("{january}&lang={lang}");
+            let body = report(&app, &token, "inventory", &query).await;
+            assert_eq!(
+                body["by_kind"],
+                json!([
+                    { "kind": "raw_material", "label": raw, "value": 152_900 },
+                    { "kind": "finished_good", "label": finished, "value": 49_700 },
+                ]),
+                "{}",
+                app.engine
+            );
+            assert_eq!(body["total_value"], 202_600, "{}", app.engine);
+        }
+        assert_eq!(
+            ledger(&app, SystemAccount::Inventory, "2027-01-31").await,
+            202_600
+        );
+
+        let candle = goods(&app, &token, "Vela", None).await;
+        buy(&app, &token, "2027-01-06", json!([line(&candle, "3", 500)])).await;
+        let body = report(&app, &token, "inventory", january).await;
+        assert_eq!(
+            body["by_kind"][0],
+            json!({ "kind": "resale", "label": "Mercancía de reventa", "value": 1_500 }),
+            "{}",
+            app.engine
+        );
+        assert_eq!(body["total_value"], 204_100, "{}", app.engine);
     }
 }
 
