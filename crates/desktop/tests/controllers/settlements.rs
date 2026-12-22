@@ -8,8 +8,8 @@ use gridflow_desktop::controller::catalogs::{
     create_product,
 };
 use gridflow_desktop::controller::documents::{
-    DocumentForm, DocumentKind, LineForm, PaymentForm, PostError, PostedDocument, TaxChoice,
-    post_document, warning_notes,
+    DocumentForm, DocumentKind, DraftKey, LineForm, PaymentForm, PostError, PostedDocument,
+    TaxChoice, post_document, warning_notes,
 };
 use gridflow_desktop::controller::settlements::{
     AllocationForm, OpenItemRow, OwnerDirection, OwnerMovementForm, SettlementForm, TransferForm,
@@ -100,9 +100,16 @@ impl Books {
     async fn document(&self, form: &DocumentForm) -> PostedDocument {
         let products = self.client.products().await.unwrap().products;
         let accounts = self.accounts().await;
-        post_document(&self.client, form, mxn(), &products, &accounts)
-            .await
-            .unwrap()
+        post_document(
+            &self.client,
+            DraftKey::new(),
+            form,
+            mxn(),
+            &products,
+            &accounts,
+        )
+        .await
+        .unwrap()
     }
 
     async fn settle(
@@ -111,7 +118,7 @@ impl Books {
         rows: &[OpenItemRow],
     ) -> Result<PostedDocument, PostError> {
         let accounts = self.accounts().await;
-        post_settlement(&self.client, form, mxn(), &accounts, rows).await
+        post_settlement(&self.client, DraftKey::new(), form, mxn(), &accounts, rows).await
     }
 
     async fn outstanding(&self, kind: OpenItemKind) -> Vec<i64> {
@@ -506,7 +513,7 @@ async fn transfer_between_currencies() {
         rate: String::new(),
         memo: String::new(),
     };
-    post_owner_movement(client, &contribution, mxn(), &accounts)
+    post_owner_movement(client, DraftKey::new(), &contribution, mxn(), &accounts)
         .await
         .unwrap();
 
@@ -533,7 +540,7 @@ async fn transfer_between_currencies() {
     assert_eq!(request.amount_received, Some(100_000));
     assert_eq!(request.rate, None);
 
-    let posted = post_transfer(client, &form, mxn(), &accounts)
+    let posted = post_transfer(client, DraftKey::new(), &form, mxn(), &accounts)
         .await
         .unwrap();
     assert!(posted.warnings.is_empty());
@@ -564,7 +571,7 @@ async fn transfer_between_currencies() {
         rate: "17.50".into(),
         memo: String::new(),
     };
-    post_owner_movement(client, &dollars_in, mxn(), &accounts)
+    post_owner_movement(client, DraftKey::new(), &dollars_in, mxn(), &accounts)
         .await
         .unwrap();
     let mut typo = TransferForm {
@@ -577,7 +584,7 @@ async fn transfer_between_currencies() {
         memo: String::new(),
     };
     typo.memo = "Compra de dólares".into();
-    let posted = post_transfer(client, &typo, mxn(), &accounts)
+    let posted = post_transfer(client, DraftKey::new(), &typo, mxn(), &accounts)
         .await
         .unwrap();
     assert_eq!(posted.warnings[0].code, "rate_deviation");
@@ -612,7 +619,7 @@ async fn owner_withdrawal_below_zero_warns() {
     let request = form.to_request(mxn(), &accounts).unwrap();
     assert_eq!(request.amount, 50_000);
     assert_eq!(request.rate, None);
-    let posted = post_owner_movement(client, &form, mxn(), &accounts)
+    let posted = post_owner_movement(client, DraftKey::new(), &form, mxn(), &accounts)
         .await
         .unwrap();
     let notes = warning_notes(&posted.warnings, &[], &accounts);
@@ -632,7 +639,7 @@ async fn owner_withdrawal_below_zero_warns() {
     let errors = dollars_in.to_request(mxn(), &accounts).unwrap_err();
     assert_eq!(errors.get("rate"), Some("required"));
     dollars_in.rate = "17.50".into();
-    let posted = post_owner_movement(client, &dollars_in, mxn(), &accounts)
+    let posted = post_owner_movement(client, DraftKey::new(), &dollars_in, mxn(), &accounts)
         .await
         .unwrap();
     assert!(posted.warnings.is_empty());

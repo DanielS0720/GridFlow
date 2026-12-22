@@ -4,6 +4,7 @@ import { Messages } from "../messages.slint";
 import { DataTable } from "../widgets/data_table.slint";
 import { DateField } from "../widgets/date_field.slint";
 import { FieldError, FormField } from "../widgets/form_field.slint";
+import { FormMessage } from "../widgets/form_message.slint";
 import { HelpButton } from "../widgets/help_button.slint";
 
 // An ingredient of the order form. Rust fills the units, the plan and the errors
@@ -307,10 +308,10 @@ export component OrderPane inherits VerticalLayout {
             text: @tr("Recorded: {} of {} cost {}, {} each.", Orders.posted-quantity, Orders.posted-product, Orders.posted-total, Orders.posted-unit-cost);
             wrap: word-wrap;
         }
-        if Orders.errors.form != "": Text {
-            text: Messages.error-text(Orders.errors.form, Orders.errors.form-detail);
-            color: Theme.cost-or-loss;
-            wrap: word-wrap;
+        if Orders.errors.form != "": FormMessage {
+            code: Orders.errors.form;
+            detail: Orders.errors.form-detail;
+            busy: root.busy;
         }
         HorizontalLayout {
             spacing: Theme.spacing-s;

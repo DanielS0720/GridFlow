@@ -1,0 +1,35 @@
+import { Button } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+
+// What the form of any operation can ask the shell for; Rust answers it.
+export global Forms {
+    // Opens the operations screen, to look for an operation that is already recorded.
+    callback open-operations();
+}
+
+// Why the operation on a form was not recorded, or may not be: a `Messages.error-text` code and
+// its fallback. When it is already recorded with other data, a button opens Operations.
+export component FormMessage inherits HorizontalLayout {
+    in property <string> code;
+    in property <string> detail;
+    in property <bool> busy;
+
+    spacing: Theme.spacing-s;
+
+    Text {
+        text: Messages.error-text(root.code, root.detail);
+        color: Theme.cost-or-loss;
+        wrap: word-wrap;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+    if root.code == "idempotency_key_reused": Button {
+        text: @tr("Open Operations");
+        accessible-label: self.text;
+        enabled: !root.busy;
+        clicked => {
+            Forms.open-operations();
+        }
+    }
+}

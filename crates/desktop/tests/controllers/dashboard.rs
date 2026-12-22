@@ -9,8 +9,8 @@ use gridflow_desktop::controller::catalogs::{
 };
 use gridflow_desktop::controller::dashboard::{DashboardView, dashboard};
 use gridflow_desktop::controller::documents::{
-    DocumentForm, DocumentKind, ExpenseForm, ExpenseLineForm, LineForm, PaymentForm, TaxChoice,
-    post_document, post_expense,
+    DocumentForm, DocumentKind, DraftKey, ExpenseForm, ExpenseLineForm, LineForm, PaymentForm,
+    TaxChoice, post_document, post_expense,
 };
 use gridflow_desktop::controller::startup::{Backend, SetupForm, connect, setup};
 use gridflow_desktop::prefs::Mode;
@@ -80,7 +80,7 @@ impl Books {
             }],
         };
         let products = self.client.products().await.unwrap().products;
-        post_document(&self.client, &form, mxn(), &products, &[])
+        post_document(&self.client, DraftKey::new(), &form, mxn(), &products, &[])
             .await
             .unwrap();
     }
@@ -103,7 +103,9 @@ impl Books {
                 })
                 .collect(),
         };
-        post_expense(&self.client, &form, mxn(), &[]).await.unwrap();
+        post_expense(&self.client, DraftKey::new(), &form, mxn(), &[])
+            .await
+            .unwrap();
     }
 
     async fn view(&self, today: &str) -> DashboardView {

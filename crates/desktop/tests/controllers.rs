@@ -1,3 +1,7 @@
+#[path = "ui/proxy.rs"]
+#[allow(dead_code)]
+mod proxy;
+
 mod controllers {
     mod assets;
     mod catalogs;

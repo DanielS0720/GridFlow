@@ -2593,8 +2593,23 @@ msgstr "La receta no se guardó. Corrige lo que está marcado en rojo arriba."
 msgid "The order was not recorded. Fix what is marked in red above."
 msgstr "La orden no se registró. Corrige lo que está marcado en rojo arriba."
 
-msgid "The server did not confirm the order, so it may or may not be recorded. Look for it in the latest orders, or in Operations if its date is older, before you record it again."
-msgstr "El servidor no confirmó la orden, así que puede estar registrada o no. Búscala en las últimas órdenes, o en Operaciones si su fecha es anterior, antes de registrarla de nuevo."
+msgid "We do not know if it was recorded. Post it again: it will not be recorded twice."
+msgstr "No supimos si se registró. Presiona Registrar otra vez: no se duplicará."
+
+msgid "We do not know if it was recorded. Go back to {} and post it again: it will not be recorded twice."
+msgstr "No supimos si se registró. Vuelve a {} y presiona Registrar otra vez: no se duplicará."
+
+msgid "We do not know if the operation you left was recorded. Look for it in Operations before you record it again."
+msgstr "No supimos si se registró la operación que dejaste. Búscala en Operaciones antes de registrarla otra vez."
+
+msgid "We do not know if the operation was cancelled. Cancel or correct it again in Operations: it will not be cancelled twice."
+msgstr "No supimos si se canceló la operación. Cancélala o corrígela otra vez en Operaciones: no se duplicará."
+
+msgid "This operation was already recorded with the earlier data. Look for it in Operations."
+msgstr "Esta operación ya se registró con los datos anteriores. Búscala en Operaciones."
+
+msgid "Open Operations"
+msgstr "Abrir Operaciones"
 
 msgid "For this quantity the recipe needs less than 0.001 of this ingredient. Write what you used, or remove the line."
 msgstr "Para esta cantidad la receta necesita menos de 0.001 de este ingrediente. Escribe lo que usaste o quita la línea."

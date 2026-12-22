@@ -10,8 +10,8 @@ use gridflow_desktop::controller::catalogs::{
     create_product,
 };
 use gridflow_desktop::controller::documents::{
-    DocumentForm, DocumentKind, ExpenseForm, ExpenseLineForm, LineForm, PaymentForm, PostError,
-    TaxChoice, expense_categories, post_document, post_expense,
+    DocumentForm, DocumentKind, DraftKey, ExpenseForm, ExpenseLineForm, LineForm, PaymentForm,
+    PostError, TaxChoice, expense_categories, post_document, post_expense,
 };
 use gridflow_desktop::controller::operations::{
     CorrectionDraft, LoadedOperation, OperationDetailView, OperationsFilter, PAGE_SIZE, cancel,
@@ -35,6 +35,8 @@ use serde_json::Value;
 use tempfile::TempDir;
 use uuid::Uuid;
 
+use crate::proxy::Proxy;
+
 const IVA16: TaxChoice = TaxChoice::Rate(1600);
 
 struct Books {
@@ -57,10 +59,17 @@ impl Books {
     async fn document(&self, form: &DocumentForm) -> Uuid {
         let products = self.client.products().await.unwrap().products;
         let accounts = self.accounts().await;
-        post_document(&self.client, form, mxn(), &products, &accounts)
-            .await
-            .unwrap()
-            .operation_id
+        post_document(
+            &self.client,
+            DraftKey::new(),
+            form,
+            mxn(),
+            &products,
+            &accounts,
+        )
+        .await
+        .unwrap()
+        .operation_id
     }
 
     async fn contribution(&self, account: Uuid, date: &str) -> Uuid {
@@ -72,10 +81,16 @@ impl Books {
             rate: String::new(),
             memo: String::new(),
         };
-        post_owner_movement(&self.client, &form, mxn(), &self.accounts().await)
-            .await
-            .unwrap()
-            .operation_id
+        post_owner_movement(
+            &self.client,
+            DraftKey::new(),
+            &form,
+            mxn(),
+            &self.accounts().await,
+        )
+        .await
+        .unwrap()
+        .operation_id
     }
 
     async fn loaded(&self, id: Uuid) -> LoadedOperation {
@@ -293,6 +308,7 @@ async fn pages_follow_the_cursor() {
 
     cancel(
         client,
+        DraftKey::new(),
         contributions[10],
         OperationKind::OwnerContribution,
         "2026-01-11",
@@ -365,6 +381,7 @@ async fn cancel_in_closed_period_uses_today() {
     let refused = invalid(
         cancel(
             client,
+            DraftKey::new(),
             march,
             OperationKind::OwnerContribution,
             "2026-03-31",
@@ -378,6 +395,7 @@ async fn cancel_in_closed_period_uses_today() {
         invalid(
             cancel(
                 client,
+                DraftKey::new(),
                 march,
                 OperationKind::OwnerContribution,
                 "31/03/2026"
@@ -391,6 +409,7 @@ async fn cancel_in_closed_period_uses_today() {
 
     let posted = cancel(
         client,
+        DraftKey::new(),
         march,
         OperationKind::OwnerContribution,
         &closed.cancel_date,
@@ -452,9 +471,15 @@ async fn correct_sale_prefills_every_field() {
     assert!(view.entry.len() >= 4);
     assert_eq!(view.entry_debits, view.entry_credits);
 
-    let correction = correct(client, &loaded, &view.cancel_date, &accounts)
-        .await
-        .unwrap();
+    let correction = correct(
+        client,
+        DraftKey::new(),
+        &loaded,
+        &view.cancel_date,
+        &accounts,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         correction.cancellation.operation.header.cancels_id,
         Some(sold)
@@ -484,7 +509,7 @@ async fn correct_sale_prefills_every_field() {
     let request = owed.to_sale(mxn(), &accounts).unwrap();
     let on_credit = books.document(&owed).await;
     let loaded = books.loaded(on_credit).await;
-    let correction = correct(client, &loaded, "2026-03-12", &accounts)
+    let correction = correct(client, DraftKey::new(), &loaded, "2026-03-12", &accounts)
         .await
         .unwrap();
     let CorrectionDraft::Document(form) = correction.draft else {
@@ -544,13 +569,19 @@ async fn other_kinds_correct_into_their_forms() {
         }],
     };
     let request = expense.to_request(mxn(), &accounts).unwrap();
-    let paid = post_expense(client, &expense, mxn(), &accounts)
+    let paid = post_expense(client, DraftKey::new(), &expense, mxn(), &accounts)
         .await
         .unwrap()
         .operation_id;
-    let correction = correct(client, &books.loaded(paid).await, "2026-03-05", &accounts)
-        .await
-        .unwrap();
+    let correction = correct(
+        client,
+        DraftKey::new(),
+        &books.loaded(paid).await,
+        "2026-03-05",
+        &accounts,
+    )
+    .await
+    .unwrap();
     let CorrectionDraft::Expense(form) = correction.draft else {
         panic!("expected an expense form");
     };
@@ -583,15 +614,23 @@ async fn other_kinds_correct_into_their_forms() {
         }],
     };
     let request = collection.to_request(mxn(), &accounts, &rows).unwrap();
-    let collected = post_settlement(client, &collection, mxn(), &accounts, &rows)
-        .await
-        .unwrap()
-        .operation_id;
+    let collected = post_settlement(
+        client,
+        DraftKey::new(),
+        &collection,
+        mxn(),
+        &accounts,
+        &rows,
+    )
+    .await
+    .unwrap()
+    .operation_id;
     let view = books.view(collected, today).await;
     assert_eq!(view.settlements.len(), 1);
     assert_eq!(view.settlements[0].amount, "500.00 MXN");
     let correction = correct(
         client,
+        DraftKey::new(),
         &books.loaded(collected).await,
         "2026-03-20",
         &accounts,
@@ -620,13 +659,19 @@ async fn other_kinds_correct_into_their_forms() {
         memo: "Depósito".into(),
     };
     let request = transfer.to_request(mxn(), &accounts).unwrap();
-    let moved = post_transfer(client, &transfer, mxn(), &accounts)
+    let moved = post_transfer(client, DraftKey::new(), &transfer, mxn(), &accounts)
         .await
         .unwrap()
         .operation_id;
-    let correction = correct(client, &books.loaded(moved).await, "2026-03-21", &accounts)
-        .await
-        .unwrap();
+    let correction = correct(
+        client,
+        DraftKey::new(),
+        &books.loaded(moved).await,
+        "2026-03-21",
+        &accounts,
+    )
+    .await
+    .unwrap();
     let CorrectionDraft::Transfer(form) = correction.draft else {
         panic!("expected a transfer form");
     };
@@ -644,13 +689,19 @@ async fn other_kinds_correct_into_their_forms() {
         memo: String::new(),
     };
     let request = withdrawal.to_request(mxn(), &accounts).unwrap();
-    let taken = post_owner_movement(client, &withdrawal, mxn(), &accounts)
+    let taken = post_owner_movement(client, DraftKey::new(), &withdrawal, mxn(), &accounts)
         .await
         .unwrap()
         .operation_id;
-    let correction = correct(client, &books.loaded(taken).await, "2026-03-22", &accounts)
-        .await
-        .unwrap();
+    let correction = correct(
+        client,
+        DraftKey::new(),
+        &books.loaded(taken).await,
+        "2026-03-22",
+        &accounts,
+    )
+    .await
+    .unwrap();
     let CorrectionDraft::Owner(form) = correction.draft else {
         panic!("expected an owner movement form");
     };
@@ -675,13 +726,19 @@ async fn other_kinds_correct_into_their_forms() {
         in_service_date: "2026-03-26".into(),
     };
     let request = laptop.to_request(mxn(), &accounts).unwrap();
-    let bought = post_asset(client, &laptop, mxn(), &accounts)
+    let bought = post_asset(client, DraftKey::new(), &laptop, mxn(), &accounts)
         .await
         .unwrap()
         .operation_id;
-    let correction = correct(client, &books.loaded(bought).await, "2026-03-25", &accounts)
-        .await
-        .unwrap();
+    let correction = correct(
+        client,
+        DraftKey::new(),
+        &books.loaded(bought).await,
+        "2026-03-25",
+        &accounts,
+    )
+    .await
+    .unwrap();
     let CorrectionDraft::Asset(form) = correction.draft else {
         panic!("expected an asset form");
     };
@@ -708,15 +765,30 @@ async fn already_cancelled_is_explained() {
     let client = &books.client;
     let till = account(client, "Caja", "MXN").await;
     let id = books.contribution(till, "2026-03-10").await;
-    let posted = cancel(client, id, OperationKind::OwnerContribution, "2026-03-10")
-        .await
-        .unwrap();
+    let posted = cancel(
+        client,
+        DraftKey::new(),
+        id,
+        OperationKind::OwnerContribution,
+        "2026-03-10",
+    )
+    .await
+    .unwrap();
     let today = chrono::Local::now().date_naive();
 
     let view = books.view(id, today).await;
     assert_eq!(view.status, OperationStatus::Cancelled);
     assert_eq!(view.blocked, Some("already_cancelled"));
-    let errors = invalid(cancel(client, id, OperationKind::OwnerContribution, "2026-03-10").await);
+    let errors = invalid(
+        cancel(
+            client,
+            DraftKey::new(),
+            id,
+            OperationKind::OwnerContribution,
+            "2026-03-10",
+        )
+        .await,
+    );
     assert_eq!(errors.get("form"), Some("already_cancelled"));
     assert_eq!(
         errors.get("form_help"),
@@ -724,7 +796,7 @@ async fn already_cancelled_is_explained() {
     );
     let accounts = books.accounts().await;
     let loaded = books.loaded(id).await;
-    let errors = invalid(correct(client, &loaded, "2026-03-10", &accounts).await);
+    let errors = invalid(correct(client, DraftKey::new(), &loaded, "2026-03-10", &accounts).await);
     assert_eq!(errors.get("form"), Some("already_cancelled"));
 
     let reversal = posted.operation.header.id;
@@ -732,7 +804,16 @@ async fn already_cancelled_is_explained() {
     assert_eq!(view.kind, OperationKind::Cancellation);
     assert_eq!(view.cancels_id, Some(id));
     assert_eq!(view.blocked, Some("not_cancellable"));
-    let errors = invalid(cancel(client, reversal, OperationKind::Cancellation, "2026-03-10").await);
+    let errors = invalid(
+        cancel(
+            client,
+            DraftKey::new(),
+            reversal,
+            OperationKind::Cancellation,
+            "2026-03-10",
+        )
+        .await,
+    );
     assert_eq!(errors.get("form"), Some("not_cancellable"));
     assert_eq!(
         errors.get("form_help"),
@@ -781,28 +862,65 @@ async fn has_dependents_is_explained() {
             amount: "1,160.00".into(),
         }],
     };
-    let collected = post_settlement(client, &collection, mxn(), &accounts, &rows)
-        .await
-        .unwrap()
-        .operation_id;
+    let collected = post_settlement(
+        client,
+        DraftKey::new(),
+        &collection,
+        mxn(),
+        &accounts,
+        &rows,
+    )
+    .await
+    .unwrap()
+    .operation_id;
 
-    let errors = invalid(cancel(client, sold, OperationKind::Sale, "2026-03-10").await);
+    let errors = invalid(
+        cancel(
+            client,
+            DraftKey::new(),
+            sold,
+            OperationKind::Sale,
+            "2026-03-10",
+        )
+        .await,
+    );
     assert_eq!(errors.get("form"), Some("has_dependents"));
     assert_eq!(
         errors.get("form_help"),
         Some(HelpTopic::CancelAndCorrect.key())
     );
     assert!(!errors.get("form_detail").unwrap_or_default().is_empty());
-    let errors = invalid(correct(client, &books.loaded(sold).await, "2026-03-10", &accounts).await);
+    let errors = invalid(
+        correct(
+            client,
+            DraftKey::new(),
+            &books.loaded(sold).await,
+            "2026-03-10",
+            &accounts,
+        )
+        .await,
+    );
     assert_eq!(errors.get("form"), Some("has_dependents"));
     assert_eq!(books.status(sold).await, OperationStatus::Active);
 
-    cancel(client, collected, OperationKind::Collection, "2026-03-20")
-        .await
-        .unwrap();
-    cancel(client, sold, OperationKind::Sale, "2026-03-10")
-        .await
-        .unwrap();
+    cancel(
+        client,
+        DraftKey::new(),
+        collected,
+        OperationKind::Collection,
+        "2026-03-20",
+    )
+    .await
+    .unwrap();
+    cancel(
+        client,
+        DraftKey::new(),
+        sold,
+        OperationKind::Sale,
+        "2026-03-10",
+    )
+    .await
+    .unwrap();
     assert_eq!(books.status(sold).await, OperationStatus::Cancelled);
 
     books.close().await;
@@ -839,9 +957,15 @@ async fn foreign_currency_corrections_keep_rates_and_amounts() {
     sale.rate = "17.25".into();
     let request = sale.to_sale(mxn(), &accounts).unwrap();
     let sold = books.document(&sale).await;
-    let correction = correct(client, &books.loaded(sold).await, "2026-03-10", &accounts)
-        .await
-        .unwrap();
+    let correction = correct(
+        client,
+        DraftKey::new(),
+        &books.loaded(sold).await,
+        "2026-03-10",
+        &accounts,
+    )
+    .await
+    .unwrap();
     let CorrectionDraft::Document(form) = correction.draft else {
         panic!("expected a sale form");
     };
@@ -892,17 +1016,30 @@ async fn foreign_currency_corrections_keep_rates_and_amounts() {
             .await
             .unwrap();
         let request = collection.to_request(mxn(), &accounts, &rows).unwrap();
-        let collected = post_settlement(client, &collection, mxn(), &accounts, &rows)
-            .await
-            .unwrap()
-            .operation_id;
+        let collected = post_settlement(
+            client,
+            DraftKey::new(),
+            &collection,
+            mxn(),
+            &accounts,
+            &rows,
+        )
+        .await
+        .unwrap()
+        .operation_id;
         let view = books
             .view(collected, chrono::Local::now().date_naive())
             .await;
         assert_eq!(view.settlements[0].amount, "50.00 USD");
-        let correction = correct(client, &books.loaded(collected).await, date, &accounts)
-            .await
-            .unwrap();
+        let correction = correct(
+            client,
+            DraftKey::new(),
+            &books.loaded(collected).await,
+            date,
+            &accounts,
+        )
+        .await
+        .unwrap();
         let CorrectionDraft::Settlement(form) = correction.draft else {
             panic!("expected a collection form");
         };
@@ -932,13 +1069,19 @@ async fn foreign_currency_corrections_keep_rates_and_amounts() {
         memo: String::new(),
     };
     let request = transfer.to_request(mxn(), &accounts).unwrap();
-    let moved = post_transfer(client, &transfer, mxn(), &accounts)
+    let moved = post_transfer(client, DraftKey::new(), &transfer, mxn(), &accounts)
         .await
         .unwrap()
         .operation_id;
-    let correction = correct(client, &books.loaded(moved).await, "2026-03-22", &accounts)
-        .await
-        .unwrap();
+    let correction = correct(
+        client,
+        DraftKey::new(),
+        &books.loaded(moved).await,
+        "2026-03-22",
+        &accounts,
+    )
+    .await
+    .unwrap();
     let CorrectionDraft::Transfer(form) = correction.draft else {
         panic!("expected a transfer form");
     };
@@ -972,7 +1115,9 @@ async fn asset_disposal_corrects_into_its_form() {
         annual_rate: "30".into(),
         in_service_date: "2026-01-10".into(),
     };
-    post_asset(client, &laptop, mxn(), &accounts).await.unwrap();
+    post_asset(client, DraftKey::new(), &laptop, mxn(), &accounts)
+        .await
+        .unwrap();
     let asset_id = client.fixed_assets().await.unwrap().fixed_assets[0].id;
     for (date, sold) in [("2026-04-15", true), ("2026-05-20", false)] {
         let disposal = DisposalForm {
@@ -989,7 +1134,7 @@ async fn asset_disposal_corrects_into_its_form() {
             tax: if sold { IVA16 } else { TaxChoice::Exempt },
         };
         let (_, request) = disposal.to_request(mxn(), &accounts).unwrap();
-        let disposed = post_disposal(client, &disposal, mxn(), &accounts)
+        let disposed = post_disposal(client, DraftKey::new(), &disposal, mxn(), &accounts)
             .await
             .unwrap()
             .operation_id;
@@ -997,9 +1142,15 @@ async fn asset_disposal_corrects_into_its_form() {
             .view(disposed, chrono::Local::now().date_naive())
             .await;
         assert!(view.correctable);
-        let correction = correct(client, &books.loaded(disposed).await, date, &accounts)
-            .await
-            .unwrap();
+        let correction = correct(
+            client,
+            DraftKey::new(),
+            &books.loaded(disposed).await,
+            date,
+            &accounts,
+        )
+        .await
+        .unwrap();
         let CorrectionDraft::Disposal(form) = correction.draft else {
             panic!("expected a disposal form");
         };
@@ -1011,15 +1162,21 @@ async fn asset_disposal_corrects_into_its_form() {
             serde_json::to_value(&request).unwrap()
         );
         if sold {
-            post_disposal(client, &form, mxn(), &accounts)
+            post_disposal(client, DraftKey::new(), &form, mxn(), &accounts)
                 .await
                 .unwrap();
             let redone = client.fixed_assets().await.unwrap().fixed_assets[0]
                 .disposal_operation_id
                 .unwrap();
-            let correction = correct(client, &books.loaded(redone).await, date, &accounts)
-                .await
-                .unwrap();
+            let correction = correct(
+                client,
+                DraftKey::new(),
+                &books.loaded(redone).await,
+                date,
+                &accounts,
+            )
+            .await
+            .unwrap();
             assert!(matches!(correction.draft, CorrectionDraft::Disposal(_)));
         }
     }
@@ -1054,7 +1211,7 @@ async fn bake(client: &ApiClient) -> (Uuid, Vec<Uuid>, Uuid) {
     }
     let purchase = document(DocumentKind::Purchase, "2026-01-04", credit(""), lines);
     let products = client.products().await.unwrap().products;
-    post_document(client, &purchase, mxn(), &products, &[])
+    post_document(client, DraftKey::new(), &purchase, mxn(), &products, &[])
         .await
         .unwrap();
     let used = [
@@ -1081,7 +1238,9 @@ async fn bake(client: &ApiClient) -> (Uuid, Vec<Uuid>, Uuid) {
             .collect(),
         corrected: false,
     };
-    let posted = post_production(client, &order).await.unwrap();
+    let posted = post_production(client, DraftKey::new(), &order)
+        .await
+        .unwrap();
     (cake, pantry, posted.operation_id)
 }
 
@@ -1137,7 +1296,9 @@ async fn correct_production_prefills_the_form() {
         .await
         .unwrap();
     let loaded = books.loaded(order).await;
-    let correction = correct(client, &loaded, "2026-02-03", &[]).await.unwrap();
+    let correction = correct(client, DraftKey::new(), &loaded, "2026-02-03", &[])
+        .await
+        .unwrap();
     assert_eq!(books.status(order).await, OperationStatus::Cancelled);
     assert_eq!(correction.draft.screen(), Screen::Production);
     let CorrectionDraft::Production(form) = correction.draft else {
@@ -1169,7 +1330,9 @@ async fn correct_production_prefills_the_form() {
             (pantry[4], "1.25", "L"),
         ]
     );
-    let posted = post_production(client, &form).await.unwrap();
+    let posted = post_production(client, DraftKey::new(), &form)
+        .await
+        .unwrap();
     assert_eq!(posted.total_cost, 49_700);
     books.close().await;
 }
@@ -1189,8 +1352,17 @@ async fn cancel_after_sale_explains_layer_consumed() {
     let loaded = books.loaded(order).await;
     let date = "2026-01-05";
     for errors in [
-        invalid(cancel(client, order, OperationKind::Production, date).await),
-        invalid(correct(client, &loaded, date, &[]).await),
+        invalid(
+            cancel(
+                client,
+                DraftKey::new(),
+                order,
+                OperationKind::Production,
+                date,
+            )
+            .await,
+        ),
+        invalid(correct(client, DraftKey::new(), &loaded, date, &[]).await),
     ] {
         assert_eq!(errors.get("form"), Some("cancel_production_consumed"));
         assert_eq!(
@@ -1205,7 +1377,14 @@ async fn cancel_after_sale_explains_layer_consumed() {
         ..OperationsFilter::default()
     };
     let bought = load_page(client, &purchases, None).await.unwrap().rows[0].id;
-    let refused = cancel(client, bought, OperationKind::Purchase, "2026-01-04").await;
+    let refused = cancel(
+        client,
+        DraftKey::new(),
+        bought,
+        OperationKind::Purchase,
+        "2026-01-04",
+    )
+    .await;
     assert_eq!(invalid(refused).get("form"), Some("cancel_layer_consumed"));
     books.close().await;
 }
@@ -1247,9 +1426,15 @@ async fn goods_back_only_later_are_explained_without_english() {
         .await
         .unwrap();
     for sale in sold {
-        cancel(client, sale, OperationKind::Sale, "2026-05-10")
-            .await
-            .unwrap();
+        cancel(
+            client,
+            DraftKey::new(),
+            sale,
+            OperationKind::Sale,
+            "2026-05-10",
+        )
+        .await
+        .unwrap();
     }
 
     let expected = [
@@ -1257,7 +1442,14 @@ async fn goods_back_only_later_are_explained_without_english() {
         ("serial_unavailable_at_date", "SN 1 · 2026-04-20"),
     ];
     for (purchase, (code, detail)) in bought.into_iter().zip(expected) {
-        let refused = cancel(client, purchase, OperationKind::Purchase, "2026-04-20").await;
+        let refused = cancel(
+            client,
+            DraftKey::new(),
+            purchase,
+            OperationKind::Purchase,
+            "2026-04-20",
+        )
+        .await;
         let errors = invalid(refused);
         assert_eq!(errors.get("form"), Some(code));
         assert_eq!(errors.get("form_detail"), Some(detail));
@@ -1273,7 +1465,8 @@ async fn goods_back_only_later_are_explained_without_english() {
         (unit("950.00"), expected[1], "serials"),
     ] {
         let sell = document(DocumentKind::Sale, "2026-04-20", credit(""), vec![goods]);
-        let errors = invalid(post_document(client, &sell, mxn(), &products, &[]).await);
+        let errors =
+            invalid(post_document(client, DraftKey::new(), &sell, mxn(), &products, &[]).await);
         assert_eq!(errors.get(&format!("lines[0].{field}")), Some(code));
         assert_eq!(errors.get("form"), Some(code));
         assert_eq!(errors.get("form_detail"), Some(detail));
@@ -1282,5 +1475,39 @@ async fn goods_back_only_later_are_explained_without_english() {
             Some(HelpTopic::CancelAndCorrect.key())
         );
     }
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_with_a_lost_answer_still_opens_the_corrected_form() {
+    let books = books().await;
+    let till = account(&books.client, "Caja", "MXN").await;
+    let id = books.contribution(till, "2026-03-10").await;
+    let loaded = books.loaded(id).await;
+    let accounts = books.accounts().await;
+    let (client, proxy) = Proxy::before(&books.client).await;
+    let key = DraftKey::new();
+    proxy.lose_next();
+    let lost = correct(&client, key, &loaded, "2026-03-10", &accounts).await;
+    assert!(matches!(lost, Err(PostError::Failed(_))), "{lost:?}");
+    assert_eq!(books.status(id).await, OperationStatus::Cancelled);
+
+    let correction = correct(&client, key, &loaded, "2026-03-10", &accounts).await;
+    let correction = correction.unwrap();
+    let cancellation = correction.cancellation.operation.header;
+    assert_eq!(cancellation.kind, OperationKind::Cancellation);
+    let CorrectionDraft::Owner(form) = correction.draft else {
+        panic!("expected the owner movement form");
+    };
+    assert_eq!(
+        (form.amount.as_str(), form.date.as_str()),
+        ("10.00", "2026-03-10")
+    );
+    let posts = proxy.take_posts();
+    assert_eq!((posts.len(), &posts[0].key), (2, &posts[1].key));
+    assert!(posts[1].replayed);
+
+    let other = correct(&client, DraftKey::new(), &loaded, "2026-03-10", &accounts).await;
+    assert_eq!(invalid(other).get("form"), Some("already_cancelled"));
     books.close().await;
 }

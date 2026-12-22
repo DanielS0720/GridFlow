@@ -20,8 +20,8 @@ use gridflow_desktop::controller::catalogs::{
     CategoryForm, ProductForm, create_category, create_product,
 };
 use gridflow_desktop::controller::documents::{
-    DocumentForm, DocumentKind, ExpenseForm, ExpenseLineForm, LineForm, PaymentForm, TaxChoice,
-    post_document, post_expense,
+    DocumentForm, DocumentKind, DraftKey, ExpenseForm, ExpenseLineForm, LineForm, PaymentForm,
+    TaxChoice, post_document, post_expense,
 };
 use gridflow_desktop::controller::reports::{
     PeriodForm, Report, ReportView, download, download_sankey_png, load_report,
@@ -111,7 +111,7 @@ async fn books() -> Books {
         }],
     };
     let products = client.products().await.unwrap().products;
-    post_document(&client, &sale, mxn(), &products, &[])
+    post_document(&client, DraftKey::new(), &sale, mxn(), &products, &[])
         .await
         .unwrap();
     let rent = client
@@ -149,7 +149,9 @@ async fn books() -> Books {
             })
             .collect(),
     };
-    post_expense(&client, &expense, mxn(), &[]).await.unwrap();
+    post_expense(&client, DraftKey::new(), &expense, mxn(), &[])
+        .await
+        .unwrap();
     Books {
         _dir: dir,
         backend,
@@ -441,9 +443,16 @@ async fn inventory_table_shows_units_and_subtotals() {
         lines,
     };
     let products = books.client.products().await.unwrap().products;
-    post_document(&books.client, &purchase, mxn(), &products, &[])
-        .await
-        .unwrap();
+    post_document(
+        &books.client,
+        DraftKey::new(),
+        &purchase,
+        mxn(),
+        &products,
+        &[],
+    )
+    .await
+    .unwrap();
 
     let query = march(Lang::Es)
         .to_query(&books.settings, today(), Report::Inventory.kind())

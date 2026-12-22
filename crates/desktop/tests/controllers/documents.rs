@@ -4,6 +4,7 @@ use chrono::NaiveDate;
 use gridflow_api::ops::{PaymentTerms, Warning};
 use gridflow_api::routes::money_accounts::MoneyAccountDto;
 use gridflow_api::routes::open_items::OpenItemsQuery;
+use gridflow_api::routes::operations::OperationsQuery;
 use gridflow_api::routes::products::ProductDto;
 use gridflow_client::ApiClient;
 use gridflow_core::{Currency, ExchangeRate, Quantity, TaxTreatment};
@@ -12,21 +13,29 @@ use gridflow_desktop::controller::catalogs::{
     create_product,
 };
 use gridflow_desktop::controller::documents::{
-    DiscountForm, DocumentForm, DocumentKind, DocumentTotals, ExpenseForm, ExpenseLineForm,
-    LineForm, PaymentForm, PostError, PostedDocument, RateGuard, ReturnForm, TaxChoice,
-    WarningNote, error_help, expense_categories, operation_rows, post_discount, post_document,
-    post_expense, post_return, prefill_discount, prefill_return, recent_documents, suggest_rate,
-    warning_notes,
+    DiscountForm, DocumentForm, DocumentKind, DocumentTotals, DraftKey, ExpenseForm,
+    ExpenseLineForm, LineForm, PaymentForm, PostError, PostedDocument, RateGuard, ReturnForm,
+    TaxChoice, WarningNote, error_help, expense_categories, may_be_recorded, operation_rows,
+    post_discount, post_document, post_expense, post_return, prefill_discount, prefill_return,
+    recent_documents, suggest_rate, warning_notes,
+};
+use gridflow_desktop::controller::production_orders::{
+    ProductionForm, ProductionInputForm, post_production,
+};
+use gridflow_desktop::controller::settlements::{
+    AllocationForm, SettlementForm, open_item_rows, post_settlement,
 };
 use gridflow_desktop::controller::startup::{Backend, FormErrors, SetupForm, connect, setup};
 use gridflow_desktop::embedded::BanxicoConfig;
 use gridflow_desktop::help::HelpTopic;
 use gridflow_desktop::prefs::Mode;
 use gridflow_desktop::secrets::MemoryStore;
-use gridflow_store::{ContactKind, MoneyAccountKind, OpenItemKind};
+use gridflow_store::{ContactKind, MoneyAccountKind, OpenItemKind, OperationKind, ProductKind};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use uuid::Uuid;
+
+use crate::proxy::Proxy;
 
 const IVA16: TaxChoice = TaxChoice::Rate(1600);
 
@@ -54,11 +63,19 @@ impl Books {
     async fn post(&self, form: &DocumentForm) -> Result<PostedDocument, PostError> {
         let products = self.products().await;
         let accounts = self.accounts().await;
-        post_document(&self.client, form, mxn(), &products, &accounts).await
+        post_document(
+            &self.client,
+            DraftKey::new(),
+            form,
+            mxn(),
+            &products,
+            &accounts,
+        )
+        .await
     }
 
     async fn post_return(&self, form: &ReturnForm) -> Result<PostedDocument, PostError> {
-        post_return(&self.client, form).await
+        post_return(&self.client, DraftKey::new(), form).await
     }
 }
 
@@ -587,9 +604,15 @@ async fn expense_on_credit_creates_a_payable() {
     form.payment = PaymentForm::Credit {
         due_date: "2026-04-10".into(),
     };
-    let posted = post_expense(client, &form, mxn(), &books.accounts().await)
-        .await
-        .unwrap();
+    let posted = post_expense(
+        client,
+        DraftKey::new(),
+        &form,
+        mxn(),
+        &books.accounts().await,
+    )
+    .await
+    .unwrap();
     assert_eq!(posted.totals, expected);
     let payables = client
         .open_items(&OpenItemsQuery {
@@ -745,7 +768,7 @@ async fn purchase_discount_posts() {
     assert_eq!(request.lines[0].subtotal, 10_000);
     assert_eq!(request.memo.as_deref(), Some("Nota de crédito 17"));
 
-    let posted = post_discount(client, &form).await.unwrap();
+    let posted = post_discount(client, DraftKey::new(), &form).await.unwrap();
     assert_eq!(
         posted.totals,
         DocumentTotals {
@@ -766,7 +789,7 @@ async fn purchase_discount_posts() {
 
     let mut late: DiscountForm = form.clone();
     late.date = "2026-03-01".into();
-    let errors = match post_discount(client, &late).await {
+    let errors = match post_discount(client, DraftKey::new(), &late).await {
         Err(PostError::Invalid(errors)) => errors,
         other => panic!("expected form errors, got {other:?}"),
     };
@@ -999,12 +1022,168 @@ async fn before_source_date_lands_on_the_date() {
         .unwrap();
     form.lines[0].subtotal = "100.00".into();
 
-    let errors = match post_discount(client, &form).await {
+    let errors = match post_discount(client, DraftKey::new(), &form).await {
         Err(PostError::Invalid(errors)) => errors,
         other => panic!("expected form errors, got {other:?}"),
     };
     assert_eq!(errors.get("date"), Some("before_source_date"));
     assert_eq!(errors.get("form"), Some("before_source_date"));
 
+    books.close().await;
+}
+
+fn unanswered<T>(result: Result<T, PostError>) {
+    match result {
+        Err(PostError::Failed(error)) => assert!(may_be_recorded(&error), "{error:?}"),
+        Err(PostError::Invalid(errors)) => panic!("expected a lost answer, got {errors:?}"),
+        Ok(_) => panic!("expected a lost answer"),
+    }
+}
+
+async fn recorded(client: &ApiClient, kind: OperationKind) -> usize {
+    let query: OperationsQuery = serde_json::from_str("{}").unwrap();
+    let operations = client.operations(&query).await.unwrap();
+    let of_kind = operations
+        .operations
+        .iter()
+        .filter(|item| item.kind == kind);
+    of_kind.count()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lost_answer_then_retry_records_once() {
+    let books = books().await;
+    let (client, proxy) = Proxy::before(&books.client).await;
+    let base = mxn();
+    let drill = product(&client, "Taladro", false).await;
+    let till = account(&client, "Caja", "MXN").await;
+    let flour = ProductForm {
+        name: "Harina".into(),
+        unit: "kg".into(),
+        kind: ProductKind::RawMaterial,
+        ..ProductForm::default()
+    };
+    let flour = create_product(&client, &flour).await.unwrap();
+    let bread = ProductForm {
+        name: "Pan".into(),
+        unit: "pza".into(),
+        kind: ProductKind::FinishedGood,
+        ..ProductForm::default()
+    };
+    let bread = create_product(&client, &bread).await.unwrap();
+    let bought = vec![
+        line(drill, "5", "1,000.00", IVA16),
+        line(flour, "9", "20.00", IVA16),
+    ];
+    let purchase = document(DocumentKind::Purchase, credit(), bought);
+    books.post(&purchase).await.unwrap();
+    let (products, accounts) = (books.products().await, books.accounts().await);
+
+    let sale = document(
+        DocumentKind::Sale,
+        credit(),
+        vec![line(drill, "1", "1,800.00", IVA16)],
+    );
+    let key = DraftKey::new();
+    proxy.lose_next();
+    unanswered(post_document(&client, key, &sale, base, &products, &accounts).await);
+    let sold = post_document(&client, key, &sale, base, &products, &accounts).await;
+    assert_eq!(sold.unwrap().totals.total, 208_800);
+    assert_eq!(recorded(&client, OperationKind::Sale).await, 1);
+
+    let categories = client.categories().await.unwrap().categories;
+    let expense = ExpenseForm {
+        date: "2026-03-11".into(),
+        contact_id: None,
+        currency: "MXN".into(),
+        rate: String::new(),
+        memo: "Renta".into(),
+        payment: cash(till),
+        lines: vec![ExpenseLineForm {
+            category_id: Some(expense_categories(&categories)[0].id),
+            description: "Renta de marzo".into(),
+            subtotal: "500.00".into(),
+            tax: IVA16,
+        }],
+    };
+    let key = DraftKey::new();
+    proxy.lose_next();
+    unanswered(post_expense(&client, key, &expense, base, &accounts).await);
+    let spent = post_expense(&client, key, &expense, base, &accounts).await;
+    spent.unwrap();
+    assert_eq!(recorded(&client, OperationKind::Expense).await, 1);
+
+    let rows = open_item_rows(&client, OpenItemKind::Receivable).await;
+    let rows = rows.unwrap();
+    let collection = SettlementForm {
+        kind: OpenItemKind::Receivable,
+        date: "2026-03-12".into(),
+        money_account_id: Some(till),
+        account_amount: String::new(),
+        rate: String::new(),
+        memo: String::new(),
+        allocations: vec![AllocationForm {
+            open_item_id: rows[0].id,
+            amount: "2,088.00".into(),
+        }],
+    };
+    let key = DraftKey::new();
+    proxy.lose_next();
+    unanswered(post_settlement(&client, key, &collection, base, &accounts, &rows).await);
+    let collected = post_settlement(&client, key, &collection, base, &accounts, &rows).await;
+    collected.unwrap();
+    assert_eq!(recorded(&client, OperationKind::Collection).await, 1);
+
+    let order = ProductionForm {
+        date: "2026-03-13".into(),
+        product_id: Some(bread),
+        quantity: "10".into(),
+        inputs: vec![ProductionInputForm {
+            product_id: Some(flour),
+            quantity: "2".into(),
+            ..ProductionInputForm::default()
+        }],
+        ..ProductionForm::default()
+    };
+    let key = DraftKey::new();
+    proxy.lose_next();
+    unanswered(post_production(&client, key, &order).await);
+    let made = post_production(&client, key, &order).await.unwrap();
+    assert_eq!(made.total_cost, 4_000);
+    assert_eq!(recorded(&client, OperationKind::Production).await, 1);
+
+    let mut posts = proxy.take_posts();
+    posts.retain(|post| !post.key.is_empty());
+    assert_eq!(posts.len(), 8);
+    for pair in posts.chunks(2) {
+        assert_eq!((&pair[0].path, &pair[0].key), (&pair[1].path, &pair[1].key));
+        assert_eq!((pair[0].replayed, pair[1].replayed), (false, true));
+    }
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn edited_after_a_lost_answer_is_explained() {
+    let books = books().await;
+    let (client, proxy) = Proxy::before(&books.client).await;
+    let service = ProductForm {
+        name: "Afilado".into(),
+        unit: "pza".into(),
+        kind: ProductKind::Service,
+        ..ProductForm::default()
+    };
+    let service = create_product(&client, &service).await.unwrap();
+    let products = books.products().await;
+    let lines = vec![line(service, "1", "1,800.00", IVA16)];
+    let mut sale = document(DocumentKind::Sale, credit(), lines);
+    let key = DraftKey::new();
+    proxy.lose_next();
+    unanswered(post_document(&client, key, &sale, mxn(), &products, &[]).await);
+    sale.lines[0].unit_price = "1,900.00".into();
+    for _ in 0..2 {
+        let errors = invalid(post_document(&client, key, &sale, mxn(), &products, &[]).await);
+        assert_eq!(errors.get("form"), Some("idempotency_key_reused"));
+    }
+    assert_eq!(recorded(&client, OperationKind::Sale).await, 1);
     books.close().await;
 }

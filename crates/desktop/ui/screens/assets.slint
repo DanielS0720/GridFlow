@@ -3,6 +3,7 @@ import { Theme } from "../theme.slint";
 import { Messages } from "../messages.slint";
 import { DataTable } from "../widgets/data_table.slint";
 import { DateField } from "../widgets/date_field.slint";
+import { FormMessage } from "../widgets/form_message.slint";
 import { HelpButton } from "../widgets/help_button.slint";
 
 // A line of an inventory adjustment. Rust keeps it in step with what the user types and fills
@@ -376,14 +377,6 @@ component SectionTitle inherits Text {
     vertical-alignment: center;
 }
 
-component FormMessage inherits Text {
-    in property <string> code;
-    in property <string> detail;
-    text: Messages.error-text(root.code, root.detail);
-    color: Theme.cost-or-loss;
-    wrap: word-wrap;
-}
-
 // Shrinkage ("merma") and physical counts: the form, the actions (always in view) and the latest
 // adjustments.
 export component AdjustmentScreen inherits VerticalLayout {
@@ -544,6 +537,7 @@ export component AdjustmentScreen inherits VerticalLayout {
         if Adjustments.errors.form != "": FormMessage {
             code: Adjustments.errors.form;
             detail: Adjustments.errors.form-detail;
+            busy: root.busy;
         }
         HorizontalLayout {
             spacing: Theme.spacing-s;
@@ -887,10 +881,12 @@ export component FixedAssetScreen inherits VerticalLayout {
         if !FixedAssets.disposing && FixedAssets.errors.form != "": FormMessage {
             code: FixedAssets.errors.form;
             detail: FixedAssets.errors.form-detail;
+            busy: root.busy;
         }
         if FixedAssets.disposing && FixedAssets.disposal-errors.form != "": FormMessage {
             code: FixedAssets.disposal-errors.form;
             detail: FixedAssets.disposal-errors.form-detail;
+            busy: root.busy;
         }
         HorizontalLayout {
             alignment: end;
@@ -1475,6 +1471,7 @@ export component OpeningScreen inherits VerticalLayout {
             FormMessage {
                 code: OpeningWizard.errors.form;
                 detail: OpeningWizard.errors.form-detail;
+                busy: root.busy;
                 horizontal-stretch: 1;
             }
             if OpeningWizard.errors.form-help != "": HelpButton {

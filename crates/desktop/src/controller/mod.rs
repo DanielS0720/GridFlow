@@ -11,6 +11,8 @@ pub mod operations;
 pub mod production;
 pub mod production_orders;
 pub mod reports;
+#[cfg(test)]
+mod retry_tests;
 pub mod settings;
 pub mod settlements;
 pub mod startup;
@@ -37,7 +39,7 @@ use crate::files::{FilePicker, RfdPicker};
 use crate::paths::AppPaths;
 use crate::prefs::{Mode, Prefs};
 use crate::secrets::{BANXICO_TOKEN_KEY, SecretStore, open_secret_store};
-use crate::{AppWindow, Messages, SetupErrors, StartupScreen, Theme};
+use crate::{AppWindow, Forms, Messages, SetupErrors, StartupScreen, Theme};
 use startup::{
     APP_VERSION, Backend, FormErrors, LoginNotice, Session, SetupForm, StartupState, message_of,
 };
@@ -544,6 +546,12 @@ impl Controller {
         app.on_switch_language(move |code| this.switch_language(&code));
         let this = self.clone();
         app.on_navigate(move |key| this.navigate(&key));
+        let this = self.clone();
+        app.global::<Forms>().on_open_operations(move || {
+            let key = Screen::Operations.key();
+            this.with_window(|app| app.set_current_screen(key.into()));
+            this.navigate(key);
+        });
         self.wire_catalogs(app);
         self.wire_documents(app);
         self.wire_settlements(app);

@@ -4,6 +4,7 @@
 //! in with its data, so the right one can be recorded.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use chrono::NaiveDate;
 use gridflow_api::ops::cancel::CancelRequest;
@@ -24,8 +25,9 @@ use uuid::Uuid;
 use super::assets::{AssetForm, DisposalForm};
 use super::catalogs::copy;
 use super::documents::{
-    DocumentForm, DocumentKind, ExpenseForm, OperationRow, PostError, contact_name, date_field,
-    id_at, index_of, left_behind, model, operation_rows, refusal_detail, warning_notes,
+    DocumentForm, DocumentKind, DraftKey, ExpenseForm, OperationRow, PostError, contact_name,
+    date_field, id_at, index_of, left_behind, may_be_recorded, model, not_recorded, operation_rows,
+    refusal_detail, warning_notes,
 };
 use super::production_orders::{ProductionForm, with_unit};
 use super::settlements::{OwnerMovementForm, SettlementForm, TransferForm};
@@ -635,6 +637,7 @@ fn cancel_refusal(kind: OperationKind, error: ClientError) -> PostError {
 /// in a closed period: the cancellation is then recorded on it.
 pub async fn cancel(
     client: &ApiClient,
+    key: DraftKey,
     id: Uuid,
     kind: OperationKind,
     date: &str,
@@ -644,7 +647,7 @@ pub async fn cancel(
         return Err(PostError::Invalid(errors));
     };
     client
-        .cancel_operation(id, &CancelRequest { date, memo: None })
+        .cancel_operation(id, key.uuid(), &CancelRequest { date, memo: None })
         .await
         .map_err(|error| cancel_refusal(kind, error))
 }
@@ -654,6 +657,7 @@ pub async fn cancel(
 /// when the cancellation is refused no form is given.
 pub async fn correct(
     client: &ApiClient,
+    key: DraftKey,
     loaded: &LoadedOperation,
     date: &str,
     accounts: &[MoneyAccountDto],
@@ -665,7 +669,7 @@ pub async fn correct(
         return Err(PostError::Invalid(errors));
     };
     let header = &loaded.detail.header;
-    let cancellation = cancel(client, header.id, header.kind, date).await?;
+    let cancellation = cancel(client, key, header.id, header.kind, date).await?;
     draft.set_date(&cancellation.operation.header.date.to_string());
     Ok(Correction {
         cancellation,
@@ -694,6 +698,19 @@ impl Action {
 enum Done {
     Cancelled(Box<PostedOperationResponse>),
     Corrected(Box<Correction>),
+    /// The server did not say whether it cancelled the operation.
+    Unanswered,
+}
+
+/// A cancellation that may be recorded. A retry sends the same date with the same key, so it gives
+/// back the cancellation if there is one.
+#[derive(Debug, Clone)]
+struct Unanswered {
+    key: DraftKey,
+    date: String,
+    /// The operation as it was before. Read again it may already be cancelled, and then the
+    /// retry, which is what opens the corrected form, could not be asked for.
+    loaded: Arc<LoadedOperation>,
 }
 
 /// What the operations screen loaded.
@@ -712,7 +729,10 @@ pub(super) struct OperationsData {
     contact_ids: Vec<Uuid>,
     /// The operation whose detail is shown, by id.
     selected: Option<Uuid>,
-    loaded: Option<LoadedOperation>,
+    loaded: Option<Arc<LoadedOperation>>,
+    /// The cancellations the server did not answer, by the operation they cancel, until a retry
+    /// gets an answer. Signing out drops them.
+    unanswered: HashMap<Uuid, Unanswered>,
     view: Option<OperationDetailView>,
     /// Counts first pages: a page of an older filter or reload is dropped.
     list_generation: u64,
@@ -782,6 +802,14 @@ impl Controller {
         let this = self.clone();
         operations.on_keep(move || {
             this.with_window(|app| app.global::<Operations>().set_confirming("".into()));
+            let unanswered = {
+                let inner = this.lock();
+                let data = &inner.operations;
+                data.selected.filter(|id| data.unanswered.contains_key(id))
+            };
+            if let Some(id) = unanswered {
+                this.load_operation_detail(id);
+            }
         });
         let this = self.clone();
         operations.on_confirm(move || this.confirm_operation_action());
@@ -1103,7 +1131,7 @@ impl Controller {
     }
 
     /// Reads operation `id` and shows it, unless another one was chosen or the screen was left
-    /// meanwhile.
+    /// meanwhile. One whose cancellation was not answered is shown as it was, without reading it.
     fn load_operation_detail(&self, id: Uuid) {
         let Some((client, mode, shell)) = self.signed_in() else {
             return;
@@ -1113,6 +1141,19 @@ impl Controller {
             inner.operations.detail_generation += 1;
             inner.operations.detail_generation
         };
+        let unanswered = self.lock().operations.unanswered.get(&id).cloned();
+        if let Some(unanswered) = unanswered {
+            self.show_operation(unanswered.loaded);
+            self.with_window(|app| {
+                let operations = app.global::<Operations>();
+                let mut errors = operations.get_errors();
+                errors.form = "cancel_unconfirmed".into();
+                errors.form_detail = "".into();
+                errors.form_help = "".into();
+                operations.set_errors(errors);
+            });
+            return;
+        }
         let secrets = self.secrets();
         let used_token = client.token();
         let this = self.clone();
@@ -1126,7 +1167,6 @@ impl Controller {
                 if !this.is_current(shell) {
                     return;
                 }
-                let base = this.base_currency();
                 let current = {
                     let inner = this.lock();
                     inner.operations.detail_generation == generation
@@ -1136,39 +1176,39 @@ impl Controller {
                     return;
                 }
                 match result {
-                    Ok(loaded) => {
-                        {
-                            let mut inner = this.lock();
-                            let data = &mut inner.operations;
-                            data.view = base.map(|base| {
-                                OperationDetailView::new(
-                                    &loaded,
-                                    &data.contacts,
-                                    &data.accounts,
-                                    &data.categories,
-                                    base,
-                                    today_date(),
-                                )
-                            });
-                            data.loaded = Some(loaded);
-                        }
-                        this.with_window(|app| {
-                            let operations = app.global::<Operations>();
-                            let date = this
-                                .lock()
-                                .operations
-                                .view
-                                .as_ref()
-                                .map(|view| view.cancel_date.clone())
-                                .unwrap_or_default();
-                            operations.set_cancel_date(date.into());
-                            this.render_operation_detail(app);
-                        });
-                    }
+                    Ok(loaded) => this.show_operation(Arc::new(loaded)),
                     Err(error) => this.fail(error),
                 }
             },
         );
+    }
+
+    /// Shows `loaded`, the operation chosen in the list.
+    fn show_operation(&self, loaded: Arc<LoadedOperation>) {
+        let base = self.base_currency();
+        let date = {
+            let mut inner = self.lock();
+            let data = &mut inner.operations;
+            data.view = base.map(|base| {
+                OperationDetailView::new(
+                    &loaded,
+                    &data.contacts,
+                    &data.accounts,
+                    &data.categories,
+                    base,
+                    today_date(),
+                )
+            });
+            data.loaded = Some(loaded);
+            data.view
+                .as_ref()
+                .map(|view| view.cancel_date.clone())
+                .unwrap_or_default()
+        };
+        self.with_window(|app| {
+            app.global::<Operations>().set_cancel_date(date.into());
+            self.render_operation_detail(app);
+        });
     }
 
     /// Puts the filters and the rows on screen, translated into the current language, keeping
@@ -1241,7 +1281,16 @@ impl Controller {
     fn render_operation_detail(&self, app: &AppWindow) {
         let messages = app.global::<Messages>();
         let operations = app.global::<Operations>();
-        let view = self.lock().operations.view.clone();
+        let (view, retrying) = {
+            let inner = self.lock();
+            let data = &inner.operations;
+            let view = data.view.clone();
+            let retrying = view
+                .as_ref()
+                .is_some_and(|view| data.unanswered.contains_key(&view.id));
+            (view, retrying)
+        };
+        operations.set_retrying(retrying);
         let Some(view) = view else {
             operations.set_has_detail(false);
             operations.set_lines(ModelRc::default());
@@ -1363,7 +1412,8 @@ impl Controller {
     /// form of its kind opens filled in with it. `busy` guards a second click. A refusal shows
     /// on the screen and reloads the list and the operation; one that comes back after the user
     /// left the screen is a toast. A correction that finishes after the user left opens no form
-    /// and says so.
+    /// and says so. When the server did not say whether it cancelled the operation, that one stays
+    /// as it was, and confirming again sends the same cancellation.
     fn confirm_operation_action(&self) {
         let Some(app) = self.window.upgrade() else {
             return;
@@ -1383,29 +1433,30 @@ impl Controller {
         let Some((client, mode, shell)) = self.signed_in() else {
             return;
         };
-        let (id, kind, date, loaded, accounts, kept_rate) = {
-            let mut inner = self.lock();
-            let data = &mut inner.operations;
+        let (id, kind, key, date, loaded, accounts, kept_rate) = {
+            let inner = self.lock();
+            let data = &inner.operations;
             let Some(view) = data.view.as_ref().filter(|view| view.blocked.is_none()) else {
                 return;
             };
-            let date = if view.period_closed {
+            let Some(loaded) = data.loaded.clone() else {
+                return;
+            };
+            let sent = data.unanswered.get(&view.id);
+            let key = sent.map(|sent| sent.key).unwrap_or_default();
+            let date = if let Some(sent) = sent {
+                sent.date.clone()
+            } else if view.period_closed {
                 operations.get_cancel_date().trim().to_owned()
             } else {
                 view.cancel_date.clone()
             };
             let (id, kind) = (view.id, view.kind);
             let kept_rate = view.rate.clone().filter(|_| view.period_closed);
-            let loaded = match action {
-                Action::Cancel => None,
-                Action::Correct => match data.loaded.take() {
-                    Some(loaded) => Some(loaded),
-                    None => return,
-                },
-            };
             (
                 id,
                 kind,
+                key,
                 date,
                 loaded,
                 data.accounts.iter().filter_map(copy).collect::<Vec<_>>(),
@@ -1419,25 +1470,33 @@ impl Controller {
         let secrets = self.secrets();
         let used_token = client.token();
         let this = self.clone();
+        let sent = Unanswered {
+            key,
+            date: date.clone(),
+            loaded: loaded.clone(),
+        };
         self.bridge.spawn_ui(
             async move {
-                let done = match &loaded {
-                    Some(loaded) => correct(&client, loaded, &date, &accounts)
+                let done = match action {
+                    Action::Correct => correct(&client, key, &loaded, &date, &accounts)
                         .await
                         .map(|correction| Done::Corrected(Box::new(correction))),
-                    None => cancel(&client, id, kind, &date)
+                    Action::Cancel => cancel(&client, key, id, kind, &date)
                         .await
                         .map(|posted| Done::Cancelled(Box::new(posted))),
                 };
                 match done {
                     Ok(done) => Ok(done),
-                    Err(PostError::Invalid(errors)) => Err(Err(errors)),
-                    Err(PostError::Failed(error)) => Err(Ok(resolve_error(
-                        &error,
+                    Err(PostError::Failed(error)) if may_be_recorded(&error) => {
+                        tracing::warn!(%error, "the server did not say whether it cancelled");
+                        Ok(Done::Unanswered)
+                    }
+                    Err(error) => Err(not_recorded(
+                        error,
                         used_token.as_deref(),
                         secrets.as_ref(),
                         &mode,
-                    ))),
+                    )),
                 }
             },
             move |result: Result<Done, Result<UiError, FormErrors>>| {
@@ -1451,7 +1510,33 @@ impl Controller {
                 app.set_correcting(false);
                 let on_screen = this.lock().operations.shown
                     && Screen::from_key(&app.get_current_screen()) == Some(Screen::Operations);
+                match &result {
+                    Ok(Done::Unanswered) => {
+                        this.lock().operations.unanswered.insert(id, sent);
+                    }
+                    Ok(_) | Err(Err(_)) => {
+                        let settled = {
+                            let unanswered = &mut this.lock().operations.unanswered;
+                            unanswered.remove(&id).is_some() && unanswered.is_empty()
+                        };
+                        if settled && app.get_toast_code() == "cancel_unconfirmed" {
+                            app.set_toast_code("".into());
+                        }
+                    }
+                    // It says nothing about the cancellation, such as a server that is busy.
+                    Err(Ok(_)) => {}
+                }
                 match result {
+                    Ok(Done::Unanswered) => {
+                        if on_screen && this.lock().operations.selected == Some(id) {
+                            this.load_operation_detail(id);
+                        } else {
+                            this.fail(UiError::Message {
+                                code: "cancel_unconfirmed".to_owned(),
+                                fallback: String::new(),
+                            });
+                        }
+                    }
                     Ok(Done::Cancelled(posted)) => {
                         this.show_operation_warnings(&app, &posted);
                         if on_screen {
@@ -1473,7 +1558,7 @@ impl Controller {
                                 .set_errors(operation_errors(&errors));
                             this.load_operations(true);
                         } else {
-                            this.fail(left_behind(&errors));
+                            this.fail(left_behind(&errors, Some(Screen::Operations)));
                         }
                     }
                     Err(Ok(error)) => {

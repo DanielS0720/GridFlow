@@ -7,7 +7,7 @@ use gridflow_desktop::controller::catalogs::{
     MoneyAccountForm, ProductForm, create_money_account, create_product,
 };
 use gridflow_desktop::controller::documents::{
-    DocumentForm, DocumentKind, LineForm, PaymentForm, TaxChoice, post_document,
+    DocumentForm, DocumentKind, DraftKey, LineForm, PaymentForm, TaxChoice, post_document,
 };
 use gridflow_desktop::controller::startup::{Backend, SetupForm, connect, setup};
 use gridflow_desktop::paths::AppPaths;
@@ -93,7 +93,7 @@ fn books() -> Books {
         };
         let products = client.products().await.unwrap().products;
         let mxn = Currency::parse("MXN").unwrap();
-        post_document(&client, &purchase, mxn, &products, &[])
+        post_document(&client, DraftKey::new(), &purchase, mxn, &products, &[])
             .await
             .unwrap();
         if let Some(Backend::Local(api)) = backend {

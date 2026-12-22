@@ -3,6 +3,7 @@ import { Theme } from "../theme.slint";
 import { Messages } from "../messages.slint";
 import { DataTable } from "../widgets/data_table.slint";
 import { DateField } from "../widgets/date_field.slint";
+import { FormMessage } from "../widgets/form_message.slint";
 import { HelpButton } from "../widgets/help_button.slint";
 
 // A line of the document form. Rust keeps it in step with what the user types and fills the
@@ -686,10 +687,10 @@ export component DocumentScreen inherits VerticalLayout {
             }
         }
 
-        if Documents.errors.form != "": Text {
-            text: Messages.error-text(Documents.errors.form, Documents.errors.form-detail);
-            color: Theme.cost-or-loss;
-            wrap: word-wrap;
+        if Documents.errors.form != "": FormMessage {
+            code: Documents.errors.form;
+            detail: Documents.errors.form-detail;
+            busy: root.busy;
         }
 
         HorizontalLayout {
@@ -719,11 +720,10 @@ export component DocumentScreen inherits VerticalLayout {
         spacing: Theme.spacing-s;
         if Credits.errors.form != "": HorizontalLayout {
             spacing: Theme.spacing-s;
-            Text {
-                text: Messages.error-text(Credits.errors.form, Credits.errors.form-detail);
-                color: Theme.cost-or-loss;
-                wrap: word-wrap;
-                vertical-alignment: center;
+            FormMessage {
+                code: Credits.errors.form;
+                detail: Credits.errors.form-detail;
+                busy: root.busy;
                 horizontal-stretch: 1;
             }
             if Credits.errors.form-help != "": HelpButton {

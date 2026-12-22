@@ -1,0 +1,111 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use axum::Router;
+use axum::extract::Request;
+use axum::http::{Method, StatusCode};
+use axum::response::{IntoResponse, Response};
+use gridflow_client::{ApiClient, parse_server_url};
+use tokio::sync::oneshot;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Post {
+    pub path: String,
+    pub key: String,
+    pub status: u16,
+    pub replayed: bool,
+}
+
+#[derive(Clone, Default)]
+pub struct Proxy {
+    lose_next: Arc<AtomicBool>,
+    hold_next: Arc<Mutex<Option<oneshot::Receiver<()>>>>,
+    refuse_next: Arc<Mutex<Option<StatusCode>>>,
+    posts: Arc<Mutex<Vec<Post>>>,
+}
+
+impl Proxy {
+    pub async fn before(client: &ApiClient) -> (ApiClient, Proxy) {
+        let proxy = Proxy::default();
+        let origin = client.base_url().origin().ascii_serialization();
+        let handler = proxy.clone();
+        let router = Router::new().fallback(move |request: Request| {
+            let (handler, origin) = (handler.clone(), origin.clone());
+            async move { handler.pass(&origin, request).await }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let url = parse_server_url(&format!("http://{address}")).unwrap();
+        let through = ApiClient::new(url).unwrap();
+        through.set_token(client.token());
+        (through, proxy)
+    }
+
+    pub fn lose_next(&self) {
+        self.lose_next.store(true, Ordering::SeqCst);
+    }
+
+    pub fn answer_next(&self) {
+        self.lose_next.store(false, Ordering::SeqCst);
+    }
+
+    pub fn hold_next(&self) -> oneshot::Sender<()> {
+        let (release, released) = oneshot::channel();
+        *self.hold_next.lock().unwrap() = Some(released);
+        release
+    }
+
+    pub fn refuse_next(&self, status: u16) {
+        *self.refuse_next.lock().unwrap() = Some(StatusCode::from_u16(status).unwrap());
+    }
+
+    pub fn answered(&self) -> usize {
+        self.posts.lock().unwrap().len()
+    }
+
+    pub fn take_posts(&self) -> Vec<Post> {
+        std::mem::take(&mut self.posts.lock().unwrap())
+    }
+
+    async fn pass(&self, origin: &str, request: Request) -> Response {
+        let refused = if request.method() == Method::POST {
+            self.refuse_next.lock().unwrap().take()
+        } else {
+            None
+        };
+        if let Some(status) = refused {
+            let body = r#"{"code":"too_many_requests","message":"too many requests"}"#;
+            return (status, body).into_response();
+        }
+        let (parts, body) = request.into_parts();
+        let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+        let sent = reqwest::Client::new()
+            .request(parts.method.clone(), format!("{origin}{}", parts.uri))
+            .headers(parts.headers.clone())
+            .body(body)
+            .send()
+            .await;
+        let Ok(answer) = sent else {
+            return StatusCode::BAD_GATEWAY.into_response();
+        };
+        let status = answer.status();
+        if parts.method == Method::POST {
+            let key = parts.headers.get("Idempotency-Key");
+            self.posts.lock().unwrap().push(Post {
+                path: parts.uri.path().trim_start_matches("/api/v1/").to_owned(),
+                key: key.map_or("", |key| key.to_str().unwrap()).to_owned(),
+                status: status.as_u16(),
+                replayed: answer.headers().contains_key("Idempotency-Replayed"),
+            });
+            let held = self.hold_next.lock().unwrap().take();
+            if let Some(released) = held {
+                let _ = released.await;
+            }
+            if self.lose_next.swap(false, Ordering::SeqCst) {
+                return (StatusCode::GATEWAY_TIMEOUT, "<html>timeout</html>").into_response();
+            }
+        }
+        (status, answer.bytes().await.unwrap()).into_response()
+    }
+}
