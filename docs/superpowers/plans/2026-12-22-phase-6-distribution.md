@@ -320,8 +320,9 @@ A refused request records nothing, so its key stays free.
 **As built:**
 - The rule for a key lives in `DraftKey` (`documents.rs`): only an emptied form or another operation put on it (a corrected one, a return or discount just opened) gets a new key. `not_recorded` (same file) turns every failure of every form into what it shows, and `may_be_recorded` moved there from `production_orders.rs`.
 - After `idempotency_key_reused` the form and its key stay: posting again gives the same message and never a second operation; putting the earlier data back gives the recorded operation; "Limpiar" starts another operation.
-- While a collection, payment or disposal is or may be recorded, a reload does not replace its open items or assets, nor ask for the exchange rate again: the retry would send something else.
-- A corrected document parked by opening another kind keeps its key.
+- While a collection, payment or disposal is being sent, or is or may be recorded, a reload does not replace its open items or assets, nor ask for the exchange rate again: the retry would send something else.
+- The "No supimos…" message stays on the form until the server settles it, also after a busy server or a field to fix. If the form is off screen the toast sends the user back to its screen.
+- A corrected document parked by opening another kind keeps its key and that message.
 - A cancellation has no form, so its key, its date and the operation as it was stay in the operations screen, by operation, until the server answers. Its message is its own ("No supimos si se canceló la operación…"), as is the one for a sale, purchase or expense whose form was left while it was being sent ("No supimos si se registró la operación que dejaste…").
 - The tests of the forms themselves are in `crates/desktop/src/controller/retry_tests.rs`, over the proxy in `crates/desktop/tests/ui/proxy.rs`.
 

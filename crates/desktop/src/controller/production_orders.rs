@@ -27,7 +27,7 @@ use uuid::Uuid;
 use super::assets::recent_operations;
 use super::catalogs::{copy, format_quantity};
 use super::documents::{
-    DraftKey, PostError, RECENT_LIMIT, date_field, id_at, index_of, left_behind, list_key,
+    DraftKey, FormKey, PostError, RECENT_LIMIT, date_field, id_at, index_of, left_behind, list_key,
     memo_field, model, not_recorded, on_form_line, parse_quantity, refusal_in, today,
 };
 use super::operations::{CorrectionDraft, CorrectionForm};
@@ -696,7 +696,7 @@ pub(super) struct OrderData {
     /// only changes its status.
     made: HashMap<Uuid, Made>,
     /// The key of the order on the form.
-    key: DraftKey,
+    key: FormKey,
     /// Counts loads; a load whose number is no longer current is dropped.
     generation: u64,
 }
@@ -1313,7 +1313,6 @@ impl Controller {
             return;
         };
         let form = self.read_order(&app);
-        let key = self.lock().orders.key;
         let products: Vec<ProductDto> = self
             .lock()
             .production
@@ -1321,12 +1320,17 @@ impl Controller {
             .iter()
             .filter_map(copy)
             .collect();
-        let errors = form.check(&products);
+        let mut errors = form.check(&products);
+        let sends = errors.is_empty();
+        if !sends {
+            errors = self.lock().orders.key.mark(errors);
+        }
         self.show_order_errors(&app, &errors);
         app.global::<Orders>().set_posted_quantity("".into());
-        if !errors.is_empty() {
+        if !sends {
             return;
         }
+        let key = self.lock().orders.key.send();
         app.set_busy(true);
         let secrets = self.secrets();
         let used_token = client.token();
@@ -1351,28 +1355,41 @@ impl Controller {
                     return;
                 };
                 app.set_busy(false);
+                let same = this.lock().orders.key.is(key);
                 let on_screen =
                     Screen::from_key(&app.get_current_screen()) == Some(Screen::Production);
                 match result {
                     Ok(posted) => {
-                        this.new_order(&app);
+                        if same {
+                            this.new_order(&app);
+                        }
                         this.show_posted(&app, posted);
                         if on_screen {
                             this.load_orders();
                             this.next_corrected_order();
                         }
                     }
-                    Err(Err(errors)) => {
-                        this.show_order_errors(&app, &errors);
-                        if on_screen {
+                    Err(Err(mut errors)) => {
+                        if same {
+                            errors = this.lock().orders.key.refused(errors);
+                            this.show_order_errors(&app, &errors);
+                        }
+                        if on_screen && same {
                             // The server may know something the app does not.
                             this.load_production();
                             this.load_orders();
                         } else {
-                            this.fail(left_behind(&errors, true));
+                            let kept = same.then_some(Screen::Production);
+                            this.fail(left_behind(&app, &errors, kept));
                         }
                     }
-                    Err(Ok(error)) => this.fail(error),
+                    Err(Ok(error)) => {
+                        if same {
+                            let errors = this.lock().orders.key.failed();
+                            this.show_order_errors(&app, &errors);
+                        }
+                        this.fail(error);
+                    }
                 }
             },
         );

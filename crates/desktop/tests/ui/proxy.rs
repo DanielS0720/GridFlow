@@ -6,6 +6,7 @@ use axum::extract::Request;
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use gridflow_client::{ApiClient, parse_server_url};
+use tokio::sync::oneshot;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Post {
@@ -18,6 +19,8 @@ pub struct Post {
 #[derive(Clone, Default)]
 pub struct Proxy {
     lose_next: Arc<AtomicBool>,
+    hold_next: Arc<Mutex<Option<oneshot::Receiver<()>>>>,
+    refuse_next: Arc<Mutex<Option<StatusCode>>>,
     posts: Arc<Mutex<Vec<Post>>>,
 }
 
@@ -43,20 +46,49 @@ impl Proxy {
         self.lose_next.store(true, Ordering::SeqCst);
     }
 
+    pub fn answer_next(&self) {
+        self.lose_next.store(false, Ordering::SeqCst);
+    }
+
+    pub fn hold_next(&self) -> oneshot::Sender<()> {
+        let (release, released) = oneshot::channel();
+        *self.hold_next.lock().unwrap() = Some(released);
+        release
+    }
+
+    pub fn refuse_next(&self, status: u16) {
+        *self.refuse_next.lock().unwrap() = Some(StatusCode::from_u16(status).unwrap());
+    }
+
+    pub fn answered(&self) -> usize {
+        self.posts.lock().unwrap().len()
+    }
+
     pub fn take_posts(&self) -> Vec<Post> {
         std::mem::take(&mut self.posts.lock().unwrap())
     }
 
     async fn pass(&self, origin: &str, request: Request) -> Response {
+        let refused = if request.method() == Method::POST {
+            self.refuse_next.lock().unwrap().take()
+        } else {
+            None
+        };
+        if let Some(status) = refused {
+            let body = r#"{"code":"too_many_requests","message":"too many requests"}"#;
+            return (status, body).into_response();
+        }
         let (parts, body) = request.into_parts();
         let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
-        let answer = reqwest::Client::new()
+        let sent = reqwest::Client::new()
             .request(parts.method.clone(), format!("{origin}{}", parts.uri))
             .headers(parts.headers.clone())
             .body(body)
             .send()
-            .await
-            .unwrap();
+            .await;
+        let Ok(answer) = sent else {
+            return StatusCode::BAD_GATEWAY.into_response();
+        };
         let status = answer.status();
         if parts.method == Method::POST {
             let key = parts.headers.get("Idempotency-Key");
@@ -66,6 +98,10 @@ impl Proxy {
                 status: status.as_u16(),
                 replayed: answer.headers().contains_key("Idempotency-Replayed"),
             });
+            let held = self.hold_next.lock().unwrap().take();
+            if let Some(released) = held {
+                let _ = released.await;
+            }
             if self.lose_next.swap(false, Ordering::SeqCst) {
                 return (StatusCode::GATEWAY_TIMEOUT, "<html>timeout</html>").into_response();
             }

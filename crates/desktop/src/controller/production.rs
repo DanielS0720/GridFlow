@@ -990,7 +990,7 @@ impl Controller {
                     Err(Err(errors)) => {
                         this.show_recipe_errors(&app, &errors);
                         if app.get_current_screen() != Screen::Production.key() {
-                            this.fail(left_behind(&errors, true));
+                            this.fail(left_behind(&app, &errors, Some(Screen::Production)));
                         } else if errors.get("form").is_some()
                             || errors.get("product") == Some("recipe_exists")
                         {

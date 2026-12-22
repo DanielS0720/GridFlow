@@ -20,9 +20,9 @@ use uuid::Uuid;
 
 use super::catalogs::copy;
 use super::documents::{
-    DraftKey, PostError, PostedDocument, RECENT_LIMIT, RateGuard, amount_text, contact_name,
-    date_field, id_at, index_of, left_behind, memo_field, model, not_recorded, operation_rows,
-    rate_text, refusal, suggest_rate, today, unsettled, warning_notes,
+    DraftKey, FormKey, PostError, PostedDocument, RECENT_LIMIT, RateGuard, amount_text,
+    contact_name, date_field, id_at, index_of, left_behind, memo_field, model, not_recorded,
+    operation_rows, rate_text, refusal, suggest_rate, today, warning_notes,
 };
 use super::operations::{CorrectionDraft, CorrectionForm};
 use super::startup::FormErrors;
@@ -675,9 +675,7 @@ pub(super) struct SettlementData {
     /// The ids of the items on screen, in order (the rows they were drawn from).
     item_ids: Vec<Uuid>,
     /// The key of the form.
-    key: DraftKey,
-    /// The form was sent and is or may be recorded: `rows` stay as they were then.
-    unsettled: bool,
+    key: FormKey,
     /// Counts loads; a load whose number is no longer current is dropped.
     generation: u64,
     pub(super) rate: RateGuard,
@@ -752,7 +750,7 @@ impl Controller {
         settlements.on_post(move || this.post_settlement());
         let this = self.clone();
         settlements.on_clear(move || {
-            let stale = this.lock().settlements.unsettled;
+            let stale = this.lock().settlements.key.unsettled();
             this.with_window(|app| {
                 this.new_settlement(app);
                 this.render_settlements(app);
@@ -832,15 +830,15 @@ impl Controller {
                             let data = &mut inner.settlements;
                             if draft.is_some() {
                                 data.key.renew();
-                                data.unsettled = false;
                             }
                             data.accounts = accounts.money_accounts;
                             data.contacts = contacts.contacts;
                             data.recent = recent;
-                            if !data.unsettled {
+                            let unsettled = data.key.unsettled();
+                            if !unsettled {
                                 data.rows = rows;
                             }
-                            data.unsettled
+                            unsettled
                         };
                         this.with_window(|app| {
                             this.render_settlements(app);
@@ -1012,7 +1010,6 @@ impl Controller {
         {
             let data = &mut self.lock().settlements;
             data.key.renew();
-            data.unsettled = false;
             data.rate.invalidate();
         }
         let settlements = app.global::<Settlements>();
@@ -1525,10 +1522,10 @@ impl Controller {
             return;
         };
         let (key, movement, accounts) = {
-            let inner = self.lock();
-            let data = &inner.settlements;
+            let mut inner = self.lock();
+            let data = &mut inner.settlements;
             (
-                data.key,
+                data.key.send(),
                 data.movement,
                 data.accounts.iter().filter_map(copy).collect::<Vec<_>>(),
             )
@@ -1572,7 +1569,7 @@ impl Controller {
                 let still_shown = {
                     let inner = this.lock();
                     let data = &inner.settlements;
-                    data.shown && data.movement == movement && data.key == key
+                    data.shown && data.movement == movement && data.key.is(key)
                 };
                 let on_screen = still_shown
                     && Screen::from_key(&app.get_current_screen()) == Some(Screen::Settlements);
@@ -1590,12 +1587,9 @@ impl Controller {
                             }
                         }
                     }
-                    Err(Err(errors)) => {
+                    Err(Err(mut errors)) => {
                         if still_shown {
-                            {
-                                let data = &mut this.lock().settlements;
-                                data.unsettled = unsettled(data.unsettled, &errors);
-                            }
+                            errors = this.lock().settlements.key.refused(errors);
                             this.show_settlement_errors(&app, &errors);
                         }
                         if on_screen {
@@ -1603,10 +1597,17 @@ impl Controller {
                             // reload keeps the typed amounts and their errors by id.
                             this.load_settlements();
                         } else {
-                            this.fail(left_behind(&errors, still_shown));
+                            let kept = still_shown.then_some(Screen::Settlements);
+                            this.fail(left_behind(&app, &errors, kept));
                         }
                     }
-                    Err(Ok(error)) => this.fail(error),
+                    Err(Ok(error)) => {
+                        if still_shown {
+                            let errors = this.lock().settlements.key.failed();
+                            this.show_settlement_errors(&app, &errors);
+                        }
+                        this.fail(error);
+                    }
                 }
             },
         );

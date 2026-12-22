@@ -34,12 +34,12 @@ use uuid::Uuid;
 
 use super::catalogs::copy;
 use super::documents::{
-    CheckedHeader, DraftKey, HeaderText, MAX_LINES, PaymentForm, PostError, PostedDocument,
-    RECENT_LIMIT, RateGuard, TaxChoice, amount_text, check_header, check_serials, clean_serials,
-    date_field, description_field, id_at, index_of, left_behind, line_count, line_key, list_key,
-    memo_field, model, not_recorded, on_form_line, operation_rows, parse_quantity, payment_of,
-    rate_text, refusal, refusal_in, split_serials, suggest_rate, tax_choice, today, unsettled,
-    warning_notes,
+    CheckedHeader, DraftKey, FormKey, HeaderText, MAX_LINES, PaymentForm, PostError,
+    PostedDocument, RECENT_LIMIT, RateGuard, TaxChoice, amount_text, check_header, check_serials,
+    clean_serials, date_field, description_field, id_at, index_of, left_behind, line_count,
+    line_key, list_key, memo_field, model, not_recorded, on_form_line, operation_rows,
+    parse_quantity, payment_of, rate_text, refusal, refusal_in, split_serials, suggest_rate,
+    tax_choice, today, warning_notes,
 };
 use super::operations::{CorrectionDraft, CorrectionForm};
 use super::settlements::{account_field, rate_field};
@@ -1185,7 +1185,7 @@ pub(super) struct AdjustmentData {
     /// The ids behind the product drop-down after its first entry ("Choose a product").
     product_ids: Vec<Uuid>,
     /// The key of the adjustment on the form.
-    key: DraftKey,
+    key: FormKey,
     /// Counts loads; a load whose number is no longer current is dropped.
     generation: u64,
 }
@@ -1209,10 +1209,8 @@ pub(super) struct AssetData {
     /// The VAT choices, in order.
     taxes: Vec<TaxChoice>,
     /// The keys of the purchase and of the disposal being typed.
-    purchase_key: DraftKey,
-    disposal_key: DraftKey,
-    /// The disposal was sent and is or may be recorded: `assets` stay as they were then.
-    disposal_unsettled: bool,
+    pub(super) purchase_key: FormKey,
+    disposal_key: FormKey,
     /// Which exchange rate suggestion may still fill the purchase's rate.
     rate: RateGuard,
     generation: u64,
@@ -1230,7 +1228,7 @@ pub(super) struct OpeningData {
     product_ids: Vec<Uuid>,
     contact_ids: Vec<Uuid>,
     /// The key of the opening on the wizard.
-    key: DraftKey,
+    key: FormKey,
     /// Counts the opening dates: a rate suggested for an older date is dropped.
     rate_epoch: u64,
     generation: u64,
@@ -1713,7 +1711,7 @@ impl Controller {
         let Some(form) = self.read_adjustment(&app) else {
             return;
         };
-        let key = self.lock().adjustments.key;
+        let key = self.lock().adjustments.key.send();
         let products: Vec<ProductDto> = self
             .lock()
             .adjustments
@@ -1748,7 +1746,10 @@ impl Controller {
                     return;
                 };
                 app.set_busy(false);
-                let still_shown = this.lock().adjustments.shown;
+                let still_shown = {
+                    let data = &this.lock().adjustments;
+                    data.shown && data.key.is(key)
+                };
                 let on_screen = still_shown
                     && Screen::from_key(&app.get_current_screen()) == Some(Screen::Adjustments);
                 match result {
@@ -1775,17 +1776,25 @@ impl Controller {
                             }
                         }
                     }
-                    Err(Err(errors)) => {
+                    Err(Err(mut errors)) => {
                         if still_shown {
+                            errors = this.lock().adjustments.key.refused(errors);
                             this.show_adjustment_errors(&app, &errors);
                         }
                         if on_screen {
                             this.load_adjustments();
                         } else {
-                            this.fail(left_behind(&errors, true));
+                            let kept = still_shown.then_some(Screen::Adjustments);
+                            this.fail(left_behind(&app, &errors, kept));
                         }
                     }
-                    Err(Ok(error)) => this.fail(error),
+                    Err(Ok(error)) => {
+                        if still_shown {
+                            let errors = this.lock().adjustments.key.failed();
+                            this.show_adjustment_errors(&app, &errors);
+                        }
+                        this.fail(error);
+                    }
                 }
             },
         );
@@ -1799,7 +1808,7 @@ impl Controller {
         assets.on_post(move || this.post_fixed_asset());
         let this = self.clone();
         assets.on_clear(move || {
-            let stale = this.lock().fixed_assets.disposal_unsettled;
+            let stale = this.lock().fixed_assets.disposal_key.unsettled();
             this.with_window(|app| {
                 if app.global::<FixedAssets>().get_disposing() {
                     this.new_disposal(app);
@@ -1875,13 +1884,10 @@ impl Controller {
                             let data = &mut inner.fixed_assets;
                             match &draft {
                                 Some(CorrectionDraft::Asset(_)) => data.purchase_key.renew(),
-                                Some(CorrectionDraft::Disposal(_)) => {
-                                    data.disposal_key.renew();
-                                    data.disposal_unsettled = false;
-                                }
+                                Some(CorrectionDraft::Disposal(_)) => data.disposal_key.renew(),
                                 _ => {}
                             }
-                            if !data.disposal_unsettled {
+                            if !data.disposal_key.unsettled() {
                                 data.assets = assets.fixed_assets;
                             }
                             data.contacts = contacts.contacts;
@@ -2097,11 +2103,7 @@ impl Controller {
     /// Puts a new disposal on the form: today, sold, no asset chosen yet ("Choose an asset").
     fn new_disposal(&self, app: &AppWindow) {
         self.correction_left_form(CorrectionForm::Disposal);
-        {
-            let data = &mut self.lock().fixed_assets;
-            data.disposal_key.renew();
-            data.disposal_unsettled = false;
-        }
+        self.lock().fixed_assets.disposal_key.renew();
         let assets = app.global::<FixedAssets>();
         assets.set_asset_index(0);
         assets.set_disposal_date(today().into());
@@ -2291,8 +2293,16 @@ impl Controller {
             assets.set_annual_rate(suggested_rate(category).into());
         }
         if field == "mode" {
-            assets.set_errors(AssetErrors::default());
-            assets.set_disposal_errors(DisposalErrors::default());
+            let (purchase, disposal) = {
+                let inner = self.lock();
+                let data = &inner.fixed_assets;
+                (
+                    data.purchase_key.mark(FormErrors::default()),
+                    data.disposal_key.mark(FormErrors::default()),
+                )
+            };
+            assets.set_errors(asset_errors(&purchase));
+            assets.set_disposal_errors(disposal_errors(&disposal));
         }
         self.refresh_asset(&app);
         match field {
@@ -2440,12 +2450,12 @@ impl Controller {
             return;
         }
         let (key, accounts, asset_name) = {
-            let inner = self.lock();
-            let data = &inner.fixed_assets;
+            let mut inner = self.lock();
+            let data = &mut inner.fixed_assets;
             let key = if disposing {
-                data.disposal_key
+                data.disposal_key.send()
             } else {
-                data.purchase_key
+                data.purchase_key.send()
             };
             let name = disposal
                 .as_ref()
@@ -2459,8 +2469,11 @@ impl Controller {
                 name,
             )
         };
-        assets.set_errors(AssetErrors::default());
-        assets.set_disposal_errors(DisposalErrors::default());
+        if disposing {
+            assets.set_disposal_errors(DisposalErrors::default());
+        } else {
+            assets.set_errors(AssetErrors::default());
+        }
         assets.set_has_result(false);
         app.set_busy(true);
         let secrets = self.secrets();
@@ -2500,14 +2513,39 @@ impl Controller {
                     return;
                 };
                 app.set_busy(false);
-                let still_shown = this.lock().fixed_assets.shown;
-                let on_screen = still_shown
+                let (shown, same) = {
+                    let data = &this.lock().fixed_assets;
+                    let form = if disposing {
+                        &data.disposal_key
+                    } else {
+                        &data.purchase_key
+                    };
+                    (data.shown, form.is(key))
+                };
+                let on_screen = shown
                     && Screen::from_key(&app.get_current_screen()) == Some(Screen::FixedAssets);
+                let answered = |answer: &mut dyn FnMut(&mut FormKey) -> FormErrors| {
+                    let errors = {
+                        let data = &mut this.lock().fixed_assets;
+                        answer(if disposing {
+                            &mut data.disposal_key
+                        } else {
+                            &mut data.purchase_key
+                        })
+                    };
+                    let assets = app.global::<FixedAssets>();
+                    if disposing {
+                        assets.set_disposal_errors(disposal_errors(&errors));
+                    } else {
+                        assets.set_errors(asset_errors(&errors));
+                    }
+                    errors
+                };
                 let assets = app.global::<FixedAssets>();
                 match result {
                     Ok(((warnings, result), accounts)) => {
                         app.set_warnings(warning_rows(&warnings, &accounts));
-                        if still_shown {
+                        if same {
                             match result {
                                 Some((gain, months)) => {
                                     this.new_disposal(&app);
@@ -2524,31 +2562,29 @@ impl Controller {
                                 None => this.new_asset(&app),
                             }
                             this.render_fixed_assets(&app);
-                            if on_screen {
-                                this.load_fixed_assets();
-                            }
-                        }
-                    }
-                    Err(Err(errors)) => {
-                        if still_shown {
-                            if disposing {
-                                {
-                                    let data = &mut this.lock().fixed_assets;
-                                    data.disposal_unsettled =
-                                        unsettled(data.disposal_unsettled, &errors);
-                                }
-                                assets.set_disposal_errors(disposal_errors(&errors));
-                            } else {
-                                assets.set_errors(asset_errors(&errors));
-                            }
                         }
                         if on_screen {
                             this.load_fixed_assets();
-                        } else {
-                            this.fail(left_behind(&errors, true));
                         }
                     }
-                    Err(Ok(error)) => this.fail(error),
+                    Err(Err(mut errors)) => {
+                        if same {
+                            errors =
+                                answered(&mut |form| form.refused(std::mem::take(&mut errors)));
+                        }
+                        if on_screen && same {
+                            this.load_fixed_assets();
+                        } else {
+                            let kept = same.then_some(Screen::FixedAssets);
+                            this.fail(left_behind(&app, &errors, kept));
+                        }
+                    }
+                    Err(Ok(error)) => {
+                        if same {
+                            answered(&mut FormKey::failed);
+                        }
+                        this.fail(error);
+                    }
                 }
             },
         );
@@ -3352,10 +3388,10 @@ impl Controller {
             return;
         };
         let (key, accounts, products) = {
-            let inner = self.lock();
-            let data = &inner.opening;
+            let mut inner = self.lock();
+            let data = &mut inner.opening;
             (
-                data.key,
+                data.key.send(),
                 data.accounts.iter().filter_map(copy).collect::<Vec<_>>(),
                 data.products.iter().filter_map(copy).collect::<Vec<_>>(),
             )
@@ -3387,7 +3423,10 @@ impl Controller {
                     return;
                 };
                 app.set_busy(false);
-                let still_shown = this.lock().opening.shown;
+                let still_shown = {
+                    let data = &this.lock().opening;
+                    data.shown && data.key.is(key)
+                };
                 let on_screen = still_shown
                     && Screen::from_key(&app.get_current_screen()) == Some(Screen::Opening);
                 let wizard = app.global::<OpeningWizard>();
@@ -3402,18 +3441,26 @@ impl Controller {
                             }
                         }
                     }
-                    Err(Err(errors)) => {
+                    Err(Err(mut errors)) => {
                         if still_shown {
+                            errors = this.lock().opening.key.refused(errors);
                             this.show_opening_errors(&app, &errors);
                             wizard.set_exists(errors.get("form") == Some("opening_exists"));
                         }
                         if on_screen {
                             this.load_opening();
                         } else {
-                            this.fail(left_behind(&errors, true));
+                            let kept = still_shown.then_some(Screen::Opening);
+                            this.fail(left_behind(&app, &errors, kept));
                         }
                     }
-                    Err(Ok(error)) => this.fail(error),
+                    Err(Ok(error)) => {
+                        if still_shown {
+                            let errors = this.lock().opening.key.failed();
+                            this.show_opening_errors(&app, &errors);
+                        }
+                        this.fail(error);
+                    }
                 }
             },
         );

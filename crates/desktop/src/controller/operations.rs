@@ -802,6 +802,14 @@ impl Controller {
         let this = self.clone();
         operations.on_keep(move || {
             this.with_window(|app| app.global::<Operations>().set_confirming("".into()));
+            let unanswered = {
+                let inner = this.lock();
+                let data = &inner.operations;
+                data.selected.filter(|id| data.unanswered.contains_key(id))
+            };
+            if let Some(id) = unanswered {
+                this.load_operation_detail(id);
+            }
         });
         let this = self.clone();
         operations.on_confirm(move || this.confirm_operation_action());
@@ -1544,7 +1552,7 @@ impl Controller {
                                 .set_errors(operation_errors(&errors));
                             this.load_operations(true);
                         } else {
-                            this.fail(left_behind(&errors, true));
+                            this.fail(left_behind(&app, &errors, Some(Screen::Operations)));
                         }
                     }
                     Err(Ok(error)) => {

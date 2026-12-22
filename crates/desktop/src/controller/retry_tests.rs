@@ -154,10 +154,39 @@ impl Desk {
         let before = self.recorded(kind);
         self.lose(&press, &error);
         wait_until(&self.app, reloaded);
+        self.refuse(503, &press, &error);
         self.post(&press);
         assert_eq!(error(&self.app), "", "{kind:?}");
         self.replayed();
         assert_eq!(self.recorded(kind), before + 1, "{kind:?}");
+    }
+
+    fn refuse(
+        &self,
+        status: u16,
+        press: impl Fn(&AppWindow),
+        error: impl Fn(&AppWindow) -> SharedString,
+    ) {
+        self.proxy.refuse_next(status);
+        self.post(press);
+        assert_eq!(error(&self.app), "unconfirmed", "after {status}");
+        assert_ne!(self.app.get_toast_code(), "");
+        self.app.set_toast_code("".into());
+    }
+
+    fn send_and_hold(&self, press: impl Fn(&AppWindow)) -> tokio::sync::oneshot::Sender<()> {
+        self.proxy.lose_next();
+        let release = self.proxy.hold_next();
+        press(&self.app);
+        let proxy = self.proxy.clone();
+        wait_until(&self.app, move |_| proxy.answered() == 1);
+        assert!(self.app.get_busy());
+        release
+    }
+
+    fn release(&self, release: tokio::sync::oneshot::Sender<()>) {
+        release.send(()).unwrap();
+        wait_until(&self.app, |app| !app.get_busy());
     }
 
     fn replayed(&self) {
@@ -589,10 +618,201 @@ fn unanswered_cancellation_opens_the_corrected_form_when_retried() {
         wait_until(&desk.app, |app| {
             app.global::<Documents>().get_memo() == "Ana"
         });
+        assert_eq!(document_error(&desk.app), "unconfirmed");
         desk.post(post_document_form);
         desk.replayed();
         assert_eq!(desk.recorded(OperationKind::Sale), 3);
         assert_eq!(desk.controller.pending_correction(), None);
+        desk.controller.shutdown();
+    });
+}
+
+fn settlement_error(app: &AppWindow) -> SharedString {
+    app.global::<Settlements>().get_errors().form
+}
+
+fn post_settlement_form(app: &AppWindow) {
+    app.global::<Settlements>().invoke_post();
+}
+
+#[test]
+fn collection_reloaded_while_it_is_sent_is_retried_as_it_was() {
+    on_ui_thread(|| {
+        let desk = Desk::new();
+        let service = desk.product("Afilado", ProductKind::Service);
+        desk.account("Caja");
+        desk.document(DocumentKind::Sale, service, "3", "");
+        let settlements = desk.app.global::<Settlements>();
+        desk.open("settlements");
+        wait_until(&desk.app, |app| {
+            app.global::<Settlements>().get_items().row_count() == 1
+        });
+        settlements.set_date("2026-01-20".into());
+        settlements.invoke_edit_item(0, "200.00".into());
+        let release = desk.send_and_hold(post_settlement_form);
+        desk.open("sales");
+        desk.open("settlements");
+        wait_until(&desk.app, |app| {
+            app.global::<Settlements>().get_recent_rows().row_count() == 1
+        });
+        desk.release(release);
+        assert_eq!(settlement_error(&desk.app), "unconfirmed");
+        assert_eq!(desk.app.get_toast_code(), "");
+        desk.post(post_settlement_form);
+        assert_eq!(settlement_error(&desk.app), "");
+        desk.replayed();
+        assert_eq!(desk.recorded(OperationKind::Collection), 1);
+        wait_until(&desk.app, |app| {
+            let item = app.global::<Settlements>().get_items().row_data(0);
+            item.is_some_and(|item| item.outstanding == "100.00")
+        });
+        desk.controller.shutdown();
+    });
+}
+
+#[test]
+fn disposal_reloaded_while_it_is_sent_is_retried_as_it_was() {
+    on_ui_thread(|| {
+        let desk = Desk::new();
+        let app = &desk.app;
+        let assets = app.global::<FixedAssets>();
+        let post = |app: &AppWindow| app.global::<FixedAssets>().invoke_post();
+        desk.open("fixed_assets");
+        wait_until(app, |app| {
+            app.global::<FixedAssets>().get_category_names().row_count() == 5
+        });
+        assets.set_date("2026-01-12".into());
+        assets.set_in_service_date("2026-01-12".into());
+        assets.set_name("Camioneta".into());
+        assets.set_subtotal("300,000.00".into());
+        desk.post(post);
+        desk.proxy.take_posts();
+        wait_until(app, |app| {
+            app.global::<FixedAssets>().get_asset_names().row_count() == 2
+        });
+        assets.set_mode_index(1);
+        assets.set_disposal_date("2026-01-20".into());
+        assets.set_outcome_index(1);
+        assets.set_asset_index(1);
+        assets.invoke_edited("mode".into());
+        let release = desk.send_and_hold(post);
+        desk.open("sales");
+        let suppliers = desk.new_supplier();
+        desk.open("fixed_assets");
+        wait_until(app, move |app| {
+            app.global::<FixedAssets>().get_contact_names().row_count() == suppliers + 1
+        });
+        desk.release(release);
+        assert_eq!(assets.get_disposal_errors().form, "unconfirmed");
+        assets.set_mode_index(0);
+        assets.invoke_edited("mode".into());
+        assets.set_mode_index(1);
+        assets.invoke_edited("mode".into());
+        assert_eq!(assets.get_disposal_errors().form, "unconfirmed");
+        desk.post(post);
+        assert_eq!(assets.get_disposal_errors().form, "");
+        assert_eq!(assets.get_result_asset(), "Camioneta");
+        desk.replayed();
+        assert_eq!(desk.recorded(OperationKind::AssetDisposal), 1);
+        desk.controller.shutdown();
+    });
+}
+
+#[test]
+fn lost_answer_of_a_form_off_screen_sends_the_user_back_to_it() {
+    on_ui_thread(|| {
+        let desk = Desk::new();
+        let service = desk.product("Afilado", ProductKind::Service);
+        desk.account("Caja");
+        desk.document(DocumentKind::Sale, service, "3", "");
+        desk.app.show().unwrap();
+        desk.open("settlements");
+        wait_until(&desk.app, |app| {
+            app.global::<Settlements>().get_items().row_count() == 1
+        });
+        let settlements = desk.app.global::<Settlements>();
+        settlements.set_date("2026-01-20".into());
+        settlements.invoke_edit_item(0, "300.00".into());
+        let release = desk.send_and_hold(post_settlement_form);
+        desk.open_documents("sales");
+        desk.release(release);
+        assert_eq!(desk.app.get_toast_code(), "unconfirmed_kept");
+        assert!(!visible_text(&desk.app, UNKNOWN));
+        assert!(visible_text(
+            &desk.app,
+            "We do not know if it was recorded. Go back to Collections and payments and post it again: it will not be recorded twice."
+        ));
+        desk.open("settlements");
+        assert_eq!(settlement_error(&desk.app), "unconfirmed");
+        desk.post(post_settlement_form);
+        desk.replayed();
+        desk.controller.shutdown();
+    });
+}
+
+#[test]
+fn doubt_stays_on_the_form_until_the_server_settles_it() {
+    on_ui_thread(|| {
+        let desk = Desk::new();
+        desk.product("Afilado", ProductKind::Service);
+        desk.account("Caja");
+        let documents = desk.app.global::<Documents>();
+        desk.type_sale("1,800.00");
+        desk.lose(post_document_form, document_error);
+        desk.refuse(503, post_document_form, document_error);
+        desk.refuse(429, post_document_form, document_error);
+        documents.invoke_edit_line(0, "quantity".into(), "".into());
+        desk.post(post_document_form);
+        let line = documents.get_lines().row_data(0).unwrap();
+        assert_eq!(line.quantity_error, "required");
+        assert_eq!(document_error(&desk.app), "unconfirmed");
+
+        documents.invoke_edit_line(0, "quantity".into(), "2".into());
+        desk.post(post_document_form);
+        assert_eq!(document_error(&desk.app), "idempotency_key_reused");
+        documents.invoke_edit_line(0, "quantity".into(), "".into());
+        desk.post(post_document_form);
+        assert_eq!(document_error(&desk.app), "idempotency_key_reused");
+        documents.invoke_edit_line(0, "quantity".into(), "1".into());
+        desk.post(post_document_form);
+        assert_eq!(document_error(&desk.app), "");
+        assert_eq!(desk.recorded(OperationKind::Sale), 1);
+        desk.controller.shutdown();
+    });
+}
+
+#[test]
+fn late_answer_leaves_another_asset_on_the_form_alone() {
+    on_ui_thread(|| {
+        let desk = Desk::new();
+        let assets = desk.app.global::<FixedAssets>();
+        let post = |app: &AppWindow| app.global::<FixedAssets>().invoke_post();
+        desk.open("fixed_assets");
+        wait_until(&desk.app, |app| {
+            app.global::<FixedAssets>().get_category_names().row_count() == 5
+        });
+        for lost in [true, false] {
+            assets.set_date("2026-01-12".into());
+            assets.set_in_service_date("2026-01-12".into());
+            assets.set_name("Camioneta".into());
+            assets.set_subtotal("300,000.00".into());
+            let release = desk.send_and_hold(post);
+            if !lost {
+                desk.proxy.answer_next();
+            }
+            desk.controller.lock().fixed_assets.purchase_key.renew();
+            assets.set_name("Laptop".into());
+            desk.release(release);
+            assert_eq!(assets.get_name(), "Laptop");
+            assert_eq!(assets.get_errors().form, "");
+            let toast = if lost { "unconfirmed_gone" } else { "" };
+            assert_eq!(desk.app.get_toast_code(), toast);
+            desk.app.set_toast_code("".into());
+            desk.proxy.take_posts();
+        }
+        wait_until(&desk.app, |app| {
+            app.global::<FixedAssets>().get_asset_rows().row_count() == 2
+        });
         desk.controller.shutdown();
     });
 }

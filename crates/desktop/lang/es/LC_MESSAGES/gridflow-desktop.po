@@ -2596,6 +2596,9 @@ msgstr "La orden no se registró. Corrige lo que está marcado en rojo arriba."
 msgid "We do not know if it was recorded. Post it again: it will not be recorded twice."
 msgstr "No supimos si se registró. Presiona Registrar otra vez: no se duplicará."
 
+msgid "We do not know if it was recorded. Go back to {} and post it again: it will not be recorded twice."
+msgstr "No supimos si se registró. Vuelve a {} y presiona Registrar otra vez: no se duplicará."
+
 msgid "We do not know if the operation you left was recorded. Look for it in Operations before you record it again."
 msgstr "No supimos si se registró la operación que dejaste. Búscala en Operaciones antes de registrarla otra vez."
 
