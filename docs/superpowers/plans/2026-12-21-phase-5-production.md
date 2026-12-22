@@ -484,9 +484,10 @@ As built:
   - `Store::recipe(&self, product_id: Uuid) -> Result<Recipe, StoreError>` (`NotFound` if none); `Store::list_recipes(&self) -> Result<Vec<Recipe>, StoreError>` (by product name, lines by `line_no`); `Store::delete_recipe(&self, product_id: Uuid) -> Result<(), StoreError>` (`NotFound` if none).
   - `StoreTx::recipe(&mut self, product_id: Uuid) -> Result<Option<Recipe>, StoreError>` (a plain read inside a posting transaction, after `lock_products`).
 
-- [ ] **Step 1: Write the failing tests:** `put_then_read_recipe` (yield `2`, lines `0.5` kg harina, `6` pza huevo → read back equal); `put_replaces_the_lines` (3 lines then 1 → 1 line, `line_no` 0); `recipe_of_unknown_product_is_invalid`; `delete_recipe_then_not_found`; `list_recipes_by_product_name`; `tx_reads_the_recipe`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` (PG URL set) → pass; `bash scripts/sqlx-check.sh`.
-- [ ] **Step 5:** Commit `feat(store): recipe storage`.
+- [x] **Step 1: Write the failing tests:** `put_then_read_recipe` (yield `2`, lines `0.5` kg harina, `6` pza huevo → read back equal); `put_replaces_the_lines` (3 lines then 1 → 1 line, `line_no` 0); `recipe_of_unknown_product_is_invalid`; `delete_recipe_then_not_found`; `list_recipes_by_product_name`; `tx_reads_the_recipe`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` (PG URL set) → pass; `bash scripts/sqlx-check.sh`.
+- [x] **Step 5:** Commit `feat(store): recipe storage`.
+- As built: on PostgreSQL both recipe writes first take the products they name `FOR KEY SHARE` in ascending id order and then the recipe row, so two writes of one recipe queue, and a posting that holds `lock_products` keeps the recipe from changing until it ends (contract `concurrent_recipe_writes_never_mix`, extra, and `tx_reads_the_recipe`). `list_recipes` sorts by `name_key`, so upper/lower case does not count and both engines agree. A quantity that is not positive is `Invalid` too. A second commit, from the Task 8 review, makes `upgrade_from_11_keeps_every_row` stricter (distinct memos, `rowid` order unlike id order, one session) and documents the schema-11 fixture in `crates/store-sqlite/tests/fixtures/README.md`.
 
 ---
 

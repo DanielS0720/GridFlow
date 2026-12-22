@@ -51,6 +51,8 @@ Commit the updated `.sqlx/` files together with the change.
 
 `Store::begin` returns a `StoreTx` that also runs at READ COMMITTED. Its lock methods take row locks in one global order (settings row, operations, products, open items, fixed assets; ascending id within each kind) so concurrent operations queue instead of deadlocking. `lock_products` is one `SELECT ... WHERE id = ANY($1) ORDER BY id FOR UPDATE`, so a batch of products is always locked in id order. `settings_for_posting` holds the settings row `FOR SHARE` and `lock_settings` holds it `FOR UPDATE`, so a period close waits for postings in flight and postings that start after it see the new `closed_through`.
 
+`put_recipe` and `delete_recipe` also run at READ COMMITTED. They lock the products they name with one `SELECT ... ORDER BY id FOR KEY SHARE` and then the recipe row, before touching its lines. Two writes of one recipe queue on that row; a recipe write and a transaction that holds `lock_products` on any of the same products wait for each other.
+
 ## Upgrading
 
 The server applies pending migrations when it connects, and PostgreSQL has no automatic backup (SQLite does). Before upgrading an existing database to a new GridFlow version, take a dump:

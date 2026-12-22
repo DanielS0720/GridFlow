@@ -23,11 +23,11 @@ use crate::{
     AdjustmentKind, AssetStatus, BusinessProfile, BusinessSettings, Category, Consumption, Contact,
     ContactKind, CostAdjustment, CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD, Direction, FixedAsset,
     FixedAssetAt, InventoryLayer, Logo, MoneyAccount, MoneyAccountKind, MoneyMovement,
-    MoneyMovementRow, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser, OpenItem,
-    OpenItemAt, OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind,
+    MoneyMovementRow, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewRecipe, NewUser,
+    OpenItem, OpenItemAt, OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind,
     OperationLine, OperationStatus, Product, ProductKind, ProductionRole, REVERSED_ENTRY_NOT_FOUND,
-    ReportLine, ReportReader, Role, SerialItem, SerialMovement, SerialStatus, Session,
-    SettlementRow, StockRow, Store, StoreError, StoreTx, User,
+    Recipe, RecipeLine, ReportLine, ReportReader, Role, SerialItem, SerialMovement, SerialStatus,
+    Session, SettlementRow, StockRow, Store, StoreError, StoreTx, User,
 };
 
 /// Runs every contract check, each against a fresh empty store from `make`.
@@ -118,6 +118,13 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(tx_fixed_asset_locks_serialize);
     run_check!(adjustment_kind_written);
     run_check!(production_lines_keep_their_role);
+    run_check!(put_then_read_recipe);
+    run_check!(put_replaces_the_lines);
+    run_check!(recipe_of_unknown_product_is_invalid);
+    run_check!(delete_recipe_then_not_found);
+    run_check!(list_recipes_by_product_name);
+    run_check!(tx_reads_the_recipe);
+    run_check!(concurrent_recipe_writes_never_mix);
     run_check!(reports_account_totals_by_category_and_range);
     run_check!(reports_lines_count_cancellations_on_their_date);
     run_check!(reports_cancel_same_day_nets_zero);
@@ -7866,6 +7873,306 @@ async fn reports_snapshot_ignores_later_writes<S: Store>(store: &S) {
 }
 
 /// The file header every SQLite database starts with.
+fn recipe_line(input: &Product, milli: i64, unit: &str) -> RecipeLine {
+    RecipeLine {
+        line_no: 7,
+        input_product_id: input.id,
+        quantity: Quantity::from_milli(milli),
+        unit: unit.to_owned(),
+    }
+}
+
+fn new_recipe(product: &Product, user: &User, lines: Vec<RecipeLine>) -> NewRecipe {
+    NewRecipe {
+        product_id: product.id,
+        yield_qty: Quantity::from_milli(2000),
+        notes: "Hornear 40 min".to_owned(),
+        lines,
+        updated_by: user.id,
+    }
+}
+
+/// What `put_recipe` must store for `recipe`: the same, with the lines numbered by position.
+fn stored_recipe(recipe: &NewRecipe, updated_at: DateTime<Utc>) -> Recipe {
+    Recipe {
+        product_id: recipe.product_id,
+        yield_qty: recipe.yield_qty,
+        notes: recipe.notes.clone(),
+        lines: (0..)
+            .zip(recipe.lines.clone())
+            .map(|(line_no, line)| RecipeLine { line_no, ..line })
+            .collect(),
+        updated_at,
+        updated_by: recipe.updated_by,
+    }
+}
+
+async fn recipe_product<S: Store>(store: &S, name: &str, kind: ProductKind) -> Product {
+    store
+        .create_product(new_product(None, name, kind))
+        .await
+        .expect("create_product")
+}
+
+async fn put<S: Store>(store: &S, recipe: &NewRecipe) -> Recipe {
+    store
+        .put_recipe(recipe.clone())
+        .await
+        .unwrap_or_else(|error| panic!("put_recipe failed: {error}"))
+}
+
+async fn put_then_read_recipe<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let cake = recipe_product(store, "Pastel", ProductKind::FinishedGood).await;
+    let flour = recipe_product(store, "Harina", ProductKind::RawMaterial).await;
+    let egg = recipe_product(store, "Huevo", ProductKind::RawMaterial).await;
+    let recipe = new_recipe(
+        &cake,
+        &owner,
+        vec![
+            recipe_line(&flour, 500, "kg"),
+            recipe_line(&egg, 6000, "pza"),
+        ],
+    );
+
+    let before = Utc::now().timestamp();
+    let saved = put(store, &recipe).await;
+    assert!(
+        (before..=Utc::now().timestamp()).contains(&saved.updated_at.timestamp()),
+        "updated_at is now"
+    );
+    assert_eq!(saved, stored_recipe(&recipe, saved.updated_at));
+    assert_eq!(store.recipe(cake.id).await, Ok(saved));
+    assert_eq!(
+        store.recipe(flour.id).await,
+        Err(StoreError::NotFound),
+        "a product without a recipe"
+    );
+}
+
+async fn put_replaces_the_lines<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let editor = add_user(store, "editor", Role::Bookkeeper).await;
+    let cake = recipe_product(store, "Pastel", ProductKind::FinishedGood).await;
+    let bread = recipe_product(store, "Pan", ProductKind::FinishedGood).await;
+    let flour = recipe_product(store, "Harina", ProductKind::RawMaterial).await;
+    let egg = recipe_product(store, "Huevo", ProductKind::RawMaterial).await;
+    let milk = recipe_product(store, "Leche", ProductKind::RawMaterial).await;
+    let three = vec![
+        recipe_line(&flour, 500, "kg"),
+        recipe_line(&egg, 6000, "pza"),
+        recipe_line(&milk, 250, "L"),
+    ];
+    put(store, &new_recipe(&cake, &owner, three.clone())).await;
+    let other = put(store, &new_recipe(&bread, &owner, three)).await;
+
+    let changed = NewRecipe {
+        yield_qty: Quantity::from_milli(1000),
+        notes: String::new(),
+        ..new_recipe(&cake, &editor, vec![recipe_line(&milk, 750, "L")])
+    };
+    let saved = put(store, &changed).await;
+    assert_eq!(saved.lines.len(), 1);
+    assert_eq!(saved.lines[0].line_no, 0);
+    assert_eq!(saved, stored_recipe(&changed, saved.updated_at));
+    assert_eq!(store.recipe(cake.id).await, Ok(saved));
+    assert_eq!(
+        store.recipe(bread.id).await,
+        Ok(other),
+        "another product's recipe is untouched"
+    );
+}
+
+async fn recipe_of_unknown_product_is_invalid<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let cake = recipe_product(store, "Pastel", ProductKind::FinishedGood).await;
+    let flour = recipe_product(store, "Harina", ProductKind::RawMaterial).await;
+    let good = new_recipe(
+        &cake,
+        &owner,
+        vec![recipe_line(&flour, 900, "kg"), recipe_line(&flour, 1, "kg")],
+    );
+    let kept = put(store, &good).await;
+
+    let ghost = Uuid::from_u128(0x6057);
+    let changed = NewRecipe {
+        notes: "changed".to_owned(),
+        ..good
+    };
+    let mut ghost_input = changed.clone();
+    ghost_input.lines[1].input_product_id = ghost;
+    let mut zero_input = changed.clone();
+    zero_input.lines[1].quantity = Quantity::ZERO;
+    let ghost_product = NewRecipe {
+        product_id: ghost,
+        ..changed.clone()
+    };
+    let ghost_user = NewRecipe {
+        updated_by: ghost,
+        ..changed.clone()
+    };
+    let zero_yield = NewRecipe {
+        yield_qty: Quantity::ZERO,
+        ..changed
+    };
+    for (what, broken) in [
+        ("unknown product", ghost_product),
+        ("unknown input product", ghost_input),
+        ("unknown user", ghost_user),
+        ("zero input quantity", zero_input),
+        ("zero yield", zero_yield),
+    ] {
+        let outcome = store.put_recipe(broken).await;
+        assert!(
+            matches!(outcome, Err(StoreError::Invalid(_))),
+            "{what}: {outcome:?}"
+        );
+        assert_eq!(
+            store.list_recipes().await,
+            Ok(vec![kept.clone()]),
+            "{what}: nothing is written"
+        );
+    }
+}
+
+async fn delete_recipe_then_not_found<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let cake = recipe_product(store, "Pastel", ProductKind::FinishedGood).await;
+    let bread = recipe_product(store, "Pan", ProductKind::FinishedGood).await;
+    let flour = recipe_product(store, "Harina", ProductKind::RawMaterial).await;
+    let lines = vec![recipe_line(&flour, 500, "kg")];
+    let recipe = new_recipe(&cake, &owner, lines.clone());
+    put(store, &recipe).await;
+    let other = put(store, &new_recipe(&bread, &owner, lines)).await;
+
+    assert_eq!(store.delete_recipe(cake.id).await, Ok(()));
+    assert_eq!(store.recipe(cake.id).await, Err(StoreError::NotFound));
+    assert_eq!(
+        store.delete_recipe(cake.id).await,
+        Err(StoreError::NotFound)
+    );
+    assert_eq!(
+        store.delete_recipe(Uuid::from_u128(0x6057)).await,
+        Err(StoreError::NotFound),
+        "an unknown product"
+    );
+    assert_eq!(store.list_recipes().await, Ok(vec![other]));
+    put(store, &recipe).await;
+}
+
+async fn list_recipes_by_product_name<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    assert_eq!(store.list_recipes().await, Ok(Vec::new()));
+    let flour = recipe_product(store, "Harina", ProductKind::RawMaterial).await;
+    let egg = recipe_product(store, "Huevo", ProductKind::RawMaterial).await;
+    let mut saved = Vec::new();
+    for name in ["Rosca", "bolillo", "Concha"] {
+        let product = recipe_product(store, name, ProductKind::FinishedGood).await;
+        let lines = vec![
+            recipe_line(&egg, 1000, "pza"),
+            recipe_line(&flour, 300, "kg"),
+        ];
+        saved.push(put(store, &new_recipe(&product, &owner, lines)).await);
+    }
+    saved.rotate_left(1);
+    assert_eq!(
+        store.list_recipes().await,
+        Ok(saved),
+        "bolillo, Concha, Rosca: upper/lower case does not count"
+    );
+}
+
+async fn tx_reads_the_recipe<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let cake = recipe_product(store, "Pastel", ProductKind::FinishedGood).await;
+    let flour = recipe_product(store, "Harina", ProductKind::RawMaterial).await;
+    let first = put(
+        store,
+        &new_recipe(&cake, &owner, vec![recipe_line(&flour, 500, "kg")]),
+    )
+    .await;
+    let changed = new_recipe(&cake, &owner, vec![recipe_line(&flour, 800, "kg")]);
+    let (locked_tx, locked_rx) = futures::channel::oneshot::channel::<()>();
+
+    // As in `tx_product_locks_serialize`: the writer starts once the product is locked, and must
+    // wait for the holder.
+    let holder = async {
+        let mut tx = begin(store).await;
+        tx.lock_products(&[cake.id]).await.expect("lock_products");
+        assert_eq!(tx.recipe(cake.id).await, Ok(Some(first.clone())));
+        assert_eq!(tx.recipe(flour.id).await, Ok(None));
+        locked_tx.send(()).expect("the writer is waiting");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(
+            tx.recipe(cake.id).await,
+            Ok(Some(first.clone())),
+            "the recipe of a locked product cannot change"
+        );
+        tx.commit().await.expect("commit");
+    };
+    let writer = async {
+        locked_rx.await.expect("the holder signals");
+        put(store, &changed).await
+    };
+    let ((), saved) = tokio::join!(holder, writer);
+    let mut tx = begin(store).await;
+    assert_eq!(tx.recipe(cake.id).await, Ok(Some(saved)));
+}
+
+/// Recipe writes that overlap each succeed and leave one whole recipe, also when two products
+/// are inputs of each other and when an operation locks the same products.
+async fn concurrent_recipe_writes_never_mix<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let cake = recipe_product(store, "Pastel", ProductKind::FinishedGood).await;
+    let cream = recipe_product(store, "Crema", ProductKind::FinishedGood).await;
+    let flour = recipe_product(store, "Harina", ProductKind::RawMaterial).await;
+    let long = new_recipe(
+        &cake,
+        &owner,
+        vec![
+            recipe_line(&flour, 1, "kg"),
+            recipe_line(&cream, 2, "kg"),
+            recipe_line(&flour, 3, "kg"),
+        ],
+    );
+    let short = new_recipe(
+        &cake,
+        &owner,
+        vec![recipe_line(&cream, 4, "g"), recipe_line(&flour, 5, "g")],
+    );
+    let crossed = new_recipe(&cream, &owner, vec![recipe_line(&cake, 6, "pza")]);
+    let lock = async || {
+        let mut tx = begin(store).await;
+        tx.lock_products(&[cake.id, cream.id, flour.id])
+            .await
+            .expect("lock_products");
+        tx.commit().await.expect("commit");
+    };
+
+    for round in 0..10 {
+        let (a, b, c, ()) = tokio::join!(
+            put(store, &long),
+            put(store, &short),
+            put(store, &crossed),
+            lock()
+        );
+        let stored = store.recipe(cake.id).await.expect("recipe");
+        assert!(
+            stored == a || stored == b,
+            "round {round}: {stored:?} is a mix"
+        );
+        assert_eq!(store.recipe(cream.id).await, Ok(c));
+
+        let (saved, deleted) = tokio::join!(put(store, &long), store.delete_recipe(cake.id));
+        assert_eq!(deleted, Ok(()), "round {round}: delete beside a put");
+        let left = store.recipe(cake.id).await;
+        assert!(
+            left == Ok(saved) || left == Err(StoreError::NotFound),
+            "round {round}: {left:?}"
+        );
+    }
+}
+
 const SQLITE_HEADER: &[u8] = b"SQLite format 3\0";
 
 /// `backup_to` either writes a non-empty SQLite database file or, for an engine that cannot copy

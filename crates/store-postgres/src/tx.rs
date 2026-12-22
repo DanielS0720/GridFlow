@@ -12,15 +12,15 @@ use gridflow_core::{Currency, ExchangeRate, JournalEntry, Quantity};
 use gridflow_store::{
     AssetStatus, BusinessSettings, Category, Consumption, Contact, CostAdjustment, FixedAsset,
     InventoryLayer, MoneyAccount, MoneyMovement, OpenItem, Operation, OperationKind, OperationLine,
-    OperationStatus, Product, REVERSED_ENTRY_NOT_FOUND, SerialItem, SerialMovement, SerialStatus,
-    SettlementRow, StoreError, StoreTx, validate_entry,
+    OperationStatus, Product, REVERSED_ENTRY_NOT_FOUND, Recipe, SerialItem, SerialMovement,
+    SerialStatus, SettlementRow, StoreError, StoreTx, validate_entry,
 };
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
     CategoryRow, ContactRow, MoneyAccountRow, ProductRow, SettingsRow, assets, backend,
-    encode_account, fetch_journal_entry, inventory, now, operations,
+    encode_account, fetch_journal_entry, inventory, now, operations, recipes,
 };
 
 /// A write transaction that owns its pooled connection. Dropping it rolls back.
@@ -131,6 +131,10 @@ impl StoreTx for PgTx {
             return Err(StoreError::NotFound);
         }
         rows.into_iter().map(ProductRow::into_product).collect()
+    }
+
+    async fn recipe(&mut self, product_id: Uuid) -> Result<Option<Recipe>, StoreError> {
+        recipes::fetch_recipe(&mut *self.tx, product_id).await
     }
 
     async fn insert_operation(&mut self, operation: &Operation) -> Result<(), StoreError> {

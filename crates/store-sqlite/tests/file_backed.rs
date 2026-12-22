@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -2066,17 +2067,47 @@ async fn assert_sound(conn: &mut SqliteConnection) {
     assert_eq!(integrity, ["ok"]);
 }
 
+async fn vary_schema_11_rows(path: &Path) {
+    let mut conn = SqliteConnection::connect(&url(path)).await.unwrap();
+    run(
+        &mut conn,
+        "UPDATE operations SET memo = 'memo ' || rowid;
+         UPDATE operations SET rowid = 1000 WHERE rowid = 1;
+         INSERT INTO sessions (id, user_id, token_hash, created_at, expires_at, last_seen_at,
+                               user_agent)
+         SELECT '00000000-0000-7000-8000-00000000fa4e', id,
+                CAST('fake-token-hash-for-upgrade-test' AS BLOB), '2026-12-22T00:00:00.000000Z',
+                '2099-01-01T00:00:00.000000Z', '2026-12-22T00:00:00.000000Z', 'fake agent'
+         FROM users;"
+            .to_owned(),
+    )
+    .await
+    .unwrap();
+    let by_rowid: Vec<(String, String)> =
+        sqlx::query_as("SELECT id, memo FROM operations ORDER BY rowid")
+            .fetch_all(&mut conn)
+            .await
+            .unwrap();
+    assert!(!by_rowid.is_sorted());
+    let memos: HashSet<&String> = by_rowid.iter().map(|(_, memo)| memo).collect();
+    assert_eq!(memos.len(), by_rowid.len());
+    conn.close().await.unwrap();
+}
+
 #[tokio::test]
 async fn upgrade_from_11_keeps_every_row() {
     let dir = scratch_dir();
     let path = dir.join("books.db");
     schema_11_database(&path).await;
+    vary_schema_11_rows(&path).await;
     let mut conn = open_read_only(&path).await;
     let tables = stored_tables(&mut conn).await;
     let schema = schema_entries(&mut conn).await;
     conn.close().await.unwrap();
     let operations = tables.iter().find(|table| table.0 == "operations").unwrap();
     assert_eq!(operations.2.len(), 19);
+    let sessions = tables.iter().find(|table| table.0 == "sessions").unwrap();
+    assert_eq!(sessions.2.len(), 1);
 
     let store = SqliteStore::connect(&url(&path)).await.unwrap();
     assert_eq!(store.schema_version().await, Ok(12));
