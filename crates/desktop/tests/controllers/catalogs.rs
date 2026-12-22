@@ -7,8 +7,8 @@ use gridflow_core::{CategoryLevel, Currency, Quantity};
 use gridflow_desktop::controller::catalogs::{
     CategoryForm, ContactForm, MoneyAccountForm, ProductForm, SaveError, category_rows,
     contact_rows, create_category, create_contact, create_money_account, create_product,
-    format_quantity, list_serials, money_account_rows, product_rows, update_category,
-    update_contact, update_money_account, update_product,
+    format_quantity, list_serials, money_account_rows, product_rows, unit_choices, unit_for_kind,
+    update_category, update_contact, update_money_account, update_product,
 };
 use gridflow_desktop::controller::startup::{Backend, SetupForm, connect, setup};
 use gridflow_desktop::prefs::Mode;
@@ -370,6 +370,31 @@ async fn inactive_items_are_listed_apart() {
     assert_eq!(rows.inactive[0].id, first.id);
     assert_eq!(rows.active.len(), categories.len() - 1);
 
+    books.close().await;
+}
+
+#[test]
+fn raw_material_defaults_to_kilograms() {
+    assert_eq!(unit_choices(), ["kg", "g", "L", "mL", "pza"]);
+    assert_eq!(unit_for_kind(ProductKind::RawMaterial, "", false), "kg");
+    assert_eq!(unit_for_kind(ProductKind::FinishedGood, "kg", false), "pza");
+    assert_eq!(unit_for_kind(ProductKind::Resale, "pza", false), "");
+    assert_eq!(unit_for_kind(ProductKind::Service, "kg", false), "");
+    assert_eq!(unit_for_kind(ProductKind::RawMaterial, "g", true), "g");
+    assert_eq!(unit_for_kind(ProductKind::RawMaterial, "", true), "");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn free_text_unit_still_allowed() {
+    let books = books().await;
+    let form = ProductForm {
+        name: "Fondant".into(),
+        kind: ProductKind::RawMaterial,
+        unit: unit_for_kind(ProductKind::RawMaterial, " charola ", true),
+        ..ProductForm::default()
+    };
+    let id = create_product(&books.client, &form).await.unwrap();
+    assert_eq!(product(&books.client, id).await.unit, "charola");
     books.close().await;
 }
 

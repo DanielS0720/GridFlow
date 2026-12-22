@@ -30,11 +30,15 @@ pub enum HelpTopic {
     Comparatives,
     ReadingTheSankey,
     Roles,
+    Recipe,
+    ProductionOrder,
+    UnitsOfMeasure,
+    ProductionWaste,
 }
 
 impl HelpTopic {
     /// Every topic.
-    pub const ALL: [HelpTopic; 24] = [
+    pub const ALL: [HelpTopic; 28] = [
         HelpTopic::Fifo,
         HelpTopic::SpecificIdentification,
         HelpTopic::SerialThreshold,
@@ -59,6 +63,10 @@ impl HelpTopic {
         HelpTopic::Comparatives,
         HelpTopic::ReadingTheSankey,
         HelpTopic::Roles,
+        HelpTopic::Recipe,
+        HelpTopic::ProductionOrder,
+        HelpTopic::UnitsOfMeasure,
+        HelpTopic::ProductionWaste,
     ];
 
     /// The stable name the UI knows the topic by (`Help.title`, `Help.body`, `HelpButton.topic`).
@@ -88,6 +96,10 @@ impl HelpTopic {
             HelpTopic::Comparatives => "comparatives",
             HelpTopic::ReadingTheSankey => "reading_the_sankey",
             HelpTopic::Roles => "roles",
+            HelpTopic::Recipe => "recipe",
+            HelpTopic::ProductionOrder => "production_order",
+            HelpTopic::UnitsOfMeasure => "units_of_measure",
+            HelpTopic::ProductionWaste => "production_waste",
         }
     }
 }

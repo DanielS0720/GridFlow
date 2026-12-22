@@ -80,6 +80,18 @@ export global Help {
         if key == "roles" {
             return @tr("Roles");
         }
+        if key == "recipe" {
+            return @tr("Recipe");
+        }
+        if key == "production_order" {
+            return @tr("Production order");
+        }
+        if key == "units_of_measure" {
+            return @tr("Units of measure");
+        }
+        if key == "production_waste" {
+            return @tr("Production waste");
+        }
         return "";
     }
 
@@ -95,7 +107,7 @@ export global Help {
             return @tr("When you record a purchase whose unit cost before VAT is above the threshold, GridFlow suggests marking the product “with serial number”, so that each unit keeps its own cost (specific identification). GridFlow only suggests it and never forces it. For a business kept in pesos (MXN) the starting threshold is $50,000.00. Article 41 of the income tax law (LISR) asks for this method for goods identifiable by serial number whose cost is above that amount; confirm with your accountant whether it applies to you. You can change the threshold or turn the suggestion off in the settings.\n\nExample: you buy a machine for $62,000.00 plus VAT. Since $62,000.00 is above $50,000.00, you see the suggestion. Your numbers do not change unless you mark the product.");
         }
         if key == "shrinkage" {
-            return @tr("Shrinkage is goods or raw materials that spoil, break or are thrown away. When you record it, GridFlow takes those units out of stock (FIFO, or by serial number) and adds their cost to the Shrinkage line, inside the cost of sales. So it lowers your gross profit even though you sold nothing.\n\nExample: your bakery throws away 4 cakes that cost $150.00 each. Shrinkage goes up by $600.00 and the month's gross profit goes down by $600.00.");
+            return @tr("Shrinkage is goods or raw materials that spoil, break or are thrown away. When you record it, GridFlow takes those units out of stock (FIFO, or by serial number) and adds their cost to the Shrinkage line, inside the cost of sales. So it lowers your gross profit even though you sold nothing. For what is lost while you produce, see the “Production waste” help.\n\nExample: your bakery throws away 4 cakes that cost $150.00 each. Shrinkage goes up by $600.00 and the month's gross profit goes down by $600.00.");
         }
         if key == "inventory_adjustment" {
             return @tr("An adjustment fixes the stock when a physical count does not match the system. Missing goods leave at their cost (FIFO) and that cost goes to Other expenses. Extra goods come in at the value you enter, which goes to Other income. Goods that spoiled use the shrinkage kind, which goes to Shrinkage.\n\nExample: the system says 50 boxes and you count 47. The 3 missing boxes cost $80.00 each, so Other expenses goes up by $240.00 and your inventory goes down by $240.00.");
@@ -156,6 +168,18 @@ export global Help {
         }
         if key == "roles" {
             return @tr("Each user has a role that decides what they can do. Owner: everything, including users, settings and period close. Bookkeeper: records operations, without settings or closes. Viewer: only looks at reports and records; it is meant for your accountant. Only an owner changes passwords. A role does not change your numbers, only who can touch them.\n\nExample: in a business with 3 people, you are the Owner, the employee who enters the sales is a Bookkeeper and your accountant is a Viewer, who sees the reports but cannot record or cancel anything.");
+        }
+        if key == "recipe" {
+            return @tr("A recipe is the list of ingredients of a finished good and how many units it yields. It is a template: when you record a production order, GridFlow multiplies the ingredients for the units you make, and you can correct each amount to what you really used. The ingredients are raw materials or other finished goods you also make, such as frosting. Saving or changing a recipe does not move your inventory or your profit, and the orders you already recorded do not change.\n\nExample: your vanilla cake recipe yields 2 cakes with 500 g of flour, 400 g of sugar, 6 eggs, 250 g of butter and 250 mL of milk. For 10 cakes everything is multiplied by 5 (10 ÷ 2): 2,500 g of flour, 2,000 g of sugar, 30 eggs, 1,250 g of butter and 1,250 mL of milk.");
+        }
+        if key == "production_order" {
+            return @tr("A production order records that you turned ingredients into finished goods. GridFlow takes the ingredients you used out of stock at their cost (FIFO, the oldest first), adds them up and gives that total to the finished goods. The money only changes place, from raw materials to finished goods: your inventory is worth the same and your profit does not change that day. The cost reaches the cost of sales only when you sell. It includes the ingredients only: salaries, gas and electricity are recorded as expenses.\n\nExample: for 10 cakes you use $45.00 of flour, $52.00 of sugar, $90.00 of eggs, $275.00 of butter and $35.00 of milk: $497.00 in all, or $49.70 per cake. If you then sell 4 cakes, your cost of sales goes up by 4 × $49.70 = $198.80, and the 6 cakes left are worth $298.20 in your inventory.");
+        }
+        if key == "units_of_measure" {
+            return @tr("It is what you count each product in: kg or g by weight, L or mL for liquids, and pza for pieces. A recipe can say g for a product kept in kg, or mL for one kept in L: GridFlow converts the amount exactly and the cost does not change. You can also type another unit, such as “tray”, but it is not converted to any other. Choose it carefully: the unit of a product cannot be changed after you save it.\n\nKeep what you buy in bulk in kg or L. Prices are typed in whole cents per unit: flour at $18.00 per kg would be 1.8 cents per g, and that price cannot be typed.\n\nKeep what you use in pinches in g or mL. Quantities have up to 3 decimals: 2.5 g of yeast would be 0.0025 kg, which does not fit, and GridFlow does not round it. If you keep the yeast in g, you type 2.5 and that is it.\n\nExample: you keep flour in kg, at $18.00 per kg, and your recipe asks for 500 g. GridFlow takes 0.5 kg out of stock, which costs 0.5 × $18.00 = $9.00.");
+        }
+        if key == "production_waste" {
+            return @tr("Normal waste is the little that is always lost when you produce: the flour that spills when you sift it, the batter left in the bowl. In the order you write what you really used, and that waste stays inside the cost of your finished goods, as the Mexican standard NIF C-4 asks. Abnormal waste is an accident: a tray that burns, a cake that falls, milk that goes bad. It does not go in the order: you record it with an inventory adjustment of the shrinkage kind, and its cost goes to Shrinkage. That way an accident does not make your good cakes look more expensive.\n\nExample of normal waste: the recipe asks for 1 kg of flour for 4 cakes and you used 1.1 kg. The extra 0.1 kg costs $1.80 at $18.00 per kg, so each cake costs $0.45 more.\n\nExample of abnormal waste: you were making 10 cakes at $49.70 each and a tray with 2 burned. You record the order for the 8 good ones, with the ingredients of those 8, and the ingredients of the 2 burned ones as shrinkage. Shrinkage goes up by 2 × $49.70 = $99.40 and each good cake still costs $49.70.");
         }
         return "";
     }
