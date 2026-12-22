@@ -1,0 +1,1218 @@
+//! The production orders of the production screen: "I made 10 cakes, and this is what I really
+//! used" (spec §7.6). The recipe fills the inputs in, the user corrects them, and the order is
+//! always sent with them, so normal waste stays in its cost (owner decision D6-A).
+//!
+//! The products and the recipes are the ones `controller::production` loads: both tabs of the
+//! screen see the same ones.
+
+use std::collections::{HashMap, HashSet};
+
+use gridflow_api::ops::production::{ProductionInput, ProductionRequest};
+use gridflow_api::ops::recipe::MAX_INPUTS;
+use gridflow_api::reports::format::money;
+use gridflow_api::reports::i18n::Lang;
+use gridflow_api::routes::operations::{OperationDetailDto, OperationDto};
+use gridflow_api::routes::products::ProductDto;
+use gridflow_api::routes::purchases::PostedOperationResponse;
+use gridflow_api::routes::recipes::{RecipeDto, RecipeLineDto};
+use gridflow_client::{ApiClient, ClientError};
+use gridflow_core::{
+    CoreError, Currency, Quantity, Unit, convert_quantity, normalize_unit, scale_quantity,
+};
+use gridflow_store::{OperationKind, ProductionRole};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, StandardListViewItem};
+use tokio::task::JoinSet;
+use uuid::Uuid;
+
+use super::assets::recent_operations;
+use super::catalogs::{copy, format_quantity};
+use super::documents::{
+    PostError, RECENT_LIMIT, date_field, id_at, index_of, left_behind, list_key, memo_field, model,
+    on_form_line, parse_quantity, refusal_in, today,
+};
+use super::production::{
+    active_product, check_unit, choice_name, recipe_inputs, recipe_outputs, unit_at, unit_choice,
+};
+use super::startup::FormErrors;
+use super::{Controller, Screen, UiError, resolve_error};
+use crate::{AppWindow, Messages, OrderErrors, OrderLine, Orders};
+
+/// How many orders are asked for at the same time.
+const PARALLEL_DETAILS: usize = 4;
+
+/// An input of the order form, as typed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProductionInputForm {
+    pub product_id: Option<Uuid>,
+    /// What was really used.
+    pub quantity: String,
+    /// The unit `quantity` is in; blank is the input's own.
+    pub unit: String,
+    /// The recipe scaled to the order, in `planned_unit`; `None` when the recipe does not have
+    /// this input or the order has no quantity yet.
+    pub planned: Option<Quantity>,
+    /// Kept apart from `unit`, which the user can change to one the plan does not convert to.
+    pub planned_unit: String,
+    /// The user wrote something other than the plan: a new quantity of the order leaves it alone.
+    pub edited: bool,
+}
+
+impl ProductionInputForm {
+    /// An input the recipe asks for, not scaled yet.
+    fn of_recipe(line: &RecipeLineDto) -> ProductionInputForm {
+        ProductionInputForm {
+            product_id: Some(line.product_id),
+            unit: line.unit.clone(),
+            ..ProductionInputForm::default()
+        }
+    }
+
+    /// Neither a product nor a quantity: the line is left out of the order.
+    fn is_blank(&self) -> bool {
+        self.product_id.is_none() && self.quantity.trim().is_empty()
+    }
+
+    /// The user changed the quantity or the unit: the line keeps them from now on, unless they
+    /// are the planned ones again.
+    pub fn typed(&mut self) {
+        self.edited = self.planned.is_none()
+            || parse_quantity(&self.quantity).is_err()
+            || self.variance().is_some();
+    }
+
+    /// How far what was used is from the plan, such as `+0.1 kg`; `None` when it is the same or
+    /// either is missing.
+    fn variance(&self) -> Option<String> {
+        let planned = self.planned?;
+        let actual = parse_quantity(&self.quantity).ok()?;
+        let unit = match self.unit.trim() {
+            "" => self.planned_unit.as_str(),
+            unit => unit,
+        };
+        // Of the two units, converting into the smaller one is always exact.
+        let (difference, unit) = match convert_quantity(planned, &self.planned_unit, unit) {
+            Ok(planned) => (actual.checked_sub(planned).ok()?, unit),
+            Err(_) => {
+                let actual = convert_quantity(actual, unit, &self.planned_unit).ok()?;
+                (
+                    actual.checked_sub(planned).ok()?,
+                    self.planned_unit.as_str(),
+                )
+            }
+        };
+        if difference == Quantity::ZERO {
+            return None;
+        }
+        let sign = if difference.is_positive() { "+" } else { "" };
+        Some(format!("{sign}{} {unit}", format_quantity(difference)))
+    }
+}
+
+/// A production order, as typed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProductionForm {
+    /// `YYYY-MM-DD`.
+    pub date: String,
+    /// The finished good that was made.
+    pub product_id: Option<Uuid>,
+    /// How many units came out, in the product's own unit.
+    pub quantity: String,
+    pub memo: String,
+    pub inputs: Vec<ProductionInputForm>,
+}
+
+/// The line of `recipe` that takes `product_id`.
+fn recipe_line(recipe: Option<&RecipeDto>, product_id: Option<Uuid>) -> Option<&RecipeLineDto> {
+    recipe?
+        .lines
+        .iter()
+        .find(|line| Some(line.product_id) == product_id)
+}
+
+/// What `made` units take of `line`, of a recipe that makes `yields`, with its unit. It is scaled
+/// in the unit the input's stock is kept in, as the API does, then written in the recipe's unit
+/// when that is exact: the order posts what the API would work out by itself.
+fn planned(
+    line: &RecipeLineDto,
+    yields: Quantity,
+    made: Quantity,
+) -> Result<(Quantity, String), &'static str> {
+    let stock = scale_quantity(line.stock_quantity, yields, made).map_err(|error| match error {
+        CoreError::InvalidQuantity => "too_little",
+        _ => "too_large",
+    })?;
+    Ok(
+        match convert_quantity(stock, &line.stock_unit, &line.unit) {
+            Ok(quantity) => (quantity, line.unit.clone()),
+            Err(_) => (stock, normalize_unit(&line.stock_unit)),
+        },
+    )
+}
+
+/// Whether `quantity` cannot be made of a product kept in `unit`: part of a piece.
+fn part_of_a_piece(quantity: Quantity, unit: &str) -> bool {
+    Unit::parse(unit) == Some(Unit::Piece) && !quantity.is_whole()
+}
+
+impl ProductionForm {
+    /// The order of `quantity` units of what `recipe` makes, with its inputs scaled, or the
+    /// fields to fix: `quantity`, or `inputs[i].quantity` for an input that scales down to
+    /// nothing.
+    pub fn from_recipe(
+        recipe: &RecipeDto,
+        quantity: &str,
+        date: &str,
+    ) -> Result<ProductionForm, FormErrors> {
+        let mut errors = FormErrors::default();
+        match parse_quantity(quantity) {
+            Ok(made) if part_of_a_piece(made, &recipe.unit) => {
+                errors.add("quantity", "whole_pieces");
+            }
+            Ok(_) => {}
+            Err(code) => errors.add("quantity", code),
+        }
+        let mut form = ProductionForm {
+            date: date.to_owned(),
+            product_id: Some(recipe.product_id),
+            quantity: quantity.to_owned(),
+            memo: String::new(),
+            inputs: recipe
+                .lines
+                .iter()
+                .map(ProductionInputForm::of_recipe)
+                .collect(),
+        };
+        errors.merge(form.scale(Some(recipe)));
+        if errors.is_empty() {
+            Ok(form)
+        } else {
+            Err(errors)
+        }
+    }
+
+    /// Works out what `recipe` plans for each input, without changing what is typed. The errors
+    /// are of the inputs it cannot plan.
+    fn plan(&mut self, recipe: Option<&RecipeDto>) -> FormErrors {
+        let mut errors = FormErrors::default();
+        let made = parse_quantity(&self.quantity).ok();
+        for (index, input) in self.inputs.iter_mut().enumerate() {
+            input.planned = None;
+            input.planned_unit = String::new();
+            let (Some(recipe), Some(line), Some(made)) =
+                (recipe, recipe_line(recipe, input.product_id), made)
+            else {
+                continue;
+            };
+            match planned(line, recipe.yield_quantity, made) {
+                Ok((quantity, unit)) => {
+                    input.planned = Some(quantity);
+                    input.planned_unit = unit;
+                }
+                Err(code) if !input.edited => {
+                    errors.add(list_key("inputs", index, "quantity"), code);
+                }
+                Err(_) => {}
+            }
+        }
+        errors
+    }
+
+    /// The order's quantity changed: the inputs of `recipe` take what it plans now (nothing
+    /// while the quantity is not a number), except the ones the user edited. The errors are of
+    /// the inputs that scale down to nothing.
+    pub fn scale(&mut self, recipe: Option<&RecipeDto>) -> FormErrors {
+        let errors = self.plan(recipe);
+        for input in &mut self.inputs {
+            if input.edited || recipe_line(recipe, input.product_id).is_none() {
+                continue;
+            }
+            input.quantity = match input.planned {
+                Some(planned) => {
+                    input.unit.clone_from(&input.planned_unit);
+                    planned.to_string()
+                }
+                None => String::new(),
+            };
+        }
+        errors
+    }
+
+    /// The recipe of the product went from `old` to `new`: inputs it no longer has leave the
+    /// form, with the empty lines, and its new ones join it. What the user edited or removed
+    /// stays that way.
+    pub fn follow(&mut self, old: Option<&RecipeDto>, new: Option<&RecipeDto>) {
+        self.inputs
+            .retain(|input| input.edited || recipe_line(new, input.product_id).is_some());
+        for line in new.iter().flat_map(|recipe| &recipe.lines) {
+            let id = Some(line.product_id);
+            if recipe_line(old, id).is_none()
+                && self.inputs.iter().all(|input| input.product_id != id)
+            {
+                self.inputs.push(ProductionInputForm::of_recipe(line));
+            }
+        }
+    }
+
+    /// Another product was picked, whose recipe is `new`: its inputs take the place of the ones
+    /// on the form. Without a recipe, the inputs the user added to the `old` one stay.
+    pub fn choose(&mut self, old: Option<&RecipeDto>, new: Option<&RecipeDto>) {
+        self.inputs.retain(|input| {
+            new.is_none() && input.edited && recipe_line(old, input.product_id).is_none()
+        });
+        self.follow(None, new);
+    }
+
+    /// For each input, how far what was used is from the recipe, such as `+0.1 kg`; `None` when
+    /// it is the same or the recipe does not say.
+    pub fn variance(&self) -> Vec<Option<String>> {
+        self.inputs
+            .iter()
+            .map(ProductionInputForm::variance)
+            .collect()
+    }
+
+    /// The inputs that are sent, each with its index in the form.
+    fn sent(&self) -> impl Iterator<Item = (usize, &ProductionInputForm)> {
+        self.inputs
+            .iter()
+            .enumerate()
+            .filter(|(_, input)| !input.is_blank())
+    }
+
+    /// The request that records the order, always with its inputs, or the fields to fix: `date`,
+    /// `product`, `quantity`, `memo`, `inputs`, `inputs[i].product` and `inputs[i].quantity`,
+    /// where `i` counts the blank lines too.
+    pub fn to_request(&self) -> Result<ProductionRequest, FormErrors> {
+        let mut errors = FormErrors::default();
+        let date = date_field(&mut errors, "date", &self.date, true);
+        if self.product_id.is_none() {
+            errors.add("product", "required");
+        }
+        let quantity = parse_quantity(&self.quantity)
+            .map_err(|code| errors.add("quantity", code))
+            .ok();
+        let memo = memo_field(&mut errors, &self.memo);
+        match self.sent().count() {
+            0 => errors.add("inputs", "nothing_entered"),
+            count if count > MAX_INPUTS => errors.add("inputs", "too_many_inputs"),
+            _ => {}
+        }
+        let mut seen = HashSet::new();
+        let mut inputs = Vec::new();
+        for (index, input) in self.sent() {
+            let key = list_key("inputs", index, "product");
+            match input.product_id {
+                None => errors.add(key, "required"),
+                id if id == self.product_id => errors.add(key, "own_input"),
+                Some(id) if !seen.insert(id) => errors.add(key, "repeated_input"),
+                Some(_) => {}
+            }
+            match (parse_quantity(&input.quantity), input.product_id) {
+                (Err(code), _) => errors.add(list_key("inputs", index, "quantity"), code),
+                (Ok(quantity), Some(product_id)) => inputs.push(ProductionInput {
+                    product_id,
+                    quantity,
+                    unit: Some(input.unit.trim().to_owned()).filter(|unit| !unit.is_empty()),
+                }),
+                _ => {}
+            }
+        }
+        match (date, self.product_id, quantity) {
+            (Some(date), Some(product_id), Some(quantity)) if errors.is_empty() => {
+                Ok(ProductionRequest {
+                    date,
+                    memo,
+                    product_id,
+                    quantity,
+                    inputs: Some(inputs),
+                })
+            }
+            _ => Err(errors),
+        }
+    }
+
+    /// What `products` say is wrong with the order: a product that is inactive or no longer
+    /// there, part of a piece, and a unit that does not convert exactly (`inputs[i].unit`).
+    pub fn check_products(&self, products: &[ProductDto]) -> FormErrors {
+        let mut errors = FormErrors::default();
+        let output = active_product(&mut errors, "product".to_owned(), self.product_id, products);
+        if let (Some(output), Ok(quantity)) = (output, parse_quantity(&self.quantity))
+            && part_of_a_piece(quantity, &output.unit)
+        {
+            errors.add("quantity", "whole_pieces");
+        }
+        for (index, input) in self.sent() {
+            let key = list_key("inputs", index, "product");
+            let product = active_product(&mut errors, key, input.product_id, products);
+            if let (Some(product), Ok(quantity)) = (product, parse_quantity(&input.quantity)) {
+                check_unit(&mut errors, "inputs", index, quantity, &input.unit, product);
+            }
+        }
+        errors
+    }
+
+    /// Everything the app can tell is wrong with the order before it is sent.
+    pub fn check(&self, products: &[ProductDto]) -> FormErrors {
+        let mut errors = self.check_products(products);
+        if let Err(more) = self.to_request() {
+            errors.merge(more);
+        }
+        errors
+    }
+}
+
+/// What one unit cost, in minor units: `total × 1000 / thousandths`, half away from zero. It is
+/// only shown, never recorded. `None` when the quantity is not positive or it does not fit.
+pub fn unit_cost(total: i64, quantity: Quantity) -> Option<i64> {
+    if !quantity.is_positive() {
+        return None;
+    }
+    let made = i128::from(quantity.milli());
+    let twice = i128::from(total) * 2_000;
+    let half = if total < 0 { -made } else { made };
+    i64::try_from((twice + half) / (made * 2)).ok()
+}
+
+/// An order the API recorded.
+#[derive(Debug)]
+pub struct PostedProduction {
+    pub operation_id: Uuid,
+    /// What the inputs cost, in minor units of the base currency.
+    pub total_cost: i64,
+    /// Only to show it: the goods are worth `total_cost`.
+    pub unit_cost: Option<i64>,
+    pub operation: OperationDetailDto,
+}
+
+impl From<PostedOperationResponse> for PostedProduction {
+    fn from(response: PostedOperationResponse) -> PostedProduction {
+        let operation = response.operation;
+        let made = Made::of(&operation);
+        PostedProduction {
+            operation_id: operation.header.id,
+            total_cost: made.as_ref().map_or(0, |made| made.total_cost),
+            unit_cost: made.and_then(|made| made.unit_cost()),
+            operation,
+        }
+    }
+}
+
+/// Checks and records `form`. A refusal that names an input lands on its line of the form: on
+/// `inputs[i].quantity` when there is not enough stock, on `inputs[i].product` otherwise.
+pub async fn post_production(
+    client: &ApiClient,
+    form: &ProductionForm,
+) -> Result<PostedProduction, PostError> {
+    let request = form.to_request().map_err(PostError::Invalid)?;
+    client
+        .production(&request)
+        .await
+        .map(PostedProduction::from)
+        .map_err(|error| {
+            let error = on_form_line(error, form.sent().map(|(index, _)| index));
+            let mut refused = refusal_in("inputs", error, |_, _| None);
+            if let PostError::Invalid(errors) = &mut refused {
+                // Other documents show these on their serial numbers; an order has none.
+                for index in 0..form.inputs.len() {
+                    let serials = list_key("inputs", index, "serials");
+                    if errors.0.remove(&serials).is_some() {
+                        errors.add(list_key("inputs", index, "product"), "line_refused");
+                    }
+                }
+            }
+            refused
+        })
+}
+
+/// Whether an order that failed with `error` may be recorded all the same: the server did not
+/// say, so sending it again could record it twice.
+pub fn may_be_recorded(error: &ClientError) -> bool {
+    match error {
+        ClientError::Timeout | ClientError::Network(_) | ClientError::Decode(_) => true,
+        ClientError::Api { status, .. } => *status >= 500,
+        _ => false,
+    }
+}
+
+/// The latest production orders, newest first, cancelled ones included.
+pub async fn latest_orders(client: &ApiClient) -> Result<Vec<OperationDto>, ClientError> {
+    recent_operations(client, OperationKind::Production).await
+}
+
+/// What an order made and what it cost.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Made {
+    pub product_id: Option<Uuid>,
+    /// The product's name when the order was recorded.
+    pub name: String,
+    pub quantity: Quantity,
+    /// In minor units of the base currency.
+    pub total_cost: i64,
+}
+
+impl Made {
+    /// The output line of `order`.
+    fn of(order: &OperationDetailDto) -> Option<Made> {
+        let line = order
+            .lines
+            .iter()
+            .find(|line| line.production_role == Some(ProductionRole::Output))?;
+        Some(Made {
+            product_id: line.product_id,
+            name: line.description.clone(),
+            quantity: line.quantity?,
+            total_cost: line.cost_base,
+        })
+    }
+
+    fn unit_cost(&self) -> Option<i64> {
+        unit_cost(self.total_cost, self.quantity)
+    }
+}
+
+/// What each of the orders `ids` made. The list of operations does not say, so this is one
+/// request for each, at most [`PARALLEL_DETAILS`] at a time.
+pub async fn made_by(client: &ApiClient, ids: Vec<Uuid>) -> Result<Vec<(Uuid, Made)>, ClientError> {
+    let mut waiting = ids.into_iter();
+    let mut running = JoinSet::new();
+    let mut found = Vec::new();
+    loop {
+        while running.len() < PARALLEL_DETAILS
+            && let Some(id) = waiting.next()
+        {
+            let client = client.clone();
+            running.spawn(async move { client.operation(id).await });
+        }
+        let Some(answer) = running.join_next().await else {
+            return Ok(found);
+        };
+        let order = answer
+            .expect("a request neither panics nor is cancelled")?
+            .operation;
+        if let Some(made) = Made::of(&order) {
+            found.push((order.header.id, made));
+        }
+    }
+}
+
+/// Puts the order just `posted` among the `recent` ones, in the API's order: newest date first,
+/// then the last recorded.
+pub fn keep_posted(recent: &mut Vec<OperationDto>, posted: OperationDto) {
+    recent.retain(|order| order.id != posted.id);
+    let place = recent
+        .iter()
+        .position(|order| (order.date, order.id) < (posted.date, posted.id))
+        .unwrap_or(recent.len());
+    recent.insert(place, posted);
+    recent.truncate(RECENT_LIMIT as usize);
+}
+
+/// An order in the list. What it made and cost is empty until its details are loaded.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OrderRow {
+    pub id: Uuid,
+    /// `YYYY-MM-DD`.
+    pub date: String,
+    pub product: String,
+    /// Such as `10 pza`.
+    pub quantity: String,
+    /// Such as `$497.00`.
+    pub total_cost: String,
+    pub unit_cost: String,
+    /// `Messages.label-text` key: `active` or `cancelled`.
+    pub status_key: &'static str,
+}
+
+/// The orders for the list; `made` is what is known of them and `base` the base currency.
+pub fn order_rows(
+    recent: &[OperationDto],
+    made: &HashMap<Uuid, Made>,
+    products: &[ProductDto],
+    base: Currency,
+) -> Vec<OrderRow> {
+    recent
+        .iter()
+        .map(|order| {
+            let row = OrderRow {
+                id: order.id,
+                date: order.date.to_string(),
+                status_key: order.status.key(),
+                ..OrderRow::default()
+            };
+            let Some(made) = made.get(&order.id) else {
+                return row;
+            };
+            OrderRow {
+                product: made.name.clone(),
+                quantity: with_unit(made.quantity, made.product_id, products),
+                total_cost: cost_text(made.total_cost, base),
+                unit_cost: made
+                    .unit_cost()
+                    .map(|cost| cost_text(cost, base))
+                    .unwrap_or_default(),
+                ..row
+            }
+        })
+        .collect()
+}
+
+/// An amount with its symbol, which is the same in both languages.
+fn cost_text(amount: i64, base: Currency) -> String {
+    money(amount, base, Lang::En)
+}
+
+/// `quantity` with the unit of its product, such as `10 pza`.
+fn with_unit(quantity: Quantity, product_id: Option<Uuid>, products: &[ProductDto]) -> String {
+    let unit = find_product(products, product_id).map_or("", |product| product.unit.as_str());
+    format!("{} {unit}", format_quantity(quantity))
+        .trim_end()
+        .to_owned()
+}
+
+fn find_product(products: &[ProductDto], id: Option<Uuid>) -> Option<&ProductDto> {
+    products.iter().find(|product| Some(product.id) == id)
+}
+
+/// What the orders tab loaded, and how its drop-downs map to ids. The products and recipes are in
+/// [`super::production::ProductionData`].
+#[derive(Debug, Default)]
+pub(super) struct OrderData {
+    /// The product on the form and the recipe its inputs came from, if it has one.
+    product: Option<Uuid>,
+    recipe: Option<RecipeDto>,
+    /// The ids behind the product drop-downs after their first entry ("Choose a product").
+    output_ids: Vec<Uuid>,
+    input_ids: Vec<Uuid>,
+    recent: Vec<OperationDto>,
+    /// What each order of `recent` made, once asked for. It never changes: cancelling an order
+    /// only changes its status.
+    made: HashMap<Uuid, Made>,
+    /// Counts loads; a load whose number is no longer current is dropped.
+    generation: u64,
+}
+
+/// The errors of the header and the message of the footer. Errors on fields only still show a
+/// message there, because the field may be scrolled out of view.
+fn order_errors(errors: &FormErrors) -> OrderErrors {
+    let get = |field: &str| errors.get(field).unwrap_or_default().into();
+    OrderErrors {
+        date: get("date"),
+        product: get("product"),
+        quantity: get("quantity"),
+        memo: get("memo"),
+        inputs: get("inputs"),
+        form: match errors.get("form") {
+            Some(code) => code.into(),
+            None if errors.is_empty() => "".into(),
+            None => "order_not_posted".into(),
+        },
+        form_detail: get("form_detail"),
+    }
+}
+
+/// Whether `shown` already has these `texts`: a drop-down whose choices stay the same is left
+/// alone while the user types elsewhere.
+fn same_texts(shown: &ModelRc<SharedString>, texts: &[SharedString]) -> bool {
+    shown.row_count() == texts.len() && shown.iter().zip(texts).all(|(old, new)| old == *new)
+}
+
+/// Whether the two are different recipes, or one saved again.
+fn recipe_changed(old: Option<&RecipeDto>, new: Option<&RecipeDto>) -> bool {
+    let version = |recipe: &RecipeDto| (recipe.product_id, recipe.updated_at);
+    old.map(version) != new.map(version)
+}
+
+impl Controller {
+    pub(super) fn wire_orders(&self, app: &AppWindow) {
+        let orders = app.global::<Orders>();
+        let this = self.clone();
+        orders.on_choose_product(move || this.choose_order_product());
+        let this = self.clone();
+        orders.on_quantity_edited(move || this.order_quantity_edited());
+        let this = self.clone();
+        orders.on_choose_input(move |row| this.choose_order_input(row));
+        let this = self.clone();
+        orders.on_line_edited(move |row| this.order_line_edited(row));
+        let this = self.clone();
+        orders.on_add_line(move || this.add_order_line());
+        let this = self.clone();
+        orders.on_remove_line(move |row| this.remove_order_line(row));
+        let this = self.clone();
+        orders.on_clear(move || {
+            this.with_window(|app| {
+                app.global::<Orders>().set_posted_quantity("".into());
+                this.new_order(app);
+            });
+        });
+        let this = self.clone();
+        orders.on_post(move || this.post_order());
+        let this = self.clone();
+        orders.on_create_recipe(move || {
+            let product = this.lock().orders.product;
+            this.start_recipe_for(product);
+        });
+        let this = self.clone();
+        orders.on_record_shrinkage(move || this.record_shrinkage());
+    }
+
+    /// Loads the latest orders: the list first, then what each order it does not know yet made,
+    /// so neither the form nor the list waits for the details.
+    pub(super) fn load_orders(&self) {
+        let Some((client, mode, shell)) = self.signed_in() else {
+            return;
+        };
+        let generation = {
+            let mut inner = self.lock();
+            inner.orders.generation += 1;
+            inner.orders.generation
+        };
+        let secrets = self.secrets();
+        let used_token = client.token();
+        let this = self.clone();
+        self.bridge.spawn_ui(
+            async move {
+                latest_orders(&client).await.map_err(|error| {
+                    resolve_error(&error, used_token.as_deref(), secrets.as_ref(), &mode)
+                })
+            },
+            move |result| {
+                if !this.is_current(shell) || this.lock().orders.generation != generation {
+                    return;
+                }
+                match result {
+                    Ok(recent) => {
+                        let unknown = this.keep_recent(recent);
+                        this.with_window(|app| {
+                            app.global::<Orders>().set_loaded(true);
+                            this.render_order_rows(app);
+                        });
+                        if !unknown.is_empty() {
+                            this.load_made(unknown, generation);
+                        }
+                    }
+                    Err(error) => this.fail(error),
+                }
+            },
+        );
+    }
+
+    /// Keeps the `recent` orders and gives the ones whose details are still to be loaded.
+    fn keep_recent(&self, recent: Vec<OperationDto>) -> Vec<Uuid> {
+        let mut inner = self.lock();
+        let data = &mut inner.orders;
+        let listed: Vec<Uuid> = recent.iter().map(|order| order.id).collect();
+        data.recent = recent;
+        data.made.retain(|id, _| listed.contains(id));
+        listed
+            .into_iter()
+            .filter(|id| !data.made.contains_key(id))
+            .collect()
+    }
+
+    /// Loads what the orders `ids` made, for the list of load `generation`.
+    fn load_made(&self, ids: Vec<Uuid>, generation: u64) {
+        let Some((client, mode, shell)) = self.signed_in() else {
+            return;
+        };
+        let secrets = self.secrets();
+        let used_token = client.token();
+        let this = self.clone();
+        self.bridge.spawn_ui(
+            async move {
+                made_by(&client, ids).await.map_err(|error| {
+                    resolve_error(&error, used_token.as_deref(), secrets.as_ref(), &mode)
+                })
+            },
+            move |result| {
+                if !this.is_current(shell) || this.lock().orders.generation != generation {
+                    return;
+                }
+                match result {
+                    Ok(made) => {
+                        this.lock().orders.made.extend(made);
+                        this.with_window(|app| this.render_order_rows(app));
+                    }
+                    Err(error) => this.fail(error),
+                }
+            },
+        );
+    }
+
+    /// Another screen opened: loads still running are dropped.
+    pub(super) fn leave_orders(&self) {
+        self.lock().orders.generation += 1;
+    }
+
+    /// Empties the tab: after a sign-out.
+    pub(super) fn reset_orders(&self, app: &AppWindow) {
+        {
+            let mut inner = self.lock();
+            let generation = inner.orders.generation + 1;
+            inner.orders = OrderData {
+                generation,
+                ..OrderData::default()
+            };
+        }
+        let orders = app.global::<Orders>();
+        orders.set_showing_recipes(false);
+        orders.set_loaded(false);
+        orders.set_rows(ModelRc::default());
+        orders.set_product_index(0);
+        orders.set_without_recipe(false);
+        orders.set_quantity("".into());
+        orders.set_memo("".into());
+        orders.set_lines(ModelRc::default());
+        orders.set_product_names(ModelRc::default());
+        orders.set_input_names(ModelRc::default());
+        orders.set_errors(OrderErrors::default());
+        orders.set_posted_quantity("".into());
+    }
+
+    /// Puts a new, empty order on the form: today, one line.
+    pub(super) fn new_order(&self, app: &AppWindow) {
+        let form = ProductionForm {
+            date: today(),
+            ..ProductionForm::default()
+        };
+        self.put_order(app, form);
+    }
+
+    /// Puts `form` on the form, without errors.
+    fn put_order(&self, app: &AppWindow, mut form: ProductionForm) {
+        let orders = app.global::<Orders>();
+        orders.set_date(form.date.as_str().into());
+        orders.set_quantity(form.quantity.as_str().into());
+        orders.set_memo(form.memo.as_str().into());
+        orders.set_errors(OrderErrors::default());
+        let recipe = self.recipe_of(form.product_id);
+        form.plan(recipe.as_ref());
+        self.lock().orders.recipe = recipe;
+        self.show_order(app, form, Some(&FormErrors::default()));
+    }
+
+    /// The loaded recipe of `product_id`.
+    fn recipe_of(&self, product_id: Option<Uuid>) -> Option<RecipeDto> {
+        self.lock()
+            .production
+            .recipes
+            .iter()
+            .find(|recipe| Some(recipe.product_id) == product_id)
+            .cloned()
+    }
+
+    /// The products or recipes changed, or the language did: the form keeps what it points at by
+    /// id, and follows its recipe if that was saved again or deleted.
+    pub(super) fn render_orders(&self, app: &AppWindow) {
+        let mut form = self.read_order(app);
+        let new = self.recipe_of(form.product_id);
+        let old = self.lock().orders.recipe.clone();
+        if recipe_changed(old.as_ref(), new.as_ref()) {
+            form.follow(old.as_ref(), new.as_ref());
+            let errors = form.scale(new.as_ref());
+            self.lock().orders.recipe = new;
+            self.show_order(app, form, Some(&errors));
+        } else {
+            form.plan(new.as_ref());
+            self.show_order(app, form, None);
+        }
+        self.render_order_rows(app);
+    }
+
+    fn render_order_rows(&self, app: &AppWindow) {
+        let Some(base) = self.base_currency() else {
+            return;
+        };
+        let messages = app.global::<Messages>();
+        let rows = {
+            let inner = self.lock();
+            let data = &inner.orders;
+            order_rows(&data.recent, &data.made, &inner.production.products, base)
+        };
+        let cells = |row: OrderRow| {
+            let status = messages.invoke_label_text(row.status_key.into());
+            let texts: [SharedString; 6] = [
+                row.date.into(),
+                row.product.into(),
+                row.quantity.into(),
+                row.total_cost.into(),
+                row.unit_cost.into(),
+                status,
+            ];
+            model(texts.into_iter().map(StandardListViewItem::from).collect())
+        };
+        app.global::<Orders>()
+            .set_rows(model(rows.into_iter().map(cells).collect()));
+    }
+
+    /// The order on screen, without what its recipe plans.
+    fn read_order(&self, app: &AppWindow) -> ProductionForm {
+        let orders = app.global::<Orders>();
+        let inner = self.lock();
+        let data = &inner.orders;
+        ProductionForm {
+            date: orders.get_date().into(),
+            product_id: id_at(&data.output_ids, orders.get_product_index(), 1),
+            quantity: orders.get_quantity().into(),
+            memo: orders.get_memo().into(),
+            inputs: orders
+                .get_lines()
+                .iter()
+                .map(|line| ProductionInputForm {
+                    product_id: id_at(&data.input_ids, line.product_index, 1),
+                    unit: unit_at(&line.units, line.unit_index),
+                    quantity: line.quantity.into(),
+                    edited: line.edited,
+                    ..ProductionInputForm::default()
+                })
+                .collect(),
+        }
+    }
+
+    /// Shows the product and the inputs of `form`, which is planned, with what the drop-downs
+    /// offer. `errors` take the place of the ones on the lines; without them each line keeps its
+    /// own.
+    fn show_order(&self, app: &AppWindow, mut form: ProductionForm, errors: Option<&FormErrors>) {
+        if form.inputs.is_empty() {
+            form.inputs.push(ProductionInputForm::default());
+        }
+        let messages = app.global::<Messages>();
+        let orders = app.global::<Orders>();
+        let first = messages.invoke_label_text("choose_product".into());
+        let names = |offered: &[&ProductDto]| -> Vec<SharedString> {
+            std::iter::once(first.clone())
+                .chain(
+                    offered
+                        .iter()
+                        .map(|product| choice_name(product, &messages)),
+                )
+                .collect()
+        };
+        let used: Vec<Uuid> = form
+            .inputs
+            .iter()
+            .filter_map(|input| input.product_id)
+            .collect();
+        let shown = orders.get_lines();
+        let in_place = shown.row_count() == form.inputs.len();
+
+        let mut guard = self.lock();
+        let inner = &mut *guard;
+        let (products, data) = (&inner.production.products, &mut inner.orders);
+        let outputs = recipe_outputs(products, form.product_id);
+        let inputs = recipe_inputs(products, &used);
+        let (output_names, input_names) = (names(&outputs), names(&inputs));
+        data.output_ids = outputs.iter().map(|product| product.id).collect();
+        data.input_ids = inputs.iter().map(|product| product.id).collect();
+        data.product = form.product_id;
+        let line = |(row, input): (usize, &ProductionInputForm)| {
+            let old = shown.row_data(row).filter(|_| in_place).unwrap_or_default();
+            let error = |field: &str, kept: &SharedString| match errors {
+                Some(errors) => errors
+                    .get(&list_key("inputs", row, field))
+                    .unwrap_or_default()
+                    .into(),
+                None => kept.clone(),
+            };
+            let (units, unit_index) =
+                unit_choice(find_product(products, input.product_id), &input.unit);
+            let planned = input
+                .planned
+                .map(|planned| format!("{} {}", format_quantity(planned), input.planned_unit));
+            OrderLine {
+                product_index: index_of(&data.input_ids, input.product_id, 1),
+                quantity: input.quantity.as_str().into(),
+                product_error: error("product", &old.product_error),
+                quantity_error: error("quantity", &old.quantity_error),
+                unit_error: error("unit", &old.unit_error),
+                units: if same_texts(&old.units, &units) {
+                    old.units
+                } else {
+                    model(units)
+                },
+                unit_index,
+                edited: input.edited,
+                planned: planned.unwrap_or_default().into(),
+                variance: input.variance().unwrap_or_default().into(),
+            }
+        };
+        let lines: Vec<OrderLine> = form.inputs.iter().enumerate().map(line).collect();
+        let product_index = index_of(&data.output_ids, form.product_id, 1);
+        let unit: SharedString = find_product(products, form.product_id)
+            .map(|product| product.unit.as_str())
+            .unwrap_or_default()
+            .into();
+        let without_recipe = form.product_id.is_some() && data.recipe.is_none();
+        drop(guard);
+
+        if !same_texts(&orders.get_product_names(), &output_names) {
+            orders.set_product_names(model(output_names));
+        }
+        orders.set_product_index(product_index);
+        orders.set_quantity_unit(unit);
+        orders.set_without_recipe(without_recipe);
+        if !same_texts(&orders.get_input_names(), &input_names) {
+            orders.set_input_names(model(input_names));
+        }
+        if in_place {
+            for (row, line) in lines.into_iter().enumerate() {
+                shown.set_row_data(row, line);
+            }
+        } else {
+            orders.set_lines(model(lines));
+        }
+    }
+
+    /// The user picked what was made: the inputs of its recipe go on the form. Picking the same
+    /// product again changes nothing.
+    fn choose_order_product(&self) {
+        self.with_window(|app| {
+            let mut form = self.read_order(app);
+            let (before, old) = {
+                let inner = self.lock();
+                (inner.orders.product, inner.orders.recipe.clone())
+            };
+            if form.product_id == before {
+                return;
+            }
+            let new = self.recipe_of(form.product_id);
+            form.choose(old.as_ref(), new.as_ref());
+            let line_errors = form.scale(new.as_ref());
+            self.lock().orders.recipe = new;
+            let orders = app.global::<Orders>();
+            let mut errors = orders.get_errors();
+            errors.product = "".into();
+            errors.quantity = "".into();
+            errors.inputs = "".into();
+            orders.set_errors(errors);
+            self.show_order(app, form, Some(&line_errors));
+        });
+    }
+
+    fn order_quantity_edited(&self) {
+        self.with_window(|app| {
+            let mut form = self.read_order(app);
+            let recipe = self.lock().orders.recipe.clone();
+            let line_errors = form.scale(recipe.as_ref());
+            let orders = app.global::<Orders>();
+            let mut errors = orders.get_errors();
+            errors.quantity = "".into();
+            orders.set_errors(errors);
+            self.show_order(app, form, Some(&line_errors));
+        });
+    }
+
+    /// The user picked the input of line `row`: the line offers its units, and keeps the one
+    /// chosen before if it is among them.
+    fn choose_order_input(&self, row: i32) {
+        self.change_order_line(row, |products, input| {
+            let product = find_product(products, input.product_id);
+            let (units, index) = unit_choice(product, &input.unit);
+            input.unit = unit_at(&model(units), index);
+            input.edited = true;
+        });
+    }
+
+    fn order_line_edited(&self, row: i32) {
+        self.change_order_line(row, |_, input| input.typed());
+    }
+
+    /// Applies `change` to line `row`, which loses its errors.
+    fn change_order_line(
+        &self,
+        row: i32,
+        change: impl FnOnce(&[ProductDto], &mut ProductionInputForm),
+    ) {
+        let Some(app) = self.window.upgrade() else {
+            return;
+        };
+        let lines = app.global::<Orders>().get_lines();
+        let mut form = self.read_order(&app);
+        let Some((row, mut line)) = usize::try_from(row)
+            .ok()
+            .and_then(|row| Some((row, lines.row_data(row)?)))
+        else {
+            return;
+        };
+        {
+            let inner = self.lock();
+            form.plan(inner.orders.recipe.as_ref());
+            change(&inner.production.products, &mut form.inputs[row]);
+        }
+        line.product_error = "".into();
+        line.quantity_error = "".into();
+        line.unit_error = "".into();
+        lines.set_row_data(row, line);
+        self.show_order(&app, form, None);
+    }
+
+    fn add_order_line(&self) {
+        self.with_window(|app| {
+            let orders = app.global::<Orders>();
+            let mut lines: Vec<OrderLine> = orders.get_lines().iter().collect();
+            if lines.len() < MAX_INPUTS {
+                lines.push(OrderLine::default());
+                orders.set_lines(model(lines));
+            }
+        });
+    }
+
+    fn remove_order_line(&self, row: i32) {
+        self.with_window(|app| {
+            let orders = app.global::<Orders>();
+            let mut lines: Vec<OrderLine> = orders.get_lines().iter().collect();
+            let Some(row) = usize::try_from(row).ok().filter(|row| *row < lines.len()) else {
+                return;
+            };
+            lines.remove(row);
+            if lines.is_empty() {
+                lines.push(OrderLine::default());
+            }
+            orders.set_lines(model(lines));
+        });
+    }
+
+    fn show_order_errors(&self, app: &AppWindow, errors: &FormErrors) {
+        let orders = app.global::<Orders>();
+        orders.set_errors(order_errors(errors));
+        let lines = orders.get_lines();
+        for row in 0..lines.row_count() {
+            let Some(mut line) = lines.row_data(row) else {
+                continue;
+            };
+            let get = |field: &str| {
+                errors
+                    .get(&list_key("inputs", row, field))
+                    .unwrap_or_default()
+            };
+            line.product_error = get("product").into();
+            line.quantity_error = get("quantity").into();
+            line.unit_error = get("unit").into();
+            lines.set_row_data(row, line);
+        }
+    }
+
+    /// Abnormal waste is not part of an order (owner decision D9-A): opens the inventory
+    /// adjustments with the shrinkage kind chosen. The order on the form stays there.
+    fn record_shrinkage(&self) {
+        let Some(app) = self.window.upgrade() else {
+            return;
+        };
+        if app.get_busy() || !app.get_can_write() {
+            return;
+        }
+        let key = Screen::Adjustments.key();
+        app.set_current_screen(key.into());
+        self.navigate(key);
+        self.choose_shrinkage(&app);
+    }
+
+    /// Records the order on the form. `busy` is set before anything is sent and checked first, so
+    /// a second click sends nothing. Once recorded, the order is in the list at once and the form
+    /// is empty for the next one.
+    ///
+    /// When the server did not say whether it recorded the order, the form stays as it was, its
+    /// message says so and the list is reloaded: the user sees whether the order is there before
+    /// sending it again.
+    fn post_order(&self) {
+        let Some(app) = self.window.upgrade() else {
+            return;
+        };
+        if app.get_busy() || !app.get_can_write() {
+            return;
+        }
+        let Some((client, mode, shell)) = self.signed_in() else {
+            return;
+        };
+        let form = self.read_order(&app);
+        let products: Vec<ProductDto> = self
+            .lock()
+            .production
+            .products
+            .iter()
+            .filter_map(copy)
+            .collect();
+        let errors = form.check(&products);
+        self.show_order_errors(&app, &errors);
+        app.global::<Orders>().set_posted_quantity("".into());
+        if !errors.is_empty() {
+            return;
+        }
+        app.set_busy(true);
+        let secrets = self.secrets();
+        let used_token = client.token();
+        let this = self.clone();
+        self.bridge.spawn_ui(
+            async move {
+                match post_production(&client, &form).await {
+                    Ok(posted) => Ok(posted),
+                    Err(PostError::Invalid(errors)) => Err(Err(errors)),
+                    Err(PostError::Failed(error)) if may_be_recorded(&error) => {
+                        let mut errors = FormErrors::default();
+                        errors.add("form", "order_unconfirmed");
+                        Err(Err(errors))
+                    }
+                    Err(PostError::Failed(error)) => Err(Ok(resolve_error(
+                        &error,
+                        used_token.as_deref(),
+                        secrets.as_ref(),
+                        &mode,
+                    ))),
+                }
+            },
+            move |result: Result<PostedProduction, Result<UiError, FormErrors>>| {
+                if !this.is_current(shell) {
+                    return;
+                }
+                let Some(app) = this.window.upgrade() else {
+                    return;
+                };
+                app.set_busy(false);
+                let on_screen =
+                    Screen::from_key(&app.get_current_screen()) == Some(Screen::Production);
+                match result {
+                    Ok(posted) => {
+                        this.new_order(&app);
+                        this.show_posted(&app, posted);
+                        if on_screen {
+                            this.load_orders();
+                        }
+                    }
+                    Err(Err(errors)) => {
+                        this.show_order_errors(&app, &errors);
+                        if on_screen {
+                            // The server knows something the app does not.
+                            this.load_production();
+                            this.load_orders();
+                        } else {
+                            this.fail(left_behind(&errors));
+                        }
+                    }
+                    Err(Ok(error)) => this.fail(error),
+                }
+            },
+        );
+    }
+
+    /// Says what the order just recorded cost and puts it in the list.
+    fn show_posted(&self, app: &AppWindow, posted: PostedProduction) {
+        let Some(base) = self.base_currency() else {
+            return;
+        };
+        if let Some(made) = Made::of(&posted.operation) {
+            let quantity = with_unit(
+                made.quantity,
+                made.product_id,
+                &self.lock().production.products,
+            );
+            let each = posted.unit_cost.map(|cost| cost_text(cost, base));
+            let orders = app.global::<Orders>();
+            orders.set_posted_product(made.name.as_str().into());
+            orders.set_posted_total(cost_text(posted.total_cost, base).into());
+            orders.set_posted_unit_cost(each.unwrap_or_default().into());
+            orders.set_posted_quantity(quantity.into());
+            self.lock().orders.made.insert(posted.operation_id, made);
+        }
+        keep_posted(&mut self.lock().orders.recent, posted.operation.header);
+        self.render_order_rows(app);
+    }
+}

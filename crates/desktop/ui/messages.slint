@@ -195,6 +195,12 @@ export global Messages {
         if code == "recipe_not_saved" {
             return @tr("The recipe was not saved. Fix what is marked in red above.");
         }
+        if code == "order_not_posted" {
+            return @tr("The order was not recorded. Fix what is marked in red above.");
+        }
+        if code == "order_unconfirmed" {
+            return @tr("The server did not confirm the order, so it may or may not be recorded. Look for it in the latest orders before you record it again.");
+        }
         if code == "not_posted" {
             return @tr("The document you left was not recorded: it had errors. Open its screen again to fix them.");
         }
@@ -359,7 +365,10 @@ export global Messages {
             return @tr("This product is no longer available. Choose another one.");
         }
         if code == "inactive_product" {
-            return @tr("This product is inactive, so the recipe cannot be saved with it. You can activate it again in Products.");
+            return @tr("This product is inactive, so it cannot be used here. You can activate it again in Products.");
+        }
+        if code == "too_little" {
+            return @tr("For this quantity the recipe needs less than 0.001 of this ingredient. Write what you used, or remove the line.");
         }
         if code == "own_input" {
             return @tr("A product cannot be an ingredient of itself.");
@@ -377,7 +386,7 @@ export global Messages {
             return @tr("A product counted in pieces is made in whole pieces.");
         }
         if code == "too_many_inputs" {
-            return @tr("A recipe takes at most {} ingredients.", 100);
+            return @tr("Use at most {} ingredients.", 100);
         }
         if code == "recipe_exists" {
             return @tr("This product already has a recipe. Go back to the list to edit it.");

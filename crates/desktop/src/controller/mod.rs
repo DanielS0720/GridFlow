@@ -9,6 +9,7 @@ pub mod maintenance;
 pub mod my_account;
 pub mod operations;
 pub mod production;
+pub mod production_orders;
 pub mod reports;
 pub mod settings;
 pub mod settlements;
@@ -369,6 +370,8 @@ struct Inner {
     adjustments: assets::AdjustmentData,
     /// What the production screen loaded.
     production: production::ProductionData,
+    /// What its orders tab loaded.
+    orders: production_orders::OrderData,
     /// What the fixed assets screen loaded.
     fixed_assets: assets::AssetData,
     /// What the opening wizard loaded.
@@ -466,6 +469,7 @@ impl Controller {
                 settlements: settlements::SettlementData::default(),
                 adjustments: assets::AdjustmentData::default(),
                 production: production::ProductionData::default(),
+                orders: production_orders::OrderData::default(),
                 fixed_assets: assets::AssetData::default(),
                 opening: assets::OpeningData::default(),
                 operations: operations::OperationsData::default(),

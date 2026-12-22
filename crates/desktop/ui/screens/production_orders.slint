@@ -1,0 +1,357 @@
+import { Button, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+import { DataTable } from "../widgets/data_table.slint";
+import { DateField } from "../widgets/date_field.slint";
+import { FieldError, FormField } from "../widgets/form_field.slint";
+import { HelpButton } from "../widgets/help_button.slint";
+
+// An ingredient of the order form. Rust fills the units, the plan and the errors
+// (`Messages.field-error` codes, empty for none).
+export struct OrderLine {
+    // In `Orders.input-names`: 0 is "Choose a product".
+    product-index: int,
+    quantity: string,
+    // The units the chosen product can be written in; none before one is chosen.
+    units: [string],
+    unit-index: int,
+    // The user wrote something other than the recipe, so a new quantity leaves the line alone.
+    edited: bool,
+    // What the recipe asks for, such as "2,500 g", and how far the line is from it, such as
+    // "+100 g"; empty when the recipe does not say or there is no difference.
+    planned: string,
+    variance: string,
+    product-error: string,
+    quantity-error: string,
+    unit-error: string,
+}
+
+// The errors of the order form: `Messages.field-error` codes, empty for none. `form` and
+// `form-detail` are a `Messages.error-text` code and its fallback.
+export struct OrderErrors {
+    date: string,
+    product: string,
+    quantity: string,
+    memo: string,
+    inputs: string,
+    form: string,
+    form-detail: string,
+}
+
+// What the orders tab of the production screen shows, set from Rust
+// (`controller::production_orders`). The drop-downs are built by Rust, so an index always means
+// what Rust says it means.
+export global Orders {
+    // Which tab is on view: the recipes, or the orders, which open first.
+    in-out property <bool> showing-recipes;
+
+    in-out property <[string]> product-names;
+    in-out property <int> product-index;
+    in-out property <string> quantity;
+    // The unit of the chosen product; empty before one is chosen.
+    in-out property <string> quantity-unit;
+    in-out property <string> date;
+    in-out property <string> memo;
+    // The chosen product has no recipe: its ingredients are typed.
+    in-out property <bool> without-recipe;
+    in-out property <[string]> input-names;
+    in-out property <[OrderLine]> lines;
+    in-out property <OrderErrors> errors;
+
+    // The order just recorded: "10 pza", its product and its cost; `posted-quantity` is empty
+    // when there is none to show.
+    in-out property <string> posted-quantity;
+    in-out property <string> posted-product;
+    in-out property <string> posted-total;
+    in-out property <string> posted-unit-cost;
+
+    // The first load of the latest orders ended.
+    in-out property <bool> loaded;
+    in-out property <[[StandardListViewItem]]> rows;
+
+    // The product that was made was picked.
+    callback choose-product();
+    callback quantity-edited();
+    // The product of line `row` was picked.
+    callback choose-input(int);
+    // The quantity or the unit of line `row` changed.
+    callback line-edited(int);
+    callback add-line();
+    callback remove-line(int);
+    callback clear();
+    callback post();
+    // Opens the recipes tab on a new recipe of the chosen product.
+    callback create-recipe();
+    // Opens the inventory adjustments on the shrinkage kind.
+    callback record-shrinkage();
+}
+
+// The form of an order.
+component OrderForm inherits ScrollView {
+    in property <bool> busy;
+    in property <bool> nothing-to-make;
+
+    VerticalLayout {
+        padding-right: Theme.spacing-l;
+        spacing: Theme.spacing-s;
+        alignment: start;
+
+        if root.nothing-to-make: Text {
+            text: @tr("To record a production order, open Products in the menu and add what you make (kind “Finished good”) and the ingredients you use (kind “Raw material”, or “Finished good” if you also make them).");
+            font-weight: 700;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            spacing: Theme.spacing-m;
+            VerticalLayout {
+                horizontal-stretch: 2;
+                spacing: Theme.spacing-xs;
+                Text {
+                    text: @tr("What you made");
+                    color: Theme.text-muted;
+                }
+                ComboBox {
+                    model: Orders.product-names;
+                    current-index <=> Orders.product-index;
+                    accessible-label: @tr("What you made");
+                    selected => {
+                        Orders.choose-product();
+                    }
+                }
+                if Orders.errors.product != "": FieldError {
+                    code: Orders.errors.product;
+                }
+            }
+            FormField {
+                horizontal-stretch: 1;
+                label: Orders.quantity-unit == "" ? @tr("How much came out") : @tr("How much came out, in {}", Orders.quantity-unit);
+                text <=> Orders.quantity;
+                error: Orders.errors.quantity;
+                edited => {
+                    Orders.quantity-edited();
+                }
+            }
+            VerticalLayout {
+                alignment: start;
+                spacing: Theme.spacing-xs;
+                Text {
+                    text: @tr("Date");
+                    color: Theme.text-muted;
+                }
+                DateField {
+                    label: @tr("Date");
+                    text <=> Orders.date;
+                    error: Orders.errors.date;
+                }
+            }
+            VerticalLayout {
+                alignment: start;
+                HelpButton {
+                    topic: "production_order";
+                }
+            }
+        }
+
+        FormField {
+            label: @tr("Memo");
+            text <=> Orders.memo;
+            error: Orders.errors.memo;
+        }
+
+        HorizontalLayout {
+            spacing: Theme.spacing-s;
+            Text {
+                text: @tr("What you really used");
+                font-weight: 700;
+                color: Theme.brand-secondary;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: @tr("Did something burn, fall or go bad?");
+                color: Theme.text-muted;
+                vertical-alignment: center;
+            }
+            Button {
+                text: @tr("Record shrinkage");
+                accessible-label: self.text;
+                enabled: !root.busy;
+                clicked => {
+                    Orders.record-shrinkage();
+                }
+            }
+            HelpButton {
+                topic: "production_waste";
+            }
+        }
+
+        if Orders.without-recipe: HorizontalLayout {
+            spacing: Theme.spacing-s;
+            Text {
+                text: @tr("This product has no recipe. Write the ingredients you used, or create its recipe so they fill in by themselves.");
+                wrap: word-wrap;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: @tr("Create its recipe");
+                accessible-label: self.text;
+                enabled: !root.busy;
+                clicked => {
+                    Orders.create-recipe();
+                }
+            }
+        }
+
+        for line[row] in Orders.lines: VerticalLayout {
+            spacing: Theme.spacing-xs;
+            HorizontalLayout {
+                spacing: Theme.spacing-s;
+                ComboBox {
+                    horizontal-stretch: 3;
+                    model: Orders.input-names;
+                    current-index <=> line.product-index;
+                    accessible-label: @tr("Ingredient, line {}", row + 1);
+                    selected => {
+                        Orders.choose-input(row);
+                    }
+                }
+                LineEdit {
+                    horizontal-stretch: 1;
+                    text <=> line.quantity;
+                    placeholder-text: @tr("Quantity");
+                    accessible-label: @tr("Quantity, line {}", row + 1);
+                    edited => {
+                        Orders.line-edited(row);
+                    }
+                }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: line.units;
+                    current-index <=> line.unit-index;
+                    enabled: line.units.length > 1;
+                    accessible-label: @tr("Unit, line {}", row + 1);
+                    selected => {
+                        Orders.line-edited(row);
+                    }
+                }
+                Text {
+                    width: 210px;
+                    text: line.planned == "" ? "" : line.variance == "" ? @tr("Recipe: {}", line.planned) : @tr("Recipe: {} ({})", line.planned, line.variance);
+                    color: line.variance == "" ? Theme.text-muted : Theme.text;
+                    font-weight: line.variance == "" ? 400 : 700;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Button {
+                    text: @tr("Remove");
+                    accessible-label: @tr("Remove line {}", row + 1);
+                    enabled: !root.busy;
+                    clicked => {
+                        Orders.remove-line(row);
+                    }
+                }
+            }
+            if line.product-error != "": FieldError {
+                code: line.product-error;
+            }
+            if line.quantity-error != "": FieldError {
+                code: line.quantity-error;
+            }
+            if line.unit-error != "": FieldError {
+                code: line.unit-error;
+            }
+        }
+        if Orders.errors.inputs != "": FieldError {
+            code: Orders.errors.inputs;
+        }
+    }
+}
+
+// The orders tab: the form with its actions always in view, and the latest orders. A viewer only
+// sees the orders.
+export component OrderPane inherits VerticalLayout {
+    in property <bool> busy;
+    in property <bool> can-write;
+    // There is no product to make, or nothing to make it of.
+    in property <bool> nothing-to-make;
+
+    spacing: Theme.spacing-m;
+
+    if root.can-write: OrderForm {
+        vertical-stretch: 1;
+        busy: root.busy;
+        nothing-to-make: root.nothing-to-make;
+    }
+
+    // The actions stay in view below the form, however many ingredients it has.
+    if root.can-write: VerticalLayout {
+        padding-right: Theme.spacing-l;
+        spacing: Theme.spacing-s;
+        if Orders.posted-quantity != "": Text {
+            text: @tr("Recorded: {} of {} cost {}, {} each.", Orders.posted-quantity, Orders.posted-product, Orders.posted-total, Orders.posted-unit-cost);
+            wrap: word-wrap;
+        }
+        if Orders.errors.form != "": Text {
+            text: Messages.error-text(Orders.errors.form, Orders.errors.form-detail);
+            color: Theme.cost-or-loss;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: Theme.spacing-s;
+            Button {
+                text: @tr("Add ingredient");
+                accessible-label: self.text;
+                enabled: !root.busy;
+                clicked => {
+                    Orders.add-line();
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: @tr("Clear");
+                accessible-label: self.text;
+                enabled: !root.busy;
+                clicked => {
+                    Orders.clear();
+                }
+            }
+            Button {
+                text: @tr("Record order");
+                accessible-label: self.text;
+                primary: true;
+                enabled: !root.busy;
+                clicked => {
+                    Orders.post();
+                }
+            }
+        }
+    }
+
+    if !root.can-write: HorizontalLayout {
+        alignment: end;
+        HelpButton {
+            topic: "production_order";
+        }
+    }
+
+    DataTable {
+        min-height: 96px;
+        preferred-height: 160px;
+        vertical-stretch: root.can-write ? 0 : 1;
+        label: @tr("Latest orders");
+        empty-text: Orders.loaded ? @tr("No production orders yet.") : "";
+        columns: [
+            { title: @tr("Date") },
+            { title: @tr("Product") },
+            { title: @tr("Quantity") },
+            { title: @tr("Total cost") },
+            { title: @tr("Cost per unit") },
+            { title: @tr("Status") },
+        ];
+        rows: Orders.rows;
+    }
+}

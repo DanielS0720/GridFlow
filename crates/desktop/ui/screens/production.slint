@@ -2,7 +2,9 @@ import { Button, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Messages } from "../messages.slint";
 import { DataTable } from "../widgets/data_table.slint";
+import { FieldError, FormField } from "../widgets/form_field.slint";
 import { HelpButton } from "../widgets/help_button.slint";
+import { OrderPane, Orders } from "production_orders.slint";
 
 // An ingredient of the recipe form. Rust fills the units and the errors (`Messages.field-error`
 // codes, empty for none).
@@ -29,7 +31,7 @@ export struct RecipeErrors {
     form-detail: string,
 }
 
-// What the recipes of the production screen show, set from Rust (`controller::production`). The
+// What the recipes tab of the production screen shows, set from Rust (`controller::production`). The
 // drop-downs are built by Rust, so an index always means what Rust says it means.
 export global Recipes {
     // The first load ended: what is missing is known.
@@ -76,36 +78,6 @@ export global Recipes {
     callback save();
     // The deletion of the highlighted recipe was confirmed.
     callback delete();
-}
-
-component FieldError inherits Text {
-    in property <string> code;
-    text: Messages.field-error(root.code);
-    color: Theme.cost-or-loss;
-    font-size: Theme.font-size-small;
-    wrap: word-wrap;
-}
-
-component FormField inherits VerticalLayout {
-    in property <string> label;
-    in property <string> error;
-    in property <bool> enabled: true;
-    in-out property <string> text;
-
-    spacing: Theme.spacing-xs;
-
-    Text {
-        text: root.label;
-        color: Theme.text-muted;
-    }
-    LineEdit {
-        text <=> root.text;
-        enabled: root.enabled;
-        accessible-label: root.label;
-    }
-    if root.error != "": FieldError {
-        code: root.error;
-    }
 }
 
 // The recipes, with what can be done with the highlighted one.
@@ -395,17 +367,53 @@ component RecipeEditor inherits VerticalLayout {
     }
 }
 
-// The production screen: the recipes, or the form of one in their place.
+component TabButton inherits Button {
+    in property <bool> current;
+
+    accessible-label: self.text;
+    primary: root.current;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.current;
+}
+
+// The production screen: the orders, or the recipes (their list, or the form of one).
 export component ProductionScreen inherits VerticalLayout {
     in property <bool> busy;
     in property <bool> can-write;
 
-    if !Recipes.form-open: RecipeList {
+    spacing: Theme.spacing-m;
+
+    HorizontalLayout {
+        alignment: start;
+        spacing: Theme.spacing-s;
+        TabButton {
+            text: @tr("Orders");
+            current: !Orders.showing-recipes;
+            clicked => {
+                Orders.showing-recipes = false;
+            }
+        }
+        TabButton {
+            text: @tr("Recipes");
+            current: Orders.showing-recipes;
+            clicked => {
+                Orders.showing-recipes = true;
+            }
+        }
+    }
+
+    if !Orders.showing-recipes: OrderPane {
+        vertical-stretch: 1;
+        busy: root.busy;
+        can-write: root.can-write;
+        nothing-to-make: Recipes.loaded && Recipes.missing != "";
+    }
+    if Orders.showing-recipes && !Recipes.form-open: RecipeList {
         vertical-stretch: 1;
         busy: root.busy;
         can-write: root.can-write;
     }
-    if Recipes.form-open: RecipeEditor {
+    if Orders.showing-recipes && Recipes.form-open: RecipeEditor {
         vertical-stretch: 1;
         busy: root.busy;
         can-write: root.can-write;

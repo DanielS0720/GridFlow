@@ -1,6 +1,7 @@
-//! The production screen. Its recipes: what each finished good is made of and how much that
-//! yields (spec §7.6). The form checks what the API would refuse before anything is sent, so the
-//! message lands on the ingredient it is about.
+//! The production screen: the products and recipes both of its tabs use, and the recipes tab,
+//! which says what each finished good is made of and how much that yields (spec §7.6). The orders
+//! tab is in `controller::production_orders`. The form checks what the API would refuse before
+//! anything is sent, so the message lands on the ingredient it is about.
 
 use std::collections::HashSet;
 
@@ -10,20 +11,20 @@ use gridflow_api::routes::recipes::{
     PutRecipeRequest, RecipeDto, RecipeLineRequest, RecipesResponse,
 };
 use gridflow_client::{ApiClient, ClientError};
-use gridflow_core::{CoreError, Unit, convert_quantity, normalize_unit};
+use gridflow_core::{CoreError, Quantity, Unit, convert_quantity, normalize_unit};
 use gridflow_store::ProductKind;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, StandardListViewItem};
 use uuid::Uuid;
 
 use super::catalogs::{copy, format_quantity};
 use super::documents::{
-    PostError, id_at, index_of, left_behind, line_key, model, on_form_line, parse_quantity,
-    single_line_field,
+    PostError, id_at, index_of, left_behind, line_key, list_key, model, on_form_line,
+    parse_quantity, single_line_field,
 };
 use super::my_account::local_time;
 use super::startup::FormErrors;
 use super::{Controller, Screen, UiError, resolve_error};
-use crate::{AppWindow, Messages, RecipeErrors, RecipeLine, Recipes};
+use crate::{AppWindow, Messages, Orders, RecipeErrors, RecipeLine, Recipes};
 
 /// An ingredient of the recipe form, as typed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -132,7 +133,7 @@ impl RecipeForm {
 }
 
 /// The active product `id` names in `products`, or its error under `key`.
-fn active_product<'a>(
+pub(super) fn active_product<'a>(
     errors: &mut FormErrors,
     key: String,
     id: Option<Uuid>,
@@ -178,24 +179,36 @@ fn line_request(
         .map_err(|code| errors.add(line_key(index, "quantity"), code))
         .ok()?;
     let product = product?;
-    let unit = match line.unit.trim() {
-        "" => product.unit.as_str(),
-        unit => unit,
-    };
-    if let Err(error) = convert_quantity(quantity, unit, &product.unit) {
-        let (field, code) = match error {
-            CoreError::InexactConversion => ("unit", "inexact_unit"),
-            CoreError::Overflow => ("quantity", "too_large"),
-            _ => ("unit", "incompatible_unit"),
-        };
-        errors.add(line_key(index, field), code);
-        return None;
-    }
+    let unit = check_unit(errors, "lines", index, quantity, &line.unit, product)?;
     Some(RecipeLineRequest {
         product_id: product.id,
         quantity,
         unit: Some(unit.to_owned()),
     })
+}
+
+/// The unit `quantity` of `product` is written in (`unit`, or the product's own when blank), if
+/// it converts exactly into the product's own; otherwise its error, on line `index` of `list`.
+pub(super) fn check_unit<'a>(
+    errors: &mut FormErrors,
+    list: &str,
+    index: usize,
+    quantity: Quantity,
+    unit: &'a str,
+    product: &'a ProductDto,
+) -> Option<&'a str> {
+    let unit = match unit.trim() {
+        "" => product.unit.as_str(),
+        unit => unit,
+    };
+    let (field, code) = match convert_quantity(quantity, unit, &product.unit) {
+        Ok(_) => return Some(unit),
+        Err(CoreError::InexactConversion) => ("unit", "inexact_unit"),
+        Err(CoreError::Overflow) => ("quantity", "too_large"),
+        Err(_) => ("unit", "incompatible_unit"),
+    };
+    errors.add(list_key(list, index, field), code);
+    None
 }
 
 /// A finished good that can be made: serial-tracked ones cannot (owner decision D10-A).
@@ -361,13 +374,13 @@ pub async fn remove_recipe(client: &ApiClient, product_id: Uuid) -> Result<(), C
     client.delete_recipe(product_id).await
 }
 
-/// What the production screen loaded, and how its drop-downs map to ids.
+/// What the production screen loaded, and how the drop-downs of its recipes map to ids.
 #[derive(Debug, Default)]
 pub(super) struct ProductionData {
     /// The screen was opened in this session.
     shown: bool,
-    products: Vec<ProductDto>,
-    recipes: Vec<RecipeDto>,
+    pub(super) products: Vec<ProductDto>,
+    pub(super) recipes: Vec<RecipeDto>,
     /// The products behind the rows of the list, in order, and the highlighted one.
     recipe_ids: Vec<Uuid>,
     selected: Option<Uuid>,
@@ -397,7 +410,7 @@ fn recipe_errors(errors: &FormErrors) -> RecipeErrors {
 }
 
 /// The name of `product` in a drop-down, marked when it is inactive.
-fn choice_name(product: &ProductDto, messages: &Messages<'_>) -> SharedString {
+pub(super) fn choice_name(product: &ProductDto, messages: &Messages<'_>) -> SharedString {
     if product.active {
         product.name.as_str().into()
     } else {
@@ -407,7 +420,7 @@ fn choice_name(product: &ProductDto, messages: &Messages<'_>) -> SharedString {
 
 /// The units offered for `product` (none without one) and the index of `unit` among them, or of
 /// the product's own unit when `unit` is not one of them.
-fn unit_choice(product: Option<&ProductDto>, unit: &str) -> (Vec<SharedString>, i32) {
+pub(super) fn unit_choice(product: Option<&ProductDto>, unit: &str) -> (Vec<SharedString>, i32) {
     let Some(product) = product else {
         return (Vec::new(), 0);
     };
@@ -423,11 +436,11 @@ fn unit_choice(product: Option<&ProductDto>, unit: &str) -> (Vec<SharedString>, 
     (options.into_iter().map(SharedString::from).collect(), index)
 }
 
-/// The unit chosen on `line`; empty before a product is.
-fn unit_of(line: &RecipeLine) -> String {
-    usize::try_from(line.unit_index)
+/// The unit at `index` of the ones a line offers; empty before it has a product.
+pub(super) fn unit_at(units: &ModelRc<SharedString>, index: i32) -> String {
+    usize::try_from(index)
         .ok()
-        .and_then(|index| line.units.row_data(index))
+        .and_then(|index| units.row_data(index))
         .unwrap_or_default()
         .into()
 }
@@ -467,19 +480,24 @@ impl Controller {
         recipes.on_save(move || this.save_recipe_form());
         let this = self.clone();
         recipes.on_delete(move || this.delete_selected_recipe());
+        self.wire_orders(app);
     }
 
-    /// The shell opened the screen `key`: the production screen loads its products and recipes.
-    /// Coming back keeps the recipe being typed.
+    /// The shell opened the screen `key`: the production screen loads its products, its recipes
+    /// and the latest orders. Coming back keeps the order and the recipe being typed.
     pub(super) fn open_production(&self, key: &str) {
         if Screen::from_key(key) != Some(Screen::Production) {
             return;
         }
-        self.lock().production.shown = true;
+        let first = !std::mem::replace(&mut self.lock().production.shown, true);
+        if first {
+            self.with_window(|app| self.new_order(app));
+        }
         self.load_production();
+        self.load_orders();
     }
 
-    fn load_production(&self) {
+    pub(super) fn load_production(&self) {
         let Some((client, mode, shell)) = self.signed_in() else {
             return;
         };
@@ -522,6 +540,7 @@ impl Controller {
     /// Another screen opened: loads still running are dropped.
     pub(super) fn leave_production(&self) {
         self.lock().production.generation += 1;
+        self.leave_orders();
         self.with_window(|app| app.global::<Recipes>().set_confirming_delete(false));
     }
 
@@ -547,9 +566,10 @@ impl Controller {
         recipes.set_input_names(ModelRc::default());
         recipes.set_errors(RecipeErrors::default());
         clear_selection(&recipes);
+        self.reset_orders(app);
     }
 
-    /// Puts the loaded recipes on screen, with none highlighted, and the drop-downs of the form
+    /// Puts the loaded recipes on screen, with none highlighted, and the drop-downs of both forms
     /// in the current language, keeping what they point at by id.
     pub(super) fn render_production(&self, app: &AppWindow) {
         let recipes = app.global::<Recipes>();
@@ -583,6 +603,7 @@ impl Controller {
         if let Some(form) = form {
             self.show_recipe_choices(app, &form);
         }
+        self.render_orders(app);
     }
 
     /// Fills the drop-downs of the form with what `form` can choose and points them at what it
@@ -683,7 +704,7 @@ impl Controller {
                 .iter()
                 .map(|line| RecipeLineForm {
                     product_id: id_at(&data.input_ids, line.product_index, 1),
-                    unit: unit_of(&line),
+                    unit: unit_at(&line.units, line.unit_index),
                     quantity: line.quantity.into(),
                 })
                 .collect(),
@@ -706,6 +727,27 @@ impl Controller {
             return;
         }
         let form = RecipeForm {
+            lines: vec![RecipeLineForm::default()],
+            ..RecipeForm::default()
+        };
+        self.put_recipe(&app, &form, false);
+    }
+
+    /// Opens the recipes tab on a new recipe of `product_id`, or on the recipe already being
+    /// typed there, which is not lost.
+    pub(super) fn start_recipe_for(&self, product_id: Option<Uuid>) {
+        let Some(app) = self.window.upgrade() else {
+            return;
+        };
+        if app.get_busy() || !app.get_can_write() {
+            return;
+        }
+        app.global::<Orders>().set_showing_recipes(true);
+        if app.global::<Recipes>().get_form_open() {
+            return;
+        }
+        let form = RecipeForm {
+            product_id,
             lines: vec![RecipeLineForm::default()],
             ..RecipeForm::default()
         };
@@ -780,7 +822,7 @@ impl Controller {
             let data = &inner.production;
             let id = id_at(&data.input_ids, line.product_index, 1);
             let product = data.products.iter().find(|product| Some(product.id) == id);
-            let (units, index) = unit_choice(product, &unit_of(line));
+            let (units, index) = unit_choice(product, &unit_at(&line.units, line.unit_index));
             line.units = model(units);
             line.unit_index = index;
         });

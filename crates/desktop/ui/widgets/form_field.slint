@@ -1,0 +1,40 @@
+import { LineEdit } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+
+// The error of a field, by its `Messages.field-error` code.
+export component FieldError inherits Text {
+    in property <string> code;
+    text: Messages.field-error(root.code);
+    color: Theme.cost-or-loss;
+    font-size: Theme.font-size-small;
+    wrap: word-wrap;
+}
+
+// A text field with its label above and its error (empty for none) below.
+export component FormField inherits VerticalLayout {
+    in property <string> label;
+    in property <string> error;
+    in property <bool> enabled: true;
+    in-out property <string> text;
+
+    callback edited();
+
+    spacing: Theme.spacing-xs;
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+    }
+    LineEdit {
+        text <=> root.text;
+        enabled: root.enabled;
+        accessible-label: root.label;
+        edited => {
+            root.edited();
+        }
+    }
+    if root.error != "": FieldError {
+        code: root.error;
+    }
+}

@@ -1,14 +1,24 @@
+use std::collections::HashMap;
+
+use gridflow_api::ops::cancel::CancelRequest;
 use gridflow_api::routes::products::ProductDto;
-use gridflow_api::routes::recipes::RecipeDto;
+use gridflow_api::routes::recipes::{RecipeDto, RecipeLineDto};
 use gridflow_api::routes::users::CreateUserRequest;
-use gridflow_client::{ApiClient, parse_server_url};
-use gridflow_core::Quantity;
+use gridflow_client::{ApiClient, ClientError, parse_server_url};
+use gridflow_core::{Currency, Quantity, convert_quantity};
 use gridflow_desktop::controller::catalogs::{ProductForm, create_product, update_product};
-use gridflow_desktop::controller::documents::PostError;
+use gridflow_desktop::controller::documents::{
+    DocumentForm, DocumentKind, LineForm, PaymentForm, PostError, RECENT_LIMIT, TaxChoice,
+    post_document,
+};
 use gridflow_desktop::controller::my_account::local_time;
 use gridflow_desktop::controller::production::{
     RecipeForm, RecipeLineForm, create_recipe, keep_saved, missing_products, recipe_inputs,
     recipe_outputs, recipe_rows, remove_recipe, save_recipe, unit_options,
+};
+use gridflow_desktop::controller::production_orders::{
+    ProductionForm, ProductionInputForm, keep_posted, latest_orders, made_by, may_be_recorded,
+    order_rows, post_production, unit_cost,
 };
 use gridflow_desktop::controller::startup::{Backend, FormErrors, SetupForm, connect, setup};
 use gridflow_desktop::controller::{Screen, can_write, screens_for};
@@ -401,5 +411,443 @@ async fn viewer_sees_recipes_read_only() {
     }
     let error = remove_recipe(&viewer, products[CAKE].id).await.unwrap_err();
     assert_eq!(error.code(), "forbidden");
+    books.close().await;
+}
+
+fn cake_recipe(products: &[ProductDto]) -> RecipeDto {
+    let lines = [
+        (FLOUR, "500", "g"),
+        (SUGAR, "400", "g"),
+        (EGG, "6", "pza"),
+        (BUTTER, "0.25", "kg"),
+        (MILK, "250", "mL"),
+    ];
+    recipe_of(products, "2", &lines)
+}
+
+fn recipe_of(products: &[ProductDto], yields: &str, lines: &[(usize, &str, &str)]) -> RecipeDto {
+    RecipeDto {
+        product_id: products[CAKE].id,
+        name: products[CAKE].name.clone(),
+        unit: products[CAKE].unit.clone(),
+        yield_quantity: Quantity::parse(yields).unwrap(),
+        notes: String::new(),
+        lines: (0..)
+            .zip(lines)
+            .map(|(line_no, (index, quantity, unit))| {
+                let quantity = Quantity::parse(quantity).unwrap();
+                let product = &products[*index];
+                RecipeLineDto {
+                    line_no,
+                    product_id: product.id,
+                    name: product.name.clone(),
+                    quantity,
+                    unit: (*unit).into(),
+                    stock_quantity: convert_quantity(quantity, unit, &product.unit).unwrap(),
+                    stock_unit: product.unit.clone(),
+                }
+            })
+            .collect(),
+        updated_at: chrono::DateTime::UNIX_EPOCH,
+        updated_by: Uuid::nil(),
+    }
+}
+
+fn amounts(form: &ProductionForm) -> Vec<(&str, &str)> {
+    form.inputs
+        .iter()
+        .map(|input| (input.quantity.as_str(), input.unit.as_str()))
+        .collect()
+}
+
+fn typed(product: &ProductDto, quantity: &str, unit: &str) -> ProductionInputForm {
+    ProductionInputForm {
+        product_id: Some(product.id),
+        quantity: quantity.into(),
+        unit: unit.into(),
+        edited: true,
+        ..ProductionInputForm::default()
+    }
+}
+
+async fn stocked(client: &ApiClient, products: &[ProductDto]) {
+    let goods = [
+        (FLOUR, "25", "18.00"),
+        (SUGAR, "10", "26.00"),
+        (EGG, "180", "3.00"),
+        (BUTTER, "2000", "0.22"),
+        (MILK, "12", "28.00"),
+    ];
+    let purchase = DocumentForm {
+        kind: DocumentKind::Purchase,
+        date: "2026-01-04".into(),
+        contact_id: None,
+        currency: "MXN".into(),
+        rate: String::new(),
+        memo: String::new(),
+        payment: PaymentForm::Credit {
+            due_date: String::new(),
+        },
+        lines: goods
+            .iter()
+            .map(|(index, quantity, price)| LineForm {
+                product_id: Some(products[*index].id),
+                quantity: (*quantity).into(),
+                unit_price: (*price).into(),
+                tax: TaxChoice::Exempt,
+                serials: Vec::new(),
+            })
+            .collect(),
+    };
+    let base = Currency::parse("MXN").unwrap();
+    post_document(client, &purchase, base, products, &[])
+        .await
+        .unwrap();
+}
+
+async fn refused_order(client: &ApiClient, form: &ProductionForm) -> FormErrors {
+    match post_production(client, form).await {
+        Err(PostError::Invalid(errors)) => errors,
+        other => panic!("expected form errors, got {other:?}"),
+    }
+}
+
+#[test]
+fn order_prefills_from_recipe() {
+    let products = pantry();
+    let recipe = cake_recipe(&products);
+    let form = ProductionForm::from_recipe(&recipe, "10", "2026-01-05").unwrap();
+    assert_eq!(form.product_id, Some(products[CAKE].id));
+    assert_eq!(
+        (form.date.as_str(), form.quantity.as_str()),
+        ("2026-01-05", "10")
+    );
+    assert_eq!(
+        amounts(&form),
+        [
+            ("2500", "g"),
+            ("2000", "g"),
+            ("30", "pza"),
+            ("1.25", "kg"),
+            ("1250", "mL")
+        ]
+    );
+    let planned: Vec<(String, &str)> = form
+        .inputs
+        .iter()
+        .map(|input| {
+            (
+                input.planned.unwrap().to_string(),
+                input.planned_unit.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(planned[0], ("2500".to_owned(), "g"));
+    assert_eq!(planned[3], ("1.25".to_owned(), "kg"));
+    assert_eq!(form.variance(), vec![None; 5]);
+    assert!(form.check_products(&products).is_empty());
+
+    let pinch = recipe_of(
+        &products,
+        "100",
+        &[(BUTTER, "0.25", "kg"), (FLOUR, "1", "g")],
+    );
+    let form = ProductionForm::from_recipe(&pinch, "1000", "2026-01-05").unwrap();
+    assert_eq!(amounts(&form), [("2.5", "kg"), ("10", "g")]);
+    let form = ProductionForm::from_recipe(&pinch, "101", "2026-01-05").unwrap();
+    assert_eq!(amounts(&form), [("252.5", "g"), ("1", "g")]);
+    let errors = ProductionForm::from_recipe(&pinch, "1", "2026-01-05").unwrap_err();
+    assert_eq!(found(&errors), [("inputs[1].quantity", "too_little")]);
+    let errors = ProductionForm::from_recipe(&recipe, "2.5", "2026-01-05").unwrap_err();
+    assert_eq!(found(&errors), [("quantity", "whole_pieces")]);
+    let errors = ProductionForm::from_recipe(&recipe, "", "2026-01-05").unwrap_err();
+    assert_eq!(found(&errors), [("quantity", "required")]);
+}
+
+#[test]
+fn edited_input_shows_variance() {
+    let products = pantry();
+    let recipe = cake_recipe(&products);
+    let mut form = ProductionForm::from_recipe(&recipe, "10", "2026-01-05").unwrap();
+    let mut variance = |quantity: &str, unit: &str| {
+        form.inputs[0].quantity = quantity.into();
+        form.inputs[0].unit = unit.into();
+        form.inputs[0].typed();
+        (form.variance()[0].clone(), form.inputs[0].edited)
+    };
+    assert_eq!(variance("2600", "g"), (Some("+100 g".into()), true));
+    assert_eq!(variance("1400", "g"), (Some("-1,100 g".into()), true));
+    assert_eq!(variance("2.6", "kg"), (Some("+0.1 kg".into()), true));
+    assert_eq!(variance("2.5", "kg"), (None, false));
+    assert_eq!(variance("", "kg"), (None, true));
+
+    let pinch = recipe_of(&products, "2", &[(BUTTER, "0.5", "g")]);
+    let mut form = ProductionForm::from_recipe(&pinch, "2", "2026-01-05").unwrap();
+    form.inputs[0].quantity = "0.001".into();
+    form.inputs[0].unit = "kg".into();
+    assert_eq!(form.variance(), [Some("+0.5 g".into())]);
+}
+
+#[test]
+fn new_quantity_keeps_what_the_user_typed() {
+    let products = pantry();
+    let recipe = cake_recipe(&products);
+    let mut form = ProductionForm::from_recipe(&recipe, "10", "2026-01-05").unwrap();
+    form.inputs[0].quantity = "2600".into();
+    form.inputs[0].typed();
+    form.inputs.remove(4);
+    form.inputs.push(typed(&products[CAKE], "1", "pza"));
+
+    form.quantity = "4".into();
+    assert!(form.scale(Some(&recipe)).is_empty());
+    assert_eq!(
+        amounts(&form),
+        [
+            ("2600", "g"),
+            ("800", "g"),
+            ("12", "pza"),
+            ("0.5", "kg"),
+            ("1", "pza")
+        ]
+    );
+    assert_eq!(form.inputs[0].planned.unwrap().to_string(), "1000");
+    assert_eq!(form.variance()[0].as_deref(), Some("+1,600 g"));
+    assert_eq!(form.inputs[4].planned, None);
+
+    form.quantity = String::new();
+    assert!(form.scale(Some(&recipe)).is_empty());
+    assert_eq!(amounts(&form)[..2], [("2600", "g"), ("", "g")]);
+    assert_eq!(form.variance(), vec![None; 5]);
+}
+
+#[test]
+fn form_follows_a_changed_recipe() {
+    let products = pantry();
+    let old = recipe_of(
+        &products,
+        "2",
+        &[(FLOUR, "500", "g"), (SUGAR, "400", "g"), (EGG, "6", "pza")],
+    );
+    let new = recipe_of(
+        &products,
+        "2",
+        &[(FLOUR, "600", "g"), (EGG, "6", "pza"), (MILK, "250", "mL")],
+    );
+    let mut form = ProductionForm::from_recipe(&old, "2", "2026-01-05").unwrap();
+    form.inputs.remove(2);
+    form.inputs.push(ProductionInputForm::default());
+    form.follow(Some(&old), Some(&new));
+    form.scale(Some(&new));
+    assert_eq!(amounts(&form), [("600", "g"), ("250", "mL")]);
+
+    form.inputs[0].quantity = "700".into();
+    form.inputs[0].typed();
+    form.inputs.push(typed(&products[SUGAR], "1", "kg"));
+    form.choose(Some(&new), None);
+    assert_eq!(amounts(&form), [("1", "kg")]);
+    form.choose(None, Some(&old));
+    form.scale(Some(&old));
+    assert_eq!(amounts(&form), [("500", "g"), ("400", "g"), ("6", "pza")]);
+}
+
+#[test]
+fn order_rules_flagged_before_posting() {
+    let mut products = pantry();
+    products[BUTTER].active = false;
+    let form = ProductionForm {
+        date: "5 de enero".into(),
+        product_id: Some(products[CAKE].id),
+        quantity: "2.5".into(),
+        memo: "a\nb".into(),
+        inputs: vec![
+            ProductionInputForm::default(),
+            typed(&products[CAKE], "1", "pza"),
+            typed(&products[FLOUR], "2.5", "g"),
+            typed(&products[FLOUR], "1", "kg"),
+            typed(&products[EGG], "", "pza"),
+            typed(&products[BUTTER], "1", "g"),
+        ],
+    };
+    assert_eq!(
+        found(&form.check(&products)),
+        [
+            ("date", "invalid_date"),
+            ("inputs[1].product", "own_input"),
+            ("inputs[2].unit", "inexact_unit"),
+            ("inputs[3].product", "repeated_input"),
+            ("inputs[4].quantity", "required"),
+            ("inputs[5].product", "inactive_product"),
+            ("memo", "invalid_characters"),
+            ("quantity", "whole_pieces"),
+        ]
+    );
+    let empty = ProductionForm::default().check(&products);
+    assert_eq!(
+        found(&empty),
+        [
+            ("date", "required"),
+            ("inputs", "nothing_entered"),
+            ("product", "required"),
+            ("quantity", "required"),
+        ]
+    );
+}
+
+#[test]
+fn unit_cost_rounds_half_away_from_zero() {
+    let cost = |total, quantity: &str| unit_cost(total, Quantity::parse(quantity).unwrap());
+    assert_eq!(cost(49_700, "10"), Some(4_970));
+    assert_eq!(cost(5, "2"), Some(3));
+    assert_eq!(cost(100, "3"), Some(33));
+    assert_eq!(cost(100, "0.5"), Some(200));
+    assert_eq!(cost(100, "0"), None);
+    assert_eq!(cost(i64::MAX, "0.001"), None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn posted_order_shows_unit_cost() {
+    let books = books().await;
+    let client = &books.client;
+    let products = products(client).await;
+    stocked(client, &products).await;
+    let recipe = save_recipe(client, &vanilla(&products), &products)
+        .await
+        .unwrap();
+    let mut form = ProductionForm::from_recipe(&recipe, "10", "2026-01-05").unwrap();
+    form.memo = " Pedido de Ana ".into();
+    let first = post_production(client, &form).await.unwrap();
+    assert_eq!((first.total_cost, first.unit_cost), (49_700, Some(4_970)));
+    assert_eq!(first.operation.header.memo, "Pedido de Ana");
+
+    let butter_and_flour = ProductionForm {
+        date: "2026-01-06".into(),
+        quantity: "4".into(),
+        inputs: vec![
+            ProductionInputForm::default(),
+            typed(&products[BUTTER], "0.1", "kg"),
+            typed(&products[FLOUR], "1", ""),
+        ],
+        ..form.clone()
+    };
+    let second = post_production(client, &butter_and_flour).await.unwrap();
+    assert_eq!((second.total_cost, second.unit_cost), (4_000, Some(1_000)));
+    let cancel = CancelRequest {
+        date: butter_and_flour.date.parse().unwrap(),
+        memo: None,
+    };
+    client
+        .cancel_operation(second.operation_id, &cancel)
+        .await
+        .unwrap();
+
+    let recent = latest_orders(client).await.unwrap();
+    let ids: Vec<Uuid> = recent.iter().map(|order| order.id).collect();
+    assert_eq!(ids, [second.operation_id, first.operation_id]);
+    let mxn = Currency::parse("MXN").unwrap();
+    let pending = order_rows(&recent, &HashMap::new(), &products, mxn);
+    assert_eq!(
+        (pending[1].date.as_str(), pending[1].product.as_str()),
+        ("2026-01-05", "")
+    );
+    let made: HashMap<_, _> = made_by(client, ids).await.unwrap().into_iter().collect();
+    let rows = order_rows(&recent, &made, &products, mxn);
+    assert_eq!(
+        (rows[0].status_key, rows[1].status_key),
+        ("cancelled", "active")
+    );
+    assert_eq!(rows[1].product, "Pastel de vainilla");
+    assert_eq!(rows[1].quantity, "10 pza");
+    assert_eq!(rows[1].total_cost, "$497.00");
+    assert_eq!(rows[1].unit_cost, "$49.70");
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn short_flour_lands_on_its_line() {
+    let books = books().await;
+    let client = &books.client;
+    let products = products(client).await;
+    stocked(client, &products).await;
+    let mut form = ProductionForm {
+        date: "2026-01-05".into(),
+        product_id: Some(products[CAKE].id),
+        quantity: "10".into(),
+        memo: String::new(),
+        inputs: vec![
+            typed(&products[EGG], "30", "pza"),
+            ProductionInputForm::default(),
+            typed(&products[FLOUR], "26", "kg"),
+        ],
+    };
+    let errors = refused_order(client, &form).await;
+    assert_eq!(errors.get("inputs[2].quantity"), Some("insufficient_stock"));
+    assert_eq!(errors.get("form"), Some("insufficient_stock"));
+
+    let butter = ProductForm {
+        active: false,
+        ..ProductForm::from_dto(&products[BUTTER])
+    };
+    update_product(client, &products[BUTTER], &butter)
+        .await
+        .unwrap();
+    form.inputs[2] = typed(&products[BUTTER], "1", "g");
+    let errors = refused_order(client, &form).await;
+    assert_eq!(errors.get("inputs[2].product"), Some("line_refused"));
+    assert_eq!(errors.get("form"), Some("validation_error"));
+    assert!(latest_orders(client).await.unwrap().is_empty());
+    books.close().await;
+}
+
+#[tokio::test]
+async fn unanswered_order_may_be_recorded() {
+    let products = pantry();
+    let form = ProductionForm::from_recipe(&cake_recipe(&products), "10", "2026-01-05").unwrap();
+    match post_production(&unreachable(), &form).await {
+        Err(PostError::Failed(error)) => assert!(may_be_recorded(&error), "{error:?}"),
+        other => panic!("expected a failure, got {other:?}"),
+    }
+    let api = |status| ClientError::Api {
+        status,
+        code: "code".into(),
+        message: "message".into(),
+        details: None,
+    };
+    assert!(may_be_recorded(&ClientError::Timeout));
+    assert!(may_be_recorded(&ClientError::Decode(String::new())));
+    assert!(may_be_recorded(&api(500)));
+    assert!(!may_be_recorded(&api(403)));
+    assert!(!may_be_recorded(&ClientError::Unauthenticated));
+    assert!(!may_be_recorded(&ClientError::Busy { retry_after: None }));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn posted_order_takes_its_place_in_the_list() {
+    let books = books().await;
+    let client = &books.client;
+    let products = products(client).await;
+    stocked(client, &products).await;
+    let mut form = ProductionForm {
+        date: "2026-01-06".into(),
+        product_id: Some(products[CAKE].id),
+        quantity: "1".into(),
+        memo: String::new(),
+        inputs: vec![typed(&products[EGG], "3", "pza")],
+    };
+    let first = post_production(client, &form).await.unwrap();
+    form.date = "2026-01-05".into();
+    let earlier = post_production(client, &form).await.unwrap();
+    let mut recent = Vec::new();
+    for order in [&earlier, &first, &first] {
+        keep_posted(&mut recent, order.operation.header.clone());
+    }
+    assert_eq!(recent, latest_orders(client).await.unwrap());
+
+    for _ in 0..=RECENT_LIMIT {
+        let mut order = first.operation.header.clone();
+        order.id = Uuid::now_v7();
+        keep_posted(&mut recent, order);
+    }
+    assert_eq!(recent.len(), RECENT_LIMIT as usize);
+    assert!(recent.iter().all(|order| order.id != earlier.operation_id));
     books.close().await;
 }
