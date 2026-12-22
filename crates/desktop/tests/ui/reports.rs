@@ -13,8 +13,8 @@ use i_slint_backend_testing::AccessibleRole;
 use slint::{ComponentHandle, Model};
 use tempfile::TempDir;
 
-use super::common::{fill, find, has, on_ui_thread, press, run_until, wait_for};
-use super::dashboard::{books, wait_until};
+use super::common::{fill, find, has, on_ui_thread, press, run_until, wait_for, wait_until};
+use super::dashboard::books;
 
 #[test]
 fn report_shows_and_its_pdf_is_saved() {

@@ -10,8 +10,8 @@ use i_slint_backend_testing::AccessibleRole;
 use slint::{Color, ComponentHandle, Model};
 use tempfile::TempDir;
 
-use super::common::{fill, find, has, on_ui_thread, press, visible_text, wait_for};
-use super::dashboard::{books, wait_until};
+use super::common::{fill, find, has, on_ui_thread, press, visible_text, wait_for, wait_until};
+use super::dashboard::books;
 
 async fn banxico_stub() -> String {
     let router = axum::Router::new().route(

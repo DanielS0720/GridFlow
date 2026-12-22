@@ -10,7 +10,7 @@ use gridflow_desktop::{AppWindow, StartupScreen};
 use i_slint_backend_testing::AccessibleRole;
 use tempfile::TempDir;
 
-use super::common::{fill, find, on_ui_thread, press, visible_text, wait_for};
+use super::common::{fill, find, on_ui_thread, press, visible_text, wait_for, wait_until};
 
 #[test]
 fn local_first_run_setup_login_logout() {
@@ -125,7 +125,7 @@ fn browse_refuses_a_path_that_cannot_be_remembered() {
 
         wait_for(&app, StartupScreen::Mode);
         press(&app, "Browse for a database file");
-        super::dashboard::wait_until(&app, |app| app.get_mode_error_code() == "database_path");
+        wait_until(&app, |app| app.get_mode_error_code() == "database_path");
         assert_eq!(app.get_screen(), StartupScreen::Mode);
         assert!(!picked.exists());
         assert_eq!(Prefs::load(&paths).mode, None);

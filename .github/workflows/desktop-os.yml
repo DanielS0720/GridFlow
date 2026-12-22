@@ -6,9 +6,8 @@
 # already runs on Linux. Doctests also stay on Linux.
 #
 # Windows runners count double and macOS runners ten times against the Actions quota, so a PR runs
-# these legs only when it touches one of the tested crates, the workspace manifest or lock file, or
-# a CI workflow. Every push to develop runs them, which also catches changes that reach the app
-# through the API crate.
+# these legs only when it touches one of the tested crates, the API or store crates that the app
+# embeds, the workspace manifest or lock file, or a CI workflow. Every push to develop runs them.
 name: Desktop OS
 
 on:
@@ -17,7 +16,10 @@ on:
     paths:
       - "crates/desktop/**"
       - "crates/client/**"
+      - "crates/api/**"
+      - "crates/store/**"
       - "crates/store-sqlite/**"
+      - "crates/store-postgres/**"
       - "crates/core/**"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -65,6 +67,22 @@ jobs:
       - name: Build tests
         timeout-minutes: 10
         run: cargo test --no-run $TEST_PACKAGES --lib --bins --tests
+      # The `ui` target runs its tests one at a time on a single UI thread, so it runs next to the
+      # other targets instead of between them. Its lines carry an `[ui]` prefix, and a failure on
+      # either side fails the step. `--skip ui::` matches only the module that wraps every test of
+      # that target; both commands name the same packages, so nothing is built again.
       - name: Run tests
         timeout-minutes: 3
-        run: cargo test $TEST_PACKAGES --lib --bins --tests
+        env:
+          # Windows only (macOS reads TMPDIR). The tests spend much of their time waiting for small
+          # SQLite files to reach the disk, so keep those on the work drive, off the system drive.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: |
+          cargo test $TEST_PACKAGES --test ui 2>&1 |
+            while IFS= read -r line; do printf '[ui] %s\n' "$line"; done &
+          ui=$!
+          status=0
+          cargo test $TEST_PACKAGES --lib --bins --tests -- --skip ui:: || status=$?
+          wait "$ui" || status=$?
+          exit "$status"

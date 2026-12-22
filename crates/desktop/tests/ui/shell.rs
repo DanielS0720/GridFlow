@@ -22,6 +22,7 @@ use tempfile::TempDir;
 
 use super::common::{
     KeptStore, WAIT, fill, find, has, on_ui_thread, press, run_until, visible_text, wait_for,
+    wait_until,
 };
 
 const OWNER: (&str, &str) = ("daniel", "correct horse battery");
@@ -342,11 +343,6 @@ fn owner_adds_a_product_once_from_the_catalog_screen() {
 
         controller.shutdown();
     });
-}
-
-fn wait_until(app: &AppWindow, test: impl Fn(&AppWindow) -> bool + 'static) {
-    let weak = app.as_weak();
-    run_until(move || weak.upgrade().is_some_and(|app| test(&app)), WAIT);
 }
 
 fn wait_rows(app: &AppWindow, rows: usize) {

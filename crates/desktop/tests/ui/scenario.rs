@@ -17,8 +17,9 @@ use slint::platform::WindowEvent;
 use slint::{ComponentHandle, LogicalPosition, Model, SharedString};
 use tempfile::TempDir;
 
-use super::common::{KeptStore, fill, has, on_ui_thread, press, visible_text, wait_for};
-use super::dashboard::wait_until;
+use super::common::{
+    KeptStore, fill, has, on_ui_thread, press, visible_text, wait_for, wait_until,
+};
 
 const BUSINESS: &str = "Ferretería López";
 const PASSWORD: &str = "correct horse battery";
