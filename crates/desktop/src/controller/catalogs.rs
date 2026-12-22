@@ -11,7 +11,7 @@ use gridflow_api::routes::products::{
     CreateProductRequest, ProductDto, SerialsQuery, UpdateProductRequest,
 };
 use gridflow_client::{ApiClient, ClientError};
-use gridflow_core::{CategoryLevel, Currency, Quantity, format_amount};
+use gridflow_core::{CategoryLevel, Currency, Quantity, Unit, format_amount};
 use gridflow_store::{ContactKind, MoneyAccountKind, ProductKind};
 use slint::{ComponentHandle, ModelRc, SharedString, StandardListViewItem, VecModel};
 use uuid::Uuid;
@@ -252,6 +252,27 @@ impl ProductForm {
             },
         )
     }
+}
+
+/// The units the product form offers besides free text: the ones that convert (spec §18, point 38).
+pub fn unit_choices() -> Vec<&'static str> {
+    Unit::ALL.iter().map(|unit| unit.symbol()).collect()
+}
+
+/// The unit of the product form after `kind` is chosen: the suggestion for that kind, or `current`
+/// when `keep` is set because the user already gave one. A raw material is suggested in kilograms,
+/// not grams: prices are whole cents per unit, too coarse per gram for goods bought in bulk (spec
+/// §18, point 39). Goods for resale and services have no usual unit.
+pub fn unit_for_kind(kind: ProductKind, current: &str, keep: bool) -> String {
+    if keep {
+        return current.to_owned();
+    }
+    match kind {
+        ProductKind::RawMaterial => Unit::Kilogram.symbol(),
+        ProductKind::FinishedGood => Unit::Piece.symbol(),
+        ProductKind::Resale | ProductKind::Service => "",
+    }
+    .to_owned()
 }
 
 /// The category form. `level` is only read when creating.
@@ -900,6 +921,11 @@ impl Controller {
         let catalogs = app.global::<Catalogs>();
         let this = self.clone();
         catalogs.on_new_item(move || this.new_catalog_item());
+        catalogs.set_unit_choices(model(
+            unit_choices().into_iter().map(SharedString::from).collect(),
+        ));
+        let this = self.clone();
+        catalogs.on_kind_chosen(move || this.suggest_unit());
         let this = self.clone();
         catalogs.on_select(move |inactive, row| this.select_catalog_row(inactive, row));
         let this = self.clone();
@@ -1219,15 +1245,28 @@ impl Controller {
         catalogs.set_editing(false);
         catalogs.set_name("".into());
         catalogs.set_sku("".into());
-        catalogs.set_unit("".into());
+        catalogs.set_unit_edited(false);
         catalogs.set_tax_id("".into());
         catalogs.set_currency(base.into());
         catalogs.set_kind_index(0);
+        self.suggest_unit();
         catalogs.set_serial_tracked(false);
         catalogs.set_active(true);
         catalogs.set_errors(CatalogErrors::default());
         catalogs.set_serials_open(false);
         catalogs.set_form_open(true);
+    }
+
+    /// Suggests the unit of the chosen product kind, unless the user already gave one or the
+    /// product exists: its unit cannot change.
+    fn suggest_unit(&self) {
+        self.with_window(|app| {
+            let catalogs = app.global::<Catalogs>();
+            let kind = pick(ProductKind::ALL, catalogs.get_kind_index());
+            let keep = catalogs.get_editing() || catalogs.get_unit_edited();
+            let unit = unit_for_kind(kind, &catalogs.get_unit(), keep);
+            catalogs.set_unit(unit.into());
+        });
     }
 
     /// Opens the form on the item selected in a list.

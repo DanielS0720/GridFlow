@@ -17,6 +17,7 @@ use gridflow_desktop::{
 };
 use gridflow_store::{ProductKind, Role};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, Model};
 use tempfile::TempDir;
 
@@ -443,14 +444,38 @@ fn kind_drop_down_follows_the_rust_order() {
         );
         wait_rows(&app, 0);
         press(&app, "New product");
+        assert_eq!(catalogs.get_unit(), "");
+        find(&app, AccessibleRole::Combobox, "Kind").invoke_accessible_expand_action();
+        for unit in ["kg", "pza"] {
+            app.window().dispatch_event(WindowEvent::KeyPressed {
+                text: Key::DownArrow.into(),
+            });
+            assert_eq!(catalogs.get_unit(), unit);
+        }
+        app.window().dispatch_event(WindowEvent::KeyPressed {
+            text: Key::Return.into(),
+        });
+        press(&app, "Use mL as the unit");
+        assert_eq!(catalogs.get_unit(), "mL");
+        catalogs.invoke_kind_chosen();
+        assert_eq!(catalogs.get_unit(), "mL");
+        assert!(has(&app, AccessibleRole::Button, "Help: Units of measure"));
         fill(&app, "Name", "Installation");
         fill(&app, "Unit of measure", "hr");
         catalogs.set_kind_index(3);
+        catalogs.invoke_kind_chosen();
         press(&app, "Save");
         wait_rows(&app, 1);
         let client = controller.client().unwrap();
         let products = books.bridge.block_on(client.products()).unwrap().products;
         assert_eq!(products[0].kind, ProductKind::Service);
+        assert_eq!(products[0].unit, "hr");
+
+        catalogs.invoke_select(false, 0);
+        catalogs.invoke_edit_item(false);
+        catalogs.invoke_kind_chosen();
+        assert_eq!(catalogs.get_unit(), "hr");
+        assert!(!has(&app, AccessibleRole::Button, "Use mL as the unit"));
 
         controller.shutdown();
     });

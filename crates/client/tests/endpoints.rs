@@ -529,7 +529,7 @@ async fn typed_product(client: &ApiClient, name: &str, kind: &str, unit: &str) -
         .id
 }
 
-async fn stocked_cake(client: &ApiClient) -> (Uuid, Uuid) {
+async fn cake_and_flour(client: &ApiClient) -> (Uuid, Uuid) {
     let cake = typed_product(client, "Cake", "finished_good", "pza").await;
     let flour = typed_product(client, "Flour", "raw_material", "kg").await;
     (cake, flour)
@@ -551,8 +551,9 @@ fn flour_recipe(
 async fn recipe_round_trip() {
     let server = spawn_api().await;
     let client = owner(&server).await;
-    let (cake, flour) = stocked_cake(&client).await;
+    let (cake, flour) = cake_and_flour(&client).await;
     assert!(client.recipe(cake).await.unwrap().is_none());
+    assert!(client.recipe(Uuid::now_v7()).await.unwrap().is_none());
     assert!(client.recipes().await.unwrap().recipes.is_empty());
 
     let saved = client
@@ -592,7 +593,7 @@ async fn recipe_round_trip() {
 async fn production_posts_and_lists() {
     let server = spawn_api().await;
     let client = owner(&server).await;
-    let (cake, flour) = stocked_cake(&client).await;
+    let (cake, flour) = cake_and_flour(&client).await;
     buy(&client, flour, "2026-12-01").await;
     client
         .put_recipe(cake, &flour_recipe(flour, "500", "g"))
@@ -624,7 +625,7 @@ async fn production_posts_and_lists() {
 async fn insufficient_stock_carries_the_line() {
     let server = spawn_api().await;
     let client = owner(&server).await;
-    let (cake, flour) = stocked_cake(&client).await;
+    let (cake, flour) = cake_and_flour(&client).await;
     client
         .put_recipe(cake, &flour_recipe(flour, "500", "g"))
         .await
@@ -654,7 +655,7 @@ async fn insufficient_stock_carries_the_line() {
 async fn recipes_and_production_need_a_writer_to_change() {
     let server = spawn_api().await;
     let client = owner(&server).await;
-    let (cake, flour) = stocked_cake(&client).await;
+    let (cake, flour) = cake_and_flour(&client).await;
     let (_, viewer) = staff(&server, &client, "maria", "viewer").await;
     forbidden(
         viewer

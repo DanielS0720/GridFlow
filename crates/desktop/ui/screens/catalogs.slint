@@ -37,6 +37,10 @@ export global Catalogs {
     in-out property <string> name;
     in-out property <string> sku;
     in-out property <string> unit;
+    // The units offered next to the free text, set once by Rust.
+    in-out property <[string]> unit-choices;
+    // The user typed or picked the unit: choosing another kind no longer changes it.
+    in-out property <bool> unit-edited;
     in-out property <string> tax-id;
     in-out property <string> currency;
     // The kinds, levels or account types a new item can take, translated, in the order Rust
@@ -59,6 +63,8 @@ export global Catalogs {
     // A row of a list was picked; -1 for none.
     callback select(inactive: bool, row: int);
     callback edit-item(inactive: bool);
+    // The user chose another product kind: Rust suggests its unit.
+    callback kind-chosen();
     callback save();
     callback show-serials(inactive: bool);
 }
@@ -69,6 +75,7 @@ component TextField inherits VerticalLayout {
     in property <bool> enabled: true;
     in property <string> error;
     in-out property <string> text;
+    callback edited();
 
     spacing: Theme.spacing-xs;
 
@@ -80,6 +87,9 @@ component TextField inherits VerticalLayout {
         text <=> root.text;
         enabled: root.enabled;
         accessible-label: root.label;
+        edited => {
+            root.edited();
+        }
     }
     if root.error != "": Text {
         text: Messages.field-error(root.error);
@@ -95,6 +105,7 @@ component Choice inherits VerticalLayout {
     in property <bool> enabled: true;
     in property <[string]> model;
     in-out property <int> current-index;
+    callback selected();
 
     spacing: Theme.spacing-xs;
 
@@ -107,6 +118,9 @@ component Choice inherits VerticalLayout {
         current-index <=> root.current-index;
         enabled: root.enabled;
         accessible-label: root.label;
+        selected => {
+            root.selected();
+        }
     }
 }
 
@@ -150,6 +164,29 @@ component CatalogForm inherits Rectangle {
                     enabled: !Catalogs.editing;
                     text <=> Catalogs.unit;
                     error: Catalogs.errors.unit;
+                    edited => {
+                        Catalogs.unit-edited = true;
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.spacing-s;
+                alignment: end;
+                if !Catalogs.editing: Text {
+                    text: @tr("Common units:");
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+                for choice in Catalogs.editing ? [] : Catalogs.unit-choices: Button {
+                    text: choice;
+                    accessible-label: @tr("Use {} as the unit", choice);
+                    clicked => {
+                        Catalogs.unit = choice;
+                        Catalogs.unit-edited = true;
+                    }
+                }
+                HelpButton {
+                    topic: "units_of_measure";
                 }
             }
             HorizontalLayout {
@@ -159,6 +196,9 @@ component CatalogForm inherits Rectangle {
                     enabled: !Catalogs.editing;
                     model: Catalogs.kind-names;
                     current-index <=> Catalogs.kind-index;
+                    selected => {
+                        Catalogs.kind-chosen();
+                    }
                 }
                 Choice {
                     label: @tr("Revenue category");

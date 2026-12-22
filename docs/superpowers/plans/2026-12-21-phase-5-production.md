@@ -350,7 +350,7 @@ crates/api/tests/{production,recipes,scenario_pastry}.rs
 - [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** `cargo test --workspace` (PG URL set) → pass; `bash scripts/sqlx-check.sh`.
 - [x] **Step 5:** Commit `feat(api): health capabilities and open item document dates`.
 
-- As built (Task 14 then made the field a plain `Vec<String>`): `HealthResponse.capabilities` is `Option<Vec<String>>` in Rust, so the app can tell an older server that does not send the field (`None`: the button stays and the API's refusal explains itself) from one without backup (`[]`). On the wire and in OpenAPI it is always a required array. The desktop keeps it in `Session.capabilities`, read by `load_session` (sign-in, and again when the user refreshes). The dates test seeds 1,000 operations after the invoice, not 600: a page held 500, so 600 fitted in the two pages of the old fallback and would not have failed.
+- As built: `HealthResponse.capabilities` was `Option<Vec<String>>` in Rust, so the app could tell an older server that did not send the field (`None`: the button stayed and the API's refusal explained itself) from one without backup (`[]`). Task 14 replaced it with a plain `Vec<String>`, because the minimum schema 12 leaves out those older servers. On the wire and in OpenAPI it is always a required array. The desktop keeps it in `Session.capabilities`, read by `load_session` (sign-in, and again when the user refreshes). The dates test seeds 1,000 operations after the invoice, not 600: a page held 500, so 600 fitted in the two pages of the old fallback and would not have failed.
 
 ---
 
@@ -620,12 +620,13 @@ Each screen task follows Phase 4 Part D: a controller with plain Rust forms and 
 
 **Interfaces:**
 - Produces:
-  - `HelpTopic::{Recipe, ProductionOrder, UnitsOfMeasure, ProductionWaste}` with keys `"recipe"`, `"production_order"`, `"units_of_measure"`, `"production_waste"`, each body with a worked pastry example with numbers: Recipe (yields 2 cakes; 10 cakes scale it ×5); ProductionOrder (10 cakes cost 49 700 → $4,970.00 each; cost moves from raw materials to cakes and reaches Costo de ventas only when sold); UnitsOfMeasure (500 g → 0.5 kg; why yeast used in 2.5 g is kept in g, D3); ProductionWaste (normal waste stays in the cost, NIF C-4; a burnt tray is a merma, D9). The `Shrinkage` body gains one sentence pointing at `ProductionWaste`.
-  - Product form: the unit field offers `kg`, `g`, `L`, `mL`, `pza` as choices plus free text; a raw material defaults to `g`, a finished good to `pza`; `HelpButton` `units_of_measure` beside it.
+  - `HelpTopic::{Recipe, ProductionOrder, UnitsOfMeasure, ProductionWaste}` with keys `"recipe"`, `"production_order"`, `"units_of_measure"`, `"production_waste"`, each body with a worked pastry example with numbers: Recipe (yields 2 cakes; 10 cakes scale it ×5); ProductionOrder (10 cakes cost $497.00 → $49.70 each; cost moves from raw materials to cakes and reaches Costo de ventas only when sold); UnitsOfMeasure (500 g → 0.5 kg; why yeast used in 2.5 g is kept in g, D3); ProductionWaste (normal waste stays in the cost, NIF C-4; a burnt tray is a merma, D9). The `Shrinkage` body gains one sentence pointing at `ProductionWaste`.
+  - Product form: the unit field offers `kg`, `g`, `L`, `mL`, `pza` as choices plus free text; a raw material defaults to `kg` (spec §18 point 39: prices are whole cents per unit, so bulk goods cannot be priced per g), a finished good to `pza`; `HelpButton` `units_of_measure` beside it.
 
-- [ ] **Step 1: Write the failing tests:** `every_help_topic_has_both_languages` (the Phase 4 test, now over 28 topics); `help_keys_are_unique`; `po_translates_every_tr_string`; controllers `raw_material_defaults_to_grams`, `free_text_unit_still_allowed`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(desktop): production help and standard units in the product form`.
+- [x] **Step 1: Write the failing tests:** `every_help_topic_has_both_languages` (the Phase 4 test, now over 28 topics); `help_keys_are_unique`; `po_translates_every_tr_string`; controllers `raw_material_defaults_to_kilograms`, `free_text_unit_still_allowed`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(desktop): production help and standard units in the product form`.
+- As built: Slint has no editable drop-down, so the unit stays a text field and a row below it ("Common units:") has one button per standard unit, taken from `Unit::ALL`, and the help button. `unit_for_kind(kind, current, keep)` gives the suggestion; goods for resale and services start blank, as before. The suggestion follows the kind until the user types or picks a unit, and never changes an existing product. The unit buttons are hidden when editing, because the API does not let a unit change. The wiring is checked in the existing UI test `kind_drop_down_follows_the_rust_order`, through the real drop-down.
 
 ---
 
@@ -667,7 +668,7 @@ Each screen task follows Phase 4 Part D: a controller with plain Rust forms and 
   - `post_production(client, &ProductionForm) -> Result<PostedProduction, PostError>`, `pub struct PostedProduction { pub operation_id: Uuid, pub total_cost: i64, pub unit_cost: Option<i64> /* total × 1000 / quantity, half away from zero, display only */ }`; a `409` with `details.line` lands on `inputs[line].quantity`.
   - Latest 20 orders (`operations(kind=production)`) with product, quantity, total and unit cost. Buttons: "Registrar merma" opens `Screen::Adjustments` with kind shrinkage (D9-A). `HelpButton`s `production_order` and `production_waste`.
 
-- [ ] **Step 1: Write the failing tests:** controllers `order_prefills_from_recipe` (10 pasteles → harina 2.5 kg, huevo 30, mantequilla 1 250 g, planned set); `edited_input_shows_variance` (harina 2.6 → "+0.1 kg"); `posted_order_shows_unit_cost` (49 700 → unit 4 970); `short_flour_lands_on_its_line`; `merma_button_opens_shrinkage`; UI `ui/production.rs::produce_cakes_from_the_recipe` (at 1280 × 720: pick the cake, type 10, the inputs fill, post from the sticky footer, the order appears in the list with `$4,970.00` per unit).
+- [ ] **Step 1: Write the failing tests:** controllers `order_prefills_from_recipe` (10 pasteles → harina 2.5 kg, huevo 30, mantequilla 1 250 g, planned set); `edited_input_shows_variance` (harina 2.6 → "+0.1 kg"); `posted_order_shows_unit_cost` (49 700 → unit 4 970); `short_flour_lands_on_its_line`; `merma_button_opens_shrinkage`; UI `ui/production.rs::produce_cakes_from_the_recipe` (at 1280 × 720: pick the cake, type 10, the inputs fill, post from the sticky footer, the order appears in the list with `$49.70` per unit).
 - [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass; note the UI target's time in the PR.
 - [ ] **Step 5:** Commit `feat(desktop): production orders screen`.
 
