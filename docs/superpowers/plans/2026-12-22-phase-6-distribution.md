@@ -22,7 +22,7 @@ Cada decisión trae opciones con ventajas (✅) y desventajas (❌), una recomen
 **D2 · Costo inicial equivocado (Tareas 2, 5 y 6): A.** Una operación nueva, "Corregir costo inicial", cambia el costo de lo que **todavía queda** de un renglón de los saldos iniciales. No toca ventas ni reportes anteriores.
 *Ejemplo:* cargaste 10 kg de harina a $0 y debían costar $180.00. Ya usaste 4 kg. La corrección pone los 6 kg restantes en $108.00. La diferencia va a la cuenta de capital inicial, no a tus ganancias. Los pasteles que ya hiciste con los 4 kg conservan su costo.
 
-### Pendientes de tu respuesta
+### Decididas al aprobar el plan (2026-12-22)
 
 ### D3 · Quién puede configurar un servidor recién instalado (Tarea 8)
 
@@ -37,6 +37,8 @@ Hoy, la primera persona que abre un servidor nuevo crea al dueño. En tu PC no i
 
 **Recomendación: A.**
 
+**Decisión del dueño: A** (2026-12-22).
+
 ### D4 · Quién publica una versión (Tarea 19)
 
 El diseño (§12) dice que al crear la etiqueta se compila **y publica** todo.
@@ -49,6 +51,8 @@ El diseño (§12) dice que al crear la etiqueta se compila **y publica** todo.
   - ❌ Una versión mala se le ofrece a tu hermana en cuanto abra la app.
 
 **Recomendación: A.**
+
+**Decisión del dueño: A** (2026-12-22).
 
 ### D5 · Actualizaciones en Linux (Tareas 14, 15 y 18)
 
@@ -66,6 +70,8 @@ El diseño dejó pendiente verificar Velopack en Linux. Resultado: funciona, per
 
 **Recomendación: A.**
 
+**Decisión del dueño: A** (2026-12-22).
+
 ### D6 · Arch (AUR) (Tarea 18)
 
 AUR es un catálogo de recetas de la comunidad de Arch. Publicar ahí requiere una cuenta a tu nombre.
@@ -82,6 +88,8 @@ AUR es un catálogo de recetas de la comunidad de Arch. Publicar ahí requiere u
 
 **Recomendación: A.**
 
+**Decisión del dueño: A** (2026-12-22).
+
 ### D7 · Actualizaciones en macOS sin firma de Apple (Tareas 17 y 20)
 
 No firmamos con Apple (§3). Velopack documenta esa firma como requisito y no dice qué pasa sin ella. La primera vez, macOS bloquea la app y se abre desde Ajustes → Privacidad y seguridad → "Abrir de todos modos".
@@ -94,6 +102,8 @@ No firmamos con Apple (§3). Velopack documenta esa firma como requisito y no di
   - ❌ Hay que descargar cada versión a mano y repetir el permiso.
 
 **Recomendación: A.**
+
+**Decisión del dueño: A** (2026-12-22).
 
 ### D8 · Tiempo límite al compilar los instaladores (Tarea 19)
 
@@ -108,6 +118,8 @@ Tu regla es 15 minutos por trabajo de CI. Compilar la versión optimizada puede 
 
 **Recomendación: A.**
 
+**Decisión del dueño: A** (2026-12-22).
+
 ### D9 · Cómo se instala el servidor (Tareas 9 y 10)
 
 - **A. Docker Compose con tres piezas:** GridFlow, PostgreSQL y Caddy (un programa que pone el candado HTTPS solo). La imagen se publica en el registro de GitHub (GHCR), gratis. También se publica el programa suelto para quien no use Docker.
@@ -119,6 +131,8 @@ Tu regla es 15 minutos por trabajo de CI. Compilar la versión optimizada puede 
 
 **Recomendación: A.**
 
+**Decisión del dueño: A** (2026-12-22).
+
 ### D10 · Pendientes de la Fase 5 (Tareas 12 y 13)
 
 - **Entran:** la lista de órdenes sin una petición por orden; conservar lo escrito si la sesión expira; que una venta corregida no reemplace lo que estabas escribiendo.
@@ -126,6 +140,8 @@ Tu regla es 15 minutos por trabajo de CI. Compilar la versión optimizada puede 
 - **Sigue fuera:** la pregunta al contador sobre qué FIX usar. No bloquea nada.
 
 **Recomendación:** así como está.
+
+**Decisión del dueño: como se recomendó** (2026-12-22).
 
 ### Lo que solo tú puedes hacer
 
@@ -230,10 +246,10 @@ docs/{API,DEPLOYMENT,INSTALLING,RELEASING}.md, docs/es/{DESPLIEGUE,INSTALAR}.md
 
 **Files:** Modify the spec (§18, marks in §12 and §12.1), `docs/ROADMAP.md`, this plan.
 
-- [ ] **Step 1:** Append to spec §18 a block `**<fecha>, al aprobar el plan de la Fase 6** [Decisión del dueño]:`, numbered from 50, in Spanish: one item per D1–D10 with the choice and what was discarded, and one listing the agent decisions not vetoed. Mark §12.1 "Pendiente de verificar" as resolved, pointing to D5; mark the publishing line of §12 if D4 is A.
-- [ ] **Step 2:** Under each of D3–D10 write "**Decisión del dueño: X**". If one differs from the recommendation, change its tasks before Task 2 starts.
-- [ ] **Step 3:** ROADMAP: Phase 6 🔄 `0/21 tareas` and a detail table with one row per task.
-- [ ] **Step 4:** Commit `docs: record owner decisions for phase 6`.
+- [x] **Step 1:** Append to spec §18 a block `**<fecha>, al aprobar el plan de la Fase 6** [Decisión del dueño]:`, numbered from 50, in Spanish: one item per D1–D10 with the choice and what was discarded, and one listing the agent decisions not vetoed. Mark §12.1 "Pendiente de verificar" as resolved, pointing to D5; mark the publishing line of §12 if D4 is A.
+- [x] **Step 2:** Under each of D3–D10 write "**Decisión del dueño: X**". If one differs from the recommendation, change its tasks before Task 2 starts.
+- [x] **Step 3:** ROADMAP: Phase 6 🔄 `0/21 tareas` and a detail table with one row per task.
+- [x] **Step 4:** Commit `docs: record owner decisions for phase 6`.
 
 ---
 

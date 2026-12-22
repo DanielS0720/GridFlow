@@ -10,7 +10,7 @@ flowchart LR
     F2 --> F3["3 · Reportes<br/>✅"]:::done
     F3 --> F4["4 · App de escritorio<br/>✅"]:::done
     F4 --> F5["5 · Producción<br/>✅"]:::done
-    F5 --> F6["6 · Distribución<br/>📝"]:::todo
+    F5 --> F6["6 · Distribución<br/>🔄"]:::doing
     classDef done fill:#1f883d,color:#fff,stroke:#1f883d
     classDef doing fill:#bf8700,color:#fff,stroke:#bf8700
     classDef todo fill:#6e7781,color:#fff,stroke:#6e7781
@@ -25,7 +25,7 @@ flowchart LR
 | 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA, régimen fiscal con ISR estimado, y los pendientes de la Fase 2 (fechas de salidas de inventario, avisos, series reutilizables, paginación) | [phase-3-reports](superpowers/plans/2026-12-17-phase-3-reports.md) | ✅ 25/25 tareas |
 | 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés, respaldo, sesiones de todos los usuarios para el dueño, mudanza de SQLite a PostgreSQL, y los pendientes de la Fase 3 (reportes sin caché, límite de renders, etiquetas del Sankey, `/docs` sin internet) | [phase-4-desktop](superpowers/plans/2026-12-18-phase-4-desktop.md) | ✅ 34/34 tareas |
 | 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida, y los pendientes de la Fase 4 (línea exacta en errores de existencia, código `before_source_date`, capacidades en `/health`, fechas de cuentas pendientes, ancho de etiquetas del Sankey, ayudante de reinicio, CI) | [phase-5-production](superpowers/plans/2026-12-21-phase-5-production.md) | ✅ 19/19 tareas; revisión final hecha |
-| 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue, README, y los pendientes de la Fase 4 que pasaron aquí (D11, §18 punto 48): límite de intentos de login, código `tls` en los errores de conexión, rotación del log, límite de respaldos simultáneos y `lock_timeout` de la mudanza, dependencias de los paquetes de Linux, avisos de licencias de terceros y Swagger comprimido. **La siguiente versión debe ser 0.3.0:** la Fase 5 cambia el esquema de la base de datos y la API, y el código todavía dice 0.2.0 (las versiones las publica el dueño) | [phase-6-distribution](superpowers/plans/2026-12-22-phase-6-distribution.md) | 📝 plan por aprobar (21 tareas) |
+| 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue, README, y los pendientes de la Fase 4 que pasaron aquí (D11, §18 punto 48): límite de intentos de login, código `tls` en los errores de conexión, rotación del log, límite de respaldos simultáneos y `lock_timeout` de la mudanza, dependencias de los paquetes de Linux, avisos de licencias de terceros y Swagger comprimido. **La siguiente versión debe ser 0.3.0:** la Fase 5 cambia el esquema de la base de datos y la API, y el código todavía dice 0.2.0 (las versiones las publica el dueño) | [phase-6-distribution](superpowers/plans/2026-12-22-phase-6-distribution.md) | 🔄 1/21 tareas |
 
 Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no lo ejecuta hasta que el dueño lo aprueba.
 
@@ -194,6 +194,32 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 - Si la sesión expira, se pierde lo que estaba escrito en los formularios.
 - Al corregir una venta, el formulario corregido reemplaza lo que ya estaba escrito en el formulario de ventas.
 
+## Fase 6 — detalle
+
+| Tarea | Qué hace | PR | Estado |
+|-------|----------|----|--------|
+| T1 | Decisiones del dueño (D1–D10) y hoja de ruta de la Fase 6 | — | ✅ |
+| T2 | Migración 0013: claves de idempotencia y corrección de costo (D1, D2) | — | ⬜ |
+| T3 | API: registrar dos veces lo mismo devuelve la operación ya guardada (D1) | — | ⬜ |
+| T4 | App: reintentar sin duplicar (D1) | — | ⬜ |
+| T5 | API: corregir el costo inicial de lo que queda (D2) | — | ⬜ |
+| T6 | App: pantalla para corregir el costo inicial (D2) | — | ⬜ |
+| T7 | Límite de intentos de login por usuario y dirección | — | ⬜ |
+| T8 | Código de configuración en servidores nuevos (D3) | — | ⬜ |
+| T9 | Endurecer el servidor: apagado limpio, `healthcheck`, un respaldo a la vez, código `tls` | — | ⬜ |
+| T10 | Imagen Docker, Compose con HTTPS y guía de despliegue (D9) | — | ⬜ |
+| T11 | Rotación del registro, icono y autoprueba de la app | — | ⬜ |
+| T12 | Lista de órdenes de producción en una sola petición (D10) | — | ⬜ |
+| T13 | Formularios que sobreviven a una sesión expirada y a una corrección (D10) | — | ⬜ |
+| T14 | Actualizaciones firmadas: lista de paquetes y reglas (D5, D7) | — | ⬜ |
+| T15 | Actualizar desde la app | — | ⬜ |
+| T16 | Avisos de terceros e instalador de Windows (`.msi`) | — | ⬜ |
+| T17 | Imagen de disco para macOS (`.dmg`) (D7) | — | ⬜ |
+| T18 | Paquetes de Linux: AppImage, `.deb` y AUR (D5, D6) | — | ⬜ |
+| T19 | Flujo de versiones: compila, firma y deja un borrador (D4, D8) | — | ⬜ |
+| T20 | Actualización de punta a punta en cada sistema | — | ⬜ |
+| T21 | Documentación, versión 0.3.0 y hoja de ruta | — | ⬜ |
+
 ## Decisiones pendientes del dueño
 
 | Tema | Por qué importa | Cuándo decidir |
@@ -206,7 +232,7 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 | CI más rápido de Windows y macOS (revisión final de la Fase 4) | **Decisión del agente; el dueño puede vetarla.** El job de Windows nunca terminó sus pruebas en 15 minutos. Sin subir ningún `timeout-minutes`: Windows y macOS pasan a su propio workflow (`desktop-os.yml`) y prueban solo los crates que cambian según el sistema (`gridflow-desktop`, `gridflow-client`, `gridflow-store-sqlite`, `gridflow-core`); Linux sigue probando todo el workspace con los dos motores. Compilar y correr las pruebas son pasos separados con su propio límite (10 + 3 min), y el caché se guarda aunque fallen, para que la siguiente corrida empiece caliente. Todas las compilaciones del CI (GitHub y Docker) usan `debug = line-tables-only` y no compilan los ejemplos en `cargo test`. En un PR, Windows y macOS corren solo si cambian esos crates, `Cargo.toml`, `Cargo.lock` o los workflows (ahorran cuota: Windows cuenta doble y macOS diez veces); cada push a `develop` los corre siempre. No se usa `rust-lld` en Windows porque no se pudo comprobar en los runners de GitHub | Aplicado en la revisión final de la Fase 4 |
 | ~~Clave de idempotencia al registrar~~ | **Decidido 2026-12-22 (opción A):** cada envío lleva una clave única y el servidor nunca registra dos veces la misma | Fase 6 (D1, Tareas 2 a 4) |
 | ~~Corregir los saldos iniciales cuando ya hay operaciones~~ | **Decidido 2026-12-22 (opción A):** un ajuste de costo de lo que queda del inventario inicial, sin tocar ventas ni reportes anteriores | Fase 6 (D2, Tareas 2, 5 y 6) |
-| **Plan de la Fase 6 (Distribución)** y decisiones D3–D10 | Código para configurar un servidor nuevo, quién publica cada versión, actualizaciones en Linux y macOS, AUR, tiempo límite al compilar instaladores, forma de instalar el servidor y pendientes de la Fase 5. Opciones y recomendaciones en el [plan](superpowers/plans/2026-12-22-phase-6-distribution.md) | Antes de iniciar la Fase 6 |
+| ~~Plan de la Fase 6 (Distribución)~~ y decisiones D1–D10 | **Aprobadas el 2026-12-22 (§18 puntos 50 a 60), todas como se recomendaron:** D3-A (código para configurar un servidor nuevo), D4-A (cada versión queda en borrador y el dueño la publica), D5-A (AppImage se actualiza sola; `.deb` y AUR avisan), D6-A (el dueño sube la receta de AUR), D7-A (intentar la actualización en macOS; si no pasa la prueba, solo aviso), D8-A (30 minutos solo para compilar versiones), D9-A (Docker Compose con Caddy y PostgreSQL), D10 (entran los tres pendientes de la Fase 5) | En curso en la Fase 6 |
 | Pregunta para un contador: qué FIX usar | El CFF art. 20 usa el FIX publicado el día anterior; GridFlow sugiere el del día (§7.2). No se cambia nada hasta tener la respuesta (§18 punto 48). El tipo de cambio siempre se puede escribir a mano | Cuando puedas consultarlo |
 | Cuenta bot para los agentes | Hoy los agentes usan tu cuenta de GitHub | Opcional |
 | ~~Régimen fiscal~~ | **Decidido:** selector en la configuración con presets (RESICO PF, Actividad Empresarial, persona moral general) y opción "sin régimen" | Se implementa en la Fase 3 (T10 y T14) |
