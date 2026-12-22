@@ -25,9 +25,9 @@ use crate::{
     FixedAssetAt, InventoryLayer, Logo, MoneyAccount, MoneyAccountKind, MoneyMovement,
     MoneyMovementRow, NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser, OpenItem,
     OpenItemAt, OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind,
-    OperationLine, OperationStatus, Product, ProductKind, REVERSED_ENTRY_NOT_FOUND, ReportLine,
-    ReportReader, Role, SerialItem, SerialMovement, SerialStatus, Session, SettlementRow, StockRow,
-    Store, StoreError, StoreTx, User,
+    OperationLine, OperationStatus, Product, ProductKind, ProductionRole, REVERSED_ENTRY_NOT_FOUND,
+    ReportLine, ReportReader, Role, SerialItem, SerialMovement, SerialStatus, Session,
+    SettlementRow, StockRow, Store, StoreError, StoreTx, User,
 };
 
 /// Runs every contract check, each against a fresh empty store from `make`.
@@ -49,6 +49,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     }
 
     run_check!(fresh_store_is_empty);
+    run_check!(schema_version_is_12);
     run_check!(initialize_once);
     run_check!(usernames_are_normalized);
     run_check!(last_owner_guard);
@@ -116,6 +117,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(fixed_asset_writes_are_checked);
     run_check!(tx_fixed_asset_locks_serialize);
     run_check!(adjustment_kind_written);
+    run_check!(production_lines_keep_their_role);
     run_check!(reports_account_totals_by_category_and_range);
     run_check!(reports_lines_count_cancellations_on_their_date);
     run_check!(reports_cancel_same_day_nets_zero);
@@ -300,7 +302,6 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
         Ok(Vec::new()),
         "fresh store users"
     );
-    assert_eq!(store.schema_version().await, Ok(11), "schema_version");
     assert_eq!(
         store
             .account_balance(
@@ -334,7 +335,7 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
     assert_eq!(store.settings().await, Ok(settings), "stored settings");
     assert_eq!(
         store.schema_version().await,
-        Ok(11),
+        Ok(12),
         "schema_version after use"
     );
 
@@ -350,6 +351,10 @@ async fn fresh_store_is_empty<S: Store>(store: &S) {
         .expect("the owner has credentials");
     assert_eq!(essentials(&found), essentials(&owner));
     assert_eq!(hash, "hash-Boss");
+}
+
+async fn schema_version_is_12<S: Store>(store: &S) {
+    assert_eq!(store.schema_version().await, Ok(12));
 }
 
 async fn initialize_once<S: Store>(store: &S) {
@@ -2786,6 +2791,7 @@ fn plain_line(operation_id: Uuid, line_no: i32, subtotal: i64) -> OperationLine 
         cost_base: 0,
         source: None,
         adjustment_kind: None,
+        production_role: None,
     }
 }
 
@@ -6209,6 +6215,50 @@ fn cancellation_of(
     let (posted, mut operation) = drafted(owner, n, OperationKind::Cancellation, on);
     operation.cancels_id = Some(cancelled.id);
     (posted, operation)
+}
+
+async fn production_lines_keep_their_role<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let order = drafted(&owner, 1, OperationKind::Production, date(2027, 1, 10));
+    let sale = drafted(&owner, 2, OperationKind::Sale, date(2027, 1, 11));
+    let lines = vec![
+        OperationLine {
+            production_role: Some(ProductionRole::Output),
+            cost_base: 700,
+            ..plain_line(order.1.id, 0, 0)
+        },
+        OperationLine {
+            production_role: Some(ProductionRole::Input),
+            cost_base: 700,
+            ..plain_line(order.1.id, 1, 0)
+        },
+    ];
+    let sold = vec![OperationLine {
+        source: Some((order.1.id, 0)),
+        ..plain_line(sale.1.id, 0, 900)
+    }];
+    write_operation(store, &order, &lines).await;
+    write_operation(store, &sale, &sold).await;
+
+    let detail = store.operation_detail(order.1.id).await.expect("detail");
+    assert_eq!(detail.operation.kind, OperationKind::Production);
+    assert_eq!(detail.lines, lines, "operation_detail keeps each role");
+    let mut tx = begin(store).await;
+    assert_eq!(tx.operation_lines(order.1.id).await, Ok(lines.clone()));
+    assert_eq!(
+        tx.lines_sourced_from(order.1.id, OperationKind::Sale).await,
+        Ok(sold),
+        "a line of another kind has no role"
+    );
+    drop(tx);
+    assert_eq!(
+        lines_in(store, january(), &[OperationKind::Production]).await,
+        lines
+            .iter()
+            .map(|line| report_line(date(2027, 1, 10), &order.1, 1, line))
+            .collect::<Vec<_>>(),
+        "report_lines keeps each role"
+    );
 }
 
 async fn adjustment_kind_written<S: Store>(store: &S) {

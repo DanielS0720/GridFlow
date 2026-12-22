@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT o.kind, o.op_date, s.effective_until AS \"effective_until?\",\n                      l.operation_id, l.line_no, l.product_id, l.category_id, l.fixed_asset_id,\n                      l.description, l.quantity, l.unit_price, l.subtotal, l.tax_kind, l.tax_bp,\n                      l.tax, l.total, l.subtotal_base, l.tax_base, l.cost_base,\n                      l.source_operation_id, l.source_line_no, l.adjustment_kind\n               FROM operation_lines l\n               JOIN operations o ON o.id = l.operation_id\n               JOIN operation_spans s ON s.id = o.id\n               WHERE o.kind = ANY($1)\n                     AND (o.op_date BETWEEN $2 AND $3 OR s.effective_until BETWEEN $2 AND $3)",
+  "query": "SELECT o.kind, o.op_date, s.effective_until AS \"effective_until?\",\n                      l.operation_id, l.line_no, l.product_id, l.category_id, l.fixed_asset_id,\n                      l.description, l.quantity, l.unit_price, l.subtotal, l.tax_kind, l.tax_bp,\n                      l.tax, l.total, l.subtotal_base, l.tax_base, l.cost_base,\n                      l.source_operation_id, l.source_line_no, l.adjustment_kind,\n                      l.production_role\n               FROM operation_lines l\n               JOIN operations o ON o.id = l.operation_id\n               JOIN operation_spans s ON s.id = o.id\n               WHERE o.kind = ANY($1)\n                     AND (o.op_date BETWEEN $2 AND $3 OR s.effective_until BETWEEN $2 AND $3)",
   "describe": {
     "columns": [
       {
@@ -244,6 +244,17 @@
             "name": "adjustment_kind"
           }
         }
+      },
+      {
+        "ordinal": 22,
+        "name": "production_role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "production_role"
+          }
+        }
       }
     ],
     "parameters": {
@@ -275,8 +286,9 @@
       false,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "db6ec89e70d903bc128af889e3d570e7c10170dbf95f62d3ba697d1a5d1f72f8"
+  "hash": "a0dde54c7121fe48f3a864eaef1c75da14c1d7e0c9b5b8ff2a86681512eebc52"
 }

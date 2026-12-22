@@ -1,44 +1,11 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT o.kind AS \"kind!\", o.op_date AS \"op_date!\",\n                      s.effective_until AS \"effective_until?: String\",\n                      l.operation_id AS \"operation_id!: Hyphenated\", l.line_no AS \"line_no!\",\n                      l.product_id AS \"product_id?: Hyphenated\",\n                      l.category_id AS \"category_id?: Hyphenated\",\n                      l.fixed_asset_id AS \"fixed_asset_id?: Hyphenated\",\n                      l.description AS \"description!\",\n                      l.quantity AS \"quantity?: i64\", l.unit_price AS \"unit_price?: i64\",\n                      l.subtotal AS \"subtotal!: i64\", l.tax_kind AS \"tax_kind!\",\n                      l.tax_bp AS \"tax_bp?: i64\", l.tax AS \"tax!: i64\", l.total AS \"total!: i64\",\n                      l.subtotal_base AS \"subtotal_base!: i64\", l.tax_base AS \"tax_base!: i64\",\n                      l.cost_base AS \"cost_base!: i64\",\n                      l.source_operation_id AS \"source_operation_id?: Hyphenated\",\n                      l.source_line_no AS \"source_line_no?: i64\",\n                      l.adjustment_kind AS \"adjustment_kind?\"\n               FROM operation_lines l\n               JOIN operations o ON o.id = l.operation_id\n               JOIN operation_spans s ON s.id = o.id\n               WHERE o.kind IN (SELECT value FROM json_each(?))\n                     AND (o.op_date BETWEEN ? AND ? OR s.effective_until BETWEEN ? AND ?)",
+  "query": "SELECT operation_id AS \"operation_id!: Hyphenated\", line_no AS \"line_no!\",\n                  product_id AS \"product_id?: Hyphenated\", category_id AS \"category_id?: Hyphenated\",\n                  fixed_asset_id AS \"fixed_asset_id?: Hyphenated\", description AS \"description!\",\n                  quantity AS \"quantity?: i64\", unit_price AS \"unit_price?: i64\",\n                  subtotal AS \"subtotal!: i64\", tax_kind AS \"tax_kind!\", tax_bp AS \"tax_bp?: i64\",\n                  tax AS \"tax!: i64\", total AS \"total!: i64\",\n                  subtotal_base AS \"subtotal_base!: i64\", tax_base AS \"tax_base!: i64\",\n                  cost_base AS \"cost_base!: i64\",\n                  source_operation_id AS \"source_operation_id?: Hyphenated\",\n                  source_line_no AS \"source_line_no?: i64\",\n                  adjustment_kind AS \"adjustment_kind?\",\n                  production_role AS \"production_role?\"\n           FROM operation_lines WHERE operation_id = ? ORDER BY line_no",
   "describe": {
     "columns": [
       {
-        "name": "kind!",
-        "ordinal": 0,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "operations",
-            "name": "kind"
-          }
-        }
-      },
-      {
-        "name": "op_date!",
-        "ordinal": 1,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "operations",
-            "name": "op_date"
-          }
-        }
-      },
-      {
-        "name": "effective_until?: String",
-        "ordinal": 2,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "operations",
-            "name": "op_date"
-          }
-        }
-      },
-      {
         "name": "operation_id!: Hyphenated",
-        "ordinal": 3,
+        "ordinal": 0,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -49,7 +16,7 @@
       },
       {
         "name": "line_no!",
-        "ordinal": 4,
+        "ordinal": 1,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -60,7 +27,7 @@
       },
       {
         "name": "product_id?: Hyphenated",
-        "ordinal": 5,
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,7 +38,7 @@
       },
       {
         "name": "category_id?: Hyphenated",
-        "ordinal": 6,
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,7 +49,7 @@
       },
       {
         "name": "fixed_asset_id?: Hyphenated",
-        "ordinal": 7,
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -93,7 +60,7 @@
       },
       {
         "name": "description!",
-        "ordinal": 8,
+        "ordinal": 5,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -104,7 +71,7 @@
       },
       {
         "name": "quantity?: i64",
-        "ordinal": 9,
+        "ordinal": 6,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -115,7 +82,7 @@
       },
       {
         "name": "unit_price?: i64",
-        "ordinal": 10,
+        "ordinal": 7,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -126,7 +93,7 @@
       },
       {
         "name": "subtotal!: i64",
-        "ordinal": 11,
+        "ordinal": 8,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -137,7 +104,7 @@
       },
       {
         "name": "tax_kind!",
-        "ordinal": 12,
+        "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -148,7 +115,7 @@
       },
       {
         "name": "tax_bp?: i64",
-        "ordinal": 13,
+        "ordinal": 10,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -159,7 +126,7 @@
       },
       {
         "name": "tax!: i64",
-        "ordinal": 14,
+        "ordinal": 11,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -170,7 +137,7 @@
       },
       {
         "name": "total!: i64",
-        "ordinal": 15,
+        "ordinal": 12,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -181,7 +148,7 @@
       },
       {
         "name": "subtotal_base!: i64",
-        "ordinal": 16,
+        "ordinal": 13,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -192,7 +159,7 @@
       },
       {
         "name": "tax_base!: i64",
-        "ordinal": 17,
+        "ordinal": 14,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -203,7 +170,7 @@
       },
       {
         "name": "cost_base!: i64",
-        "ordinal": 18,
+        "ordinal": 15,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -214,7 +181,7 @@
       },
       {
         "name": "source_operation_id?: Hyphenated",
-        "ordinal": 19,
+        "ordinal": 16,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -225,7 +192,7 @@
       },
       {
         "name": "source_line_no?: i64",
-        "ordinal": 20,
+        "ordinal": 17,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -236,7 +203,7 @@
       },
       {
         "name": "adjustment_kind?",
-        "ordinal": 21,
+        "ordinal": 18,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -244,18 +211,26 @@
             "name": "adjustment_kind"
           }
         }
+      },
+      {
+        "name": "production_role?",
+        "ordinal": 19,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "production_role"
+          }
+        }
       }
     ],
     "parameters": {
-      "Right": 5
+      "Right": 1
     },
     "nullable": [
       false,
       false,
       true,
-      false,
-      false,
-      true,
       true,
       true,
       false,
@@ -269,10 +244,11 @@
       false,
       false,
       false,
+      true,
       true,
       true,
       true
     ]
   },
-  "hash": "10f1aa86bc78a732cddf233d4f724a0cf348a2a7c41bf1ce74b21e8a9baab4b1"
+  "hash": "cd4c97c4db24c7f754995a28af5af70d2d1562865d09aa2ea5af243cb60b35e4"
 }

@@ -1524,6 +1524,9 @@ msgstr "Baja de activo fijo"
 msgid "Cancellation"
 msgstr "Cancelación"
 
+msgid "Production"
+msgstr "Producción"
+
 msgid "Inventory"
 msgstr "Inventario"
 

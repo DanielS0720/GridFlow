@@ -20,12 +20,12 @@ pub use model::{
     AdjustmentKind, AssetStatus, BusinessProfile, BusinessSettings, Category, Consumption, Contact,
     ContactKind, CostAdjustment, CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD, DEFAULT_VAT_RATES_BP,
     Direction, FixedAsset, InventoryLayer, Logo, MoneyAccount, MoneyAccountKind, MoneyMovement,
-    NewCategory, NewContact, NewMoneyAccount, NewProduct, NewUser, OpenItem, OpenItemKind,
-    Operation, OperationDetail, OperationFilter, OperationKind, OperationLine, OperationStatus,
-    Product, ProductKeyFix, ProductKeyRow, ProductKind, Role, SerialItem, SerialMovement,
-    SerialStatus, Session, SettlementRow, StockRow, User, isr_columns, isr_from_columns,
-    normalize_username, plan_product_key_backfill, product_key, vat_rates_column,
-    vat_rates_from_column,
+    NewCategory, NewContact, NewMoneyAccount, NewProduct, NewRecipe, NewUser, OpenItem,
+    OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind, OperationLine,
+    OperationStatus, Product, ProductKeyFix, ProductKeyRow, ProductKind, ProductionRole, Recipe,
+    RecipeLine, Role, SerialItem, SerialMovement, SerialStatus, Session, SettlementRow, StockRow,
+    User, isr_columns, isr_from_columns, normalize_username, plan_product_key_backfill,
+    product_key, vat_rates_column, vat_rates_from_column,
 };
 pub use report::{
     FixedAssetAt, LayerSums, MoneyMovementRow, OpenItemAt, ReportLine, ReportReader, SerialSums,

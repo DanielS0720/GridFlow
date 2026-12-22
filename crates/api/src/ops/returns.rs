@@ -541,6 +541,7 @@ async fn record_return(
             cost_base: cost,
             source: Some((source.id, src.line_no)),
             adjustment_kind: None,
+            production_role: None,
         });
     }
     let amount_doc = checked_sum(op_lines.iter().map(|line| line.total))?;

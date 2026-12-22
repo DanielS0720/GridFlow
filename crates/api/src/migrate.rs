@@ -719,8 +719,8 @@ mod tests {
     #[test]
     fn an_outdated_source_is_told_how_to_upgrade() {
         let message = MigrateError::SourceSchema {
-            found: 10,
-            expected: 11,
+            found: 11,
+            expected: 12,
         }
         .to_string();
         assert!(

@@ -127,7 +127,8 @@ impl ReportReader for SqliteReader {
                       l.cost_base AS "cost_base!: i64",
                       l.source_operation_id AS "source_operation_id?: Hyphenated",
                       l.source_line_no AS "source_line_no?: i64",
-                      l.adjustment_kind AS "adjustment_kind?"
+                      l.adjustment_kind AS "adjustment_kind?",
+                      l.production_role AS "production_role?"
                FROM operation_lines l
                JOIN operations o ON o.id = l.operation_id
                JOIN operation_spans s ON s.id = o.id
@@ -167,6 +168,7 @@ impl ReportReader for SqliteReader {
                 source_operation_id: row.source_operation_id,
                 source_line_no: row.source_line_no,
                 adjustment_kind: row.adjustment_kind,
+                production_role: row.production_role,
             }
             .into_line()?;
             for (date, sign) in counted_on(range, effective_from, effective_until) {

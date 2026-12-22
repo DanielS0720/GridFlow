@@ -10,7 +10,7 @@ use chrono::{DateTime, NaiveDate, SubsecRound, Utc};
 use gridflow_core::{Currency, ExchangeRate, Quantity, TaxTreatment};
 use gridflow_store::{
     AdjustmentKind, MoneyMovement, OpenItem, OpenItemKind, Operation, OperationFilter,
-    OperationKind, OperationLine, OperationStatus, SettlementRow, StoreError,
+    OperationKind, OperationLine, OperationStatus, ProductionRole, SettlementRow, StoreError,
 };
 use sqlx::error::ErrorKind;
 use sqlx::{Executor, PgConnection, Postgres};
@@ -86,6 +86,7 @@ pub(crate) struct LineRow {
     pub(crate) source_operation_id: Option<Uuid>,
     pub(crate) source_line_no: Option<i32>,
     pub(crate) adjustment_kind: Option<String>,
+    pub(crate) production_role: Option<String>,
 }
 
 impl LineRow {
@@ -116,6 +117,13 @@ impl LineRow {
                     .ok_or_else(|| corrupt("adjustment kind", &key, "unknown kind"))
             })
             .transpose()?;
+        let production_role = self
+            .production_role
+            .map(|key| {
+                ProductionRole::from_key(&key)
+                    .ok_or_else(|| corrupt("production role", &key, "unknown role"))
+            })
+            .transpose()?;
         Ok(OperationLine {
             operation_id: self.operation_id,
             line_no: self.line_no,
@@ -134,6 +142,7 @@ impl LineRow {
             cost_base: self.cost_base,
             source,
             adjustment_kind,
+            production_role,
         })
     }
 }
@@ -262,7 +271,8 @@ pub(crate) async fn fetch_lines<'e>(
         LineRow,
         "SELECT operation_id, line_no, product_id, category_id, fixed_asset_id, description,
                 quantity, unit_price, subtotal, tax_kind, tax_bp, tax, total, subtotal_base,
-                tax_base, cost_base, source_operation_id, source_line_no, adjustment_kind
+                tax_base, cost_base, source_operation_id, source_line_no, adjustment_kind,
+                production_role
          FROM operation_lines WHERE operation_id = $1 ORDER BY line_no",
         operation_id
     )
@@ -328,7 +338,7 @@ pub(crate) async fn fetch_lines_sourced_from<'e>(
         "SELECT l.operation_id, l.line_no, l.product_id, l.category_id, l.fixed_asset_id,
                 l.description, l.quantity, l.unit_price, l.subtotal, l.tax_kind, l.tax_bp, l.tax,
                 l.total, l.subtotal_base, l.tax_base, l.cost_base, l.source_operation_id,
-                l.source_line_no, l.adjustment_kind
+                l.source_line_no, l.adjustment_kind, l.production_role
          FROM operation_lines l JOIN operations o ON o.id = l.operation_id
          WHERE l.source_operation_id = $1 AND o.kind = $2 AND o.status = 'active'
          ORDER BY l.operation_id, l.line_no",
@@ -588,9 +598,10 @@ pub(crate) async fn insert_lines(
             "INSERT INTO operation_lines
                  (operation_id, line_no, product_id, category_id, fixed_asset_id, description,
                   quantity, unit_price, subtotal, tax_kind, tax_bp, tax, total, subtotal_base,
-                  tax_base, cost_base, source_operation_id, source_line_no, adjustment_kind)
+                  tax_base, cost_base, source_operation_id, source_line_no, adjustment_kind,
+                  production_role)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                     $18, $19)",
+                     $18, $19, $20)",
             line.operation_id,
             line.line_no,
             line.product_id,
@@ -609,7 +620,8 @@ pub(crate) async fn insert_lines(
             line.cost_base,
             line.source.map(|(operation_id, _)| operation_id),
             line.source.map(|(_, line_no)| line_no),
-            line.adjustment_kind.map(|kind| kind.key())
+            line.adjustment_kind.map(|kind| kind.key()),
+            line.production_role.map(|role| role.key())
         )
         .execute(&mut *conn)
         .await

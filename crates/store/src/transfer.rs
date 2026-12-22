@@ -14,6 +14,8 @@ pub const TABLES: &[&str] = &[
     "contacts",
     "money_accounts",
     "products",
+    "recipes",
+    "recipe_lines",
     "journal_entries",
     "journal_lines",
     "operations",

@@ -216,6 +216,7 @@ pub async fn asset_purchase(
         cost_base: 0,
         source: None,
         adjustment_kind: None,
+        production_role: None,
     };
     let payable = OpenItem {
         id: Uuid::now_v7(),
@@ -340,6 +341,7 @@ pub async fn post_depreciation(
             cost_base: 0,
             source: None,
             adjustment_kind: None,
+            production_role: None,
         }];
         let entry = ctx.record(&mut op, &lines, entry).await?;
         asset.accumulated_base = asset
@@ -518,6 +520,7 @@ pub async fn dispose(
         cost_base: 0,
         source: None,
         adjustment_kind: None,
+        production_role: None,
     };
 
     ctx.record(&mut op, std::slice::from_ref(&line), entry)

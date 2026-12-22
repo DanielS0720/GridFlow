@@ -645,7 +645,7 @@ async fn migration_7_gives_a_populated_database_a_profile_and_default_report_set
         let store = PgStore::connect(&url)
             .await
             .expect("connect to the test database");
-        assert_eq!(store.schema_version().await, Ok(11));
+        assert_eq!(store.schema_version().await, Ok(12));
         let settings = store.settings().await.expect("settings");
         assert_eq!(settings.business_name, "Old Acme");
         assert_eq!(settings.serial_threshold, Some(777));
@@ -1040,7 +1040,7 @@ async fn migration_8_backfills_adjustment_kind() {
         let store = PgStore::connect(&url)
             .await
             .expect("connect to the test database");
-        assert_eq!(store.schema_version().await, Ok(11));
+        assert_eq!(store.schema_version().await, Ok(12));
         assert_eq!(backfilled_kinds(&store).await, expected_backfill());
     })
     .await;
@@ -1354,7 +1354,7 @@ async fn migration_9_backfills_open_item_original_base() {
         let store = PgStore::connect(&url)
             .await
             .expect("connect to the test database");
-        assert_eq!(store.schema_version().await, Ok(11));
+        assert_eq!(store.schema_version().await, Ok(12));
         assert_backfilled_open_items(&store).await;
     })
     .await;
@@ -1372,7 +1372,7 @@ async fn migration_10_lets_stock_lookups_by_layer_and_serial_item_use_an_index()
         let store = PgStore::connect(&url)
             .await
             .expect("connect to the test database");
-        assert_eq!(store.schema_version().await, Ok(11));
+        assert_eq!(store.schema_version().await, Ok(12));
         drop(store);
         let mut conn = PgConnection::connect(&url).await.expect("connect");
         sqlx::raw_sql("SET enable_seqscan = off")

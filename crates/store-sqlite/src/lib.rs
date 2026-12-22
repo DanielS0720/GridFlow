@@ -41,7 +41,7 @@ static MIGRATOR: Migrator = sqlx::migrate!();
 
 /// The version of the newest embedded migration: the schema version a database has once this
 /// build has opened it.
-pub const LATEST_SCHEMA_VERSION: i64 = 11;
+pub const LATEST_SCHEMA_VERSION: i64 = 12;
 
 /// Timestamps are stored as fixed-width UTC text, so text order is chronological order and SQL
 /// can compare them directly.

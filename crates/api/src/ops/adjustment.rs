@@ -276,6 +276,7 @@ pub async fn adjust(
             cost_base: cost,
             source: None,
             adjustment_kind: Some(line.change.kind()),
+            production_role: None,
         });
     }
     if checked_sum(moved)? == 0 {

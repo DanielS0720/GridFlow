@@ -374,6 +374,7 @@ fn base_line(op_id: Uuid, line_no: usize, description: String, value: i64) -> Op
         cost_base: 0,
         source: None,
         adjustment_kind: None,
+        production_role: None,
     }
 }
 

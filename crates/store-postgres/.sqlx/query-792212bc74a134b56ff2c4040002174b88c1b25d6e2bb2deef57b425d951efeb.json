@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT operation_id, line_no, product_id, category_id, fixed_asset_id, description,\n                quantity, unit_price, subtotal, tax_kind, tax_bp, tax, total, subtotal_base,\n                tax_base, cost_base, source_operation_id, source_line_no, adjustment_kind\n         FROM operation_lines WHERE operation_id = $1 ORDER BY line_no",
+  "query": "SELECT l.operation_id, l.line_no, l.product_id, l.category_id, l.fixed_asset_id,\n                l.description, l.quantity, l.unit_price, l.subtotal, l.tax_kind, l.tax_bp, l.tax,\n                l.total, l.subtotal_base, l.tax_base, l.cost_base, l.source_operation_id,\n                l.source_line_no, l.adjustment_kind, l.production_role\n         FROM operation_lines l JOIN operations o ON o.id = l.operation_id\n         WHERE l.source_operation_id = $1 AND o.kind = $2 AND o.status = 'active'\n         ORDER BY l.operation_id, l.line_no",
   "describe": {
     "columns": [
       {
@@ -211,11 +211,23 @@
             "name": "adjustment_kind"
           }
         }
+      },
+      {
+        "ordinal": 19,
+        "name": "production_role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "production_role"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "Text"
       ]
     },
     "nullable": [
@@ -237,8 +249,9 @@
       false,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "70c059065ec9f4a5396bc2074f789444601cb89f0a03c5b37346e366f008a1d5"
+  "hash": "792212bc74a134b56ff2c4040002174b88c1b25d6e2bb2deef57b425d951efeb"
 }

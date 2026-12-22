@@ -169,6 +169,7 @@ pub async fn expense(
             cost_base: 0,
             source: None,
             adjustment_kind: None,
+            production_role: None,
         });
         money.push(amounts);
     }

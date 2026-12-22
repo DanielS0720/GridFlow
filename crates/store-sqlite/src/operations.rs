@@ -10,7 +10,7 @@ use chrono::NaiveDate;
 use gridflow_core::{Currency, ExchangeRate, Quantity, TaxTreatment};
 use gridflow_store::{
     AdjustmentKind, MoneyMovement, OpenItem, OpenItemKind, Operation, OperationFilter,
-    OperationKind, OperationLine, OperationStatus, SettlementRow, StoreError,
+    OperationKind, OperationLine, OperationStatus, ProductionRole, SettlementRow, StoreError,
 };
 use sqlx::error::ErrorKind;
 use sqlx::{Executor, Sqlite, SqliteConnection};
@@ -92,6 +92,7 @@ pub(crate) struct LineRow {
     pub(crate) source_operation_id: Option<Hyphenated>,
     pub(crate) source_line_no: Option<i64>,
     pub(crate) adjustment_kind: Option<String>,
+    pub(crate) production_role: Option<String>,
 }
 
 pub(crate) fn decode_line_no(value: i64) -> Result<i32, StoreError> {
@@ -128,6 +129,13 @@ impl LineRow {
                     .ok_or_else(|| corrupt("adjustment kind", &key, "unknown kind"))
             })
             .transpose()?;
+        let production_role = self
+            .production_role
+            .map(|key| {
+                ProductionRole::from_key(&key)
+                    .ok_or_else(|| corrupt("production role", &key, "unknown role"))
+            })
+            .transpose()?;
         Ok(OperationLine {
             operation_id: self.operation_id.into_uuid(),
             line_no: decode_line_no(self.line_no)?,
@@ -146,6 +154,7 @@ impl LineRow {
             cost_base: self.cost_base,
             source,
             adjustment_kind,
+            production_role,
         })
     }
 }
@@ -235,7 +244,8 @@ pub(crate) async fn fetch_lines<'e>(
                   cost_base AS "cost_base!: i64",
                   source_operation_id AS "source_operation_id?: Hyphenated",
                   source_line_no AS "source_line_no?: i64",
-                  adjustment_kind AS "adjustment_kind?"
+                  adjustment_kind AS "adjustment_kind?",
+                  production_role AS "production_role?"
            FROM operation_lines WHERE operation_id = ? ORDER BY line_no"#,
         operation_id.hyphenated()
     )
@@ -323,7 +333,8 @@ pub(crate) async fn fetch_lines_sourced_from<'e>(
                   l.cost_base AS "cost_base!: i64",
                   l.source_operation_id AS "source_operation_id?: Hyphenated",
                   l.source_line_no AS "source_line_no?: i64",
-                  l.adjustment_kind AS "adjustment_kind?"
+                  l.adjustment_kind AS "adjustment_kind?",
+                  l.production_role AS "production_role?"
            FROM operation_lines l JOIN operations o ON o.id = l.operation_id
            WHERE l.source_operation_id = ? AND o.kind = ? AND o.status = 'active'
            ORDER BY l.operation_id, l.line_no"#,
@@ -646,8 +657,9 @@ pub(crate) async fn insert_lines(
             "INSERT INTO operation_lines
                  (operation_id, line_no, product_id, category_id, fixed_asset_id, description,
                   quantity, unit_price, subtotal, tax_kind, tax_bp, tax, total, subtotal_base,
-                  tax_base, cost_base, source_operation_id, source_line_no, adjustment_kind)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                  tax_base, cost_base, source_operation_id, source_line_no, adjustment_kind,
+                  production_role)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             line.operation_id.hyphenated(),
             line.line_no,
             optional_hyphenated(line.product_id),
@@ -666,7 +678,8 @@ pub(crate) async fn insert_lines(
             line.cost_base,
             optional_hyphenated(line.source.map(|(operation_id, _)| operation_id)),
             line.source.map(|(_, line_no)| line_no),
-            line.adjustment_kind.map(|kind| kind.key())
+            line.adjustment_kind.map(|kind| kind.key()),
+            line.production_role.map(|role| role.key())
         )
         .execute(&mut *conn)
         .await
