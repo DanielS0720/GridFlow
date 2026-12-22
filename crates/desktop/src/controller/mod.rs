@@ -1677,29 +1677,49 @@ mod tests {
         });
     }
 
+    /// Runs a change of mode that panics once it has left the connection.
+    fn abort_mode_change(controller: &Controller) {
+        let leaving = controller.clone();
+        let (release, released) = tokio::sync::oneshot::channel::<()>();
+        controller.with_backend(
+            |backend, _| {
+                let mut inner = leaving.lock();
+                inner.generation += 1;
+                inner.client = None;
+                inner.session = None;
+                async move {
+                    released.await.expect("the test makes this work panic");
+                    (Some(backend), ())
+                }
+            },
+            |_, ()| panic!("work that panicked has no result"),
+        );
+        drop(release);
+        wait_restarted(controller);
+    }
+
     #[test]
     fn a_change_of_mode_that_panics_does_not_wait_forever() {
         on_ui_thread(|| {
             let (_dir, app, controller) = signed_in_app(GateStore::new());
-            let leaving = controller.clone();
-            let (release, released) = tokio::sync::oneshot::channel::<()>();
-            controller.with_backend(
-                |backend, _| {
-                    let mut inner = leaving.lock();
-                    inner.generation += 1;
-                    inner.client = None;
-                    inner.session = None;
-                    async move {
-                        released.await.expect("the test makes this work panic");
-                        (Some(backend), ())
-                    }
-                },
-                |_, ()| panic!("work that panicked has no result"),
-            );
-            drop(release);
-            wait_restarted(&controller);
+            abort_mode_change(&controller);
             assert!(!app.get_busy());
             assert_eq!(app.get_screen(), StartupScreen::Unreachable);
+            controller.shutdown();
+        });
+    }
+
+    #[test]
+    fn a_remote_user_sees_why_the_mode_picker_is_back() {
+        on_ui_thread(|| {
+            let (_dir, app, controller) = signed_in_app(GateStore::new());
+            let url = "https://gridflow.example.com/";
+            controller.lock().mode = Some(Mode::Remote { url: url.into() });
+            abort_mode_change(&controller);
+            assert!(!app.get_busy() && !controller.hold_close());
+            assert_eq!(app.get_screen(), StartupScreen::Mode);
+            assert_eq!(app.get_server_url(), url);
+            assert_eq!(app.get_mode_error_code(), "change_interrupted");
             controller.shutdown();
         });
     }

@@ -211,7 +211,10 @@ export global Messages {
             return @tr("The order was not recorded. Fix what is marked in red above.");
         }
         if code == "order_without_cost" {
-            return @tr("The ingredients of this order have no cost, so what you made would have none either. Give them a cost first: with an inventory adjustment, take them out and bring them in again with their value, or record their purchase. Then record the order again.");
+            return @tr("The ingredients of this order have no cost. If they came in with an inventory adjustment and you have used nothing that came in with it, cancel it in Operations and record it again in Inventory adjustments, with their cost and the date of the cancellation. If they came in with the Opening balances, do not cancel those once you have recorded other operations: they can only be loaded again when there is no other one.");
+        }
+        if code == "change_interrupted" {
+            return @tr("GridFlow could not finish the change. Choose again how you want to use it.");
         }
         if code == "adjustment_in_progress" {
             return @tr("Another inventory adjustment is being typed here, so it was left as it is. Record it or clear it first, then choose shrinkage.");

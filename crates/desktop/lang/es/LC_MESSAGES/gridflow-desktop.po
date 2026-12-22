@@ -717,8 +717,11 @@ msgstr "Una pieza no estaba en existencia en esa fecha. Número de serie y fecha
 msgid "A unit was not in stock on that date. It came in or came back later: use a later date, or first cancel the operation that used it."
 msgstr "Una pieza no estaba en existencia en esa fecha. Entró o regresó después: usa una fecha posterior o cancela primero la operación que la usó."
 
-msgid "The ingredients of this order have no cost, so what you made would have none either. Give them a cost first: with an inventory adjustment, take them out and bring them in again with their value, or record their purchase. Then record the order again."
-msgstr "Los ingredientes de esta orden no tienen costo, así que lo que hiciste tampoco lo tendría. Primero dales un costo: con un ajuste de inventario, sácalos y vuelve a meterlos con su valor, o registra su compra. Después registra la orden de nuevo."
+msgid "The ingredients of this order have no cost. If they came in with an inventory adjustment and you have used nothing that came in with it, cancel it in Operations and record it again in Inventory adjustments, with their cost and the date of the cancellation. If they came in with the Opening balances, do not cancel those once you have recorded other operations: they can only be loaded again when there is no other one."
+msgstr "Los ingredientes de esta orden no tienen costo. Si entraron con un ajuste de inventario y no has usado nada de lo que entró con él, cancélalo en Operaciones y regístralo otra vez en Ajustes de inventario, con su costo y la fecha de la cancelación. Si entraron en Saldos iniciales, no los canceles si ya registraste otras operaciones: solo se pueden cargar de nuevo cuando no hay ninguna otra."
+
+msgid "GridFlow could not finish the change. Choose again how you want to use it."
+msgstr "GridFlow no pudo terminar el cambio. Elige otra vez cómo quieres usarlo."
 
 msgid "A serial number is not in stock: it is unknown, already sold or written off."
 msgstr "Un número de serie no está en existencia: no se conoce, ya se vendió o se dio de baja."

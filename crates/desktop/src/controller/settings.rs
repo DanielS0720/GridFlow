@@ -1470,7 +1470,7 @@ impl Controller {
 
     /// The embedded API could not start again: the session cannot go on. The shell closes and
     /// the startup screen offers Retry (which starts the server again from the saved setting) or
-    /// another mode. An app that uses a server elsewhere goes to the mode picker.
+    /// another mode. An app that uses a server elsewhere goes to the mode picker, which says why.
     pub(super) fn server_lost(&self) {
         let mode = {
             let mut inner = self.lock();
@@ -1489,6 +1489,7 @@ impl Controller {
             });
         } else {
             self.show_mode_picker();
+            self.show_mode_error("change_interrupted", "");
         }
     }
 

@@ -61,7 +61,11 @@ fn refusals_by_date_are_complete_in_spanish() {
             text("serial_unavailable_at_date", ""),
             "Una pieza no estaba en existencia en esa fecha. Entró o regresó después: usa una fecha posterior o cancela primero la operación que la usó."
         );
-        assert!(text("order_without_cost", "").contains("ajuste de inventario"));
+        assert_eq!(
+            text("order_without_cost", ""),
+            "Los ingredientes de esta orden no tienen costo. Si entraron con un ajuste de inventario y no has usado nada de lo que entró con él, cancélalo en Operaciones y regístralo otra vez en Ajustes de inventario, con su costo y la fecha de la cancelación. Si entraron en Saldos iniciales, no los canceles si ya registraste otras operaciones: solo se pueden cargar de nuevo cuando no hay ninguna otra."
+        );
+        assert!(!text("change_interrupted", "").contains("Algo salió mal"));
         assert!(!text("wait_to_close", "").contains("servidor local"));
         set_language("en");
     });
