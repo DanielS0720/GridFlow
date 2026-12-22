@@ -21,14 +21,14 @@ use uuid::Uuid;
 
 use crate::{
     AdjustmentKind, AssetStatus, BusinessProfile, BusinessSettings, Category, Consumption, Contact,
-    ContactKind, CostAdjustment, CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD, Direction, FixedAsset,
-    FixedAssetAt, IdempotencyRecord, InventoryLayer, LaterConsumption, Logo, MoneyAccount,
-    MoneyAccountKind, MoneyMovement, MoneyMovementRow, NewCategory, NewContact, NewMoneyAccount,
-    NewProduct, NewRecipe, NewUser, OpenItem, OpenItemAt, OpenItemKind, Operation, OperationDetail,
-    OperationFilter, OperationKind, OperationLine, OperationStatus, Product, ProductKind,
-    ProductionRole, REVERSED_ENTRY_NOT_FOUND, Recipe, RecipeLine, ReportLine, ReportReader, Role,
-    SerialItem, SerialMovement, SerialStatus, Session, SettlementRow, StockRow, Store, StoreError,
-    StoreTx, User,
+    ContactKind, CostAdjustment, CostCorrection, CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD,
+    Direction, FixedAsset, FixedAssetAt, IdempotencyRecord, InventoryLayer, LaterConsumption, Logo,
+    MoneyAccount, MoneyAccountKind, MoneyMovement, MoneyMovementRow, NewCategory, NewContact,
+    NewMoneyAccount, NewProduct, NewRecipe, NewUser, OpenItem, OpenItemAt, OpenItemKind, Operation,
+    OperationDetail, OperationFilter, OperationKind, OperationLine, OperationStatus, Product,
+    ProductKind, ProductionRole, REVERSED_ENTRY_NOT_FOUND, Recipe, RecipeLine, ReportLine,
+    ReportReader, Role, SerialItem, SerialMovement, SerialStatus, Session, SettlementRow, StockRow,
+    Store, StoreError, StoreTx, User,
 };
 
 /// Runs every contract check, each against a fresh empty store from `make`.
@@ -115,7 +115,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(serial_stock_dates_count_later_cancellations);
     run_check!(later_consumptions_follow_dates_and_cancellations);
     run_check!(layer_last_moved_follows_uses_and_cancellations);
-    run_check!(layers_raised_on_follow_active_negative_adjustments);
+    run_check!(cost_corrections_follow_open_goods_and_later_cancellations);
     run_check!(tx_serial_item_locks_serialize);
     run_check!(stock_sums_layers_and_serials);
     run_check!(stock_layer_cost_overflow_fails_loudly);
@@ -5945,7 +5945,7 @@ async fn layer_last_moved_follows_uses_and_cancellations<S: Store>(store: &S) {
     }
 }
 
-async fn layers_raised_on_follow_active_negative_adjustments<S: Store>(store: &S) {
+async fn cost_corrections_follow_open_goods_and_later_cancellations<S: Store>(store: &S) {
     let books = Corrected::new(store).await;
     let [first, second] = &books.layers;
     let on = first.date;
@@ -5959,74 +5959,87 @@ async fn layers_raised_on_follow_active_negative_adjustments<S: Store>(store: &S
         active: false,
         ..layer(0x50, books.product.id, opening, 3, on, 4_000, 3_000)
     };
-    let lowered = layer(0x60, books.product.id, opening, 4, on, 4_000, 3_000);
     let nuts = stocked_product(store, "NUT", false).await;
     let other = layer(0x70, nuts.id, opening, 5, on, 4_000, 3_000);
-    let more = [&emptied, &retired, &lowered, &other].map(Clone::clone);
-    commit_layers(store, &more).await;
-    let later = drafted(
+    commit_layers(store, &[emptied.clone(), retired.clone(), other.clone()]).await;
+    let phones = books.unit.product_id;
+    let sold = serial_item(0x80, phones, "SN-2", 100, SerialStatus::Sold);
+    commit_serial_items(store, std::slice::from_ref(&sold)).await;
+    let correction = |n, on| drafted(&books.owner, n, OperationKind::CostCorrection, on);
+    let undone = correction(3, date(2026, 12, 9));
+    let same_day = correction(4, date(2026, 12, 12));
+    let discount = drafted(
         &books.owner,
-        3,
-        OperationKind::CostCorrection,
-        date(2026, 12, 9),
+        5,
+        OperationKind::PurchaseDiscount,
+        date(2026, 12, 14),
     );
-    let undone = drafted(
-        &books.owner,
-        4,
-        OperationKind::CostCorrection,
-        date(2026, 12, 12),
-    );
-    write_operation(store, &later, &[]).await;
-    write_operation(store, &undone, &[]).await;
+    for operation in [&undone, &same_day, &discount] {
+        write_operation(store, operation, &[]).await;
+    }
 
     let mut tx = begin(store).await;
     assert_eq!(
-        tx.layers_raised_on(books.product.id).await,
+        tx.cost_corrections(books.product.id).await,
         Ok(Vec::new()),
         "no adjustments yet"
     );
-    let by =
-        |operation: &(JournalEntry, Operation), layer: &InventoryLayer, amount| CostAdjustment {
-            operation_id: operation.1.id,
-            target: CostTarget::Layer(layer.id),
-            amount,
-        };
+    let by = |operation: &(JournalEntry, Operation), target, amount| CostAdjustment {
+        operation_id: operation.1.id,
+        target,
+        amount,
+    };
+    let of = |layer: &InventoryLayer| CostTarget::Layer(layer.id);
+    let unit = CostTarget::SerialItem(books.unit.id);
     tx.insert_cost_adjustments(&[
-        by(&books.correction, second, -100),
-        by(&books.correction, first, -100),
-        by(&later, first, -100),
-        by(&undone, first, -100),
-        by(&undone, second, 50),
-        by(&later, &emptied, -100),
-        by(&later, &retired, -100),
-        by(&later, &lowered, 100),
-        by(&later, &other, -100),
-        books.adjusted(CostTarget::SerialItem(books.unit.id), -100),
+        by(&books.correction, of(second), -100),
+        by(&books.correction, of(first), -100),
+        by(&undone, of(first), 50),
+        by(&same_day, of(first), -100),
+        by(&discount, of(first), 10),
+        by(&books.correction, of(&emptied), -100),
+        by(&books.correction, of(&retired), -100),
+        by(&books.correction, of(&other), -100),
+        by(&books.correction, unit, -1),
+        by(&undone, unit, 1),
+        by(&books.correction, CostTarget::SerialItem(sold.id), -1),
     ])
     .await
     .expect("insert_cost_adjustments");
     tx.commit().await.expect("commit");
+    for (n, cancelled, on) in [
+        (11, &undone, date(2027, 1, 20)),
+        (12, &same_day, date(2026, 12, 12)),
+    ] {
+        let tx = cancelling(store, &books.owner, n, cancelled, on).await;
+        tx.commit().await.expect("commit");
+    }
 
+    let row = |operation: &(JournalEntry, Operation), target, back_on, amount| CostCorrection {
+        operation_id: operation.1.id,
+        target,
+        corrected_on: operation.1.date,
+        back_on,
+        amount,
+    };
+    let back_on = Some(date(2027, 1, 20));
     let mut tx = begin(store).await;
     assert_eq!(
-        tx.layers_raised_on(books.product.id).await,
+        tx.cost_corrections(books.product.id).await,
         Ok(vec![
-            (first.id, date(2026, 12, 12)),
-            (second.id, date(2026, 12, 5)),
+            row(&books.correction, of(first), None, -100),
+            row(&books.correction, of(second), None, -100),
+            row(&undone, of(first), back_on, 50),
         ]),
-        "open layers of the product by id, each with its latest rise; a lower cost does not count"
+        "open layers of the product; not a discount nor a correction cancelled on its own day"
     );
-    drop(tx);
-    let tx = cancelling(store, &books.owner, 11, &undone, date(2027, 1, 20)).await;
-    tx.commit().await.expect("commit");
-    let mut tx = begin(store).await;
     assert_eq!(
-        tx.layers_raised_on(books.product.id).await,
+        tx.cost_corrections(phones).await,
         Ok(vec![
-            (first.id, date(2026, 12, 9)),
-            (second.id, date(2026, 12, 5)),
+            row(&books.correction, unit, None, -1),
+            row(&undone, unit, back_on, 1),
         ]),
-        "a cancelled correction does not count"
+        "units in stock"
     );
 }
 

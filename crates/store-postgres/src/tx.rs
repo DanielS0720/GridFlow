@@ -10,11 +10,11 @@ use async_trait::async_trait;
 use chrono::NaiveDate;
 use gridflow_core::{Currency, ExchangeRate, JournalEntry, Quantity};
 use gridflow_store::{
-    AssetStatus, BusinessSettings, Category, Consumption, Contact, CostAdjustment, FixedAsset,
-    IdempotencyRecord, InventoryLayer, LaterConsumption, MoneyAccount, MoneyMovement, OpenItem,
-    Operation, OperationKind, OperationLine, OperationStatus, Product, REVERSED_ENTRY_NOT_FOUND,
-    Recipe, SerialItem, SerialMovement, SerialStatus, SettlementRow, StoreError, StoreTx,
-    validate_entry,
+    AssetStatus, BusinessSettings, Category, Consumption, Contact, CostAdjustment, CostCorrection,
+    FixedAsset, IdempotencyRecord, InventoryLayer, LaterConsumption, MoneyAccount, MoneyMovement,
+    OpenItem, Operation, OperationKind, OperationLine, OperationStatus, Product,
+    REVERSED_ENTRY_NOT_FOUND, Recipe, SerialItem, SerialMovement, SerialStatus, SettlementRow,
+    StoreError, StoreTx, validate_entry,
 };
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
@@ -346,11 +346,11 @@ impl StoreTx for PgTx {
         inventory::layer_last_moved(&mut *self.tx, layer_id).await
     }
 
-    async fn layers_raised_on(
+    async fn cost_corrections(
         &mut self,
         product_id: Uuid,
-    ) -> Result<Vec<(Uuid, NaiveDate)>, StoreError> {
-        inventory::layers_raised_on(&mut *self.tx, product_id).await
+    ) -> Result<Vec<CostCorrection>, StoreError> {
+        inventory::cost_corrections(&mut *self.tx, product_id).await
     }
 
     async fn serial_items(

@@ -262,6 +262,18 @@ async fn retried_disposal_names_only_its_own_depreciation() {
     }
 }
 
+const POSTS_THAT_DO_NOT_RECORD: [&str; 9] = [
+    "/api/v1/setup",
+    "/api/v1/auth/login",
+    "/api/v1/auth/logout",
+    "/api/v1/users",
+    "/api/v1/categories",
+    "/api/v1/contacts",
+    "/api/v1/money-accounts",
+    "/api/v1/products",
+    "/api/v1/periods/close",
+];
+
 fn header_of(operation: &Value) -> Option<&Value> {
     operation["parameters"]
         .as_array()?
@@ -274,16 +286,15 @@ async fn every_recording_route_documents_the_header() {
     for app in engines().await {
         let token = app.owner_token().await;
         let (_, document) = get(&app, "/openapi.json", &token).await;
-        let answers = [
-            "#/components/schemas/PostedOperationResponse",
-            "#/components/schemas/DisposalResponse",
-        ];
+        let paths = document["paths"].as_object().unwrap();
+        for path in POSTS_THAT_DO_NOT_RECORD {
+            assert!(paths[path]["post"].is_object(), "{path}");
+        }
         let mut recording = 0;
-        for (path, methods) in document["paths"].as_object().unwrap() {
+        for (path, methods) in paths {
             for (method, operation) in methods.as_object().unwrap() {
-                let schema =
-                    &operation["responses"]["201"]["content"]["application/json"]["schema"]["$ref"];
-                let records = method == "post" && answers.iter().any(|answer| schema == answer);
+                let records =
+                    method == "post" && !POSTS_THAT_DO_NOT_RECORD.contains(&path.as_str());
                 let header = header_of(operation);
                 assert_eq!(header.is_some(), records, "{method} {path}");
                 let Some(header) = header else { continue };
@@ -297,7 +308,7 @@ async fn every_recording_route_documents_the_header() {
                 assert_error(&app, bad.error(), 422, "validation_error");
             }
         }
-        assert!(recording >= 18, "{}: {recording}", app.engine);
+        assert!(recording >= 19, "{}: {recording}", app.engine);
     }
 }
 

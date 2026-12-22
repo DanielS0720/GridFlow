@@ -1,0 +1,73 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.id AS operation_id, a.layer_id AS \"layer_id?\",\n                a.serial_item_id AS \"serial_item_id?\", o.op_date AS corrected_on,\n                back.op_date AS \"back_on?\", a.amount AS \"amount!\"\n         FROM (SELECT adjusted.* FROM inventory_layers l\n               JOIN cost_adjustments adjusted ON adjusted.layer_id = l.id\n               WHERE l.product_id = $1 AND l.active AND l.qty_remaining > 0\n               UNION ALL\n               SELECT adjusted.* FROM serial_items i\n               JOIN cost_adjustments adjusted ON adjusted.serial_item_id = i.id\n               WHERE i.product_id = $1 AND i.status = 'in_stock') a\n         JOIN operations o ON o.id = a.operation_id\n         LEFT JOIN operations back ON back.cancels_id = o.id\n         WHERE o.kind = 'cost_correction'\n               AND (o.status = 'active' OR back.op_date > o.op_date)\n         ORDER BY o.id, a.layer_id, a.serial_item_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "operation_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "layer_id?",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "serial_item_id?",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "corrected_on",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "op_date"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "back_on?",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "op_date"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "amount!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "e9114c5feae18f62be8681446f57a85822b1402a1fa9c0b4565406688cd9f7d6"
+}

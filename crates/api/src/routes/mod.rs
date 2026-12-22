@@ -11,6 +11,7 @@ pub mod backup;
 pub mod business_profile;
 pub mod categories;
 pub mod contacts;
+pub mod cost_corrections;
 pub mod discounts;
 pub mod exchange_rates;
 pub mod expenses;
@@ -110,6 +111,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(open_items::list_open_items))
         .routes(routes!(periods::close_period))
         .routes(routes!(opening::create_opening))
+        .routes(routes!(cost_corrections::create_cost_correction))
         .routes(routes!(exchange_rates::suggested_exchange_rate))
         .routes(routes!(reports::income_statement))
         .routes(routes!(reports::income_statement_sankey_svg))

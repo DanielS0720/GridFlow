@@ -11,14 +11,17 @@
 //! exist again only from the date of that cancellation, and a stock-out leaves enough for every
 //! later day ([`Reserved`]). Later operations are never recalculated; a stock-out that cannot be
 //! met on its date is refused.
+//!
+//! A cost correction ([`crate::ops::cost_correction`]) changes what goods cost from its own date
+//! on, so goods it touched cannot always leave before that date: see [`CostChanges`].
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::NaiveDate;
 use gridflow_core::{CoreError, Layer, Quantity, Take, split_paid, take_fifo};
 use gridflow_store::{
-    Consumption, Direction, InventoryLayer, LaterConsumption, Operation, Product, ProductKind,
-    SerialItem, SerialMovement, SerialStatus,
+    Consumption, CostCorrection, CostTarget, Direction, InventoryLayer, LaterConsumption,
+    Operation, Product, ProductKind, SerialItem, SerialMovement, SerialStatus,
 };
 use uuid::Uuid;
 
@@ -84,6 +87,93 @@ pub fn check_free<'a>(
     Ok(())
 }
 
+/// When cost corrections changed what the open layers and the units in stock of some products
+/// cost. A correction counts from its own date until the day before its cancellation.
+#[derive(Debug, Default)]
+pub struct CostChanges(HashMap<CostTarget, CostDates>);
+
+#[derive(Debug)]
+struct CostDates {
+    /// The latest day the cost changed: a correction, or the cancellation of one.
+    last: NaiveDate,
+    /// The latest day it went up, by a correction or by cancelling one that had lowered it.
+    raised: Option<NaiveDate>,
+    /// The latest correction still active.
+    newest: Option<Uuid>,
+}
+
+impl CostChanges {
+    /// Reads the corrections of the goods of `products`, one query per product, except the ones
+    /// `besides` made. The products must be locked first.
+    pub async fn read(
+        ctx: &mut PostingContext,
+        products: &[Uuid],
+        besides: Option<Uuid>,
+    ) -> Result<Self, ApiError> {
+        let mut changes = CostChanges::default();
+        for product_id in products {
+            for row in ctx.tx.cost_corrections(*product_id).await? {
+                if Some(row.operation_id) != besides {
+                    changes.add(&row);
+                }
+            }
+        }
+        Ok(changes)
+    }
+
+    fn add(&mut self, row: &CostCorrection) {
+        let day = row.back_on.unwrap_or(row.corrected_on);
+        let went_up = if row.back_on.is_some() {
+            row.amount > 0
+        } else {
+            row.amount < 0
+        };
+        let raised = went_up.then_some(day);
+        let newest = row.back_on.is_none().then_some(row.operation_id);
+        let dates = self.0.entry(row.target).or_insert(CostDates {
+            last: day,
+            raised,
+            newest,
+        });
+        dates.last = dates.last.max(day);
+        dates.raised = dates.raised.max(raised);
+        dates.newest = dates.newest.max(newest);
+    }
+
+    /// Checks that the cost of `target`, goods of `product`, did not change after `date`:
+    /// `409 insufficient_stock_at_date` otherwise. For what would give a wrong value to the days
+    /// in between: another correction or its cancellation, and taking out a serial unit, whose
+    /// whole cost leaves with it.
+    pub fn check(
+        &self,
+        target: CostTarget,
+        product: &str,
+        date: NaiveDate,
+    ) -> Result<(), ApiError> {
+        match self.0.get(&target) {
+            Some(dates) if dates.last > date => Err(none_at_date(product, date)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether a correction recorded after `operation_id` is active on `target`.
+    pub fn corrected_since(&self, target: CostTarget, operation_id: Uuid) -> bool {
+        self.0
+            .get(&target)
+            .is_some_and(|dates| dates.newest > Some(operation_id))
+    }
+}
+
+/// `409 insufficient_stock_at_date` for goods of `product` that are there but cannot be used on
+/// `date`.
+pub fn none_at_date(product: &str, date: NaiveDate) -> ApiError {
+    ApiError::InsufficientStockAtDate {
+        product: product.to_owned(),
+        date,
+        available: Quantity::ZERO,
+    }
+}
+
 /// What must stay in layers for the days after an operation, by layer: how much less than what
 /// remains now an operation may take, in quantity and cost.
 ///
@@ -91,8 +181,19 @@ pub fn check_free<'a>(
 /// after `d`, minus the ones that counted on `d` and were cancelled later. An operation dated `D`
 /// lowers every day from `D` on, so it may take only the lowest of them, "after everything"
 /// (what remains now) included.
+///
+/// A layer whose cost was corrected follows two more rules, so that no day shows it with a
+/// negative value (see [`Reserved::free`]).
 #[derive(Debug, Default)]
-pub struct Reserved(HashMap<Uuid, (Quantity, i64)>);
+pub struct Reserved {
+    binding: HashMap<Uuid, (Quantity, i64)>,
+    /// How far below what remains now the cost of a layer is on its cheapest day.
+    cheapest: HashMap<Uuid, i64>,
+    /// The layers whose cost a correction changed.
+    corrected: HashSet<Uuid>,
+    /// Those of them whose cost went up after the operation's date.
+    raised_later: HashSet<Uuid>,
+}
 
 impl Reserved {
     /// Reads what is reserved of the open layers of each of `products` for an operation dated
@@ -106,7 +207,18 @@ impl Reserved {
         for product_id in products {
             rows.extend(ctx.tx.later_consumptions(*product_id, date).await?);
         }
-        Self::compute(&rows, date)
+        let mut reserved = Self::compute(&rows, date)?;
+        let products: Vec<Uuid> = products.iter().copied().collect();
+        let changes = CostChanges::read(ctx, &products, None).await?;
+        for (target, dates) in changes.0 {
+            if let CostTarget::Layer(id) = target {
+                reserved.corrected.insert(id);
+                if dates.raised > Some(date) {
+                    reserved.raised_later.insert(id);
+                }
+            }
+        }
+        Ok(reserved)
     }
 
     /// Finds the binding day of each layer, the one with the lowest quantity from `date` on, and
@@ -148,21 +260,27 @@ impl Reserved {
                 _ => {}
             }
         }
-        let mut reserved = HashMap::new();
+        let mut reserved = Reserved::default();
         for (layer_id, days) in layers {
             let mut now = (Quantity::ZERO, 0);
             let mut lowest = now;
+            let mut cheapest = 0;
             for (quantity, cost) in days.into_values() {
                 now = (now.0.checked_add(quantity)?, checked_sum([now.1, cost])?);
+                cheapest = cheapest.min(now.1);
                 if now.0 < Quantity::ZERO {
                     lowest = lowest.min(now);
                 }
             }
             if lowest.0 < Quantity::ZERO {
-                reserved.insert(layer_id, (Quantity::ZERO.checked_sub(lowest.0)?, -lowest.1));
+                let binding = (Quantity::ZERO.checked_sub(lowest.0)?, -lowest.1);
+                reserved.binding.insert(layer_id, binding);
+            }
+            if cheapest < 0 {
+                reserved.cheapest.insert(layer_id, -cheapest);
             }
         }
-        Ok(Reserved(reserved))
+        Ok(reserved)
     }
 
     /// The part of `layer` an operation may take: what it had on its binding day.
@@ -177,9 +295,46 @@ impl Reserved {
     /// layer of 10 worth 1000, 4 of them away at 400 until Dec 20, and a discount of 700 on
     /// Dec 21. The formula gives 300 - 400, so an exit of the 6 free ones costs 0: from its date
     /// to Dec 19 the layer shows 0 pieces worth 600, and from Dec 21 on 4 pieces worth 300.
+    ///
+    /// A layer with a corrected cost follows two more rules:
+    ///
+    /// - If its cost went up after the operation's date it gives nothing: before that day the
+    ///   layer was not worth what its goods would take out of it.
+    /// - What it gives costs at most what the layer had on its cheapest day from the date on.
+    ///   Goods that left before a correction come back at their old cost, so that is not always
+    ///   the binding day. If the goods it would give are all that remains, it gives nothing
+    ///   instead: the rest of the cost would stay in a layer without goods.
+    ///
+    /// With both, no exit makes the layer's value negative on any day: from the operation's date on
+    /// corrections only lower its cost, so on each day it is at least what remains now plus the
+    /// consumptions' difference, and the exit takes at most the lowest of those.
     pub fn free(&self, layer: &InventoryLayer) -> Result<Layer, ApiError> {
+        let mut free = self.free_goods(layer)?;
+        let nothing = Layer {
+            id: layer.id,
+            qty_remaining: Quantity::ZERO,
+            cost_remaining: 0,
+        };
+        if self.raised_later.contains(&layer.id) {
+            return Ok(nothing);
+        }
+        if self.corrected.contains(&layer.id) {
+            let below = self.cheapest.get(&layer.id).copied().unwrap_or(0);
+            let cheapest = checked_sum([layer.cost_remaining, -below])?.max(0);
+            if free.cost_remaining > cheapest {
+                if free.qty_remaining == layer.qty_remaining {
+                    return Ok(nothing);
+                }
+                free.cost_remaining = cheapest;
+            }
+        }
+        Ok(free)
+    }
+
+    /// What is free of `layer` by its binding day alone.
+    fn free_goods(&self, layer: &InventoryLayer) -> Result<Layer, ApiError> {
         let (quantity, cost) = self
-            .0
+            .binding
             .get(&layer.id)
             .copied()
             .unwrap_or((Quantity::ZERO, 0));
@@ -246,6 +401,8 @@ pub struct StockOut {
     later: HashMap<Uuid, Quantity>,
     /// The date each serial unit read last came into stock.
     arrivals: BTreeMap<Uuid, NaiveDate>,
+    /// When corrections changed the cost of those units.
+    unit_costs: CostChanges,
     consumptions: Vec<Consumption>,
     movements: Vec<SerialMovement>,
     taken_units: Vec<Uuid>,
@@ -287,12 +444,15 @@ impl StockOut {
             .flat_map(|found| found.values().map(|item| item.id))
             .collect();
         let arrivals = ctx.tx.serial_stock_dates(&unit_ids).await?;
+        let tracked: Vec<Uuid> = units.keys().copied().collect();
+        let unit_costs = CostChanges::read(ctx, &tracked, None).await?;
         Ok(StockOut {
             date,
             layers,
             reserved,
             later,
             arrivals,
+            unit_costs,
             consumptions: Vec::new(),
             movements: Vec::new(),
             taken_units: Vec::new(),
@@ -303,7 +463,8 @@ impl StockOut {
     /// Takes one line's goods out of stock and returns their cost in the base currency: nothing
     /// for a service; for a serial-tracked product the cost of each named unit, which must be in
     /// `units` and in stock (`409 serial_unavailable`) and have come in on or before the
-    /// operation's date (`409 serial_unavailable_at_date`); otherwise `quantity` taken FIFO from
+    /// operation's date (`409 serial_unavailable_at_date`), with no change of its cost after that
+    /// date (`409 insufficient_stock_at_date`); otherwise `quantity` taken FIFO from
     /// the layers dated on or before the operation's date, each at most what it had
     /// on every day from then on (`409 insufficient_stock_at_date` when the open stock as a whole
     /// would cover it, `409 insufficient_stock` when not even that).
@@ -345,6 +506,8 @@ impl StockOut {
                     .filter(|item| item.status == SerialStatus::InStock)
                     .ok_or(ApiError::Conflict("serial_unavailable"))?;
                 check_arrival(&self.arrivals, item, self.date)?;
+                let target = CostTarget::SerialItem(item.id);
+                self.unit_costs.check(target, &product.name, self.date)?;
                 costs.push(item.cost);
                 self.taken_units.push(item.id);
                 self.movements.push(SerialMovement {

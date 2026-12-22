@@ -349,9 +349,17 @@ Rules:
 - `StockOut`: a layer whose cost was raised on day R gives nothing to an exit dated before R (agent decision 8).
 - Cancelling is allowed while the layer has exactly the quantity and cost the correction left; otherwise `409 layer_consumed`.
 
-- [ ] **Step 1: Write the failing tests** (`engines()`): `corrects_only_what_is_left` (10 kg at 0, 4 used, `cost_base` 18 000 → the layer has 6 kg worth 10 800, the entry is Inventory +10 800 / OpeningBalanceEquity −10 800, the earlier sale's cost is still 0); `next_sale_uses_the_new_cost` (1 kg → 1 800); `closed_months_do_not_change` (the nine JSON reports byte-identical); `lowering_a_cost_works`; `serial_unit_cost_is_corrected`; `backdated_exit_cannot_use_the_raised_layer`; `date_before_the_last_use_is_refused`; `cancel_restores_the_cost_and_is_refused_after_use`; `opening_with_a_correction_cannot_be_cancelled`; `only_owners`; and a property test: after any sequence of sales, corrections and cancellations, the inventory report equals the Inventory account and no product shows a negative value on any date.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): correct the cost of an opening line`.
+- [x] **Step 1: Write the failing tests** (`engines()`): `corrects_only_what_is_left` (10 kg at 0, 4 used, `cost_base` 18 000 → the layer has 6 kg worth 10 800, the entry is Inventory +10 800 / OpeningBalanceEquity −10 800, the earlier sale's cost is still 0); `next_sale_uses_the_new_cost` (1 kg → 1 800); `closed_months_do_not_change` (the nine JSON reports byte-identical); `lowering_a_cost_works`; `serial_unit_cost_is_corrected`; `backdated_exit_cannot_use_the_raised_layer`; `date_before_the_last_use_is_refused`; `cancel_restores_the_cost_and_is_refused_after_use`; `opening_with_a_correction_cannot_be_cancelled`; `only_owners`; and a property test: after any sequence of sales, corrections and cancellations, the inventory report equals the Inventory account and no product shows a negative value on any date.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): correct the cost of an opening line`.
+
+**As built:**
+- `StoreTx::layers_raised_on` (Task 2) became `StoreTx::cost_corrections(product_id)`, which returns each correction of the open layers and in-stock units with its cancellation date. The rules below need units, cancelled corrections and the latest correction, not only active rises of layers.
+- Two rules added by the controller: a serial unit gives nothing to an exit dated before its cost changed, and a correction may not be dated before the latest one of the same line or unit (both `409 insufficient_stock_at_date`). A correction cancelled on a later day counts for both until that day: while it was in force, the cost was another. For a unit, lowering its cost counts too, because its whole cost leaves with it.
+- A unit that came back into stock after the correction's date is `409 serial_unavailable_at_date`, as for any exit.
+- Goods used before a correction come back at their old cost when their operation is cancelled. An exit of a corrected layer therefore takes at most what the layer was worth on its cheapest later day, and is refused if it would leave value without goods.
+- A correction cannot be cancelled while a later one of the same goods is active, nor an opening or a customer return on a day before its goods were last corrected.
+- Limit of 5000 lines, as in the opening. The label in `reports/i18n.rs` was already there (Task 2).
 
 ---
 

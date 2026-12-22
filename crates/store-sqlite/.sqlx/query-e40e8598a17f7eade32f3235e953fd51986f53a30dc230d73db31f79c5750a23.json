@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT o.id AS \"operation_id!: Hyphenated\", a.layer_id AS \"layer_id?: Hyphenated\",\n                  a.serial_item_id AS \"serial_item_id?: Hyphenated\",\n                  o.op_date AS \"corrected_on!: String\", back.op_date AS \"back_on?: String\",\n                  a.amount AS \"amount!: i64\"\n           FROM (SELECT adjusted.* FROM inventory_layers l\n                 JOIN cost_adjustments adjusted ON adjusted.layer_id = l.id\n                 WHERE l.product_id = ?1 AND l.active = 1 AND l.qty_remaining > 0\n                 UNION ALL\n                 SELECT adjusted.* FROM serial_items i\n                 JOIN cost_adjustments adjusted ON adjusted.serial_item_id = i.id\n                 WHERE i.product_id = ?1 AND i.status = 'in_stock') a\n           JOIN operations o ON o.id = a.operation_id\n           LEFT JOIN operations back ON back.cancels_id = o.id\n           WHERE o.kind = 'cost_correction'\n                 AND (o.status = 'active' OR back.op_date > o.op_date)\n           ORDER BY o.id, a.layer_id, a.serial_item_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "operation_id!: Hyphenated",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "layer_id?: Hyphenated",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "cost_adjustments",
+            "name": "layer_id"
+          }
+        }
+      },
+      {
+        "name": "serial_item_id?: Hyphenated",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "cost_adjustments",
+            "name": "serial_item_id"
+          }
+        }
+      },
+      {
+        "name": "corrected_on!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "op_date"
+          }
+        }
+      },
+      {
+        "name": "back_on?: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "op_date"
+          }
+        }
+      },
+      {
+        "name": "amount!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "cost_adjustments",
+            "name": "amount"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "e40e8598a17f7eade32f3235e953fd51986f53a30dc230d73db31f79c5750a23"
+}

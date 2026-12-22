@@ -16,6 +16,11 @@
 //!   were not there to take out;
 //! - cost it took off layers or serial units (a purchase discount) is added back, while they are
 //!   untouched or in stock;
+//! - a cost correction is undone while its goods are exactly as it left them: the same quantity
+//!   and cost, and no later correction still active (`409 layer_consumed`). It cannot post before
+//!   the last day those goods moved or changed cost (`409 insufficient_stock_at_date`,
+//!   `409 serial_unavailable_at_date`), nor can the cancellation of an opening or a customer
+//!   return, which take out goods that can be corrected;
 //! - its own open items become inactive with nothing outstanding; what it settled of other open
 //!   items (collections, payments, returns, discounts) is added back as stored;
 //! - its money movements get negated copies under the cancellation, so balances stay sums;
@@ -36,7 +41,7 @@ use chrono::NaiveDate;
 use gridflow_core::{CoreError, depreciation_for, months_due};
 use gridflow_store::{
     AssetStatus, CostTarget, Direction, InventoryLayer, MoneyMovement, OpenItem, Operation,
-    OperationKind, OperationStatus, SerialItem, SerialStatus, Store,
+    OperationKind, OperationLine, OperationStatus, Product, SerialItem, SerialStatus, Store,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -44,7 +49,7 @@ use uuid::Uuid;
 
 use crate::error::ApiError;
 use crate::ops::opening::month_end;
-use crate::ops::stock::{Reserved, check_arrival};
+use crate::ops::stock::{CostChanges, Reserved, check_arrival, none_at_date};
 use crate::ops::{Actor, Posted, PostingContext};
 use crate::validate;
 
@@ -79,13 +84,33 @@ fn untouched(layer: &InventoryLayer) -> bool {
 }
 
 /// The kinds that cannot be cancelled: a cancellation itself and depreciation, which follows
-/// from the asset and the calendar rather than from a document. Nothing records a cost correction
-/// yet, and the rules to undo one come with the endpoint that will, so it is refused too.
+/// from the asset and the calendar rather than from a document.
 fn cancellable(kind: OperationKind) -> bool {
     !matches!(
         kind,
-        OperationKind::Cancellation | OperationKind::Depreciation | OperationKind::CostCorrection
+        OperationKind::Cancellation | OperationKind::Depreciation
     )
+}
+
+/// The name of product `id`, one of the locked `products`.
+fn name_of(products: &[Product], id: Uuid) -> Result<&str, ApiError> {
+    products
+        .iter()
+        .find(|product| product.id == id)
+        .map(|product| product.name.as_str())
+        .ok_or_else(|| ApiError::Backend("lock_products skipped a product".into()))
+}
+
+/// Whether `layer` holds exactly what a cost correction with these `lines` left in it. Each line
+/// names the opening line its layer came from, and keeps the quantity and cost it left.
+fn as_corrected(layer: &InventoryLayer, lines: &[OperationLine]) -> bool {
+    let source = Some((layer.operation_id, layer.line_no));
+    layer.active
+        && lines.iter().any(|line| {
+            line.source == source
+                && line.quantity == Some(layer.qty_remaining)
+                && line.cost_base == layer.cost_remaining
+        })
 }
 
 /// A fixed asset's stored state: depreciated through, accumulated, status, disposal.
@@ -339,22 +364,35 @@ pub async fn cancel(
         if available == layer.qty_remaining {
             continue;
         }
-        let product = products
-            .iter()
-            .find(|product| product.id == layer.product_id)
-            .ok_or_else(|| ApiError::Backend("lock_products skipped a product".into()))?;
         return Err(ApiError::InsufficientStockAtDate {
-            product: product.name.clone(),
+            product: name_of(&products, layer.product_id)?.to_owned(),
             date,
             available,
         });
     }
-    let brought_in: Vec<Uuid> = movements
+    // Only an opening's goods are corrected, and only an opening or a customer return brings
+    // them in.
+    let corrections = match target.kind {
+        OperationKind::Opening | OperationKind::CustomerReturn | OperationKind::CostCorrection => {
+            let ids: Vec<Uuid> = products.iter().map(|product| product.id).collect();
+            CostChanges::read(&mut ctx, &ids, Some(id)).await?
+        }
+        _ => CostChanges::default(),
+    };
+    for layer in &created {
+        let name = name_of(&products, layer.product_id)?;
+        corrections.check(CostTarget::Layer(layer.id), name, date)?;
+    }
+    let looked_at: Vec<Uuid> = movements
         .iter()
         .filter(|movement| movement.direction == Direction::In)
         .map(|movement| movement.serial_item_id)
+        .chain(adjustments.iter().filter_map(|row| match row.target {
+            CostTarget::SerialItem(id) => Some(id),
+            CostTarget::Layer(_) => None,
+        }))
         .collect();
-    let arrivals = ctx.tx.serial_stock_dates(&brought_in).await?;
+    let arrivals = ctx.tx.serial_stock_dates(&looked_at).await?;
     let mut unit_status: BTreeMap<Uuid, SerialStatus> = BTreeMap::new();
     for movement in &movements {
         let unit = units
@@ -362,10 +400,14 @@ pub async fn cancel(
             .ok_or_else(|| ApiError::Backend("lock_serial_items skipped a unit".into()))?;
         let status = match movement.direction {
             Direction::In => {
-                if unit.status != SerialStatus::InStock {
+                // A unit that costs something else than what came in was corrected since: its
+                // whole cost could not leave with it.
+                if unit.status != SerialStatus::InStock || unit.cost != movement.cost {
                     return consumed();
                 }
                 check_arrival(&arrivals, unit, date)?;
+                let name = name_of(&products, unit.product_id)?;
+                corrections.check(CostTarget::SerialItem(unit.id), name, date)?;
                 if target.kind == OperationKind::CustomerReturn {
                     SerialStatus::Sold
                 } else {
@@ -385,13 +427,26 @@ pub async fn cancel(
     }
     let mut repriced: BTreeSet<Uuid> = BTreeSet::new();
     let mut recosted: BTreeSet<Uuid> = BTreeSet::new();
+    let correction = target.kind == OperationKind::CostCorrection;
     for adjustment in &adjustments {
+        if corrections.corrected_since(adjustment.target, id) {
+            return consumed();
+        }
         match adjustment.target {
             CostTarget::Layer(layer_id) => {
                 let layer = layers
                     .get_mut(&layer_id)
                     .ok_or_else(|| ApiError::Backend("layers_by_id skipped a layer".into()))?;
-                if !untouched(layer) {
+                if correction {
+                    if !as_corrected(layer, &lines) {
+                        return consumed();
+                    }
+                    let name = name_of(&products, layer.product_id)?;
+                    if ctx.tx.layer_last_moved(layer_id).await? > Some(date) {
+                        return Err(none_at_date(name, date));
+                    }
+                    corrections.check(adjustment.target, name, date)?;
+                } else if !untouched(layer) {
                     return consumed();
                 }
                 layer.cost_in = add(layer.cost_in, adjustment.amount)?;
@@ -404,6 +459,11 @@ pub async fn cancel(
                     .ok_or_else(|| ApiError::Backend("lock_serial_items skipped a unit".into()))?;
                 if unit.status != SerialStatus::InStock {
                     return consumed();
+                }
+                if correction {
+                    check_arrival(&arrivals, unit, date)?;
+                    let name = name_of(&products, unit.product_id)?;
+                    corrections.check(adjustment.target, name, date)?;
                 }
                 unit.cost = add(unit.cost, adjustment.amount)?;
                 recosted.insert(unit_id);
@@ -550,7 +610,7 @@ mod tests {
             .filter(|kind| !cancellable(**kind))
             .map(OperationKind::key)
             .collect();
-        assert_eq!(refused, ["depreciation", "cancellation", "cost_correction"]);
+        assert_eq!(refused, ["depreciation", "cancellation"]);
     }
 
     #[test]

@@ -18,8 +18,8 @@ use std::collections::{BTreeMap, HashMap};
 use chrono::NaiveDate;
 use gridflow_core::Quantity;
 use gridflow_store::{
-    Consumption, CostAdjustment, CostTarget, Direction, InventoryLayer, LaterConsumption,
-    SerialItem, SerialMovement, SerialStatus, StockRow, StoreError,
+    Consumption, CostAdjustment, CostCorrection, CostTarget, Direction, InventoryLayer,
+    LaterConsumption, SerialItem, SerialMovement, SerialStatus, StockRow, StoreError,
 };
 use sqlx::error::ErrorKind;
 use sqlx::{Executor, PgConnection, PgPool, Postgres};
@@ -330,26 +330,59 @@ pub(crate) async fn layer_last_moved<'e>(
     .map_err(backend)
 }
 
-pub(crate) async fn layers_raised_on<'e>(
+/// The target of a cost adjustment row, which has exactly one of a layer and a serial item.
+fn decode_target(
+    operation_id: Uuid,
+    layer_id: Option<Uuid>,
+    serial_item_id: Option<Uuid>,
+) -> Result<CostTarget, StoreError> {
+    match (layer_id, serial_item_id) {
+        (Some(id), None) => Ok(CostTarget::Layer(id)),
+        (None, Some(id)) => Ok(CostTarget::SerialItem(id)),
+        _ => Err(corrupt(
+            "cost adjustment",
+            &operation_id.to_string(),
+            "needs exactly one of a layer and a serial item",
+        )),
+    }
+}
+
+pub(crate) async fn cost_corrections<'e>(
     executor: impl Executor<'e, Database = Postgres>,
     product_id: Uuid,
-) -> Result<Vec<(Uuid, NaiveDate)>, StoreError> {
-    Ok(sqlx::query!(
-        r#"SELECT l.id, MAX(o.op_date) AS "raised_on!"
-         FROM inventory_layers l
-         JOIN cost_adjustments a ON a.layer_id = l.id
+) -> Result<Vec<CostCorrection>, StoreError> {
+    sqlx::query!(
+        r#"SELECT o.id AS operation_id, a.layer_id AS "layer_id?",
+                a.serial_item_id AS "serial_item_id?", o.op_date AS corrected_on,
+                back.op_date AS "back_on?", a.amount AS "amount!"
+         FROM (SELECT adjusted.* FROM inventory_layers l
+               JOIN cost_adjustments adjusted ON adjusted.layer_id = l.id
+               WHERE l.product_id = $1 AND l.active AND l.qty_remaining > 0
+               UNION ALL
+               SELECT adjusted.* FROM serial_items i
+               JOIN cost_adjustments adjusted ON adjusted.serial_item_id = i.id
+               WHERE i.product_id = $1 AND i.status = 'in_stock') a
          JOIN operations o ON o.id = a.operation_id
-         WHERE l.product_id = $1 AND l.active AND l.qty_remaining > 0
-               AND a.amount < 0 AND o.status = 'active'
-         GROUP BY l.id ORDER BY l.id"#,
+         LEFT JOIN operations back ON back.cancels_id = o.id
+         WHERE o.kind = 'cost_correction'
+               AND (o.status = 'active' OR back.op_date > o.op_date)
+         ORDER BY o.id, a.layer_id, a.serial_item_id"#,
         product_id
     )
     .fetch_all(executor)
     .await
     .map_err(backend)?
     .into_iter()
-    .map(|row| (row.id, row.raised_on))
-    .collect())
+    .map(|row| {
+        Ok(CostCorrection {
+            operation_id: row.operation_id,
+            target: decode_target(row.operation_id, row.layer_id, row.serial_item_id)?,
+            corrected_on: row.corrected_on,
+            back_on: row.back_on,
+            amount: row.amount,
+        })
+    })
+    .collect()
 }
 
 /// The items of a product whose serial is in `serials`, in that order, once each: for each serial
@@ -592,20 +625,9 @@ pub(crate) async fn cost_adjustments_for_operation<'e>(
     .map_err(backend)?
     .into_iter()
     .map(|row| {
-        let target = match (row.layer_id, row.serial_item_id) {
-            (Some(id), None) => CostTarget::Layer(id),
-            (None, Some(id)) => CostTarget::SerialItem(id),
-            _ => {
-                return Err(corrupt(
-                    "cost adjustment",
-                    &row.operation_id.to_string(),
-                    "needs exactly one of a layer and a serial item",
-                ));
-            }
-        };
         Ok(CostAdjustment {
             operation_id: row.operation_id,
-            target,
+            target: decode_target(row.operation_id, row.layer_id, row.serial_item_id)?,
             amount: row.amount,
         })
     })
