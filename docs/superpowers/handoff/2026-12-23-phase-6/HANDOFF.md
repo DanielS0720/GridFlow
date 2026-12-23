@@ -54,13 +54,13 @@ Not answered yet; ask again:
 | `task-16-report.md`, `task-17-report.md` | Packaging facts that Tasks 18 to 20 need |
 | `scripts/` | The loop's helpers: open a PR, wait for CI, merge and start the next task |
 
-`<repo>` and `<scratch>` stand for folders of the old computer. Set them again before using the scripts. The session link in the scripts and the rules belongs to the old session: use the new one's. Agents named in the ledger no longer exist, so start new ones. Run only one CI watcher per pull request.
+`<repo>` and `<scratch>` stand for folders of the old computer. Set them again before using the scripts. `pr6.sh` and `merge-next6.sh` do not run until then, and they also call scripts of the Superpowers plugin 7.0.2 (`subagent-driven-development`): install it, or correct its path. The session link in the scripts and the rules belongs to the old session: use the new one's. Agents named in the ledger no longer exist, so start new ones. Run only one CI watcher per pull request.
 
 ## How to resume
 
 1. Set up the computer as `AGENTS.md` says (rustup, sqlx-cli, Docker, `gh` signed in), and start a PostgreSQL for the tests.
-2. `git clone`, then `git switch feature/p6-t17-macos-image`.
-3. Copy the notes back to `.superpowers/sdd/2026-12-22-phase-6-distribution/` (`ledger.md` becomes `progress.md`).
+2. `git clone` and stay on `develop`. If this folder is not there, PR #151 is not merged yet: merge it, or switch to `docs/p6-handoff`.
+3. Copy the notes to `.superpowers/sdd/2026-12-22-phase-6-distribution/` (`ledger.md` becomes `progress.md`) **before** changing branch: the Task 17 branch does not have this folder. Then `git switch feature/p6-t17-macos-image`.
 4. Finish Task 17 as above, then go on with Task 18.
 5. Never run `packaging/test-windows.ps1` or `packaging/test-macos.sh` on a person's computer.
 6. Delete this folder when Phase 6 closes.
