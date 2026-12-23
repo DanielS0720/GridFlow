@@ -6,7 +6,7 @@ use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use gridflow_core::{AccountRef, ExchangeRate, JournalEntry, Quantity, TaxTreatment};
 use gridflow_store::{
     MoneyMovement, Operation, OperationDetail, OperationFilter, OperationKind, OperationLine,
-    OperationStatus, ProductionRole, SettlementRow,
+    OperationStatus, ProductionRole, SettlementRow, StockLeft,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -241,6 +241,38 @@ impl From<JournalEntry> for JournalEntryDto {
     }
 }
 
+/// What is left of the goods of one line of the active opening, or one of its serial units still
+/// in stock.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct StockLeftDto {
+    /// The `line_no` of the line of the opening.
+    pub line_no: i32,
+    /// The unit, for a serial-tracked product; left out for others.
+    #[schema(example = "SN-001")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial: Option<String>,
+    /// How much is left, a decimal string with up to 3 decimals.
+    #[schema(value_type = String, example = "6")]
+    pub quantity: Quantity,
+    /// What the whole line, or the unit, cost as it was loaded, before any cost correction. In
+    /// minor units of the base currency, as `cost_base`.
+    pub loaded_base: i64,
+    /// What `quantity` costs now.
+    pub cost_base: i64,
+}
+
+impl From<StockLeft> for StockLeftDto {
+    fn from(left: StockLeft) -> Self {
+        StockLeftDto {
+            line_no: left.line_no,
+            serial: left.serial,
+            quantity: left.quantity,
+            loaded_base: left.loaded_base,
+            cost_base: left.cost_base,
+        }
+    }
+}
+
 /// An operation with everything it wrote.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct OperationDetailDto {
@@ -250,6 +282,10 @@ pub struct OperationDetailDto {
     pub settlements: Vec<SettlementDto>,
     pub movements: Vec<MoneyMovementDto>,
     pub entry: JournalEntryDto,
+    /// Only when `GET /operations/{id}` reads the active opening: what is left now of its goods.
+    /// A line with a product and nothing here is used up. Left out when it is empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stock_left: Vec<StockLeftDto>,
 }
 
 impl From<OperationDetail> for OperationDetailDto {
@@ -260,6 +296,7 @@ impl From<OperationDetail> for OperationDetailDto {
             settlements: detail.settlements.into_iter().map(Into::into).collect(),
             movements: detail.movements.into_iter().map(Into::into).collect(),
             entry: detail.entry.into(),
+            stock_left: Vec::new(),
         }
     }
 }
@@ -393,8 +430,8 @@ pub async fn list_operations(
     }))
 }
 
-/// Reads one operation with its lines, settlements, money movements and journal entry. Any
-/// signed-in user can read it.
+/// Reads one operation with its lines, settlements, money movements and journal entry, and for the
+/// active opening what is left of its goods. Any signed-in user can read it.
 #[utoipa::path(
     get,
     path = "/operations/{id}",
@@ -416,9 +453,14 @@ pub async fn get_operation(
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<Json<OperationResponse>, ApiError> {
     let detail = state.store.operation_detail(id).await?;
-    Ok(Json(OperationResponse {
-        operation: detail.into(),
-    }))
+    let mut operation = OperationDetailDto::from(detail);
+    if operation.header.kind == OperationKind::Opening
+        && operation.header.status == OperationStatus::Active
+    {
+        let left = state.store.opening_stock_left(id).await?;
+        operation.stock_left = left.into_iter().map(Into::into).collect();
+    }
+    Ok(Json(OperationResponse { operation }))
 }
 
 /// Cancels an operation. Owners and bookkeepers only.

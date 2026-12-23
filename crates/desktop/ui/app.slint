@@ -15,6 +15,7 @@ import { Adjustments, AdjustmentLine, AdjustmentErrors, FixedAssets, AssetErrors
 import { Recipes, RecipeLine, RecipeErrors } from "screens/production.slint";
 import { Orders, OrderLine, OrderErrors } from "screens/production_orders.slint";
 import { Operations, OperationErrors, OperationLineRow, MoneyRow, EntryRow } from "screens/operations.slint";
+import { OpeningCost, OpeningCostErrors, OpeningCostLine } from "screens/opening_cost.slint";
 import { Dashboard, KpiCard } from "screens/dashboard.slint";
 import { Reports, ReportChange, ReportKpi, ReportColumn, ReportRow, ReportTable, ReportErrors } from "screens/reports.slint";
 import { Settings, SettingsErrors } from "screens/settings.slint";
@@ -24,7 +25,7 @@ import { Maintenance, AnySessionItem, TableCount } from "screens/maintenance.sli
 import { Forms } from "widgets/form_message.slint";
 import { BandItem, NodeItem, LabelItem, MemberRow } from "widgets/sankey.slint";
 
-export { Theme, Messages, Help, Forms, AboutWindow, SetupErrors, Catalogs, CatalogErrors, Documents, DocumentErrors, DocumentLine, Credits, CreditErrors, CreditLine, Settlements, SettlementErrors, OpenItemLine, PostedWarning, Adjustments, AdjustmentLine, AdjustmentErrors, FixedAssets, AssetErrors, DisposalErrors, OpeningWizard, OpeningMoneyLine, OpeningStockLine, OpeningItemLine, OpeningAssetLine, OpeningErrors, Recipes, RecipeLine, RecipeErrors, Orders, OrderLine, OrderErrors, Operations, OperationErrors, OperationLineRow, MoneyRow, EntryRow, Dashboard, KpiCard, BandItem, NodeItem, LabelItem, MemberRow, Reports, ReportChange, ReportKpi, ReportColumn, ReportRow, ReportTable, ReportErrors, Settings, SettingsErrors, Users, UserRow, UserErrors, MyAccount, SessionItem, Maintenance, AnySessionItem, TableCount }
+export { Theme, Messages, Help, Forms, AboutWindow, SetupErrors, Catalogs, CatalogErrors, Documents, DocumentErrors, DocumentLine, Credits, CreditErrors, CreditLine, Settlements, SettlementErrors, OpenItemLine, PostedWarning, Adjustments, AdjustmentLine, AdjustmentErrors, FixedAssets, AssetErrors, DisposalErrors, OpeningWizard, OpeningMoneyLine, OpeningStockLine, OpeningItemLine, OpeningAssetLine, OpeningErrors, Recipes, RecipeLine, RecipeErrors, Orders, OrderLine, OrderErrors, Operations, OperationErrors, OperationLineRow, MoneyRow, EntryRow, OpeningCost, OpeningCostErrors, OpeningCostLine, Dashboard, KpiCard, BandItem, NodeItem, LabelItem, MemberRow, Reports, ReportChange, ReportKpi, ReportColumn, ReportRow, ReportTable, ReportErrors, Settings, SettingsErrors, Users, UserRow, UserErrors, MyAccount, SessionItem, Maintenance, AnySessionItem, TableCount }
 
 // Which part of the startup flow the window shows.
 export enum StartupScreen {

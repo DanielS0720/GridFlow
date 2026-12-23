@@ -6,6 +6,7 @@ mod ui {
     mod assets;
     mod dashboard;
     mod i18n;
+    mod opening_cost;
     mod operations;
     mod production;
     mod reports;

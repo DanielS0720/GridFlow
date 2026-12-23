@@ -10,6 +10,7 @@ mod controllers {
     mod embedded;
     mod maintenance;
     mod my_account;
+    mod opening_cost;
     mod operations;
     mod pg;
     mod production;

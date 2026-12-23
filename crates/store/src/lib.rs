@@ -24,9 +24,9 @@ pub use model::{
     NewMoneyAccount, NewProduct, NewRecipe, NewUser, OpenItem, OpenItemKind, Operation,
     OperationDetail, OperationFilter, OperationKind, OperationLine, OperationStatus, Product,
     ProductKeyFix, ProductKeyRow, ProductKind, ProductionRole, Recipe, RecipeLine, Role,
-    SerialItem, SerialMovement, SerialStatus, Session, SettlementRow, StockRow, User, isr_columns,
-    isr_from_columns, normalize_username, plan_product_key_backfill, product_key, vat_rates_column,
-    vat_rates_from_column,
+    SerialItem, SerialMovement, SerialStatus, Session, SettlementRow, StockLeft, StockRow, User,
+    isr_columns, isr_from_columns, normalize_username, plan_product_key_backfill, product_key,
+    vat_rates_column, vat_rates_from_column,
 };
 pub use report::{
     FixedAssetAt, LayerSums, MoneyMovementRow, OpenItemAt, ReportLine, ReportReader, SerialSums,
@@ -329,6 +329,11 @@ pub trait Store: Send + Sync {
     /// An operation with its lines, settlements, money movements and journal entry.
     /// [`StoreError::NotFound`] if there is no such operation.
     async fn operation_detail(&self, id: Uuid) -> Result<OperationDetail, StoreError>;
+
+    /// What is left of the goods opening `id` loaded, by line number and then serial (compared
+    /// byte by byte). Lines used up and units that are not in stock are left out, so a cancelled
+    /// or unknown opening has none.
+    async fn opening_stock_left(&self, id: Uuid) -> Result<Vec<StockLeft>, StoreError>;
 
     /// The operations that match `filter`, newest first: by date descending, then id
     /// descending. At most `filter.limit` are returned (500 by default), starting after

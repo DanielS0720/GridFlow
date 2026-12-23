@@ -25,8 +25,8 @@ use gridflow_store::{
     BusinessProfile, BusinessSettings, Category, Contact, ContactKind, FixedAsset, Logo,
     MoneyAccount, MoneyAccountKind, NewCategory, NewContact, NewMoneyAccount, NewProduct,
     NewRecipe, NewUser, OpenItem, OpenItemKind, Operation, OperationDetail, OperationFilter,
-    Product, ProductKind, Recipe, ReportReader, Role, SerialItem, SerialStatus, Session, StockRow,
-    Store, StoreError, StoreTx, User, isr_columns, isr_from_columns, normalize_username,
+    Product, ProductKind, Recipe, ReportReader, Role, SerialItem, SerialStatus, Session, StockLeft,
+    StockRow, Store, StoreError, StoreTx, User, isr_columns, isr_from_columns, normalize_username,
     product_key, vat_rates_column, vat_rates_from_column,
 };
 use sqlx::error::ErrorKind;
@@ -1583,6 +1583,10 @@ impl Store for SqliteStore {
             movements,
             entry,
         })
+    }
+
+    async fn opening_stock_left(&self, id: Uuid) -> Result<Vec<StockLeft>, StoreError> {
+        inventory::opening_stock_left(&self.pool, id).await
     }
 
     async fn list_operations(&self, filter: OperationFilter) -> Result<Vec<Operation>, StoreError> {

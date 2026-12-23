@@ -25,6 +25,7 @@ pub enum HelpTopic {
     FixedAsset,
     Depreciation,
     Opening,
+    OpeningCost,
     CancelAndCorrect,
     PeriodClose,
     Comparatives,
@@ -38,7 +39,7 @@ pub enum HelpTopic {
 
 impl HelpTopic {
     /// Every topic.
-    pub const ALL: [HelpTopic; 28] = [
+    pub const ALL: [HelpTopic; 29] = [
         HelpTopic::Fifo,
         HelpTopic::SpecificIdentification,
         HelpTopic::SerialThreshold,
@@ -58,6 +59,7 @@ impl HelpTopic {
         HelpTopic::FixedAsset,
         HelpTopic::Depreciation,
         HelpTopic::Opening,
+        HelpTopic::OpeningCost,
         HelpTopic::CancelAndCorrect,
         HelpTopic::PeriodClose,
         HelpTopic::Comparatives,
@@ -91,6 +93,7 @@ impl HelpTopic {
             HelpTopic::FixedAsset => "fixed_asset",
             HelpTopic::Depreciation => "depreciation",
             HelpTopic::Opening => "opening",
+            HelpTopic::OpeningCost => "opening_cost",
             HelpTopic::CancelAndCorrect => "cancel_and_correct",
             HelpTopic::PeriodClose => "period_close",
             HelpTopic::Comparatives => "comparatives",

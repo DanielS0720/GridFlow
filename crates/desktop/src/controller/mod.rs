@@ -7,6 +7,7 @@ pub mod dashboard;
 pub mod documents;
 pub mod maintenance;
 pub mod my_account;
+pub mod opening_cost;
 pub mod operations;
 pub mod production;
 pub mod production_orders;
@@ -380,6 +381,8 @@ struct Inner {
     opening: assets::OpeningData,
     /// What the operations screen loaded.
     operations: operations::OperationsData,
+    /// The correction of the opening's cost on its form.
+    opening_cost: opening_cost::OpeningCostData,
     /// What the dashboard loaded and the Sankey laid out at its size.
     dashboard: dashboard::DashboardData,
     /// What the report screen loaded and the Sankey laid out at its size.
@@ -503,6 +506,7 @@ impl Controller {
                 fixed_assets: assets::AssetData::default(),
                 opening: assets::OpeningData::default(),
                 operations: operations::OperationsData::default(),
+                opening_cost: opening_cost::OpeningCostData::default(),
                 dashboard: dashboard::DashboardData::default(),
                 reports: reports::ReportData::default(),
                 settings: settings::SettingsData::default(),
@@ -549,6 +553,8 @@ impl Controller {
         let this = self.clone();
         app.global::<Forms>().on_open_operations(move || {
             let key = Screen::Operations.key();
+            // The list is under the form of the opening's cost.
+            this.hide_opening_cost();
             this.with_window(|app| app.set_current_screen(key.into()));
             this.navigate(key);
         });
@@ -560,6 +566,7 @@ impl Controller {
         self.wire_fixed_assets(app);
         self.wire_opening(app);
         self.wire_operations(app);
+        self.wire_opening_cost(app);
         self.wire_dashboard(app);
         self.wire_reports(app);
         self.wire_settings(app);
@@ -1078,6 +1085,8 @@ impl Controller {
         self.reset_fixed_assets(app);
         self.reset_opening(app);
         self.reset_operations(app);
+        self.reset_opening_cost(app);
+        app.global::<crate::OpeningCost>().set_recorded("".into());
         self.reset_dashboard(app);
         self.reset_reports(app);
         self.reset_settings(app);

@@ -4,6 +4,7 @@ import { Messages } from "../messages.slint";
 import { DataTable } from "../widgets/data_table.slint";
 import { DateField } from "../widgets/date_field.slint";
 import { HelpButton } from "../widgets/help_button.slint";
+import { OpeningCost } from "opening_cost.slint";
 
 // A line of the operation shown, already formatted in its currency.
 export struct OperationLineRow {
@@ -85,6 +86,10 @@ export global Operations {
     in-out property <string> blocked;
     // "Correct" can open its form filled in.
     in-out property <bool> can-correct;
+    // It is the active opening and loaded goods: an owner can correct what they cost.
+    in-out property <bool> corrects-cost;
+    // Of the active opening: other operations are active, so it could not be loaded again.
+    in-out property <bool> other-operations;
     // A line is of a product tracked by serial number: a correction asks for them again.
     in-out property <bool> serial-tracked;
     // Its date is in a closed period: the cancellation is recorded on `cancel-date`.
@@ -187,6 +192,7 @@ component Fact inherits HorizontalLayout {
 export component OperationScreen inherits VerticalLayout {
     in property <bool> busy;
     in property <bool> can-write;
+    in property <bool> can-administer;
 
     spacing: Theme.spacing-m;
 
@@ -586,7 +592,7 @@ export component OperationScreen inherits VerticalLayout {
                     error: Operations.errors.date;
                 }
                 if Operations.blocked == "" && root.can-write && !Operations.can-correct: Text {
-                    text: @tr("This kind of operation has no form to correct it here: cancel it, then record it again on its screen.");
+                    text: Operations.corrects-cost ? @tr("An opening is not corrected as a whole. An owner can correct what its goods cost; to change anything else, cancel it and load it again, while no other operation is active.") : Operations.kind == "opening" ? @tr("An opening is not corrected here: to change it, cancel it and load it again, while no other operation is active.") : Operations.kind == "cost_correction" ? @tr("To change a cost correction, correct the opening cost again: the new cost replaces this one, so there is no need to cancel it.") : @tr("This kind of operation has no form to correct it here: cancel it, then record it again on its screen.");
                     color: Theme.text-muted;
                     wrap: word-wrap;
                 }
@@ -598,6 +604,11 @@ export component OperationScreen inherits VerticalLayout {
 
                 if Operations.result != "": Text {
                     text: @tr("Cancelled. The reversal was recorded on {}.", Operations.result);
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                if OpeningCost.recorded != "": Text {
+                    text: @tr("The cost correction was recorded on {}.", OpeningCost.recorded);
                     color: Theme.text;
                     wrap: word-wrap;
                 }
@@ -630,6 +641,17 @@ export component OperationScreen inherits VerticalLayout {
                             text: Operations.confirming == "correct" ? @tr("GridFlow first cancels this operation: it records the opposite movement, linked to it, and nothing is deleted. Then it opens the form of this kind filled in with the same data, dated as the cancellation, so you can fix it and record it. If you leave that form without recording it, the operation stays cancelled.") : @tr("GridFlow records the opposite movement, linked to this operation, so it no longer counts. Nothing is deleted, and the operation stays in the list as cancelled.");
                             wrap: word-wrap;
                         }
+                        if Operations.kind == "opening": Text {
+                            text: Operations.other-operations ? @tr("There are other active operations, so you could not load the opening again: that is only possible while there is none. Your books would be left without these opening balances.") : @tr("You can load the opening again afterwards, as long as no other operation has been recorded.");
+                            wrap: word-wrap;
+                            font-weight: Operations.other-operations ? 700 : 400;
+                            color: Theme.text;
+                        }
+                        if Operations.other-operations && Operations.corrects-cost: Text {
+                            text: root.can-administer ? @tr("If only the cost of the goods is wrong, do not cancel it: correct the cost.") : @tr("If only the cost of the goods is wrong, do not cancel it: ask an owner to correct the cost.");
+                            color: Theme.text;
+                            wrap: word-wrap;
+                        }
                         if Operations.confirming == "correct" && Operations.serial-tracked: Text {
                             text: @tr("The serial numbers of its units are not copied to the corrected form: type them again. The operation's detail does not list them; find them in Products, under the product's \"Serial numbers\", or on the original invoice or receipt.");
                             wrap: word-wrap;
@@ -648,6 +670,14 @@ export component OperationScreen inherits VerticalLayout {
                                 enabled: !root.busy;
                                 clicked => {
                                     Operations.keep();
+                                }
+                            }
+                            if Operations.other-operations && Operations.corrects-cost && root.can-administer: Button {
+                                text: @tr("Correct opening cost");
+                                accessible-label: self.text;
+                                enabled: !root.busy;
+                                clicked => {
+                                    OpeningCost.start();
                                 }
                             }
                             Button {
@@ -694,7 +724,16 @@ export component OperationScreen inherits VerticalLayout {
                             Operations.ask("cancel");
                         }
                     }
-                    Button {
+                    if Operations.corrects-cost && root.can-administer: Button {
+                        text: @tr("Correct opening cost");
+                        accessible-label: self.text;
+                        primary: true;
+                        enabled: !root.busy;
+                        clicked => {
+                            OpeningCost.start();
+                        }
+                    }
+                    if !Operations.corrects-cost || !root.can-administer: Button {
                         text: @tr("Correct");
                         accessible-label: self.text;
                         primary: true;

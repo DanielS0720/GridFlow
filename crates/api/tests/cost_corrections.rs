@@ -235,6 +235,31 @@ async fn corrects_only_what_is_left() {
 }
 
 #[tokio::test]
+async fn the_opening_shows_what_is_left_of_it() {
+    for books in all_books(1_000).await {
+        assert!(books.opening.get("stock_left").is_none());
+        books.sell("2027-01-10", "4").await;
+        books.sell_unit("2027-01-10", "B").await;
+        books.correct("2027-01-10", flour_line(18_000)).await;
+        books.correct("2027-01-10", unit_line("A", 700)).await;
+        let path = format!("/operations/{}", books.opening["id"].as_str().unwrap());
+        let (_, answer) = get(&books.app, &path, &books.token).await;
+        assert_eq!(
+            answer["operation"]["stock_left"],
+            json!([
+                { "line_no": 0, "quantity": "6", "loaded_base": 1_000, "cost_base": 10_800 },
+                { "line_no": 1, "serial": "A", "quantity": "1", "loaded_base": 0, "cost_base": 700 },
+            ])
+        );
+
+        books.sell("2027-01-11", "6").await;
+        books.sell_unit("2027-01-11", "A").await;
+        let (_, answer) = get(&books.app, &path, &books.token).await;
+        assert!(answer["operation"].get("stock_left").is_none());
+    }
+}
+
+#[tokio::test]
 async fn next_sale_uses_the_new_cost() {
     for books in all_books(0).await {
         books.sell("2027-01-10", "4").await;

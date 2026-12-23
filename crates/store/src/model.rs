@@ -965,6 +965,21 @@ pub struct OperationDetail {
     pub entry: JournalEntry,
 }
 
+/// What is left of the goods of one opening line, or one of its serial units still in stock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StockLeft {
+    /// The line of the opening.
+    pub line_no: i32,
+    /// The unit, for a serial-tracked product.
+    pub serial: Option<String>,
+    /// Positive; one for a unit.
+    pub quantity: Quantity,
+    /// What the whole line, or the unit, cost as it was loaded, before any correction.
+    pub loaded_base: i64,
+    /// What `quantity` costs now.
+    pub cost_base: i64,
+}
+
 /// Narrows and pages [`Store::list_operations`](crate::Store::list_operations). Every filter
 /// left as `None` matches everything; `from` and `to` are inclusive.
 ///

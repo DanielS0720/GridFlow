@@ -369,9 +369,16 @@ Rules:
 
 **Interfaces — Produces:** `ApiClient::correct_opening_cost`. The detail of an opening has "Corregir costo inicial" (owners): one row per stock line with what was loaded, what is left, its current cost and the correct total cost; below, the new value of what is left. `HelpTopic::OpeningCost` explains, with the flour example, that past sales keep their cost.
 
-- [ ] **Step 1: Write the failing tests:** `shows_what_is_left_and_its_new_value`; `records_the_correction`; `used_up_line_is_disabled_with_a_reason`; `cancelling_an_opening_with_other_operations_warns` (the dialog says it cannot be loaded again while other operations are active, and offers the cost correction).
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(desktop): correct the opening cost`.
+- [x] **Step 1: Write the failing tests:** `shows_what_is_left_and_its_new_value`; `records_the_correction`; `used_up_line_is_disabled_with_a_reason`; `cancelling_an_opening_with_other_operations_warns` (the dialog says it cannot be loaded again while other operations are active, and offers the cost correction).
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(desktop): correct the opening cost`.
+
+**As built:**
+- No endpoint gave what is left per opening line, so `GET /operations/{id}` of the **active opening** carries `stock_left` (one entry per line, or per serial unit in stock: quantity, cost as loaded and cost now). It is one new query per engine, `Store::opening_stock_left`; no migration. A line without an entry is used up.
+- The form takes the place of the operations screen while it is open, and stays with its key when the user looks at something else. Its stock is read again with the opening, except while the correction may be recorded.
+- The preview uses `gridflow_core::share`, the function the API records with.
+- The cancel dialog of an opening warns only when there is another active operation, which is asked for when the opening is read; otherwise it says the opening can be loaded again. An opening and a cost correction have their own texts for `layer_consumed` and `has_dependents`.
+- The texts of `insufficient_stock_at_date` and `serial_unavailable_at_date` now say that goods whose cost was corrected later do not count, and the line of the form suggests a later date. The text for an order without cost sends the owner to this form instead of leaving no way out.
 
 ---
 

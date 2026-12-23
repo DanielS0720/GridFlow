@@ -19,7 +19,7 @@ use chrono::NaiveDate;
 use gridflow_core::Quantity;
 use gridflow_store::{
     Consumption, CostAdjustment, CostCorrection, CostTarget, Direction, InventoryLayer,
-    LaterConsumption, SerialItem, SerialMovement, SerialStatus, StockRow, StoreError,
+    LaterConsumption, SerialItem, SerialMovement, SerialStatus, StockLeft, StockRow, StoreError,
 };
 use sqlx::error::ErrorKind;
 use sqlx::{Executor, PgConnection, PgPool, Postgres};
@@ -654,6 +654,42 @@ pub(crate) async fn serial_items_for_product<'e>(
     .into_iter()
     .map(SerialItemRow::into_item)
     .collect()
+}
+
+/// One statement, so the layers and the units are from one moment.
+pub(crate) async fn opening_stock_left<'e>(
+    executor: impl Executor<'e, Database = Postgres>,
+    operation_id: Uuid,
+) -> Result<Vec<StockLeft>, StoreError> {
+    Ok(sqlx::query!(
+        r#"SELECT line_no AS "line_no!", serial AS "serial?", quantity AS "quantity!",
+                  loaded AS "loaded!", cost AS "cost!"
+           FROM (SELECT l.line_no, NULL::TEXT AS serial, l.qty_remaining AS quantity,
+                        o.subtotal_base AS loaded, l.cost_remaining AS cost
+                 FROM inventory_layers l
+                 JOIN operation_lines o
+                      ON o.operation_id = l.operation_id AND o.line_no = l.line_no
+                 WHERE l.operation_id = $1 AND l.active AND l.qty_remaining > 0
+                 UNION ALL
+                 SELECT m.line_no, i.serial, $2::BIGINT, m.cost, i.cost
+                 FROM serial_movements m JOIN serial_items i ON i.id = m.serial_item_id
+                 WHERE m.operation_id = $1 AND m.direction = 'in' AND i.status = 'in_stock') g
+           ORDER BY line_no, serial COLLATE "C""#,
+        operation_id,
+        UNIT_MILLI
+    )
+    .fetch_all(executor)
+    .await
+    .map_err(backend)?
+    .into_iter()
+    .map(|row| StockLeft {
+        line_no: row.line_no,
+        serial: row.serial,
+        quantity: Quantity::from_milli(row.quantity),
+        loaded_base: row.loaded,
+        cost_base: row.cost,
+    })
+    .collect())
 }
 
 pub(crate) async fn product_exists<'e>(

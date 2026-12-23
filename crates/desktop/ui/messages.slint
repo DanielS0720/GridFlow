@@ -82,16 +82,16 @@ export global Messages {
             return @tr("There is not enough stock: {}", fallback);
         }
         if code == "insufficient_stock_at_date" && fallback != "" {
-            return @tr("There is not enough stock on that date. Product, date and quantity available that day: {}. Goods that came in or came back later do not count: use a later date, or first cancel the operation that used them.", fallback);
+            return @tr("There is not enough stock on that date. Product, date and quantity available that day: {}. Goods that came in, came back or had their cost corrected later do not count, even if a report shows them on that date: use a later date, or first cancel the operation that used them.", fallback);
         }
         if code == "insufficient_stock_at_date" {
-            return @tr("There is not enough stock on that date. Goods that came in or came back later do not count: use a later date, or first cancel the operation that used them.");
+            return @tr("There is not enough stock on that date. Goods that came in, came back or had their cost corrected later do not count, even if a report shows them on that date: use a later date, or first cancel the operation that used them.");
         }
         if code == "serial_unavailable_at_date" && fallback != "" {
-            return @tr("A unit was not in stock on that date. Serial number and date: {}. It came in or came back later: use a later date, or first cancel the operation that used it.", fallback);
+            return @tr("A unit was not in stock on that date. Serial number and date: {}. It came in, came back or had its cost corrected later: use a later date, or first cancel the operation that used it.", fallback);
         }
         if code == "serial_unavailable_at_date" {
-            return @tr("A unit was not in stock on that date. It came in or came back later: use a later date, or first cancel the operation that used it.");
+            return @tr("A unit was not in stock on that date. It came in, came back or had its cost corrected later: use a later date, or first cancel the operation that used it.");
         }
         if code == "serial_unavailable" {
             return @tr("A serial number is not in stock: it is unknown, already sold or written off.");
@@ -119,6 +119,33 @@ export global Messages {
         }
         if code == "has_dependents" {
             return @tr("Other operations depend on this one: returns, discounts, collections or payments of what it left owing, or the depreciation and disposal of its asset. Cancel those first, then this one.");
+        }
+        if code == "opening_has_dependents" {
+            return @tr("Other operations depend on the opening: a correction of its cost, collections or payments of what it loaded, or the depreciation or disposal of its assets. Cancel those first, then the opening; a depreciation cannot be cancelled. To change a cost you already corrected, correct it again: there is no need to cancel anything.");
+        }
+        if code == "cancel_opening_consumed" {
+            return @tr("Part of the goods of the opening was already sold or used, so it cannot be cancelled. If their cost is wrong, an owner can correct the cost of what is left with “Correct opening cost”. If the quantity is wrong, record an inventory adjustment.");
+        }
+        if code == "cancel_cost_changed" {
+            return @tr("The goods are not as this correction left them: some were sold or used, or their cost was corrected again, so it cannot be cancelled. If the cost is wrong, correct the opening cost again: the new cost replaces this one.");
+        }
+        if code == "no_opening" {
+            return @tr("The opening is no longer active: it was cancelled, so there is no cost to correct. If your business has opening balances, load them again in Opening balances.");
+        }
+        if code == "cost_moved_later" && fallback != "" {
+            return @tr("The cost cannot be corrected on that date, because the goods were used, came back or had their cost corrected after it. Goods and date: {}. Use the date of that last change or a later one.", fallback);
+        }
+        if code == "cost_moved_later" {
+            return @tr("The cost cannot be corrected on that date, because the goods were used, came back or had their cost corrected after it. Use the date of that last change or a later one.");
+        }
+        if code == "cost_nothing_left" && fallback != "" {
+            return @tr("Nothing is left of {}: it was sold or used in the meantime, so there is no cost to correct. Leave it blank and post the rest.", fallback);
+        }
+        if code == "cost_nothing_left" {
+            return @tr("Nothing is left of one of the lines: it was sold or used in the meantime, so there is no cost to correct. Leave it blank and post the rest.");
+        }
+        if code == "cost_unchanged" {
+            return @tr("What is left already has the cost you wrote, so there is nothing to record. Check the correct total cost of each line.");
         }
         if code == "cancel_layer_consumed" {
             return @tr("Part of the stock this operation brought in was already sold or used, so it cannot be cancelled. Record an inventory adjustment instead.");
@@ -211,7 +238,7 @@ export global Messages {
             return @tr("The order was not recorded. Fix what is marked in red above.");
         }
         if code == "order_without_cost" {
-            return @tr("The ingredients of this order have no cost. If they came in with an inventory adjustment and you have used nothing that came in with it, cancel it in Operations and record it again in Inventory adjustments, with their cost and the date of the cancellation. If they came in with the Opening balances, do not cancel those once you have recorded other operations: they can only be loaded again when there is no other one.");
+            return @tr("The ingredients of this order have no cost. If they came in with an inventory adjustment and you have used nothing that came in with it, cancel it in Operations and record it again in Inventory adjustments, with their cost and the date of the cancellation. If they came in with the Opening balances, do not cancel those: an owner can correct their cost in Operations, with “Correct opening cost” on the opening, and the order must not be dated before that correction.");
         }
         if code == "change_interrupted" {
             return @tr("GridFlow could not finish the change. Choose again how you want to use it.");
@@ -344,7 +371,16 @@ export global Messages {
         if code == "serial_too_long" {
             return @tr("Each serial number takes at most {} characters.", 64);
         }
-        if code == "insufficient_stock" || code == "insufficient_stock_at_date" || code == "layer_consumed" {
+        if code == "insufficient_stock_at_date" {
+            return @tr("There is not enough stock on this date for this quantity. Try a later date.");
+        }
+        if code == "later_date" {
+            return @tr("Use a later date.");
+        }
+        if code == "nothing_left" {
+            return @tr("Nothing is left of this line.");
+        }
+        if code == "insufficient_stock" || code == "layer_consumed" {
             return @tr("There is not enough stock for this quantity.");
         }
         if code == "serial_taken" || code == "serial_unavailable" || code == "serial_unavailable_at_date" {

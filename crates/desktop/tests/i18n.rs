@@ -357,7 +357,7 @@ fn help_keys_are_unique() {
     let keys: Vec<&str> = HelpTopic::ALL.iter().map(|topic| topic.key()).collect();
     let unique: std::collections::BTreeSet<&str> = keys.iter().copied().collect();
     assert_eq!(unique.len(), keys.len(), "duplicate help keys: {keys:?}");
-    assert_eq!(keys.len(), 28);
+    assert_eq!(keys.len(), 29);
     for key in keys {
         assert!(
             !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_'),

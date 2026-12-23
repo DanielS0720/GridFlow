@@ -7,19 +7,20 @@ use slint::{ComponentHandle, Model, SharedString};
 use uuid::Uuid;
 
 use super::Controller;
+use super::assets::{OpeningForm, OpeningStockForm, post_opening};
 use super::catalogs::{
     ContactForm, MoneyAccountForm, ProductForm, create_contact, create_money_account,
     create_product,
 };
 use super::documents::{
-    DocumentForm, DocumentKind, DraftKey, LineForm, PaymentForm, TaxChoice, post_document,
+    DocumentForm, DocumentKind, DraftKey, LineForm, PaymentForm, TaxChoice, post_document, today,
 };
 use super::tests::{GateStore, signed_in_app};
 use crate::ui_common::{on_ui_thread, press, visible_text, wait_until};
 use crate::ui_proxy::Proxy;
 use crate::{
-    Adjustments, AppWindow, Credits, Documents, FixedAssets, OpeningWizard, Operations, Orders,
-    Recipes, Settlements,
+    Adjustments, AppWindow, Catalogs, Credits, Documents, FixedAssets, Forms, OpeningCost,
+    OpeningWizard, Operations, Orders, Recipes, Settlements,
 };
 
 const UNKNOWN: &str =
@@ -869,6 +870,144 @@ fn toast_of_an_unanswered_cancellation_goes_once_it_is_answered() {
         desk.post(confirm);
         desk.replayed();
         assert_eq!(desk.app.get_toast_code(), "");
+        desk.controller.shutdown();
+    });
+}
+
+impl Desk {
+    fn load_opening_of(&self, products: &[Uuid]) {
+        let form = OpeningForm {
+            date: "2025-12-31".into(),
+            memo: "Apertura".into(),
+            money: Vec::new(),
+            stock: products
+                .iter()
+                .map(|id| OpeningStockForm {
+                    product_id: Some(*id),
+                    quantity: "10".into(),
+                    cost: "10.00".into(),
+                    serials: Vec::new(),
+                })
+                .collect(),
+            open_items: Vec::new(),
+            assets: Vec::new(),
+        };
+        self.run(async {
+            let products = self.client.products().await.unwrap().products;
+            let base = Currency::parse("MXN").unwrap();
+            post_opening(&self.client, DraftKey::new(), &form, base, &[], &products)
+                .await
+                .unwrap();
+        });
+    }
+
+    fn start_opening_cost(&self) {
+        self.open("operations");
+        wait_until(&self.app, |app| {
+            app.global::<Operations>().get_rows().row_count() > 0
+        });
+        let operations = self.app.global::<Operations>();
+        let last = operations.get_rows().row_count() - 1;
+        operations.invoke_select_row(last as i32);
+        wait_until(&self.app, |app| {
+            app.global::<Operations>().get_corrects_cost()
+        });
+        self.app.global::<OpeningCost>().invoke_start();
+        assert!(self.app.global::<OpeningCost>().get_open());
+    }
+}
+
+fn post_opening_cost_form(app: &AppWindow) {
+    app.global::<OpeningCost>().invoke_post();
+}
+
+fn opening_cost_error(app: &AppWindow) -> SharedString {
+    app.global::<OpeningCost>().get_errors().form
+}
+
+#[test]
+fn the_opening_cost_form_keeps_its_key() {
+    on_ui_thread(|| {
+        let desk = Desk::new();
+        let flour = desk.product("Harina", ProductKind::Resale);
+        desk.load_opening_of(&[flour]);
+        desk.start_opening_cost();
+        let screen = desk.app.global::<OpeningCost>();
+        screen.invoke_edit_cost(0, "180.00".into());
+        desk.retry(
+            OperationKind::CostCorrection,
+            post_opening_cost_form,
+            opening_cost_error,
+            |app| app.global::<Operations>().get_rows().row_count() == 2,
+        );
+        assert!(!screen.get_open());
+        assert_eq!(screen.get_recorded(), today());
+
+        desk.start_opening_cost();
+        wait_until(&desk.app, |app| {
+            let line = app.global::<OpeningCost>().get_lines().row_data(0);
+            line.is_some_and(|line| line.current == "180.00")
+        });
+        screen.invoke_edit_cost(0, "200.00".into());
+        desk.lose(post_opening_cost_form, opening_cost_error);
+        screen.invoke_edit_cost(0, "250.00".into());
+        desk.post(post_opening_cost_form);
+        assert_eq!(opening_cost_error(&desk.app), "idempotency_key_reused");
+        desk.app.global::<Forms>().invoke_open_operations();
+        assert!(!screen.get_open());
+        screen.invoke_start();
+        assert_eq!(opening_cost_error(&desk.app), "idempotency_key_reused");
+        wait_until(&desk.app, |app| {
+            app.global::<Operations>().get_rows().row_count() == 3
+        });
+        screen.invoke_clear();
+        assert_eq!(opening_cost_error(&desk.app), "");
+        assert_eq!(screen.get_lines().row_data(0).unwrap().cost, "");
+        desk.controller.shutdown();
+    });
+}
+
+#[test]
+fn an_opening_cost_answered_on_another_screen() {
+    on_ui_thread(|| {
+        let desk = Desk::new();
+        let flour = desk.product("Harina", ProductKind::Resale);
+        desk.load_opening_of(&[flour]);
+        desk.start_opening_cost();
+        let screen = desk.app.global::<OpeningCost>();
+        screen.invoke_edit_cost(0, "180.00".into());
+
+        let release = desk.send_and_hold(post_opening_cost_form);
+        desk.open("products");
+        desk.release(release);
+        assert_eq!(desk.app.get_toast_code(), "unconfirmed_kept");
+        assert_eq!(desk.app.get_toast_detail(), "operations");
+        desk.open("operations");
+        assert_eq!(desk.app.get_toast_code(), "");
+        assert_eq!(opening_cost_error(&desk.app), "unconfirmed");
+        assert_eq!(screen.get_lines().row_data(0).unwrap().cost, "180.00");
+
+        desk.proxy.take_posts();
+        let release = desk.proxy.hold_next();
+        post_opening_cost_form(&desk.app);
+        let proxy = desk.proxy.clone();
+        wait_until(&desk.app, move |_| proxy.answered() == 1);
+        let catalogs = desk.app.global::<Catalogs>();
+        let epoch = catalogs.get_selection_epoch();
+        desk.open("products");
+        wait_until(&desk.app, move |app| {
+            app.global::<Catalogs>().get_selection_epoch() != epoch
+        });
+        assert_eq!(catalogs.get_active_rows().row_count(), 1);
+        let epoch = catalogs.get_selection_epoch();
+        desk.release(release);
+        assert_eq!(desk.app.get_toast_code(), "");
+        wait_until(&desk.app, move |app| {
+            app.global::<Catalogs>().get_selection_epoch() != epoch
+        });
+        desk.open("operations");
+        assert!(!screen.get_open());
+        assert_eq!(desk.recorded(OperationKind::CostCorrection), 1);
         desk.controller.shutdown();
     });
 }
