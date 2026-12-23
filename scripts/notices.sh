@@ -20,6 +20,10 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck source=scripts/packaging-tools.sh
 source scripts/packaging-tools.sh
 
+# Some crates have texts that are not UTF-8, and the `tr` and `sed` of macOS refuse those in any
+# other locale.
+export LC_ALL=C
+
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
