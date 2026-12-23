@@ -205,7 +205,7 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 | T5 | API: corregir el costo inicial de lo que queda (D2) | [#138](https://github.com/DanielS0720/GridFlow/pull/138) | ✅ |
 | T6 | App: pantalla para corregir el costo inicial (D2) | [#139](https://github.com/DanielS0720/GridFlow/pull/139) | ✅ |
 | T7 | Límite de intentos de login por usuario y dirección | [#140](https://github.com/DanielS0720/GridFlow/pull/140) | ✅ |
-| T8 | Código de configuración en servidores nuevos (D3) | — | ✅ |
+| T8 | Código de configuración en servidores nuevos (D3) | [#141](https://github.com/DanielS0720/GridFlow/pull/141) | ✅ |
 | T9 | Endurecer el servidor: apagado limpio, `healthcheck`, un respaldo a la vez, código `tls` | — | ⬜ |
 | T10 | Imagen Docker, Compose con HTTPS y guía de despliegue (D9) | — | ⬜ |
 | T11 | Rotación del registro, icono y autoprueba de la app | — | ⬜ |
