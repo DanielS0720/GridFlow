@@ -124,3 +124,18 @@ fn self_check_needs_a_file_it_can_write() {
     assert_eq!(output.status.code(), Some(1));
     pc.assert_untouched();
 }
+
+#[test]
+fn updater_arguments_end_the_app_before_anything_else() {
+    let pc = Pc::new();
+    for argument in ["install", "updated", "obsolete", "uninstall"] {
+        let output = pc
+            .command()
+            .args([&format!("--veloapp-{argument}"), "0.3.1"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{argument}");
+        assert_eq!(stderr(&output), "");
+        pc.assert_untouched();
+    }
+}

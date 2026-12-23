@@ -60,7 +60,7 @@ fn is_this_computer(url: &Url) -> bool {
 }
 
 /// Whether requests to `url` stay on this computer: `localhost`, all of `127.0.0.0/8` or `::1`.
-pub(crate) fn is_loopback(url: &Url) -> bool {
+pub fn is_loopback(url: &Url) -> bool {
     match url.host() {
         Some(Host::Domain(domain)) => domain
             .strip_suffix('.')

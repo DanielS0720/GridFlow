@@ -147,7 +147,7 @@ Tu regla es 15 minutos por trabajo de CI. Compilar la versión optimizada puede 
 
 Nada de esto detiene el loop: las tareas se prueban con llaves de prueba.
 
-1. **Crear la llave que firma las actualizaciones,** antes del primer release: `minisign -G`. La parte privada y su contraseña van a los secretos de GitHub `MINISIGN_SECRET_KEY` y `MINISIGN_PASSWORD`; **no se las pases a ningún agente**. La pública va en `packaging/update-key.pub`. Guarda una copia de la privada fuera de GitHub: si se pierde, las apps instaladas no aceptarán más actualizaciones y habrá que reinstalar a mano. La guía queda en `docs/RELEASING.md` (Tarea 21).
+1. **Crear la llave que firma las actualizaciones,** antes del primer release: `minisign -G -E` (con `-E`: la versión 2 de minisign crea por omisión otro tipo de llave, SLH-DSA, que la app no acepta; la compilación se detiene si la llave no es Ed25519). Se crean `minisign.pub` y `minisign.key`; si también tienes una llave del otro tipo, firma con `minisign -S -E`. La parte privada y su contraseña van a los secretos de GitHub `MINISIGN_SECRET_KEY` y `MINISIGN_PASSWORD`; **no se las pases a ningún agente**. La pública va en `packaging/update-key.pub`. Guarda una copia de la privada fuera de GitHub: si se pierde, las apps instaladas no aceptarán más actualizaciones y habrá que reinstalar a mano. La guía queda en `docs/RELEASING.md` (Tarea 21).
 2. **Crear la etiqueta `v0.3.0` y publicar el borrador.**
 3. **Un logo,** cuando quieras. Mientras, el icono es una "G" sencilla (§8.4).
 4. **Una cuenta de AUR,** solo si quieres publicar ahí (D6).
@@ -518,9 +518,11 @@ Rules:
 - `VelopackApp::build().set_auto_apply_on_startup(false).run()` is the first statement of `main`.
 - Channels: `win-x64`, `osx-arm64`, `osx-x64`, `linux-x64`.
 
-- [ ] **Step 1: Write the failing tests** (a local HTTP server and a key made in the test): `valid_feed_is_offered`; `tampered_unsigned_and_wrong_key_feeds_are_refused`; `feed_without_sha256_is_refused`; `package_with_another_hash_is_not_applied`; `older_or_equal_version_is_ignored`; `offline_and_html_answers_are_quiet`; `server_mode_never_offers_an_incompatible_version`; `packaged_install_only_gets_a_notice`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(desktop): signed update feed`.
+- [x] **Step 1: Write the failing tests** (a local HTTP server and a key made in the test): `valid_feed_is_offered`; `tampered_unsigned_and_wrong_key_feeds_are_refused`; `feed_without_sha256_is_refused`; `package_with_another_hash_is_not_applied`; `older_or_equal_version_is_ignored`; `offline_and_html_answers_are_quiet`; `server_mode_never_offers_an_incompatible_version`; `packaged_install_only_gets_a_notice`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(desktop): signed update feed`.
+
+**As built:** the tests are unit tests of `update` (the file stays in `tests/controllers/`), so the certificate that they inject does not exist in the program. **Updates always download the full package, never deltas** (owner's decision, spec §18 item 61): Velopack 1.2.161 compresses a rebuilt package again, so it can never match the signed SHA-256, and on Windows it replaces `Update.exe` with the one inside the unchecked package. A signed feed is also refused when it is for another package id or channel (the file names carry the channel). On Linux the packages go to the user's cache folder, not Velopack's `/var/tmp/velopack`, which another user could create first; a folder that others can change, or a parent of it, is refused, except a parent that only the user's own private group can write (0775 with umask 002). A Velopack install that this user cannot replace (place or owner), or whose packages folder is refused, only gets the notice; on Windows also one outside the user's folder, such as a portable copy on another drive. Only Ed25519 keys and signatures are accepted (`minisign -G -E`; owner's decision, spec §18 item 62); minisign 2 makes SLH-DSA keys by default. The marker file is `gridflow.packaged`. A test build (`GRIDFLOW_UPDATE_KEY_FILE`) may also set `GRIDFLOW_UPDATE_CA_FILE`, one PEM root trusted instead of the system's; without the key file it stops the build. `ureq` stays below 3.6 in `Cargo.lock`, because 3.6 links a second cryptography library.
 
 ---
 
@@ -585,7 +587,7 @@ Rules:
 - On a pull request that touches `packaging/**`, `docker/**`, `deploy/**` or the workflow: the same builds with a throwaway key; workflow artifacts only, no release and no image push.
 - Default permissions `contents: read`. Only the last job gets `contents: write` and `packages: write`, and only that job sees the secrets, in the `release` environment. A tag without the secrets or without `packaging/update-key.pub` fails before building, with a message that points to `docs/RELEASING.md`.
 - The image gets the tag `<version>` in the draft step. `latest` moves in a second job, triggered by `release: published`.
-- Deltas come from the previous published release (`vpk download`); the first release has none.
+- No deltas: only full packages are built and published (owner's decision, spec §18 item 61).
 
 - [ ] **Step 1:** Write the test of `check-version.sh` (matching tag, wrong tag, missing changelog section): fails. **Step 2:** implement it and the workflow; `actionlint` is clean.
 - [ ] **Step 3:** The dry run of this PR passes in every job within the limit of D8; note each time and size.
