@@ -7,6 +7,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 
 /// Asks the user where to save a file or which file to open. `None` means they cancelled.
@@ -93,6 +94,50 @@ impl FilePicker for FakePicker {
     fn open_database(&self) -> Option<PathBuf> {
         self.open.clone()
     }
+}
+
+/// Shows `folder` in the file manager of the system. It does not wait for it, so an error only
+/// says that the file manager could not start.
+pub fn open_folder(folder: &Path) -> std::io::Result<()> {
+    let mut command = folder_command(folder);
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    // Collects the exit status, or on Unix the process would stay listed until the app closes.
+    // The status itself says nothing: Explorer ends with 1 when all went well.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// The system's own opener with the folder as its only argument, without a shell in between.
+fn folder_command(folder: &Path) -> Command {
+    let opener = if cfg!(windows) {
+        std::env::var_os("SystemRoot").map_or_else(
+            || PathBuf::from("explorer.exe"),
+            |root| Path::new(&root).join("explorer.exe"),
+        )
+    } else if cfg!(target_os = "macos") {
+        PathBuf::from("/usr/bin/open")
+    } else {
+        PathBuf::from("xdg-open")
+    };
+    let mut command = Command::new(opener);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Always in quotes (a path never holds one): Explorer splits its line at the commas too.
+        let mut quoted = std::ffi::OsString::from("\"");
+        quoted.push(folder);
+        quoted.push("\"");
+        command.raw_arg(quoted);
+    }
+    #[cfg(not(windows))]
+    command.arg(folder);
+    command
 }
 
 /// Writes `bytes` to `path` whole: first to a new temporary file with a unique name beside it,

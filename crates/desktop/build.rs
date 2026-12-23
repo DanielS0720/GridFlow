@@ -14,4 +14,24 @@ fn main() {
         .with_default_translation_context(DefaultTranslationContext::None)
         .with_debug_info(debug);
     slint_build::compile_with_config("ui/app.slint", config).expect("the Slint UI compiles");
+    windows_resource();
 }
+
+/// The icon and the version that Windows shows for `gridflow.exe`.
+#[cfg(windows)]
+fn windows_resource() {
+    const ICON: &str = "../../packaging/icon/gridflow.ico";
+    println!("cargo::rerun-if-changed={ICON}");
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") {
+        winresource::WindowsResource::new()
+            .set_icon(ICON)
+            .set("ProductName", "GridFlow")
+            .set("FileDescription", "GridFlow")
+            .set("OriginalFilename", "gridflow.exe")
+            .compile()
+            .expect("the Windows resource compiles");
+    }
+}
+
+#[cfg(not(windows))]
+fn windows_resource() {}

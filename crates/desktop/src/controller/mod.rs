@@ -21,7 +21,7 @@ pub mod users;
 
 use std::future::Future;
 use std::io::Cursor;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use gridflow_api::auth::password::{MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS};
@@ -36,7 +36,7 @@ use tokio::task::JoinHandle;
 
 use crate::bridge::Bridge;
 use crate::embedded::BanxicoConfig;
-use crate::files::{FilePicker, RfdPicker};
+use crate::files::{FilePicker, RfdPicker, open_folder};
 use crate::paths::AppPaths;
 use crate::prefs::{Mode, Prefs};
 use crate::secrets::{BANXICO_TOKEN_KEY, SecretStore, open_secret_store};
@@ -397,10 +397,15 @@ struct Inner {
     maintenance: maintenance::MaintenanceData,
     /// The dialogs that ask where to save a file and which one to open.
     picker: Arc<dyn FilePicker>,
+    /// Shows a folder in the file manager.
+    folder_opener: FolderOpener,
     /// Where the embedded API asks Banxico for suggested rates; `None` is Banxico's own URL.
     /// Only tests point it elsewhere ([`Controller::install_with_banxico_url`]).
     banxico_url: Option<String>,
 }
+
+/// Shows a folder in the file manager: [`open_folder`], except in tests.
+pub type FolderOpener = Arc<dyn Fn(&Path) -> std::io::Result<()> + Send + Sync>;
 
 /// The startup flow on screen: mode picker, version check, first-run setup, login and logout.
 ///
@@ -514,6 +519,7 @@ impl Controller {
                 my_account: my_account::MyAccountData::default(),
                 maintenance: maintenance::MaintenanceData::default(),
                 picker: Arc::new(RfdPicker),
+                folder_opener: Arc::new(open_folder),
                 banxico_url,
             })),
         };
@@ -577,11 +583,28 @@ impl Controller {
         app.window()
             .on_close_requested(move || this.close_requested());
         let this = self.clone();
+        app.on_open_log_folder(move || this.open_log_folder());
+        let this = self.clone();
         app.on_quit(move || {
             if !this.hold_close() {
                 let _ = slint::quit_event_loop();
             }
         });
+    }
+
+    /// Shows folders with `opener` instead of the system's file manager, for tests.
+    pub fn set_folder_opener(&self, opener: FolderOpener) {
+        self.lock().folder_opener = opener;
+    }
+
+    /// Shows the data folder, where the log is. False when it could not be opened.
+    fn open_log_folder(&self) -> bool {
+        let opener = self.lock().folder_opener.clone();
+        let opened = opener(&self.paths.data_dir);
+        if let Err(error) = &opened {
+            tracing::warn!(%error, "the data folder could not be shown");
+        }
+        opened.is_ok()
     }
 
     /// The window's close button: the window closes, unless the local server is restarting or the

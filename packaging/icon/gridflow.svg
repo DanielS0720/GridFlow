@@ -1,0 +1,10 @@
+<!--
+  The GridFlow icon: a plain G on the app's accent colour (Theme.brand-accent).
+  The PNG, ICO and ICNS beside this file are made from it: after changing it, run the example
+  crates/desktop/examples/make_icons.rs (its first lines say how) and commit all four files.
+  Use paths only: text would need a font.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <rect width="256" height="256" rx="52" fill="#1565C0"/>
+  <path d="M175.4 80.6 A67 67 0 1 0 176 174.8 V134 H132" fill="none" stroke="#FFFFFF" stroke-width="32"/>
+</svg>

@@ -468,9 +468,11 @@ Rules:
 - The icon (a plain "G") as SVG, PNG 256, ICO and ICNS; in the Windows executable, the window and the packages.
 - `gridflow --self-check <FILE>`: no window; starts the embedded API in a temporary folder, sets up a business, renders one PDF, and writes `{"version","schema_version","ok"}` to FILE. Exit 0 or 1. It never touches the real data folder. The packaging tests use it.
 
-- [ ] **Step 1: Write the failing tests:** `rotates_at_the_limit_and_keeps_one`; `appends_to_an_existing_log`; `self_check_writes_its_report` and `self_check_leaves_the_data_folder_alone` (they run the binary with `GRIDFLOW_DATA_DIR` set).
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(desktop): log rotation, icon and self-check`.
+- [x] **Step 1: Write the failing tests:** `rotates_at_the_limit_and_keeps_one`; `appends_to_an_existing_log`; `self_check_writes_its_report` and `self_check_leaves_the_data_folder_alone` (they run the binary with `GRIDFLOW_DATA_DIR` set).
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(desktop): log rotation, icon and self-check`.
+
+**As built:** a debug build has no log file, so there the About button says "Open the data folder"; it opens the same folder. When the rename fails the log goes on in the same file and tries again after another tenth of the limit. The PNG, ICO and ICNS are made from `packaging/icon/gridflow.svg` by `cargo run -p gridflow-desktop --example make_icons`, and the G is a placeholder. The icon and version of the executable come from `winresource`, a build dependency on Windows only. `--self-check` without a FILE is an error (exit 1); a failed check says why on stderr and reports `"ok": false`, with `"schema_version": null` when it did not get that far. A second commit draws the label of the date fields, which only screen readers got.
 
 ---
 

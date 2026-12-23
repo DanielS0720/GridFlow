@@ -1,4 +1,4 @@
-import { AboutSlint, VerticalBox } from "std-widgets.slint";
+import { AboutSlint, Button, VerticalBox } from "std-widgets.slint";
 import { LightWindow, Theme } from "../theme.slint";
 
 // The version, the licences, the Slint credit (`AboutSlint`, required by the Slint Royalty-free
@@ -7,6 +7,12 @@ export component AboutView inherits VerticalBox {
     in property <string> version;
     in property <string> data-folder;
     in property <string> preferences-folder;
+    // Without a log file (a debug build) the button names only the data folder.
+    in property <bool> has-log-file;
+
+    callback open-log-folder() -> bool;
+
+    property <bool> open-failed;
 
     Text {
         text: "GridFlow";
@@ -49,6 +55,22 @@ export component AboutView inherits VerticalBox {
             wrap: word-wrap;
         }
     }
+    HorizontalLayout {
+        alignment: start;
+        Button {
+            text: root.has-log-file ? @tr("Open the log folder") : @tr("Open the data folder");
+            accessible-label: self.text;
+            clicked => {
+                root.open-failed = !root.open-log-folder();
+            }
+        }
+    }
+    if root.open-failed: Text {
+        text: @tr("The folder could not be opened. Its path is above: open it by hand.");
+        color: Theme.cost-or-loss;
+        font-size: Theme.font-size-small;
+        wrap: word-wrap;
+    }
     Text {
         text: @tr("GridFlow is licensed under MIT OR Apache-2.0. It is built with Slint, used under the Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0, and uses the Inter font under the SIL Open Font License 1.1.");
         color: Theme.text-muted;
@@ -62,6 +84,9 @@ export component AboutWindow inherits LightWindow {
     in property <string> version;
     in property <string> data-folder;
     in property <string> preferences-folder;
+    in property <bool> has-log-file;
+
+    callback open-log-folder() -> bool;
 
     title: @tr("About GridFlow");
     default-font-family: Theme.font-family;
@@ -71,5 +96,9 @@ export component AboutWindow inherits LightWindow {
         version: root.version;
         data-folder: root.data-folder;
         preferences-folder: root.preferences-folder;
+        has-log-file: root.has-log-file;
+        open-log-folder => {
+            root.open-log-folder()
+        }
     }
 }

@@ -41,6 +41,7 @@ export global Theme {
 // What every window of the app inherits instead of `Window`. The colours of `Theme` are for a
 // light background, so the buttons and fields of Slint must not follow a system in dark mode.
 export component LightWindow inherits Window {
+    icon: @image-url("../../../packaging/icon/gridflow-256.png");
     init => {
         Palette.color-scheme = ColorScheme.light;
     }

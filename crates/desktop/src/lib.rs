@@ -7,10 +7,12 @@ pub mod controller;
 pub mod embedded;
 pub mod files;
 pub mod help;
+pub mod log_file;
 pub mod paths;
 pub mod prefs;
 pub mod sankey_view;
 pub mod secrets;
+pub mod self_check;
 
 // The UI tests' event loop helpers, for the unit tests that drive a private part of a `Controller`.
 #[cfg(test)]
