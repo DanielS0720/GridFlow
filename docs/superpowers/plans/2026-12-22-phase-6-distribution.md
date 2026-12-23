@@ -550,9 +550,11 @@ Rules:
 - `scripts/notices.sh` writes `THIRD_PARTY_NOTICES.html` with `cargo-about` (every crate of the app and the API, plus Inter, Swagger UI, Slint and the source links MPL-2.0 asks for). A licence outside the allow list fails the lint job. Every package includes the file and About opens it.
 - `packaging/build-windows.sh <version> <out>`: `vpk pack --packId GridFlowApp --channel win-x64 --msi --instLocation PerUser`; output `GridFlow-<version>-win-x64.msi`, the feed and the packages. `Setup.exe` is not published.
 
-- [ ] **Step 1:** Write `packaging/test-windows.ps1`, for a CI runner only (it refuses to run unless `CI` is set): silent install, `--self-check` of the installed program, a database placed in the real `%LocalAppData%\GridFlow\data`, uninstall; then the database is still there byte for byte and the program is gone.
-- [ ] **Step 2:** Run it in a temporary pull-request job: fails. **Step 3:** implement. **Step 4:** passes; note the size and build time.
-- [ ] **Step 5:** Commit `feat: windows installer and third-party notices`.
+- [x] **Step 1:** Write `packaging/test-windows.ps1`, for a CI runner only (it refuses to run unless `CI` is set): silent install, `--self-check` of the installed program, a database placed in the real `%LocalAppData%\GridFlow\data`, uninstall; then the database is still there byte for byte and the program is gone.
+- [x] **Step 2:** Run it in a temporary pull-request job: fails. **Step 3:** implement. **Step 4:** passes; note the size and build time.
+- [x] **Step 5:** Commit `feat: windows installer and third-party notices`.
+
+**As built:** the installer's title is `GridFlow App`, never `GridFlow`: Velopack's MSI also deletes `%LocalAppData%\<title>` when it uninstalls, which would be the user's books. `test-windows.ps1` reads both names in the `.msi` before it installs it. The C library is linked into `gridflow.exe`, because a new Windows does not have Visual C++'s. The notices are made for each package and are not in the repository, since they change with `Cargo.lock`; the lint job makes them too. `vpk` and `cargo-about` are downloaded at a fixed version and SHA-256 (`scripts/packaging-tools.sh`), without the .NET SDK. The temporary job is `.github/workflows/packages.yml`; Tasks 17 and 18 add theirs and Task 19 takes them over. The archives of the server (Task 19) need the notices too. Measured on the GitHub runner: `.msi` 41.4 MB; the build takes 16 to 24 minutes with nothing cached, and installing, running and removing takes 11 seconds. The job found a bug of the app: on Windows, an answer that came after the window closed made the program abort while it ended (`Bridge::end`).
 
 ---
 

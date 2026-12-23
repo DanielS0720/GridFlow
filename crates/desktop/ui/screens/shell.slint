@@ -63,6 +63,7 @@ export component Shell inherits Rectangle {
     in property <string> data-folder;
     in property <string> preferences-folder;
     in property <bool> has-log-file;
+    in property <string> notices-file;
     // An error to show (`Messages.error-text` code and fallback); empty for none.
     in-out property <string> toast-code;
     in property <string> toast-detail;
@@ -90,6 +91,7 @@ export component Shell inherits Rectangle {
     callback refresh();
     callback logout();
     callback open-log-folder() -> bool;
+    callback open-notices() -> bool;
 
     background: Theme.background;
 
@@ -392,8 +394,12 @@ export component Shell inherits Rectangle {
                     data-folder: root.data-folder;
                     preferences-folder: root.preferences-folder;
                     has-log-file: root.has-log-file;
+                    notices-file: root.notices-file;
                     open-log-folder => {
                         root.open-log-folder()
+                    }
+                    open-notices => {
+                        root.open-notices()
                     }
                 }
                 HorizontalLayout {

@@ -102,6 +102,7 @@ async fn bookkeeper_sees_own_sessions_in_my_account() {
     let first = books.sign_in("maria", "another good password").await;
     let second = books.sign_in("maria", "another good password").await;
 
+    let from_first = load_own_sessions(&first).await.unwrap();
     let rows = load_own_sessions(&second).await.unwrap();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows.iter().filter(|row| row.current).count(), 1);
@@ -112,7 +113,6 @@ async fn bookkeeper_sees_own_sessions_in_my_account() {
         assert_eq!(row.last_seen_at.len(), "2027-01-31 09:30".len());
         assert_eq!(row.expires_at.len(), "2027-01-31 09:30".len());
     }
-    let from_first = load_own_sessions(&first).await.unwrap();
     let current = |rows: &[gridflow_desktop::controller::my_account::SessionRow]| {
         rows.iter().find(|row| row.current).unwrap().id
     };
@@ -122,7 +122,15 @@ async fn bookkeeper_sees_own_sessions_in_my_account() {
     assert!(!rows.iter().any(|row| row.id == owner_rows[0].id));
 
     let view = load_my_account(&second, &Prefs::default()).await.unwrap();
-    assert_eq!(view.sessions, rows);
+    assert_eq!(view.sessions.len(), rows.len());
+    for (seen, row) in view.sessions.iter().zip(&rows) {
+        let mut expected = row.clone();
+        if row.current {
+            assert!(seen.last_seen_at >= row.last_seen_at);
+            expected.last_seen_at.clone_from(&seen.last_seen_at);
+        }
+        assert_eq!(seen, &expected);
+    }
     assert!(!view.show_users_link);
 
     let other = rows.iter().find(|row| !row.current).unwrap();

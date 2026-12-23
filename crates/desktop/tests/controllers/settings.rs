@@ -422,11 +422,12 @@ async fn banxico_token_restarts_the_embedded_api() {
         secrets.get(BANXICO_TOKEN_KEY).unwrap().as_deref(),
         Some("stub-token")
     );
-    let Probe::Rate { rate, date } = probe_rate(&client, today()).await.unwrap() else {
+    let day = today();
+    let Probe::Rate { rate, date } = probe_rate(&client, day).await.unwrap() else {
         panic!("the stub answers");
     };
     assert_eq!(rate, "17.123400");
-    assert_eq!(date, today());
+    assert_eq!(date, day);
     assert_eq!(client.me().await.unwrap().user.username, "daniel");
     let stale_error = stale.me().await.unwrap_err();
     assert_eq!(code_of(handle_error(&stale_error)), "network");

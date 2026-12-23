@@ -205,6 +205,11 @@ expect 201 POST /api/v1/sales \
 sale=$(first_id)
 ok "one sale recorded"
 
+docker cp "$(container api):/licenses/THIRD_PARTY_NOTICES.html" "$work_native/notices.html" >/dev/null 2>&1 \
+  || fail "the image does not have the third-party notices"
+grep -q 'SmartBear Software' "$work/notices.html" || fail "the third-party notices are not complete"
+ok "the image has the third-party notices"
+
 # --- what is exposed ------------------------------------------------------------------------------
 for service in api postgres; do
   ports=$(docker port "$(container "$service")")

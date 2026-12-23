@@ -90,7 +90,7 @@ fn init_tracing(paths: Option<&AppPaths>) -> bool {
 /// and said why on screen (the data folder is in use or unusable).
 ///
 /// The data folder lock is taken here, in the process that shows the window, and released before
-/// this returns (by [`Controller::shutdown`]), so a restart with the software renderer can take it.
+/// this returns (by [`Controller::finish`]), so a restart with the software renderer can take it.
 fn open_and_run(
     paths: Result<AppPaths, PathsError>,
     prefs: Prefs,
@@ -135,7 +135,7 @@ fn open_and_run(
     controller.keep_lock(lock);
     controller.start_updates();
     let result = gridflow_desktop::run(&app);
-    controller.shutdown();
+    controller.finish();
     if controller.update_started() {
         // The updater waits for this process, and not for long: nothing that still runs in the
         // background may keep it alive.

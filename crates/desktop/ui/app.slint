@@ -118,6 +118,8 @@ export component AppWindow inherits LightWindow {
     in-out property <string> preferences-folder;
     // The log goes to a file in the data folder: only in release builds.
     in-out property <bool> has-log-file;
+    // The file with the third-party licences; empty when this copy has none.
+    in-out property <string> notices-file;
     in-out property <string> toast-code;
     in-out property <string> toast-detail;
     in-out property <[PostedWarning]> warnings;
@@ -128,6 +130,8 @@ export component AppWindow inherits LightWindow {
     callback logout();
     // Shows the data folder, where the log is; false when it could not be opened.
     callback open-log-folder() -> bool;
+    // Shows the third-party licences; false when they could not be opened.
+    callback open-notices() -> bool;
 
     // Cannot run.
     in-out property <string> fatal-code;
@@ -278,8 +282,12 @@ export component AppWindow inherits LightWindow {
         data-folder: root.data-folder;
         preferences-folder: root.preferences-folder;
         has-log-file: root.has-log-file;
+        notices-file: root.notices-file;
         open-log-folder => {
             root.open-log-folder()
+        }
+        open-notices => {
+            root.open-notices()
         }
         toast-code <=> root.toast-code;
         toast-detail: root.toast-detail;

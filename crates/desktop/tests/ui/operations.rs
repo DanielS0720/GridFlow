@@ -225,7 +225,9 @@ fn correct_a_long_sale_from_a_closed_period_with_the_actions_in_view() {
         wait_for(&app, StartupScreen::Ready);
         app.window()
             .set_size(slint::LogicalSize::new(1280.0, 720.0));
-        let today = chrono::Local::now().date_naive().to_string();
+        let today = || chrono::Local::now().date_naive().to_string();
+        let start = today();
+        let is_today = |date: &str| date == start || date == today();
 
         press(&app, "Operations");
         wait_until(&app, |app| {
@@ -265,7 +267,7 @@ fn correct_a_long_sale_from_a_closed_period_with_the_actions_in_view() {
         assert_eq!(operations.get_kind(), "sale");
         assert_eq!(operations.get_contact(), "Constructora Ruiz");
         assert!(operations.get_period_closed());
-        assert_eq!(operations.get_cancel_date(), today.as_str());
+        assert!(is_today(&operations.get_cancel_date()));
         assert_eq!(
             operations.get_entry_debits(),
             operations.get_entry_credits()
@@ -289,7 +291,7 @@ fn correct_a_long_sale_from_a_closed_period_with_the_actions_in_view() {
                 && app.global::<Documents>().get_lines().row_count() == LINES
         });
         let documents = app.global::<Documents>();
-        assert_eq!(documents.get_date(), today.as_str());
+        assert!(is_today(&documents.get_date()));
         assert_eq!(documents.get_memo(), "Obra Norte");
         assert_eq!(documents.get_total_text(), "43,500.00");
         assert!(!documents.get_cash());

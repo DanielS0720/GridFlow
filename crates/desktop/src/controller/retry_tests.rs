@@ -942,6 +942,7 @@ fn the_opening_cost_form_keeps_its_key() {
         let desk = Desk::new();
         let flour = desk.product("Harina", ProductKind::Resale);
         desk.load_opening_of(&[flour]);
+        let start = today();
         desk.start_opening_cost();
         let screen = desk.app.global::<OpeningCost>();
         screen.invoke_edit_cost(0, "180.00".into());
@@ -952,7 +953,8 @@ fn the_opening_cost_form_keeps_its_key() {
             |app| app.global::<Operations>().get_rows().row_count() == 2,
         );
         assert!(!screen.get_open());
-        assert_eq!(screen.get_recorded(), today());
+        let recorded = screen.get_recorded();
+        assert!(recorded == start || recorded == today());
 
         desk.start_opening_cost();
         wait_until(&desk.app, |app| {

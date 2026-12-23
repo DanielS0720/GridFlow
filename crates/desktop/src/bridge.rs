@@ -3,8 +3,9 @@
 
 use std::future::Future;
 use std::io;
+use std::sync::{Mutex, PoisonError};
 
-use tokio::runtime::{Builder, Runtime};
+use tokio::runtime::{Builder, Handle, Runtime};
 use tokio::task::JoinHandle;
 
 /// The number of Tokio worker threads: HTTP calls and the embedded API share them.
@@ -13,7 +14,9 @@ const WORKERS: usize = 2;
 /// The Tokio runtime of the app.
 #[derive(Debug)]
 pub struct Bridge {
-    rt: Runtime,
+    handle: Handle,
+    /// `None` once [`Bridge::end`] ran.
+    rt: Mutex<Option<Runtime>>,
 }
 
 impl Bridge {
@@ -24,7 +27,10 @@ impl Bridge {
             .thread_name("gridflow-io")
             .enable_all()
             .build()?;
-        Ok(Bridge { rt })
+        Ok(Bridge {
+            handle: rt.handle().clone(),
+            rt: Mutex::new(Some(rt)),
+        })
     }
 
     /// Runs `work` on Tokio, then `done` with its result on the UI thread. When the event loop is
@@ -35,7 +41,7 @@ impl Bridge {
         work: impl Future<Output = T> + Send + 'static,
         done: impl FnOnce(T) + Send + 'static,
     ) -> JoinHandle<()> {
-        self.rt.spawn(async move {
+        self.handle.spawn(async move {
             let value = work.await;
             if let Err(error) = slint::invoke_from_event_loop(move || done(value)) {
                 tracing::debug!(%error, "the UI is gone: a result was dropped");
@@ -46,6 +52,22 @@ impl Bridge {
     /// Runs `work` to completion on the calling thread, which must not be a Tokio thread. For the
     /// app's last steps after the window closed, such as stopping the embedded API.
     pub fn block_on<F: Future>(&self, work: F) -> F::Output {
-        self.rt.block_on(work)
+        self.handle.block_on(work)
+    }
+
+    /// Ends the runtime: waits for the blocking work that is running (a file being written) and
+    /// drops the rest. Not from a Tokio thread; nothing runs on the bridge afterwards.
+    ///
+    /// The app calls it before `main` returns, whoever still has the bridge. An answer that came
+    /// after the event loop ended stays in its queue, with a controller and so with the bridge,
+    /// until the thread-locals of the main thread are dropped. On Windows the process has already
+    /// lost its other threads then, and a runtime that ended there would abort the program.
+    pub fn end(&self) {
+        let runtime = self
+            .rt
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(runtime);
     }
 }

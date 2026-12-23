@@ -42,7 +42,7 @@ use uuid::Uuid;
 
 use crate::bridge::Bridge;
 use crate::embedded::BanxicoConfig;
-use crate::files::{FilePicker, RfdPicker, open_folder};
+use crate::files::{FilePicker, RfdPicker, notices_beside, open_path};
 use crate::paths::{AppPaths, InstanceLock};
 use crate::prefs::{Mode, Prefs};
 use crate::secrets::{BANXICO_TOKEN_KEY, SecretStore, open_secret_store};
@@ -472,15 +472,15 @@ struct Inner {
     lock_released: bool,
     /// The dialogs that ask where to save a file and which one to open.
     picker: Arc<dyn FilePicker>,
-    /// Shows a folder in the file manager.
-    folder_opener: FolderOpener,
+    /// Opens the data folder and the third-party licences.
+    path_opener: PathOpener,
     /// Where the embedded API asks Banxico for suggested rates; `None` is Banxico's own URL.
     /// Only tests point it elsewhere ([`Controller::install_with_banxico_url`]).
     banxico_url: Option<String>,
 }
 
-/// Shows a folder in the file manager: [`open_folder`], except in tests.
-pub type FolderOpener = Arc<dyn Fn(&Path) -> std::io::Result<()> + Send + Sync>;
+/// Opens a folder or a file with the system's own program: [`open_path`], except in tests.
+pub type PathOpener = Arc<dyn Fn(&Path) -> std::io::Result<()> + Send + Sync>;
 
 /// The startup flow on screen: mode picker, version check, first-run setup, login and logout.
 ///
@@ -556,6 +556,12 @@ impl Controller {
         app.set_default_database(paths.default_database().display().to_string().into());
         app.set_data_folder(paths.data_dir.display().to_string().into());
         app.set_preferences_folder(paths.config_dir.display().to_string().into());
+        let notices = std::env::current_exe()
+            .ok()
+            .and_then(|program| notices_beside(&program));
+        if let Some(notices) = notices {
+            app.set_notices_file(notices.display().to_string().into());
+        }
         app.set_setup_locale_index(i32::from(prefs.language.as_deref() == Some("en")));
         if let Some(username) = &prefs.last_username {
             app.set_login_username(username.as_str().into());
@@ -598,7 +604,7 @@ impl Controller {
                 data_lock: None,
                 lock_released: false,
                 picker: Arc::new(RfdPicker),
-                folder_opener: Arc::new(open_folder),
+                path_opener: Arc::new(open_path),
                 banxico_url,
             })),
         };
@@ -665,6 +671,8 @@ impl Controller {
         let this = self.clone();
         app.on_open_log_folder(move || this.open_log_folder());
         let this = self.clone();
+        app.on_open_notices(move || this.open_notices());
+        let this = self.clone();
         app.on_recheck_forms(move || this.with_window(|app| this.recheck_forms(app)));
         let this = self.clone();
         app.on_quit(move || {
@@ -674,17 +682,30 @@ impl Controller {
         });
     }
 
-    /// Shows folders with `opener` instead of the system's file manager, for tests.
-    pub fn set_folder_opener(&self, opener: FolderOpener) {
-        self.lock().folder_opener = opener;
+    /// Opens folders and files with `opener` instead of the system's own program, for tests.
+    pub fn set_path_opener(&self, opener: PathOpener) {
+        self.lock().path_opener = opener;
     }
 
     /// Shows the data folder, where the log is. False when it could not be opened.
     fn open_log_folder(&self) -> bool {
-        let opener = self.lock().folder_opener.clone();
+        let opener = self.lock().path_opener.clone();
         let opened = opener(&self.paths.data_dir);
         if let Err(error) = &opened {
             tracing::warn!(%error, "the data folder could not be shown");
+        }
+        opened.is_ok()
+    }
+
+    /// Shows the third-party licences. False when they could not be opened.
+    fn open_notices(&self) -> bool {
+        let Some(app) = self.window.upgrade() else {
+            return false;
+        };
+        let opener = self.lock().path_opener.clone();
+        let opened = opener(Path::new(app.get_notices_file().as_str()));
+        if let Err(error) = &opened {
+            tracing::warn!(%error, "the third-party licences could not be shown");
         }
         opened.is_ok()
     }
@@ -1797,6 +1818,17 @@ impl Controller {
     }
 }
 
+impl Controller {
+    /// The last step of the app: [`Controller::shutdown`], and then the end of the background work
+    /// ([`Bridge::end`]). An update does not wait for that work: the caller ends the process.
+    pub fn finish(&self) {
+        self.shutdown();
+        if !self.update_started() {
+            self.bridge.end();
+        }
+    }
+}
+
 /// Waits until every connect in `connecting` has ended.
 async fn wait_for_connects(connecting: Vec<JoinHandle<()>>) {
     for running in connecting {
@@ -2017,6 +2049,33 @@ mod tests {
 
             controller.shutdown();
         });
+    }
+
+    /// An answer that comes once the window has closed stays in the queue of the event loop, with
+    /// its controller, and goes away with the main thread. Windows has ended every other thread
+    /// by then.
+    #[test]
+    fn a_late_answer_does_not_break_the_end_of_the_program() {
+        const CHILD: &str = "GRIDFLOW_TEST_LATE_ANSWER";
+        thread_local! {
+            static QUEUE: std::cell::OnceCell<Controller> = const { std::cell::OnceCell::new() };
+        }
+        if std::env::var_os(CHILD).is_some() {
+            on_ui_thread(|| {
+                let (dir, app, controller) = open_app(GateStore::new());
+                assert!(QUEUE.with(|queue| queue.set(controller.clone()).is_ok()));
+                controller.finish();
+                drop((controller, app, dir));
+                std::process::exit(0);
+            });
+        }
+        let name = std::thread::current().name().unwrap().to_owned();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
     }
 
     #[test]
