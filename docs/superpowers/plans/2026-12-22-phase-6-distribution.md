@@ -448,10 +448,12 @@ Rules:
 - Compose services `caddy` (the only one with published ports, 80 and 443), `api` (image `ghcr.io/daniels0720/gridflow-api:${GRIDFLOW_VERSION}`) and `postgres:17` (named volume). `.env` holds `GRIDFLOW_DOMAIN`, `GRIDFLOW_VERSION`, `POSTGRES_PASSWORD` and an optional `GRIDFLOW_BANXICO_TOKEN`; an empty domain or password stops the start with a message. `GRIDFLOW_TRUSTED_PROXIES` is the fixed subnet of the compose network.
 - The guide: a VPS from zero to the first login (DNS, `.env`, `up -d`, finding the setup code, connecting the app); **updating: `pg_dump` first**, then pull; restoring a dump; moving a local database (the move command over an SSH tunnel); the plain binary with `systemd`; resetting the owner's password.
 
-- [ ] **Step 1:** Write `scripts/deploy-smoke.sh`: it builds the image and starts the compose project under its own name (`gridflow-smoke`, own volumes and ports, Caddy's internal certificate); checks health over HTTPS, setup without the code (403) and with it (201), one sale, a restart that keeps the data, a clean `docker stop` in under 10 s, that `id -u` is not 0, and that 5432 and 8080 are not published; then removes only its own project.
-- [ ] **Step 2:** Run it: fails. **Step 3:** write the files. **Step 4:** it passes; note the image size and memory in the PR.
-- [ ] **Step 5:** Follow the guide's commands literally against the smoke project; fix every step that does not work as written.
-- [ ] **Step 6:** Commit `feat: docker image and server deployment`.
+- [x] **Step 1:** Write `scripts/deploy-smoke.sh`: it builds the image and starts the compose project under its own name (`gridflow-smoke`, own volumes and ports, Caddy's internal certificate); checks health over HTTPS, setup without the code (403) and with it (201), one sale, a restart that keeps the data, a clean `docker stop` in under 10 s, that `id -u` is not 0, and that 5432 and 8080 are not published; then removes only its own project.
+- [x] **Step 2:** Run it: fails. **Step 3:** write the files. **Step 4:** it passes; note the image size and memory in the PR.
+- [x] **Step 5:** Follow the guide's commands literally against the smoke project; fix every step that does not work as written.
+- [x] **Step 6:** Commit `feat: docker image and server deployment`.
+
+**As built:** `GRIDFLOW_TRUSTED_PROXIES` is Caddy's fixed address (10.231.57.2) and not the whole network, where Docker's gateway also has an address. PostgreSQL has a fixed address too, for the SSH tunnel of the move. The ports are published on IPv4 only: Docker hands over every IPv6 visitor with the gateway's address, so they would share the limit of failed sign-ins. The image is `gcr.io/distroless/cc-debian13` (the C library, CA certificates, no shell) plus the binary; it has no `id`, so the smoke test reads the user from `docker top`. `/tmp` is a 64 MB tmpfs: only the SQLite backup needs room there, and this server uses PostgreSQL. `THIRD_PARTY_NOTICES.html` goes into `/licenses` once Task 16 makes it. The guide expects the archives of Tasks 18 and 19 to hold `gridflow-api` at their top level.
 
 ---
 

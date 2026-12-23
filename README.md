@@ -126,6 +126,8 @@ curl -fH "Authorization: Bearer $TOKEN" -o gridflow-backup.db http://127.0.0.1:8
 
 ## Moving from local to a server
 
+To put GridFlow on a server with Docker and HTTPS, step by step and with this move included, see the [server guide](docs/DEPLOYMENT.md).
+
 A business that started in a SQLite file (the desktop app, or the API with the default `GRIDFLOW_DATABASE_URL`) can move to a PostgreSQL server. In the app, in local mode, an owner uses **Settings → Backup and sessions → Move to a server (PostgreSQL)**: type the address of an empty PostgreSQL database and press **Move to the server**; the app shows each step and runs the same code as the command (the address is not kept). Or run one command on the machine that holds the file:
 
 ```sh

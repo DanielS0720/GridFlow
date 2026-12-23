@@ -126,6 +126,8 @@ curl -fH "Authorization: Bearer $TOKEN" -o gridflow-respaldo.db http://127.0.0.1
 
 ## Pasar de local a un servidor
 
+Para poner GridFlow en un servidor con Docker y HTTPS, paso a paso y con esta mudanza incluida, lee la [guía del servidor](docs/es/DESPLIEGUE.md).
+
 Un negocio que empezó en un archivo SQLite (la app de escritorio, o la API con la `GRIDFLOW_DATABASE_URL` por defecto) puede pasarse a un servidor PostgreSQL. En la app, en modo local, un dueño usa **Configuración → Respaldo y sesiones → Mudar a servidor (PostgreSQL)**: escribe la dirección de una base PostgreSQL vacía y presiona **Mudar al servidor**; la app muestra cada paso y ejecuta el mismo código que el comando (la dirección no se guarda). O ejecuta un comando en la máquina que tiene el archivo:
 
 ```sh
