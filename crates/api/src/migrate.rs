@@ -25,7 +25,7 @@ use crate::error::ApiError;
 use crate::reports::i18n::Lang;
 use crate::reports::query::{Compare, PeriodKind, ReportQuery};
 use crate::routes::reports::bundle::json_reports;
-use crate::{AppState, LoginLimiter, RenderLimiter, SetupGate, TrustedProxies};
+use crate::{AppState, BackupLimiter, LoginLimiter, RenderLimiter, SetupGate, TrustedProxies};
 
 /// The infix of the backup the migration makes of the SQLite file before it copies anything:
 /// `<file>.backup-before-postgres-<YYYYMMDDTHHMMSSZ>.db`, next to the file.
@@ -155,6 +155,11 @@ pub enum MigrateError {
          database or an empty GridFlow one"
     )]
     TargetNotEmpty,
+    #[error(
+        "another program is using the PostgreSQL database, so nothing was copied: close it and \
+         try again"
+    )]
+    TargetInUse,
     #[error("the data cannot be copied exactly, so nothing was copied: {0}")]
     Inexact(String),
     #[error(
@@ -195,6 +200,7 @@ impl MigrateError {
             MigrateError::SourceSchema { .. } => "source_schema",
             MigrateError::NotPostgres => "not_postgres",
             MigrateError::TargetNotEmpty => "target_not_empty",
+            MigrateError::TargetInUse => "target_in_use",
             MigrateError::Inexact(_) => "inexact",
             MigrateError::Mismatch(_) => "mismatch",
             MigrateError::Source(_) => "source",
@@ -308,7 +314,7 @@ pub async fn sqlite_to_postgres(
     progress: &(dyn Fn(MigrateProgress) + Send + Sync),
 ) -> Result<MigrationSummary, MigrateError> {
     let secrets = Secrets::of(pg_url);
-    let target_err = |error: StoreError| MigrateError::Target(secrets.hide(error));
+    let target_err = |error: StoreError| target_error(error, &secrets);
     let source_err = |error: StoreError| MigrateError::Source(secrets.hide(error));
 
     if !is_postgres_url(pg_url) {
@@ -341,7 +347,7 @@ pub async fn sqlite_to_postgres(
     if pg_transfer::probe(pg_url).await.map_err(target_err)? == TargetState::NotEmpty {
         return Err(MigrateError::TargetNotEmpty);
     }
-    let target = PgStore::connect(pg_url).await.map_err(target_err)?;
+    let target = pg_transfer::connect(pg_url).await.map_err(target_err)?;
     same_tables(&source, &target, &secrets).await?;
 
     progress(MigrateProgress::BackingUp);
@@ -406,7 +412,7 @@ async fn verify(
 ) -> Result<Vec<i32>, MigrateError> {
     let copied = pg_transfer::read_all(&target)
         .await
-        .map_err(|error| MigrateError::Target(secrets.hide(error)))?;
+        .map_err(|error| target_error(error, secrets))?;
     compare_rows(rows, &copied)?;
     let years = fiscal_years(source, rows)
         .await
@@ -426,7 +432,18 @@ fn after_commit(error: MigrateError) -> MigrateError {
     match error {
         MigrateError::Source(message) => MigrateError::Source(format!("{message}{AFTER_COMMIT}")),
         MigrateError::Target(message) => MigrateError::Target(format!("{message}{AFTER_COMMIT}")),
+        MigrateError::TargetInUse => MigrateError::Target(format!(
+            "another program is using the database{AFTER_COMMIT}"
+        )),
         other => other,
+    }
+}
+
+/// A failure of the target. A lock that was waited for too long has its own message.
+fn target_error(error: StoreError, secrets: &Secrets) -> MigrateError {
+    match error {
+        StoreError::Conflict(pg_transfer::TARGET_IN_USE) => MigrateError::TargetInUse,
+        other => MigrateError::Target(secrets.hide(other)),
     }
 }
 
@@ -463,7 +480,7 @@ async fn same_tables(
     }
     let in_postgres = pg_transfer::table_names(target)
         .await
-        .map_err(|error| MigrateError::Target(secrets.hide(error)))?;
+        .map_err(|error| target_error(error, secrets))?;
     if in_postgres != expected {
         return Err(MigrateError::Inexact(format!(
             "the PostgreSQL tables are not GridFlow's: {}",
@@ -608,6 +625,7 @@ async fn compare_reports(
         fx: None,
         clock: Arc::clone(&clock),
         render: RenderLimiter::default(),
+        backup: BackupLimiter::default(),
         login: LoginLimiter::default(),
         trusted_proxies: TrustedProxies::default(),
         setup: SetupGate::Open,

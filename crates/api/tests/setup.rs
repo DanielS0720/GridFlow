@@ -1,9 +1,8 @@
 mod common;
 
-use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
 
+use common::binary::{Server, command};
 use common::{ServerOptions, TestApp, spawn_app, spawn_app_with};
 use gridflow_api::auth::password::{MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS, verify_password};
 use gridflow_api::{SetupCode, SetupGate, TrustedProxies};
@@ -418,76 +417,24 @@ async fn guessing_is_limited() {
     assert_eq!(after.0, 409);
 }
 
-fn server(workdir: &Path, code: Option<&str>) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_gridflow-api"));
-    for (name, _) in std::env::vars() {
-        if name.starts_with("GRIDFLOW_") || name == "RUST_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
-        .current_dir(workdir)
-        .env("GRIDFLOW_BIND", "127.0.0.1:0")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(code) = code {
-        command.env("GRIDFLOW_SETUP_CODE", code);
-    }
-    command
+async fn setup_with(server: &Server, code: &str) -> u16 {
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    client
+        .post(server.url("/api/v1/setup"))
+        .json(&with("setup_code", json!(code)))
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
 }
 
-struct Server {
-    child: Child,
-    stdout: BufReader<std::process::ChildStdout>,
-    url: String,
-    log: String,
-}
-
-impl Server {
-    fn start(workdir: &Path, code: Option<&str>) -> Server {
-        let mut child = server(workdir, code).spawn().unwrap();
-        let mut server = Server {
-            stdout: BufReader::new(child.stdout.take().unwrap()),
-            child,
-            url: String::new(),
-            log: String::new(),
-        };
-        while !server.log.contains("GridFlow API listening") {
-            assert_ne!(server.stdout.read_line(&mut server.log).unwrap(), 0);
-        }
-        let address = server.log.rsplit("127.0.0.1:").next().unwrap();
-        let port: String = address.chars().take_while(char::is_ascii_digit).collect();
-        server.url = format!("http://127.0.0.1:{port}/api/v1");
-        server
-    }
-
-    async fn setup(&self, code: &str) -> u16 {
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        client
-            .post(format!("{}/setup", self.url))
-            .json(&with("setup_code", json!(code)))
-            .send()
-            .await
-            .unwrap()
-            .status()
-            .as_u16()
-    }
-
-    fn stop(mut self) -> String {
-        self.child.kill().unwrap();
-        self.stdout.read_to_string(&mut self.log).unwrap();
-        let mut errors = self.child.stderr.take().unwrap();
-        errors.read_to_string(&mut self.log).unwrap();
-        std::mem::take(&mut self.log)
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
+fn start(workdir: &Path, code: Option<&str>) -> Server {
+    let env: Vec<_> = code
+        .map(|code| ("GRIDFLOW_SETUP_CODE", code))
+        .into_iter()
+        .collect();
+    Server::start(workdir, &env)
 }
 
 fn logged_code(log: &str) -> Option<String> {
@@ -498,22 +445,22 @@ fn logged_code(log: &str) -> Option<String> {
 #[tokio::test]
 async fn a_new_server_logs_its_code_once_until_there_is_a_business() {
     let dir = TempDir::new().unwrap();
-    let mut first = Server::start(dir.path(), None);
-    first.stdout.read_line(&mut first.log).unwrap();
+    let mut first = start(dir.path(), None);
+    first.read_line();
     let old = logged_code(&first.log).unwrap();
     drop(first);
 
-    let mut second = Server::start(dir.path(), None);
-    second.stdout.read_line(&mut second.log).unwrap();
+    let mut second = start(dir.path(), None);
+    second.read_line();
     let code = logged_code(&second.log).unwrap();
     assert_ne!(code, old);
-    assert_eq!(second.setup(&old).await, 403);
-    assert_eq!(second.setup(&code).await, 201);
+    assert_eq!(setup_with(&second, &old).await, 403);
+    assert_eq!(setup_with(&second, &code).await, 201);
     let log = second.stop();
     assert_eq!(log.matches(&code).count(), 1, "{log}");
 
-    let third = Server::start(dir.path(), Some(CODE));
-    assert_eq!(third.setup(CODE).await, 409);
+    let third = start(dir.path(), Some(CODE));
+    assert_eq!(setup_with(&third, CODE).await, 409);
     let log = third.stop();
     assert!(logged_code(&log).is_none(), "{log}");
     assert!(!log.contains(CODE), "{log}");
@@ -522,15 +469,27 @@ async fn a_new_server_logs_its_code_once_until_there_is_a_business() {
 #[tokio::test]
 async fn the_code_can_be_chosen_and_a_weak_one_stops_the_start() {
     let dir = TempDir::new().unwrap();
-    let mut chosen = Server::start(dir.path(), Some("7kq0m1xw93tb"));
-    chosen.stdout.read_line(&mut chosen.log).unwrap();
+    let mut chosen = start(dir.path(), Some("7kq0m1xw93tb"));
+    chosen.read_line();
     assert_eq!(logged_code(&chosen.log).as_deref(), Some(CODE));
     drop(chosen);
 
-    let refused = server(dir.path(), Some("hunter2hunter2")).output().unwrap();
+    let refused = command(dir.path(), &[("GRIDFLOW_SETUP_CODE", "hunter2hunter2")])
+        .output()
+        .unwrap();
     assert_eq!(refused.status.code(), Some(1));
     let shown = String::from_utf8_lossy(&refused.stderr);
     assert!(shown.contains("GRIDFLOW_SETUP_CODE"), "{shown}");
     assert!(!shown.contains("hunter2"), "{shown}");
     assert!(refused.stdout.is_empty());
+
+    let first = start(dir.path(), Some(CODE));
+    assert_eq!(setup_with(&first, CODE).await, 201);
+    drop(first);
+    let ignored = start(dir.path(), Some("hunter2hunter2"));
+    assert_eq!(setup_with(&ignored, CODE).await, 409);
+    let log = ignored.stop();
+    assert!(log.contains("GRIDFLOW_SETUP_CODE"), "{log}");
+    assert!(log.contains("ignored"), "{log}");
+    assert!(!log.contains("hunter2"), "{log}");
 }

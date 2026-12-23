@@ -13,7 +13,8 @@ use gridflow_api::reports::query::{Compare, PeriodKind, ReportKind};
 use gridflow_api::routes::reports::pdf_document;
 use gridflow_api::routes::settings::SettingsDto;
 use gridflow_api::{
-    AppState, LoginLimiter, RenderLimiter, SetupGate, TrustedProxies, open_sqlite_file,
+    AppState, BackupLimiter, LoginLimiter, RenderLimiter, SetupGate, TrustedProxies,
+    open_sqlite_file,
 };
 use gridflow_client::{ApiClient, ReportFile, Url};
 use gridflow_core::{CategoryLevel, Currency};
@@ -546,6 +547,7 @@ async fn app_tables_are_the_pdf_tables() {
         fx: None,
         clock: Arc::new(SystemClock),
         render: RenderLimiter::default(),
+        backup: BackupLimiter::default(),
         login: LoginLimiter::default(),
         trusted_proxies: TrustedProxies::default(),
         setup: SetupGate::Open,

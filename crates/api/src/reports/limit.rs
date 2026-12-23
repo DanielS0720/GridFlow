@@ -1,4 +1,4 @@
-//! How many report pictures and PDFs may be rendered at once.
+//! How many report pictures and PDFs may be rendered at once, and how many backups made.
 //!
 //! Rasterising a Sankey or laying out a PDF takes a full core and tens of MiB for a noticeable
 //! time, so an unbounded number of them at once would exhaust the blocking thread pool and the
@@ -41,20 +41,7 @@ impl RenderLimiter {
         &self,
         work: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, ApiError> {
-        let permit = match tokio::time::timeout(
-            self.wait,
-            Arc::clone(&self.permits).acquire_owned(),
-        )
-        .await
-        {
-            Ok(Ok(permit)) => permit,
-            Ok(Err(error)) => {
-                return Err(ApiError::Backend(format!(
-                    "the render semaphore is closed: {error}"
-                )));
-            }
-            Err(_) => return Err(ApiError::Busy),
-        };
+        let permit = self.acquire().await?;
         tokio::task::spawn_blocking(move || {
             let output = work();
             drop(permit);
@@ -64,9 +51,44 @@ impl RenderLimiter {
         .map_err(|error| ApiError::Backend(format!("the render task failed: {error}")))
     }
 
+    /// Waits for a permit for at most the limiter's wait.
+    async fn acquire(&self) -> Result<OwnedSemaphorePermit, ApiError> {
+        let permit = Arc::clone(&self.permits).acquire_owned();
+        match tokio::time::timeout(self.wait, permit).await {
+            Ok(permit) => permit
+                .map_err(|error| ApiError::Backend(format!("the semaphore is closed: {error}"))),
+            Err(_) => Err(ApiError::Busy),
+        }
+    }
+
     /// Takes a permit if one is free right now. For tests that need the limiter busy.
     pub fn try_hold(&self) -> Option<OwnedSemaphorePermit> {
         Arc::clone(&self.permits).try_acquire_owned().ok()
+    }
+}
+
+/// The limit of one backup download at a time. Each one is a whole copy of the database on the
+/// server's disk until the client has read it. Cheap to clone: clones share the same permit.
+#[derive(Clone)]
+pub struct BackupLimiter(RenderLimiter);
+
+impl BackupLimiter {
+    /// A limiter that waits at most `wait` for the backup in progress to end.
+    pub fn new(wait: Duration) -> BackupLimiter {
+        BackupLimiter(RenderLimiter::new(1, wait))
+    }
+
+    /// Waits for the turn of a backup, which lasts until the permit is dropped
+    /// ([`ApiError::Busy`] when it does not come in time).
+    pub async fn acquire(&self) -> Result<OwnedSemaphorePermit, ApiError> {
+        self.0.acquire().await
+    }
+}
+
+impl Default for BackupLimiter {
+    /// Waits at most 10 s.
+    fn default() -> Self {
+        BackupLimiter::new(DEFAULT_WAIT)
     }
 }
 
@@ -104,5 +126,8 @@ mod tests {
         let limiter = RenderLimiter::default();
         assert_eq!(limiter.permits.available_permits(), permits);
         assert_eq!(limiter.wait, Duration::from_secs(10));
+        let backups = BackupLimiter::default().0;
+        assert_eq!(backups.permits.available_permits(), 1);
+        assert_eq!(backups.wait, Duration::from_secs(10));
     }
 }

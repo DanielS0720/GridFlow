@@ -2,10 +2,14 @@ mod common;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
-use common::{TestApp, assert_error, created, engines_at, patch, spawn_app_at, vat16};
+use common::{
+    ServerOptions, TestApp, assert_error, created, engines_at, patch, spawn_app_at, spawn_app_with,
+    vat16,
+};
+use gridflow_api::BackupLimiter;
 use gridflow_store::{OperationFilter, OperationKind, Store};
 use gridflow_store_sqlite::SqliteStore;
 use reqwest::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
@@ -303,4 +307,40 @@ async fn backup_leaves_no_temp_files() {
         left = backup_dirs();
     }
     assert_eq!(left, before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn second_backup_waits_then_is_busy() {
+    let _serial = SERIAL.lock().await;
+    let wait = Duration::from_secs(1);
+    let app = spawn_app_with(ServerOptions {
+        backup: BackupLimiter::new(wait),
+        ..ServerOptions::default()
+    })
+    .await;
+    let token = app.owner_token().await;
+    let options = SqliteConnectOptions::new().filename(app.sqlite_path());
+    let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+    sqlx::raw_sql("CREATE TABLE filler AS SELECT randomblob(33554432) AS bytes")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    conn.close().await.unwrap();
+
+    let mut first = download(&app, "", Some(&token)).await;
+    assert_eq!(first.status(), 200);
+    first.chunk().await.unwrap();
+    let started = Instant::now();
+    let refused = download(&app, "", Some(&token)).await;
+    assert!(started.elapsed() >= wait, "{:?}", started.elapsed());
+    assert_eq!(refused.headers()["retry-after"], "5");
+    assert_error(&app, error_of(refused).await, 503, "server_busy");
+    let (status, body) = error_of(download(&app, "?lang=fr", Some(&token)).await).await;
+    assert_error(&app, (status, body), 422, "validation_error");
+
+    let (second, ()) = tokio::join!(download(&app, "", Some(&token)), async { drop(first) });
+    assert_eq!(second.status(), 200);
+    second.bytes().await.unwrap();
+    let third = download(&app, "", Some(&token)).await;
+    assert_eq!(third.status(), 200);
 }

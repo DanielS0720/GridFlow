@@ -3,12 +3,14 @@
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use clock::Clock;
 use fx::FxSource;
 use gridflow_store::Store;
 use tokio::net::TcpListener;
+use tokio::sync::oneshot;
 use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
 
@@ -34,7 +36,7 @@ pub use auth::limiter::LoginLimiter;
 pub use client_ip::TrustedProxies;
 pub use config::{Config, ConfigError, database_url_from_env, open_sqlite_file, open_store};
 pub use error::ApiError;
-pub use reports::limit::RenderLimiter;
+pub use reports::limit::{BackupLimiter, RenderLimiter};
 pub use routes::backup::backup_file_name;
 pub use setup_code::{SetupCode, SetupGate};
 
@@ -48,6 +50,8 @@ pub struct AppState {
     pub clock: Arc<dyn Clock>,
     /// The limit on concurrent PNG and PDF renders.
     pub render: RenderLimiter,
+    /// The limit of one backup download at a time.
+    pub backup: BackupLimiter,
     /// The count of failed sign-ins and wrong setup codes.
     pub login: LoginLimiter,
     /// The reverse proxies whose `X-Forwarded-For` is believed.
@@ -85,4 +89,34 @@ pub async fn serve(
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown)
         .await
+}
+
+/// [`serve`], but no request holds the stop for longer than `grace` after `shutdown` completes: a
+/// slow download, or a request whose body never ends. What is still running then goes on in the
+/// background until the runtime shuts down.
+pub async fn serve_with_grace(
+    listener: TcpListener,
+    state: AppState,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+    grace: Duration,
+) -> std::io::Result<()> {
+    let (asked, stopping) = oneshot::channel();
+    let served = serve(listener, state, async move {
+        shutdown.await;
+        let _ = asked.send(());
+    });
+    let expired = async {
+        if stopping.await.is_err() {
+            // The server ended by itself, and `served` says how.
+            std::future::pending::<()>().await;
+        }
+        tokio::time::sleep(grace).await;
+    };
+    tokio::select! {
+        ended = served => ended,
+        () = expired => {
+            tracing::warn!("some requests did not end in time; stopping without them");
+            Ok(())
+        }
+    }
 }

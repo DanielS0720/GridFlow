@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 gridflow-api = { path = "../api" }
 reqwest = { workspace = true, features = ["query", "rustls-no-provider"] }
+rustls = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -23,5 +24,6 @@ uuid = { workspace = true }
 axum = { workspace = true }
 futures = { workspace = true }
 image = { workspace = true }
+rcgen = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }

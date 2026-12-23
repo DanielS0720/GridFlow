@@ -4,11 +4,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use common::binary::Server;
 use common::{ServerOptions, TestApp, spawn_app, spawn_app_with};
 use futures::future::join_all;
 use gridflow_api::{LoginLimiter, TrustedProxies};
 use reqwest::Response;
 use serde_json::{Value, json};
+use tempfile::TempDir;
 
 const PASSWORD: &str = "correct horse battery";
 const WRONG: &str = "wrong horse battery";
@@ -139,4 +141,31 @@ async fn forged_header_does_not_evade_the_limit() {
     assert_eq!(forged, 429);
     let appended = Some("192.0.2.99, 198.51.100.7");
     assert_eq!(status(&proxied, appended, "daniel", PASSWORD).await, 429);
+}
+
+async fn log_of_forwarded_logins(proxies: &str) -> String {
+    let dir = TempDir::new().unwrap();
+    let server = Server::start(dir.path(), &[("GRIDFLOW_TRUSTED_PROXIES", proxies)]);
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    for _ in 0..2 {
+        let answer = client
+            .post(server.url("/api/v1/auth/login"))
+            .header("x-forwarded-for", "198.51.100.7")
+            .json(&json!({ "username": "daniel", "password": WRONG }))
+            .send()
+            .await
+            .unwrap();
+        assert!(answer.status().is_client_error());
+    }
+    server.stop()
+}
+
+#[tokio::test]
+async fn an_unlisted_proxy_is_logged_once() {
+    let log = log_of_forwarded_logins("").await;
+    assert_eq!(log.matches("GRIDFLOW_TRUSTED_PROXIES").count(), 1, "{log}");
+    assert!(log.contains("127.0.0.1 sent"), "{log}");
+    assert!(!log.contains("198.51.100.7"), "{log}");
+    let log = log_of_forwarded_logins("127.0.0.1").await;
+    assert!(!log.contains("GRIDFLOW_TRUSTED_PROXIES"), "{log}");
 }

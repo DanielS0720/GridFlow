@@ -29,6 +29,10 @@ pub enum ClientError {
     /// The server took too long to accept the connection or to answer.
     #[error("the server took too long to answer")]
     Timeout,
+    /// The server's certificate is not trusted: expired, for another name, or from an unknown
+    /// issuer. The connection ended there, so the request was not sent.
+    #[error("the server's certificate is not valid: {0}")]
+    Tls(String),
     /// The server could not be reached.
     #[error("the server could not be reached: {0}")]
     Network(String),
@@ -48,8 +52,8 @@ pub enum ClientError {
 
 impl ClientError {
     /// A stable machine-readable code: the server's own code for [`ClientError::Api`], otherwise
-    /// `unauthenticated`, `server_busy`, `too_many_attempts`, `timeout`, `network`,
-    /// `insecure_url`, `invalid_url`, `decode` or `file`.
+    /// `unauthenticated`, `server_busy`, `too_many_attempts`, `timeout`, `tls`,
+    /// `network`, `insecure_url`, `invalid_url`, `decode` or `file`.
     pub fn code(&self) -> &str {
         match self {
             ClientError::Api { code, .. } => code,
@@ -57,6 +61,7 @@ impl ClientError {
             ClientError::Busy { .. } => "server_busy",
             ClientError::TooManyAttempts { .. } => "too_many_attempts",
             ClientError::Timeout => "timeout",
+            ClientError::Tls(_) => "tls",
             ClientError::Network(_) => "network",
             ClientError::InsecureUrl => "insecure_url",
             ClientError::InvalidUrl(_) => "invalid_url",
@@ -92,6 +97,7 @@ mod tests {
             "too_many_attempts"
         );
         assert_eq!(ClientError::Timeout.code(), "timeout");
+        assert_eq!(ClientError::Tls(String::new()).code(), "tls");
         assert_eq!(ClientError::Network(String::new()).code(), "network");
         assert_eq!(ClientError::InsecureUrl.code(), "insecure_url");
         assert_eq!(ClientError::InvalidUrl(String::new()).code(), "invalid_url");

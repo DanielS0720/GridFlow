@@ -2,7 +2,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 
 use axum::extract::{ConnectInfo, FromRequestParts};
 use axum::http::HeaderMap;
@@ -125,6 +125,25 @@ fn forwarded_address(entry: &[u8]) -> Option<IpAddr> {
         .map(|address| address.to_canonical())
 }
 
+/// Whether the request says that it was forwarded, but by somebody who is not a trusted proxy.
+fn forwarded_by_a_stranger(peer: IpAddr, headers: &HeaderMap, trusted: &TrustedProxies) -> bool {
+    headers.contains_key(X_FORWARDED_FOR) && !trusted.contains(peer.to_canonical())
+}
+
+/// Says once, for as long as the process lives, that a proxy may be missing from the
+/// configuration. What the header says is not logged: anybody can write anything in it.
+fn warn_of_a_stranger(peer: IpAddr) {
+    static WARNED: Once = Once::new();
+    WARNED.call_once(|| {
+        tracing::warn!(
+            "{} sent an X-Forwarded-For header and is not in GRIDFLOW_TRUSTED_PROXIES; if it is \
+             your reverse proxy, add it: until then everybody behind it shares its address in \
+             the limit of failed sign-ins",
+            peer.to_canonical()
+        );
+    });
+}
+
 /// The address the request comes from, by [`client_ip`].
 #[derive(Debug, Clone, Copy)]
 pub struct ClientIp(pub IpAddr);
@@ -140,11 +159,11 @@ impl FromRequestParts<AppState> for ClientIp {
             .extensions
             .get::<ConnectInfo<SocketAddr>>()
             .ok_or_else(|| ApiError::Backend("the server did not provide the peer".into()))?;
-        Ok(ClientIp(client_ip(
-            peer.ip(),
-            &parts.headers,
-            &state.trusted_proxies,
-        )))
+        let (peer, headers, trusted) = (peer.ip(), &parts.headers, &state.trusted_proxies);
+        if forwarded_by_a_stranger(peer, headers, trusted) {
+            warn_of_a_stranger(peer);
+        }
+        Ok(ClientIp(client_ip(peer, headers, trusted)))
     }
 }
 

@@ -3179,7 +3179,7 @@ mod tests {
 
     use super::*;
     use crate::clock::FixedClock;
-    use crate::reports::limit::RenderLimiter;
+    use crate::reports::limit::{BackupLimiter, RenderLimiter};
     use crate::{LoginLimiter, SetupGate, TrustedProxies};
 
     #[tokio::test]
@@ -3203,6 +3203,7 @@ mod tests {
             fx: None,
             clock: Arc::new(FixedClock(NaiveDate::from_ymd_opt(2027, 4, 15).unwrap())),
             render: RenderLimiter::default(),
+            backup: BackupLimiter::default(),
             login: LoginLimiter::default(),
             trusted_proxies: TrustedProxies::default(),
             setup: SetupGate::Open,

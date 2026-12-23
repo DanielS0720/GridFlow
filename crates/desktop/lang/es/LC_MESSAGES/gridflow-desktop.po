@@ -12,11 +12,14 @@ msgstr ""
 msgid "Cannot reach the server. Check your internet connection."
 msgstr "No se puede conectar con el servidor. Revisa tu conexión a internet."
 
+msgid "The server's security certificate is not valid or has expired."
+msgstr "El certificado de seguridad del servidor no es válido o venció."
+
 msgid "The server took too long to answer. Try again."
 msgstr "El servidor tardó demasiado en responder. Inténtalo de nuevo."
 
-msgid "The server is busy generating other reports; try again in a few seconds."
-msgstr "El servidor está ocupado generando otros reportes; intenta de nuevo en unos segundos."
+msgid "The server is busy with other reports or a backup; try again in a few seconds."
+msgstr "El servidor está ocupado con otros reportes o un respaldo; intenta de nuevo en unos segundos."
 
 msgid "Your session has ended. Sign in again."
 msgstr "Tu sesión terminó. Inicia sesión de nuevo."
@@ -2358,6 +2361,9 @@ msgstr "Marca «Entiendo» para mudar el negocio."
 
 msgid "The PostgreSQL database is not empty, so nothing was written to it. Use a new database or an empty GridFlow one."
 msgstr "La base de datos PostgreSQL no está vacía, así que no se escribió nada en ella. Usa una base nueva o una de GridFlow vacía."
+
+msgid "Another program is using the PostgreSQL database, so nothing was copied. Close it and try again."
+msgstr "Otro programa está usando la base de datos PostgreSQL, así que no se copió nada. Ciérralo e inténtalo de nuevo."
 
 msgid "The local database is not at the version this GridFlow expects, so nothing was copied: {}"
 msgstr "La base local no está en la versión que espera este GridFlow, así que no se copió nada: {}"

@@ -1,6 +1,10 @@
 //! The OpenAPI document and the interactive documentation page.
 
-use axum::Router;
+use std::sync::Arc;
+
+use axum::routing::get;
+use axum::{Json, Router};
+use tower_http::compression::CompressionLayer;
 use utoipa::openapi::OpenApi as OpenApiDocument;
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
@@ -88,9 +92,15 @@ pub const DOCS_PATH: &str = "/docs";
 ///
 /// Swagger UI's files are compiled into the binary, so the page loads with no internet access,
 /// and its online validator badge is turned off. `GET /docs` redirects to `/docs/`.
+///
+/// Those files are gzipped for a client that accepts it: they are over 1 MiB. Nothing under
+/// `/api/v1` is, the document included: compressing an answer that mixes secrets with what the
+/// caller sent would let its size give the secrets away (BREACH).
 pub fn docs_router(document: OpenApiDocument) -> Router<AppState> {
-    SwaggerUi::new(DOCS_PATH)
-        .url(OPENAPI_PATH, document)
+    let page: Router<AppState> = SwaggerUi::new(DOCS_PATH)
         .config(Config::new([OPENAPI_PATH]).validator_url("none"))
-        .into()
+        .into();
+    let document = Arc::new(document);
+    page.layer(CompressionLayer::new())
+        .route(OPENAPI_PATH, get(move || async move { Json(document) }))
 }

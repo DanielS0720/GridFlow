@@ -846,6 +846,7 @@ async fn unanswered_order_may_be_recorded() {
     assert!(may_be_recorded(&ClientError::Decode(String::new())));
     assert!(may_be_recorded(&api(500)));
     assert!(!may_be_recorded(&api(403)));
+    assert!(!may_be_recorded(&ClientError::Tls(String::new())));
     assert!(!may_be_recorded(&ClientError::Unauthenticated));
     assert!(!may_be_recorded(&ClientError::Busy { retry_after: None }));
 }

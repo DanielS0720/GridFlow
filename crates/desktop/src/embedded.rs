@@ -11,7 +11,8 @@ use std::time::Duration;
 use gridflow_api::clock::SystemClock;
 use gridflow_api::fx::{BanxicoFix, DEFAULT_BANXICO_URL, FxSource};
 use gridflow_api::{
-    AppState, LoginLimiter, RenderLimiter, SetupGate, TrustedProxies, open_sqlite_file, serve,
+    AppState, BackupLimiter, LoginLimiter, RenderLimiter, SetupGate, TrustedProxies,
+    open_sqlite_file, serve,
 };
 use gridflow_store::StoreError;
 use thiserror::Error;
@@ -123,6 +124,7 @@ impl EmbeddedApi {
             fx,
             clock: Arc::new(SystemClock),
             render: RenderLimiter::default(),
+            backup: BackupLimiter::default(),
             login: LoginLimiter::default(),
             trusted_proxies: TrustedProxies::default(),
             setup: SetupGate::Open,

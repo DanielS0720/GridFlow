@@ -28,6 +28,7 @@ chrono = { version = "0.4", default-features = false, features = ["std", "serde"
 futures = "0.3"
 getrandom = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 resvg = { version = "0.47", default-features = false }
 rpassword = "7.5"
@@ -43,6 +44,7 @@ tempfile = "3.27"
 thiserror = "2.0"
 tokio = { version = "1", default-features = false }
 tokio-util = { version = "0.7", default-features = false }
+tower-http = { version = "0.6", default-features = false, features = ["compression-gzip"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 typst = "0.15"

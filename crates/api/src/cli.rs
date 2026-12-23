@@ -1,16 +1,24 @@
 //! The command line of `gridflow-api`: which arguments it understands, `reset-owner`, which
-//! sets a new password for an owner who can no longer sign in, and `migrate-to-postgres`, which
-//! moves a business from a SQLite file to a PostgreSQL server.
+//! sets a new password for an owner who can no longer sign in, `migrate-to-postgres`, which moves a
+//! business from a SQLite file to a PostgreSQL server, and `healthcheck`, which tells whether the
+//! server on this machine works.
 
 use std::fmt;
 use std::io::{self, BufRead, IsTerminal, Read};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use gridflow_store::{Role, Store, StoreError, normalize_username};
 use thiserror::Error;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpStream;
 
+use crate::API_PREFIX;
 use crate::auth::password::{MAX_PASSWORD_CHARS, hash_password_blocking, validate_password};
-use crate::config::{database_url_from_env, open_existing_store, redact_url_password};
+use crate::config::{
+    bind_from_env, database_url_from_env, open_existing_store, redact_url_password,
+};
 use crate::error::ApiError;
 use crate::migrate::{self, MigrateProgress};
 
@@ -25,6 +33,7 @@ Usage:
   gridflow-api reset-owner <USERNAME>   Set a new password for an owner who is locked out
   gridflow-api migrate-to-postgres --sqlite <FILE> [--postgres <URL>]
                                         Copy a SQLite business into a new PostgreSQL database
+  gridflow-api healthcheck              Tell whether the server on this machine works
   gridflow-api --help                   Show this help
 
 The server is configured through environment variables (see the README). reset-owner only
@@ -53,7 +62,11 @@ is read from GRIDFLOW_TARGET_DATABASE_URL, which keeps its password out of the p
   GRIDFLOW_TARGET_DATABASE_URL=postgres://gridflow:secret@db.example/gridflow \\
     gridflow-api migrate-to-postgres --sqlite gridflow.db
 
-Sessions are not copied: every user signs in again with the same password.";
+Sessions are not copied: every user signs in again with the same password.
+
+healthcheck asks the server on this machine, at the port of GRIDFLOW_BIND, whether it works, and
+exits with 0 if it does and 1 if it does not or takes over 2 seconds. For Docker's HEALTHCHECK
+and the like.";
 
 /// What the command line asks for.
 #[derive(Clone, PartialEq, Eq)]
@@ -68,6 +81,8 @@ pub enum Command {
         sqlite: PathBuf,
         postgres: Option<String>,
     },
+    /// Ask the server on this machine whether it works.
+    Healthcheck,
     /// Print [`USAGE`] and succeed.
     Help,
 }
@@ -86,6 +101,7 @@ impl fmt::Debug for Command {
                 .field("sqlite", sqlite)
                 .field("postgres", &postgres.as_deref().map(redact_url_password))
                 .finish(),
+            Command::Healthcheck => f.write_str("Healthcheck"),
             Command::Help => f.write_str("Help"),
         }
     }
@@ -111,6 +127,8 @@ pub enum UsageError {
     UnknownMigrateOption,
     #[error("migrate-to-postgres takes each option once")]
     RepeatedOption,
+    #[error("healthcheck takes no arguments")]
+    HealthcheckArguments,
 }
 
 /// Reads the arguments that follow the program name. `migrate-to-postgres` without `--postgres`
@@ -149,6 +167,11 @@ where
             Ok(Command::ResetOwner { username })
         }
         "migrate-to-postgres" => parse_migrate(args, env),
+        "healthcheck" => match args.next().as_deref() {
+            None => Ok(Command::Healthcheck),
+            Some("--help" | "-h") => Ok(Command::Help),
+            Some(_) => Err(UsageError::HealthcheckArguments),
+        },
         _ => Err(UsageError::UnknownCommand),
     }
 }
@@ -359,6 +382,62 @@ pub async fn run_migrate_to_postgres(
         .map_err(|error| error.to_string())
 }
 
+/// How long the server has to answer, which leaves the process time to start within 3 s in all.
+const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(2);
+/// More than the status line of any answer takes.
+const MAX_STATUS_LINE_BYTES: u64 = 256;
+
+/// `gridflow-api healthcheck`: succeeds when the server that listens at `GRIDFLOW_BIND` answers
+/// `GET /api/v1/health` with `200`.
+///
+/// It writes the request on a TCP connection itself: that needs no certificate store, and no
+/// proxy variable can divert it.
+pub async fn run_healthcheck() -> Result<String, String> {
+    let bind = bind_from_env().map_err(|error| error.to_string())?;
+    if bind.port() == 0 {
+        return Err(format!("GRIDFLOW_BIND ({bind}) does not say which port"));
+    }
+    match tokio::time::timeout(HEALTHCHECK_TIMEOUT, health_status(bind)).await {
+        Ok(Ok(line)) if line.split(' ').nth(1) == Some("200") => Ok("ok".to_owned()),
+        Ok(Ok(line)) => Err(format!(
+            "the server at {bind} answered {:?}",
+            line.trim_end()
+        )),
+        Ok(Err(error)) => Err(format!("the server at {bind} does not answer: {error}")),
+        Err(_) => Err(format!("the server at {bind} took too long to answer")),
+    }
+}
+
+/// Where to reach, from this machine, a server that listens at `bind`: the address itself, or the
+/// loopback when it is every address. One that listens at `[::]` usually takes IPv4 too, and the
+/// machine may have no IPv6 loopback.
+fn local_addresses(bind: SocketAddr) -> Vec<SocketAddr> {
+    let v4 = SocketAddr::from((Ipv4Addr::LOCALHOST, bind.port()));
+    match bind.ip().to_canonical() {
+        IpAddr::V4(ip) if ip.is_unspecified() => vec![v4],
+        IpAddr::V4(ip) => vec![SocketAddr::from((ip, bind.port()))],
+        IpAddr::V6(ip) if !ip.is_unspecified() => vec![bind],
+        IpAddr::V6(_) => vec![SocketAddr::from((Ipv6Addr::LOCALHOST, bind.port())), v4],
+    }
+}
+
+/// The status line of the answer to `GET /api/v1/health`.
+async fn health_status(bind: SocketAddr) -> io::Result<String> {
+    // All at once: Windows takes 2 s to say that nothing listens at an address.
+    let connections = local_addresses(bind)
+        .into_iter()
+        .map(|address| Box::pin(TcpStream::connect(address)));
+    let (mut stream, _) = futures::future::select_ok(connections).await?;
+    let request =
+        format!("GET {API_PREFIX}/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await?;
+    let mut line = String::new();
+    BufReader::new(AsyncReadExt::take(stream, MAX_STATUS_LINE_BYTES))
+        .read_line(&mut line)
+        .await?;
+    Ok(line)
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
@@ -541,6 +620,7 @@ mod tests {
             &["help"],
             &["reset-owner", "--help"],
             &["reset-owner", "-h"],
+            &["healthcheck", "--help"],
         ] {
             assert_eq!(args(values), Ok(Command::Help), "{values:?}");
         }
@@ -548,7 +628,8 @@ mod tests {
 
     #[test]
     fn anything_else_is_a_usage_error() {
-        let cases: [(&[&str], UsageError); 8] = [
+        let cases: [(&[&str], UsageError); 9] = [
+            (&["healthcheck", "x"], UsageError::HealthcheckArguments),
             (&["reset-owner"], UsageError::MissingUsername),
             (&["reset-owner", "a", "b"], UsageError::TooManyArguments),
             (
@@ -566,6 +647,23 @@ mod tests {
         ];
         for (values, expected) in cases {
             assert_eq!(args(values), Err(expected), "{values:?}");
+        }
+    }
+
+    #[test]
+    fn the_health_check_goes_to_this_machine() {
+        assert_eq!(args(&["healthcheck"]), Ok(Command::Healthcheck));
+        for (bind, expected) in [
+            ("127.0.0.1:8080", &["127.0.0.1:8080"][..]),
+            ("192.0.2.7:80", &["192.0.2.7:80"]),
+            ("[2001:db8::7]:80", &["[2001:db8::7]:80"]),
+            ("[::ffff:192.0.2.7]:80", &["192.0.2.7:80"]),
+            ("0.0.0.0:8080", &["127.0.0.1:8080"]),
+            ("[::]:8080", &["[::1]:8080", "127.0.0.1:8080"]),
+        ] {
+            let addresses = local_addresses(bind.parse().unwrap());
+            let shown: Vec<String> = addresses.iter().map(ToString::to_string).collect();
+            assert_eq!(shown, expected, "{bind}");
         }
     }
 

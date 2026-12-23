@@ -47,10 +47,7 @@ impl PgStore {
     /// Connects to the PostgreSQL database at `url` and applies the embedded migrations.
     pub async fn connect(url: &str) -> Result<PgStore, StoreError> {
         let pool = PgPoolOptions::new().connect(url).await.map_err(backend)?;
-        sqlx::migrate!()
-            .run(&pool)
-            .await
-            .map_err(|error| StoreError::Backend(error.to_string()))?;
+        apply_migrations(&pool).await.map_err(backend)?;
         keys::backfill_product_keys(&pool).await?;
         Ok(PgStore { pool })
     }
@@ -66,6 +63,11 @@ impl PgStore {
             .await
             .map_err(backend)
     }
+}
+
+/// Applies the embedded migrations that the database does not have yet.
+async fn apply_migrations(pool: &PgPool) -> Result<(), sqlx::Error> {
+    Ok(sqlx::migrate!().run(pool).await?)
 }
 
 fn backend(error: sqlx::Error) -> StoreError {

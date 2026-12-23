@@ -7,7 +7,8 @@ use axum::routing::{any, get};
 use gridflow_api::auth::password::MAX_PASSWORD_CHARS;
 use gridflow_api::clock::SystemClock;
 use gridflow_api::{
-    AppState, LoginLimiter, RenderLimiter, SetupCode, SetupGate, TrustedProxies, open_sqlite_file,
+    AppState, BackupLimiter, LoginLimiter, RenderLimiter, SetupCode, SetupGate, TrustedProxies,
+    open_sqlite_file,
 };
 use gridflow_client::{ApiClient, Compatibility, MIN_SCHEMA_VERSION};
 use gridflow_desktop::controller::startup::{
@@ -216,6 +217,7 @@ async fn serve_with_code(dir: &TempDir, code: &str) -> String {
         fx: None,
         clock: Arc::new(SystemClock),
         render: RenderLimiter::default(),
+        backup: BackupLimiter::default(),
         login: LoginLimiter::default(),
         trusted_proxies: TrustedProxies::default(),
         setup: SetupGate::new(&SetupCode::parse(code).unwrap()),

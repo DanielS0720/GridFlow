@@ -18,6 +18,7 @@ use futures::Stream;
 use gridflow_store::StoreError;
 use serde::{Deserialize, Serialize};
 use tokio::fs::File;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio_util::io::ReaderStream;
 use utoipa::IntoParams;
 
@@ -68,6 +69,9 @@ pub fn backup_file_name(lang: Lang, date: NaiveDate) -> String {
 /// language of `lang`, else of the settings' `report_language`) and never cached
 /// (`Cache-Control: no-store`).
 ///
+/// One backup is made at a time, download included: another request waits up to 10 s for its turn
+/// and then gets `503 server_busy` with a `Retry-After` header.
+///
 /// A server that keeps its data in PostgreSQL answers `409 backup_not_supported`: back it up
 /// with `pg_dump -Fc` instead (see the README).
 #[utoipa::path(
@@ -83,6 +87,7 @@ pub fn backup_file_name(lang: Lang, date: NaiveDate) -> String {
         (status = 409, description = "The business has not been set up yet (`not_initialized`), or the server keeps its data in PostgreSQL (`backup_not_supported`)", body = ErrorBody),
         (status = 422, description = "`lang` is not `es` or `en`, or a parameter is unknown (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed, or the copy could not be written", body = ErrorBody),
+        (status = 503, description = "Another backup is in progress; try again after the seconds of `Retry-After` (`server_busy`)", body = ErrorBody),
     )
 )]
 pub async fn download_backup(
@@ -98,9 +103,23 @@ pub async fn download_backup(
     let disposition = HeaderValue::from_str(&format!("attachment; filename=\"{file_name}\""))
         .map_err(|_| ApiError::Backend(format!("backup file name {file_name:?}")))?;
 
+    if !state.store.supports_backup() {
+        return Err(ApiError::BackupNotSupported);
+    }
+    let permit = state.backup.acquire().await?;
     let area = TempArea::new()?;
     let target = area.path().join("backup.db");
-    match state.store.backup_to(&target).await {
+    // On a task of its own, which goes on if the client hangs up, as the copy itself does: the
+    // permit and the directory must outlive the copy.
+    let store = state.store.clone();
+    let copy = tokio::spawn(async move {
+        let written = store.backup_to(&target).await;
+        (written, target, area, permit)
+    });
+    let (written, target, area, permit) = copy
+        .await
+        .map_err(|error| ApiError::Backend(format!("the backup task failed: {error}")))?;
+    match written {
         Ok(()) => {}
         Err(StoreError::Unsupported("backup")) => return Err(ApiError::BackupNotSupported),
         Err(error) => return Err(error.into()),
@@ -110,6 +129,7 @@ pub async fn download_backup(
     let body = BackupBody {
         stream: Some(ReaderStream::new(file)),
         _area: area,
+        _permit: permit,
     };
 
     Ok((
@@ -186,10 +206,12 @@ fn remove(path: &Path) -> bool {
 }
 
 /// The response body: the copy, read in chunks and never whole into memory. The file is closed
-/// before its directory is removed (fields drop in declaration order, `stream` first).
+/// before its directory is removed, and only then may the next backup start (fields drop in
+/// declaration order, `stream` first).
 struct BackupBody {
     stream: Option<ReaderStream<File>>,
     _area: TempArea,
+    _permit: OwnedSemaphorePermit,
 }
 
 impl Stream for BackupBody {

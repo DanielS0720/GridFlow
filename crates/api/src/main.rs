@@ -1,11 +1,14 @@
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gridflow_api::cli::{self, Command};
 use gridflow_api::clock::SystemClock;
 use gridflow_api::fx::{BanxicoFix, FxSource};
 use gridflow_api::setup_code::server_gate;
-use gridflow_api::{AppState, Config, LoginLimiter, RenderLimiter, open_store, serve};
+use gridflow_api::{
+    AppState, BackupLimiter, Config, LoginLimiter, RenderLimiter, open_store, serve_with_grace,
+};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
@@ -13,8 +16,26 @@ use tracing_subscriber::filter::LevelFilter;
 /// Exit code of a command line that is not understood.
 const EXIT_USAGE: u8 = 2;
 
-#[tokio::main]
-async fn main() -> ExitCode {
+// `docker stop` kills the server 10 s after it asks it to stop. The three waits below add up to 8.
+/// How long the requests in progress have to end once the server is asked to stop.
+const REQUESTS_GRACE: Duration = Duration::from_secs(6);
+/// How long the database then has to close.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+/// How long what is still running then has to notice: a download deletes its temporary copy.
+const RUNTIME_TIMEOUT: Duration = Duration::from_secs(1);
+
+fn main() -> ExitCode {
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => return finish(Err(format!("cannot start: {error}"))),
+    };
+    let code = runtime.block_on(run_command());
+    // Dropping the runtime instead would wait for a PDF being rendered, however long it takes.
+    runtime.shutdown_timeout(RUNTIME_TIMEOUT);
+    code
+}
+
+async fn run_command() -> ExitCode {
     let args = std::env::args_os().map(|arg| arg.to_string_lossy().into_owned());
     match cli::parse_args(args.skip(1)) {
         Ok(Command::Serve) => {
@@ -35,6 +56,7 @@ async fn main() -> ExitCode {
                 .await
                 .map(Some),
         ),
+        Ok(Command::Healthcheck) => finish(cli::run_healthcheck().await.map(Some)),
         Ok(Command::Help) => {
             println!("{}", cli::USAGE);
             ExitCode::SUCCESS
@@ -63,10 +85,32 @@ fn finish(outcome: Result<Option<String>, String>) -> ExitCode {
 }
 
 async fn run() -> Result<(), String> {
+    let mut stop = Box::pin(stop_signal());
+    let (listener, state) = tokio::select! {
+        biased;
+        () = &mut stop => return Ok(()),
+        started = start() => started?,
+    };
+    let store = state.store.clone();
+    let served = serve_with_grace(listener, state, stop, REQUESTS_GRACE).await;
+    if tokio::time::timeout(CLOSE_TIMEOUT, store.close())
+        .await
+        .is_err()
+    {
+        tracing::warn!("the database did not close in time");
+    }
+    served.map_err(|error| format!("server error: {error}"))
+}
+
+/// Everything that comes before serving: the configuration, the database and the address.
+async fn start() -> Result<(TcpListener, AppState), String> {
     let config = Config::from_env().map_err(|error| error.to_string())?;
     let store = open_store(&config.database_url)
         .await
         .map_err(|error| format!("cannot open the database: {error}"))?;
+    let (setup, code_to_log) = server_gate(store.as_ref(), config.setup_code)
+        .await
+        .map_err(|error| error.to_string())?;
     let fx = match &config.banxico_token {
         Some(token) => {
             let source = BanxicoFix::new(&config.banxico_url, token).map_err(|error| {
@@ -80,9 +124,6 @@ async fn run() -> Result<(), String> {
             None
         }
     };
-    let (setup, code_to_log) = server_gate(store.as_ref(), config.setup_code)
-        .await
-        .map_err(|error| format!("cannot read the database: {error}"))?;
     let listener = TcpListener::bind(config.bind)
         .await
         .map_err(|error| format!("cannot listen on {}: {error}", config.bind))?;
@@ -103,19 +144,46 @@ async fn run() -> Result<(), String> {
         fx,
         clock,
         render: RenderLimiter::default(),
+        backup: BackupLimiter::default(),
         login: LoginLimiter::default(),
         trusted_proxies: config.trusted_proxies,
         setup,
     };
-    serve(listener, state, shutdown_signal())
-        .await
-        .map_err(|error| format!("server error: {error}"))
+    Ok((listener, state))
 }
 
-async fn shutdown_signal() {
+/// Ends when the process is asked to stop: with Ctrl-C, or with SIGTERM, as Docker and systemd do.
+async fn stop_signal() {
+    tokio::select! {
+        () = interrupted() => {}
+        () = terminated() => {}
+    }
+    tracing::info!("shutting down");
+}
+
+async fn interrupted() {
     if let Err(error) = tokio::signal::ctrl_c().await {
         tracing::error!(%error, "cannot listen for Ctrl-C; the server will not shut down on it");
         std::future::pending::<()>().await;
     }
-    tracing::info!("shutting down");
+}
+
+#[cfg(unix)]
+async fn terminated() {
+    use tokio::signal::unix::{SignalKind, signal};
+    match signal(SignalKind::terminate()) {
+        Ok(mut signals) => {
+            signals.recv().await;
+        }
+        Err(error) => {
+            tracing::error!(%error, "cannot listen for SIGTERM; it will kill the server");
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+/// Windows has no SIGTERM.
+#[cfg(not(unix))]
+async fn terminated() {
+    std::future::pending::<()>().await;
 }

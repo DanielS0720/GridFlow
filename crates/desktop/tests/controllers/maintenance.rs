@@ -8,7 +8,9 @@ use gridflow_api::migrate::BACKUP_INFIX;
 use gridflow_api::reports::i18n::Lang;
 use gridflow_api::routes::operations::OperationsQuery;
 use gridflow_api::routes::users::CreateUserRequest;
-use gridflow_api::{AppState, LoginLimiter, RenderLimiter, SetupGate, TrustedProxies};
+use gridflow_api::{
+    AppState, BackupLimiter, LoginLimiter, RenderLimiter, SetupGate, TrustedProxies,
+};
 use gridflow_client::{ApiClient, ClientError};
 use gridflow_core::Currency;
 use gridflow_desktop::controller::catalogs::{ProductForm, create_product};
@@ -208,6 +210,7 @@ async fn serve_postgres(url: &str) -> String {
         fx: None,
         clock: Arc::new(SystemClock),
         render: RenderLimiter::default(),
+        backup: BackupLimiter::default(),
         login: LoginLimiter::default(),
         trusted_proxies: TrustedProxies::default(),
         setup: SetupGate::Open,

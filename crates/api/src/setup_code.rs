@@ -6,6 +6,7 @@ use std::hint::black_box;
 
 use gridflow_store::{Store, StoreError};
 use sha2::{Digest, Sha256};
+use thiserror::Error;
 
 use crate::dto::REDACTED;
 
@@ -16,7 +17,7 @@ const CODE_CHARS: usize = 12;
 /// The most characters of a chosen code.
 const MAX_CODE_CHARS: usize = 64;
 /// The fewest different characters of a chosen code. It refuses `XXXX-XXXX-XXXX` and the like; a
-/// random code has fewer about once in ten million times.
+/// random code has fewer about once in 2 million times.
 const MIN_DIFFERENT_CHARS: usize = 5;
 /// How many characters go between two dashes when a code is shown.
 const GROUP: usize = 4;
@@ -96,6 +97,15 @@ impl fmt::Debug for SetupCode {
     }
 }
 
+/// `GRIDFLOW_SETUP_CODE` holds something that [`SetupCode::parse`] refuses. The message does not
+/// repeat it, as it is a secret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error(
+    "GRIDFLOW_SETUP_CODE is too easy to guess or not a valid code: use 12 to 64 digits and \
+     letters (no U), at least 5 of them different, or leave it empty and the server makes one"
+)]
+pub struct InvalidSetupCode;
+
 /// What the first-run setup asks for, besides the business and its owner.
 #[derive(Clone, PartialEq, Eq)]
 pub enum SetupGate {
@@ -137,19 +147,34 @@ impl fmt::Debug for SetupGate {
     }
 }
 
+/// Why [`server_gate`] gave no gate.
+#[derive(Debug, Error)]
+pub enum GateError {
+    #[error("cannot read the database: {0}")]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Code(#[from] InvalidSetupCode),
+}
+
 /// The gate of a server that starts over `store`, and the code to write in its log: `chosen`, or
-/// a new one.
+/// a new one. A `chosen` code that is not valid is an error only when it is needed.
 ///
 /// Without a code to write, the business exists already. The gate then has a code that nobody
 /// knows, so that a server whose database is emptied under it stays closed until it restarts.
 pub async fn server_gate(
     store: &dyn Store,
-    chosen: Option<SetupCode>,
-) -> Result<(SetupGate, Option<SetupCode>), StoreError> {
+    chosen: Option<Result<SetupCode, InvalidSetupCode>>,
+) -> Result<(SetupGate, Option<SetupCode>), GateError> {
     if store.is_initialized().await? {
+        if let Some(Err(InvalidSetupCode)) = chosen {
+            tracing::warn!(
+                "GRIDFLOW_SETUP_CODE is not a valid code; it is ignored, because this server has \
+                 a business already"
+            );
+        }
         return Ok((SetupGate::new(&SetupCode::generate()), None));
     }
-    let code = chosen.unwrap_or_else(SetupCode::generate);
+    let code = chosen.transpose()?.unwrap_or_else(SetupCode::generate);
     Ok((SetupGate::new(&code), Some(code)))
 }
 

@@ -431,9 +431,11 @@ Rules:
 - `/docs` assets are sent with gzip. Nothing under `/api/v1` is compressed.
 - `ClientError::Tls(String)` (code `tls`) for certificate failures: "El certificado de seguridad del servidor no es válido o venció."
 
-- [ ] **Step 1: Write the failing tests:** `second_backup_waits_then_is_busy`; `healthcheck_reports_a_dead_server`; `sigterm_lets_a_request_finish` (Linux); `move_fails_fast_when_the_target_is_locked`; `docs_are_gzipped_and_reports_are_not`; `self_signed_and_expired_certificates_give_the_tls_code` (certificates made in the test with `rcgen`).
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): server hardening`.
+- [x] **Step 1: Write the failing tests:** `second_backup_waits_then_is_busy`; `healthcheck_reports_a_dead_server`; `sigterm_lets_a_request_finish` (Linux); `move_fails_fast_when_the_target_is_locked`; `docs_are_gzipped_and_reports_are_not`; `self_signed_and_expired_certificates_give_the_tls_code` (certificates made in the test with `rcgen`).
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): server hardening`.
+
+**As built:** A stop takes 8 s at most: 6 for the requests in progress, 1 to close the database and 1 for what is still running, under the 10 s of `docker stop`. A stop asked for during the start is obeyed too. `healthcheck` writes its request on a TCP connection, with no HTTP client, and gives up after 2 s; when `GRIDFLOW_BIND` is one address it asks there, not over loopback. A backup whose client hangs up during the copy keeps its turn until the copy ends. Only the connections of the move have the `lock_timeout`; its error is `target_in_use`. The message of `server_busy` now names both reports and backups. The document at `/api/v1/openapi.json` is not compressed either. From the reviews of Tasks 7 and 8: a weak `GRIDFLOW_SETUP_CODE` stops the start only while there is no business, and a peer outside `GRIDFLOW_TRUSTED_PROXIES` that sends `X-Forwarded-For` is logged once. The two password fields of the setup screen are now side by side: with every error shown, the button was below a window 720 px high.
 
 ---
 

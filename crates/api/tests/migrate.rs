@@ -2,7 +2,7 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
 use common::bakery::{add, input};
@@ -14,6 +14,7 @@ use common::{
 use gridflow_api::migrate::{BACKUP_INFIX, MigrateError, MigrationSummary, sqlite_to_postgres};
 use gridflow_store::Store;
 use gridflow_store::transfer::TABLES;
+use gridflow_store_postgres::PgStore;
 use gridflow_store_postgres::transfer::{TargetState, probe};
 use gridflow_store_sqlite::SqliteStore;
 use serde_json::{Map, Value, json};
@@ -462,6 +463,41 @@ async fn target_not_empty_is_refused() {
     );
     assert_eq!(probe(&url).await.unwrap(), TargetState::NotEmpty);
     assert!(backups(&path).is_empty());
+}
+
+#[tokio::test]
+async fn move_fails_fast_when_the_target_is_locked() {
+    let Some(admin_url) = pg_admin_url() else {
+        return;
+    };
+    let source = business().await;
+    let path = source.sqlite_path();
+    let cases = ["ACCESS EXCLUSIVE", "ROW EXCLUSIVE"].map(|mode| {
+        let (admin_url, path) = (&admin_url, &path);
+        async move {
+            let (_database, url) = PgDatabase::create(admin_url).await;
+            PgStore::connect(&url).await.unwrap().close().await;
+            let mut other = PgConnection::connect(&url).await.unwrap();
+            let lock = format!("BEGIN; LOCK TABLE settings IN {mode} MODE");
+            sqlx::raw_sql(AssertSqlSafe(lock))
+                .execute(&mut other)
+                .await
+                .unwrap();
+
+            let started = Instant::now();
+            let moved = migrate(path, &url);
+            let moved = tokio::time::timeout(Duration::from_secs(20), moved).await;
+            let error = moved.unwrap().unwrap_err();
+
+            let elapsed = started.elapsed();
+            assert_eq!(error.code(), "target_in_use", "{mode}: {error}");
+            assert!(error.to_string().contains("another program"), "{error}");
+            assert!(elapsed >= Duration::from_secs(9), "{mode}: {elapsed:?}");
+            other.close().await.unwrap();
+            assert_eq!(probe(&url).await.unwrap(), TargetState::EmptyGridFlow);
+        }
+    });
+    futures::future::join_all(cases).await;
 }
 
 #[tokio::test]
