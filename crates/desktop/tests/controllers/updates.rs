@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
@@ -635,14 +634,14 @@ fn server_mode_never_offers_an_incompatible_version() {
 fn packaged_install_only_gets_a_notice() {
     let (mut pc, release) = Pc::with_release("0.3.1");
     let install = pc.updater.install.clone();
-    let (kind, _) = install_kind(false, install.clone());
+    let (kind, _) = install_kind(false, install.clone(), Some(pc.dir.path()));
     assert_eq!(kind, InstallKind::SelfUpdating);
     let mut elsewhere = install.clone().unwrap();
     elsewhere.RootAppDir = pc.dir.path().join("missing/app");
-    let (kind, config) = install_kind(false, Some(elsewhere));
+    let (kind, config) = install_kind(false, Some(elsewhere), Some(pc.dir.path()));
     assert!(kind == InstallKind::Packaged && config.is_none());
-    assert_eq!(install_kind(false, None).0, InstallKind::Development);
-    (pc.updater.kind, pc.updater.install) = install_kind(true, install);
+    assert_eq!(install_kind(false, None, None).0, InstallKind::Development);
+    (pc.updater.kind, pc.updater.install) = install_kind(true, install, Some(pc.dir.path()));
     assert_eq!(
         pc.updater.offer(Some(&release), None),
         UpdateOffer::Notice {
@@ -759,7 +758,7 @@ fn packages_folder_must_be_private() {
         (&folder, 0o1777, 0o700),
         (&folder, 0o720, 0o700),
         (&base.join("cache"), 0o777, 0o700),
-        (&base.join("cache"), 0o770, 0o700),
+        (&base.join("cache"), 0o707, 0o700),
     ] {
         set_mode(changed, mode);
         for name in [&folder, &link] {
@@ -768,6 +767,12 @@ fn packages_folder_must_be_private() {
         }
         set_mode(changed, back);
     }
+    set_mode(&base.join("cache"), 0o770);
+    let look = folder::look(&base.join("cache")).unwrap();
+    let (users, groups) = (Path::new("/etc/passwd"), Path::new("/etc/group"));
+    let private_group = folder::private_group_in(look.owner, users, groups);
+    let accepted = private_folder(&folder).is_ok();
+    assert_eq!(accepted, private_group == Some(look.group));
     set_mode(&base.join("cache"), 0o1777);
     private_folder(&folder).unwrap();
     if chown(&folder, Some(12345), None).is_ok() {
@@ -777,14 +782,121 @@ fn packages_folder_must_be_private() {
         assert!(matches!(private_folder(&folder), Err(UpdateError::Folder)));
     }
 
+    let look = folder::look(&folder).unwrap();
+    assert_eq!(look.mode & 0o777, 0o700);
+    folder::look(&link).unwrap_err();
+    let file = base.join("file");
+    std::fs::write(&file, "").unwrap();
+    folder::look(&file).unwrap_err();
+}
+
+#[cfg(unix)]
+#[test]
+fn folders_above_may_be_writable_by_a_private_group_only() {
     let (me, root, other) = (1000, 0, 1001);
-    let private = |folders: &[(u32, u32)]| folder::is_private(me, folders);
-    assert!(private(&[(me, 0o755), (root, 0o1777), (root, 0o755)]));
-    assert!(!private(&[(other, 0o700), (root, 0o755)]));
-    assert!(!private(&[(root, 0o700), (root, 0o755)]));
-    assert!(!private(&[(me, 0o700), (other, 0o755)]));
-    assert!(!private(&[(me, 0o700), (root, 0o775)]));
-    assert!(!private(&[]));
+    let (mine, shared) = (1000, 100);
+    let private = |group: Option<u32>, folders: &[(u32, u32, u32)]| {
+        let folders: Vec<_> = folders
+            .iter()
+            .map(|&(owner, group, mode)| folder::Folder { owner, group, mode })
+            .collect();
+        folder::is_private(me, group, &folders)
+    };
+    let own = (me, mine, 0o700);
+    for known in [None, Some(mine)] {
+        assert!(private(known, &[own, (root, 0, 0o1777), (root, 0, 0o755)]));
+        for refused in [
+            &[(other, mine, 0o700), (root, 0, 0o755)][..],
+            &[(root, mine, 0o700), (root, 0, 0o755)],
+            &[(me, mine, 0o770), (root, 0, 0o755)],
+            &[own, (other, mine, 0o755)],
+            &[own, (other, mine, 0o775)],
+            &[own, (me, shared, 0o775)],
+            &[own, (root, 0, 0o775)],
+            &[own, (me, mine, 0o777)],
+            &[own, (me, mine, 0o757)],
+            &[],
+        ] {
+            assert!(!private(known, refused), "{known:?} {refused:?}");
+        }
+    }
+    let cache = [own, (me, mine, 0o775), (me, mine, 0o750), (root, 0, 0o755)];
+    assert!(private(Some(mine), &cache));
+    assert!(!private(None, &cache));
+}
+
+#[cfg(unix)]
+#[test]
+fn private_group_is_proved_from_the_account_files() {
+    let passwd = "root:x:0:0:root:/root:/bin/bash\n\
+                  maria:x:1000:1000:Maria,,,:/home/maria:/bin/bash\n\
+                  jose:x:1001:1001::/home/jose:/bin/bash\n";
+    let group = "root:x:0:\nusers:x:100:maria,jose\nmaria:x:1000:\njose:x:1001:\n";
+    let proved = |passwd: &str, group: &str| folder::private_group(1000, passwd, group);
+    assert_eq!(proved(passwd, group), Some(1000));
+    let itself = group.replace("maria:x:1000:", "maria:x:1000:maria");
+    assert_eq!(proved(passwd, &itself), Some(1000));
+
+    for (from, to) in [
+        ("maria:x:1000:\n", "maria:x:1000:jose\n"),
+        ("maria:x:1000:\n", "maria:x:1000:maria,jose\n"),
+        ("maria:x:1000:\n", "family:x:1000:\n"),
+        ("maria:x:1000:\n", ""),
+        ("maria:x:1000:\n", "maria:x:1000\n"),
+        ("maria:x:1000:\n", "maria:x:1000:\nstaff:x:1000:jose\n"),
+        ("jose:x:1001:\n", "+:::\n"),
+    ] {
+        let group = group.replace(from, to);
+        assert_eq!(proved(passwd, &group), None, "{group}");
+    }
+    for (from, to) in [
+        ("jose:x:1001:1001", "jose:x:1001:1000"),
+        ("maria:x:1000:1000", "maria:x:1000:100"),
+        ("maria:x:1000:1000", "maria:x:1002:1000"),
+        ("jose:x:1001:1001", "jose:x:1000:1001"),
+        ("jose:x:1001:1001", "jose:x:1001:many"),
+        ("jose:x:1001:1001", "+:x::"),
+        ("jose:x:1001:1001::/home/jose:/bin/bash", "jose"),
+    ] {
+        let passwd = passwd.replace(from, to);
+        assert_eq!(proved(&passwd, group), None, "{passwd}");
+    }
+    assert_eq!(proved("", group), None);
+    assert_eq!(proved(passwd, ""), None);
+
+    let dir = TempDir::new().unwrap();
+    let (users, groups) = (dir.path().join("passwd"), dir.path().join("group"));
+    let read = || folder::private_group_in(1000, &users, &groups);
+    assert_eq!(read(), None);
+    std::fs::write(&users, passwd).unwrap();
+    assert_eq!(read(), None);
+    std::fs::write(&groups, group).unwrap();
+    assert_eq!(read(), Some(1000));
+    std::fs::write(&users, b"\xff").unwrap();
+    assert_eq!(read(), None);
+}
+
+#[test]
+fn install_that_cannot_work_is_a_notice() {
+    let (mut pc, release) = Pc::with_release("0.3.1");
+    let install = pc.updater.install.clone().unwrap();
+    std::fs::write(&install.PackagesDir, "not a folder").unwrap();
+    let own = Some(pc.dir.path());
+    let (kind, config) = install_kind(false, Some(install.clone()), own);
+    assert!(config.is_none());
+    pc.updater.kind = kind;
+    let offer = pc.updater.offer(Some(&release), None);
+    assert!(matches!(offer, UpdateOffer::Notice { .. }), "{offer:?}");
+
+    std::fs::remove_file(&install.PackagesDir).unwrap();
+    let kind = |own| install_kind(false, Some(install.clone()), own).0;
+    assert_eq!(kind(own), InstallKind::SelfUpdating);
+    if cfg!(windows) {
+        let other = TempDir::new().unwrap();
+        assert_eq!(kind(Some(other.path())), InstallKind::Packaged);
+        assert_eq!(kind(None), InstallKind::Packaged);
+        assert!(own_folder().unwrap().is_dir());
+    }
 }
 
 #[cfg(unix)]
@@ -796,7 +908,7 @@ fn a_program_of_another_account_only_gets_a_notice() {
     std::fs::create_dir(&root).unwrap();
     let mut install = pc.updater.install.clone().unwrap();
     install.RootAppDir = root.clone();
-    let kind = || install_kind(false, Some(install.clone())).0;
+    let kind = || install_kind(false, Some(install.clone()), None).0;
     assert_eq!(kind(), InstallKind::SelfUpdating);
     let set_mode =
         |mode| std::fs::set_permissions(&root, std::fs::Permissions::from_mode(mode)).unwrap();
@@ -811,11 +923,18 @@ fn a_program_of_another_account_only_gets_a_notice() {
     assert!(!folder::can_move(501, 0, 0o775));
 }
 
+const HOOK_ARGUMENTS: &str = "GRIDFLOW_TEST_HOOK_ARGUMENTS";
 const INSTALLED_REPORT: &str = "GRIDFLOW_TEST_INSTALLED_REPORT";
 
 #[test]
 fn only_the_velopack_installation_of_this_program_is_found() {
     if let Some(report) = std::env::var_os(INSTALLED_REPORT) {
+        if std::env::var_os(HOOK_ARGUMENTS).is_some() {
+            let packages = installed().unwrap().PackagesDir;
+            std::fs::create_dir_all(packages.parent().unwrap()).unwrap();
+            std::fs::write(&packages, "not a folder").unwrap();
+            answer_velopack(vec!["--veloapp-updated".into(), "0.3.1".into()]);
+        }
         let found = installed().map(|found| (found.RootAppDir, found.PackagesDir));
         std::fs::write(report, serde_json::to_vec(&found).unwrap()).unwrap();
         return;
@@ -856,13 +975,14 @@ fn only_the_velopack_installation_of_this_program_is_found() {
         }
         let report = base.join("report.json");
         let test = "only_the_velopack_installation_of_this_program_is_found";
-        let output = Command::new(&program)
+        let mut command = Command::new(&program);
+        command
             .args(["--exact", &format!("update::tests::{test}")])
             .env(INSTALLED_REPORT, &report)
             .env("APPIMAGE", &image)
-            .env("XDG_CACHE_HOME", base.join("cache"))
-            .output()
-            .unwrap();
+            .env("HOME", base)
+            .env("XDG_CACHE_HOME", base.join("cache"));
+        let output = command.output().unwrap();
         assert!(output.status.success(), "{output:?}");
         let found: Option<(PathBuf, PathBuf)> =
             serde_json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
@@ -879,6 +999,10 @@ fn only_the_velopack_installation_of_this_program_is_found() {
         } else {
             assert!(packages.ends_with("packages"), "{packages:?}");
         }
+        std::fs::remove_file(&report).unwrap();
+        let output = command.env(HOOK_ARGUMENTS, "1").output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(!report.exists(), "the app went on after the hook");
     }
 }
 

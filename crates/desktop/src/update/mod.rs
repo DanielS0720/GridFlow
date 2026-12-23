@@ -24,7 +24,7 @@ mod source;
 mod tests;
 
 use std::fs::{File, OpenOptions};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
@@ -89,8 +89,8 @@ impl From<std::io::Error> for UpdateError {
 pub enum InstallKind {
     /// By Velopack, in a place where the user can write: it replaces itself.
     SelfUpdating,
-    /// By something else that updates it (`.deb`, AUR), or by Velopack in a place or for an account
-    /// that this user cannot change: it only tells that there is a new version.
+    /// By something else that updates it (`.deb`, AUR), or by Velopack in a place that this user
+    /// cannot change or cannot keep from others: it only tells that there is a new version.
     Packaged,
     /// Anything else, such as a build of the source code: updates do not apply.
     Development,
@@ -206,7 +206,7 @@ impl Updater {
         };
         let source = SignedSource::new(address.as_deref(), key, channel)?;
         let marker = std::env::current_exe()?.with_file_name(PACKAGED_MARKER);
-        let (kind, install) = install_kind(marker.exists(), installed());
+        let (kind, install) = install_kind(marker.exists(), installed(), own_folder().as_deref());
         let current = Version::parse(env!("CARGO_PKG_VERSION")).map_err(|_| UpdateError::Off)?;
         Ok(Updater {
             source,
@@ -322,14 +322,26 @@ pub fn run_velopack_app() {
     if std::env::args_os().any(|arg| arg.to_str().is_none()) {
         return;
     }
-    let mut app = VelopackApp::build().set_auto_apply_on_startup(false);
+    answer_velopack(std::env::args().skip(1).collect());
+}
+
+/// Answers `args` if they are Velopack's, and then ends the program. Otherwise tidies the packages
+/// of the installation that this program runs from, if there is one.
+fn answer_velopack(args: Vec<String>) {
+    let mut app = VelopackApp::build()
+        .set_auto_apply_on_startup(false)
+        .set_args(args);
     if let Some(mut install) = installed() {
-        // Velopack reads and tidies the packages folder: only if nobody else can write in it.
         if install.PackagesDir.exists() {
-            let Ok(folder) = existing_private_folder(&install.PackagesDir) else {
-                return;
+            install = match existing_private_folder(&install.PackagesDir) {
+                Ok(folder) => VelopackLocatorConfig {
+                    PackagesDir: folder,
+                    ..install
+                },
+                // Velopack must not read a folder in which others may write. Without paths it
+                // answers the arguments, which comes first, and then finds no installation.
+                Err(_) => VelopackLocatorConfig::default(),
             };
-            install.PackagesDir = folder;
         }
         app = app.set_locator(install);
     }
@@ -378,20 +390,43 @@ fn installed() -> Option<VelopackLocatorConfig> {
     })
 }
 
+/// The folder of this user (`C:\Users\<name>`), as the system gives it.
+fn own_folder() -> Option<PathBuf> {
+    directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf())
+}
+
 /// Which kind of copy this is, and the installation if it updates itself. `packaged` tells whether
-/// [`PACKAGED_MARKER`] is there.
+/// [`PACKAGED_MARKER`] is there. A copy that could not keep its packages from others, or not be
+/// replaced, does not update itself.
+///
+/// On Windows only a copy inside `own_folder` updates itself, as the installer leaves it: nobody
+/// else can write there, unless the user changed that. A portable copy or a chosen folder may be
+/// anywhere, such as in a new folder of another drive, where Windows lets every account write.
 fn install_kind(
     packaged: bool,
     install: Option<VelopackLocatorConfig>,
+    own_folder: Option<&Path>,
 ) -> (InstallKind, Option<VelopackLocatorConfig>) {
     match install {
         _ if packaged => (InstallKind::Packaged, None),
-        Some(install) if can_replace(&install.RootAppDir) => {
+        Some(install)
+            if (cfg!(unix) || is_inside(&install.RootAppDir, own_folder))
+                && can_replace(&install.RootAppDir)
+                && private_folder(&install.PackagesDir).is_ok() =>
+        {
             (InstallKind::SelfUpdating, Some(install))
         }
         Some(_) => (InstallKind::Packaged, None),
         None => (InstallKind::Development, None),
     }
+}
+
+/// Whether `path` is really inside `folder`, whatever links or short names there are.
+fn is_inside(path: &Path, folder: Option<&Path>) -> bool {
+    let real = |path: &Path| path.canonicalize().ok();
+    real(path)
+        .zip(folder.and_then(real))
+        .is_some_and(|(path, folder)| path.starts_with(folder))
 }
 
 /// Opens the package at `path` if it is the signed one. On Windows nobody can change, replace or

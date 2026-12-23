@@ -10,7 +10,8 @@ use crate::paths::{PathsError, create_private_dirs};
 /// without symbolic links, if only this user can change what is in it. The links may change later,
 /// so use only the returned path.
 ///
-/// On Windows the folder is inside the user's own `AppData`, where the system keeps others out.
+/// Windows gives no way to ask who can write in a folder without `unsafe`. There the place decides:
+/// `install_kind` only lets a copy inside the user's own folder update itself.
 pub(super) fn private_folder(dir: &Path) -> Result<PathBuf, UpdateError> {
     create_private_dirs(dir).map_err(folder_error)?;
     existing_private_folder(dir)
@@ -26,38 +27,102 @@ pub(super) fn existing_private_folder(dir: &Path) -> Result<PathBuf, UpdateError
 /// Like [`private_folder`], for a folder that must be there already.
 #[cfg(unix)]
 pub(super) fn existing_private_folder(dir: &Path) -> Result<PathBuf, UpdateError> {
-    use std::os::unix::fs::MetadataExt;
     let dir = dir.canonicalize()?;
     let me = user_in(&dir)?;
-    let folders = dir
-        .ancestors()
-        .map(|folder| folder.metadata().map(|data| (data.uid(), data.mode())))
-        .collect::<Result<Vec<_>, _>>()?;
-    if is_private(me, &folders) {
+    let private_group = private_group_in(me, Path::new("/etc/passwd"), Path::new("/etc/group"));
+    let folders = dir.ancestors().map(look).collect::<Result<Vec<_>, _>>()?;
+    if is_private(me, private_group, &folders) {
         Ok(dir)
     } else {
         Err(UpdateError::Folder)
     }
 }
 
-/// Whether only the user `me` can change what is in the first of `folders`, the owner and the mode
-/// of a folder and of each one above it.
+/// Who can change what is in a folder.
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Folder {
+    pub owner: u32,
+    pub group: u32,
+    pub mode: u32,
+}
+
+/// Looks at a folder whose path has no links. A link there was put in since, and is refused.
+#[cfg(unix)]
+pub(super) fn look(folder: &Path) -> std::io::Result<Folder> {
+    use std::os::unix::fs::MetadataExt;
+    let data = folder.symlink_metadata()?;
+    if !data.is_dir() {
+        return Err(std::io::ErrorKind::NotADirectory.into());
+    }
+    Ok(Folder {
+        owner: data.uid(),
+        group: data.gid(),
+        mode: data.mode(),
+    })
+}
+
+/// Whether only the user `me` can change what is in the first of `folders`, a folder and each one
+/// above it.
 ///
 /// Whoever can write in a folder above can move the whole branch away and put another in its
 /// place, unless that folder is sticky, like `/tmp`: there only the owner of a thing can move it.
-/// The administrator can do anything, so its folders are as good as the user's.
+/// The administrator can do anything, so its folders are as good as the user's. So is a folder
+/// above that `private_group` can write, the group that only this user is in: systems that give
+/// each user a group often create `~/.cache` like that.
 #[cfg(unix)]
-pub(super) fn is_private(me: u32, folders: &[(u32, u32)]) -> bool {
-    const OTHERS_WRITE: u32 = 0o022;
+pub(super) fn is_private(me: u32, private_group: Option<u32>, folders: &[Folder]) -> bool {
+    const GROUP_WRITES: u32 = 0o020;
+    const OTHERS_WRITE: u32 = 0o002;
     const STICKY: u32 = 0o1000;
-    let Some(((owner, mode), above)) = folders.split_first() else {
+    let Some((own, above)) = folders.split_first() else {
         return false;
     };
-    *owner == me
-        && mode & OTHERS_WRITE == 0
-        && above.iter().all(|(owner, mode)| {
-            (*owner == me || *owner == 0) && (mode & OTHERS_WRITE == 0 || mode & STICKY != 0)
-        })
+    let is_safe = |folder: &Folder| {
+        let by_group = folder.mode & GROUP_WRITES != 0 && Some(folder.group) != private_group;
+        let by_others = folder.mode & OTHERS_WRITE != 0;
+        (folder.owner == me || folder.owner == 0)
+            && (folder.mode & STICKY != 0 || !(by_group || by_others))
+    };
+    own.owner == me && own.mode & (GROUP_WRITES | OTHERS_WRITE) == 0 && above.iter().all(is_safe)
+}
+
+/// [`private_group`] with the account files of the system. `None` if one cannot be read.
+#[cfg(unix)]
+pub(super) fn private_group_in(me: u32, passwd: &Path, group: &Path) -> Option<u32> {
+    let read = |path| std::fs::read_to_string(path).ok();
+    private_group(me, &read(passwd)?, &read(group)?)
+}
+
+/// The primary group of the user `me`, if `passwd` and `group` (`/etc/passwd` and `/etc/group`)
+/// prove that nobody else is in it: it has the user's name, no other member, and is no other
+/// account's primary group.
+///
+/// `None` in any doubt, also when a line cannot be read or adds accounts from elsewhere (`+`).
+#[cfg(unix)]
+pub(super) fn private_group(me: u32, passwd: &str, group: &str) -> Option<u32> {
+    fn lines<const N: usize>(text: &str) -> Option<Vec<[&str; N]>> {
+        text.lines()
+            .map(|line| line.split(':').collect::<Vec<_>>().try_into().ok())
+            .collect()
+    }
+    let users = lines::<7>(passwd)?
+        .into_iter()
+        .map(|[name, _, id, group, ..]| Some((name, id.parse().ok()?, group.parse().ok()?)))
+        .collect::<Option<Vec<(&str, u32, u32)>>>()?;
+    let groups = lines::<4>(group)?
+        .into_iter()
+        .map(|[name, _, id, members]| Some((name, id.parse().ok()?, members)))
+        .collect::<Option<Vec<(&str, u32, &str)>>>()?;
+
+    let &(user, _, id) = users.iter().find(|(_, uid, _)| *uid == me)?;
+    let mut same_user_or_group = users
+        .iter()
+        .filter(|(_, uid, gid)| *uid == me || *gid == id);
+    let mut same_group = groups.iter().filter(|(_, gid, _)| *gid == id);
+    let &(name, _, members) = same_group.next()?;
+    let only_one = same_user_or_group.nth(1).is_none() && same_group.next().is_none();
+    (only_one && name == user && (members.is_empty() || members == user)).then_some(id)
 }
 
 /// Whether the updater can replace the program at `root` with the rights of this user. Where it
