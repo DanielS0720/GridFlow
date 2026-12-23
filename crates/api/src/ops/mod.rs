@@ -35,6 +35,7 @@ pub mod adjustment;
 pub mod asset;
 pub mod cancel;
 pub mod close;
+pub mod cost_correction;
 pub mod discount;
 pub mod document;
 pub mod expense;

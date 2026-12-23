@@ -42,10 +42,10 @@ use gridflow_core::{Currency, ExchangeRate, JournalEntry, Quantity};
 use uuid::Uuid;
 
 use crate::{
-    AssetStatus, BusinessSettings, Category, Consumption, Contact, CostAdjustment, FixedAsset,
-    IdempotencyRecord, InventoryLayer, LaterConsumption, MoneyAccount, MoneyMovement, OpenItem,
-    Operation, OperationKind, OperationLine, OperationStatus, Product, Recipe, SerialItem,
-    SerialMovement, SerialStatus, SettlementRow, StoreError,
+    AssetStatus, BusinessSettings, Category, Consumption, Contact, CostAdjustment, CostCorrection,
+    FixedAsset, IdempotencyRecord, InventoryLayer, LaterConsumption, MoneyAccount, MoneyMovement,
+    OpenItem, Operation, OperationKind, OperationLine, OperationStatus, Product, Recipe,
+    SerialItem, SerialMovement, SerialStatus, SettlementRow, StoreError,
 };
 
 /// An open write transaction, from [`Store::begin`](crate::Store::begin).
@@ -365,15 +365,15 @@ pub trait StoreTx: Send {
     /// [`StoreTx::open_layers`].
     async fn layer_last_moved(&mut self, layer_id: Uuid) -> Result<Option<NaiveDate>, StoreError>;
 
-    /// The open layers of `product_id` (active, with something remaining) whose cost an operation
-    /// that is still active raised, by ascending layer id, each with the date of the latest of
-    /// those operations. Only negative cost adjustments raise a cost.
+    /// What `cost_correction` operations did to the open layers (active, with something remaining)
+    /// and the units in stock of `product_id`, by operation id and then target. One cancelled on
+    /// its own date never counted and is left out, as in [`StoreTx::later_consumptions`].
     ///
     /// A plain read: the caller holds the product's lock, as for [`StoreTx::open_layers`].
-    async fn layers_raised_on(
+    async fn cost_corrections(
         &mut self,
         product_id: Uuid,
-    ) -> Result<Vec<(Uuid, NaiveDate)>, StoreError>;
+    ) -> Result<Vec<CostCorrection>, StoreError>;
 
     /// The items of `product_id` whose serial is in `serials`, in the order of `serials`: for each
     /// serial, the live item (`in_stock` or `sold`) if there is one, else the newest item by id

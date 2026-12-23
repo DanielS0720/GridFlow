@@ -101,7 +101,8 @@ pub struct OperationLineDto {
     pub subtotal_base: i64,
     pub tax_base: i64,
     /// The inventory cost the line took out of stock, in the base currency. On the `output` line
-    /// of a production order, what the goods it put into stock are worth.
+    /// of a production order, what the goods it put into stock are worth. On a line of a cost
+    /// correction, what is left of the goods costs since.
     pub cost_base: i64,
     /// The operation and line this line reduces or reverses.
     pub source_operation_id: Option<Uuid>,
@@ -440,8 +441,10 @@ pub async fn get_operation(
 /// goods it made must be untouched, so once any of them was sold, written off or used by another
 /// order it is `409 layer_consumed`. Goods brought back by a cancellation are in stock again only
 /// from its date, so an operation whose goods came back that way cannot be cancelled on an earlier
-/// one (`409 insufficient_stock_at_date`, `409 serial_unavailable_at_date`).
-/// Operations that depend on it (returns, discounts, payments and collections of its open items,
+/// one (`409 insufficient_stock_at_date`, `409 serial_unavailable_at_date`). A cost correction
+/// gives the goods their earlier cost back, while they are exactly as it left them; otherwise it
+/// is `409 layer_consumed`.
+/// Operations that depend on it (returns, discounts, cost corrections, payments and collections of its open items,
 /// and an asset's depreciation and disposal) must be cancelled first; depreciation cannot be
 /// cancelled, so an asset purchase can only be cancelled before any depreciation was posted.
 /// `warnings` holds a `negative_balance` warning for each money account the reversed movements
@@ -458,7 +461,7 @@ pub async fn get_operation(
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
         (status = 404, description = "There is no such operation (`not_found`)", body = ErrorBody),
-        (status = 409, description = "The operation is already cancelled (`already_cancelled`); it is a cancellation or a depreciation (`not_cancellable`); other active operations depend on it, including an asset's depreciation and disposal (`has_dependents`); stock it brought in was already used or its serial units left stock (`layer_consumed`); it would take goods out of stock before the date on which another cancellation brought them back (`insufficient_stock_at_date`, `serial_unavailable_at_date`); cancelling a supplier return or a write-off would bring back a unit whose serial number belongs to another unit in stock or sold since (`serial_taken`); the reversal's date is in a closed period, or cancelling an asset disposal would leave its asset owing depreciation for a closed month (`period_closed`); or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 409, description = "The operation is already cancelled (`already_cancelled`); it is a cancellation or a depreciation (`not_cancellable`); other active operations depend on it, including an asset's depreciation and disposal (`has_dependents`); stock it brought in was already used, its serial units left stock or changed cost, or the goods of a cost correction are not as it left them (`layer_consumed`); it would take goods out of stock, or undo their cost, before the date on which they last came back or changed cost (`insufficient_stock_at_date`, `serial_unavailable_at_date`); cancelling a supplier return or a write-off would bring back a unit whose serial number belongs to another unit in stock or sold since (`serial_taken`); the reversal's date is in a closed period, or cancelling an asset disposal would leave its asset owing depreciation for a closed month (`period_closed`); or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
         (status = 422, description = "The id is not a UUID, the memo is too long, the date is before the opening balance, or the body is not the expected JSON (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )

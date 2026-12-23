@@ -63,7 +63,7 @@ Through the REST API under `/api/v1`, a business can keep its buy-and-sell books
 | Production | `GET /recipes`; `GET`, `PUT` and `DELETE /products/{id}/recipe`; `POST /production-orders` (see [Production](#production)) |
 | Cash and credit | `POST /collections`, `/payments` (partial, several documents at once, with the exchange difference), `/transfers`, `/owner-contributions`, `/owner-withdrawals`; `GET /open-items` (receivables and payables) |
 | Fixed assets | `GET` and `POST /fixed-assets`, `POST /fixed-assets/{id}/disposal` |
-| Books and periods | `POST /opening` (opening balances), `GET /operations` (paged with `limit` and `cursor`), `GET /operations/{id}` (lines, settlements, money movements and journal entry), `POST /operations/{id}/cancel`, `POST /periods/close` (posts monthly depreciation, then refuses anything dated in the closed months) |
+| Books and periods | `POST /opening` (opening balances), `POST /opening/cost-corrections` (the right cost of what is left of them; owners only), `GET /operations` (paged with `limit` and `cursor`), `GET /operations/{id}` (lines, settlements, money movements and journal entry), `POST /operations/{id}/cancel`, `POST /periods/close` (posts monthly depreciation, then refuses anything dated in the closed months) |
 | Exchange rates | `GET /exchange-rates/suggested` (Banxico FIX for USD; needs a token, see [Exchange-rate suggestions](#exchange-rate-suggestions-banxico)) |
 | Reports | `GET /reports/...` as JSON, PDF, Sankey SVG and PNG, and the whole package as one PDF (see [Reports](#reports)); `/business-profile` and `/business-profile/logo` for the business details, brand colours and logo they print |
 
