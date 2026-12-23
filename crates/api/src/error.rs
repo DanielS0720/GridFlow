@@ -56,7 +56,8 @@ pub enum ApiError {
     /// it brought in was already used), `has_dependents` (other active operations depend on
     /// it), `already_cancelled`, `not_cancellable`, `asset_not_active` (a disposed fixed asset
     /// or one whose purchase was cancelled), `no_opening` (there is no active opening whose cost
-    /// to correct), `idempotency_key_reused` (the key already recorded another request). `opening_exists` has its own variant, [`ApiError::OpeningExists`].
+    /// to correct), `idempotency_key_reused` (the key already recorded another request).
+    /// `opening_exists` has its own variant, [`ApiError::OpeningExists`].
     #[error("the request conflicts with existing data ({0})")]
     Conflict(&'static str),
     /// `409 opening_exists`: an opening balance cannot be recorded now, either because one is
@@ -73,7 +74,7 @@ pub enum ApiError {
     /// `409 insufficient_stock_at_date`: a stock-out asked for more than the layers dated on or
     /// before its own date still hold, although the product's open stock as a whole would cover
     /// it (owner decision D1-A: stock that arrives later, that a later cancellation brings back,
-    /// or that later operations already took, cannot be used; nor can goods whose cost was raised
+    /// or that later operations already took, cannot be used; nor can goods whose cost was changed
     /// later). Also a cancellation that would take a layer out of stock before the day its goods
     /// came back, and a cost correction, or the cancellation of one, dated before the last day
     /// its goods were used or corrected. It names the product, the date and what was available

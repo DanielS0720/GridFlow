@@ -371,7 +371,7 @@ pub async fn cancel(
         });
     }
     // Only an opening's goods are corrected, and only an opening or a customer return brings
-    // them in.
+    // them in. `reserved` already withholds the layers.
     let corrections = match target.kind {
         OperationKind::Opening | OperationKind::CustomerReturn | OperationKind::CostCorrection => {
             let ids: Vec<Uuid> = products.iter().map(|product| product.id).collect();
@@ -379,10 +379,6 @@ pub async fn cancel(
         }
         _ => CostChanges::default(),
     };
-    for layer in &created {
-        let name = name_of(&products, layer.product_id)?;
-        corrections.check(CostTarget::Layer(layer.id), name, date)?;
-    }
     let looked_at: Vec<Uuid> = movements
         .iter()
         .filter(|movement| movement.direction == Direction::In)

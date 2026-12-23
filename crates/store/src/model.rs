@@ -892,8 +892,6 @@ pub struct CostCorrection {
     pub corrected_on: NaiveDate,
     /// The date of the cancellation, after `corrected_on`; `None` for an active operation.
     pub back_on: Option<NaiveDate>,
-    /// As [`CostAdjustment::amount`]: what came off the cost, negative when it went up.
-    pub amount: i64,
 }
 
 /// An operation recorded with an idempotency key (spec §18, point 50): the same request sent again

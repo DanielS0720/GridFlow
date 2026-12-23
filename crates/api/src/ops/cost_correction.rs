@@ -10,7 +10,7 @@
 //!
 //! **No day before the correction may end up with a negative value**, so a correction cannot be
 //! dated before the last day its goods were used, came back or changed cost, and an exit cannot be
-//! dated before a correction that raised the cost of its goods ([`CostChanges`]).
+//! dated before the cost of its goods changed ([`CostChanges`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;

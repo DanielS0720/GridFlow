@@ -6015,29 +6015,28 @@ async fn cost_corrections_follow_open_goods_and_later_cancellations<S: Store>(st
         tx.commit().await.expect("commit");
     }
 
-    let row = |operation: &(JournalEntry, Operation), target, back_on, amount| CostCorrection {
+    let row = |operation: &(JournalEntry, Operation), target, back_on| CostCorrection {
         operation_id: operation.1.id,
         target,
         corrected_on: operation.1.date,
         back_on,
-        amount,
     };
     let back_on = Some(date(2027, 1, 20));
     let mut tx = begin(store).await;
     assert_eq!(
         tx.cost_corrections(books.product.id).await,
         Ok(vec![
-            row(&books.correction, of(first), None, -100),
-            row(&books.correction, of(second), None, -100),
-            row(&undone, of(first), back_on, 50),
+            row(&books.correction, of(first), None),
+            row(&books.correction, of(second), None),
+            row(&undone, of(first), back_on),
         ]),
         "open layers of the product; not a discount nor a correction cancelled on its own day"
     );
     assert_eq!(
         tx.cost_corrections(phones).await,
         Ok(vec![
-            row(&books.correction, unit, None, -1),
-            row(&undone, unit, back_on, 1),
+            row(&books.correction, unit, None),
+            row(&undone, unit, back_on),
         ]),
         "units in stock"
     );

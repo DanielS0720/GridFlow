@@ -96,8 +96,6 @@ pub struct CostChanges(HashMap<CostTarget, CostDates>);
 struct CostDates {
     /// The latest day the cost changed: a correction, or the cancellation of one.
     last: NaiveDate,
-    /// The latest day it went up, by a correction or by cancelling one that had lowered it.
-    raised: Option<NaiveDate>,
     /// The latest correction still active.
     newest: Option<Uuid>,
 }
@@ -123,27 +121,18 @@ impl CostChanges {
 
     fn add(&mut self, row: &CostCorrection) {
         let day = row.back_on.unwrap_or(row.corrected_on);
-        let went_up = if row.back_on.is_some() {
-            row.amount > 0
-        } else {
-            row.amount < 0
-        };
-        let raised = went_up.then_some(day);
         let newest = row.back_on.is_none().then_some(row.operation_id);
-        let dates = self.0.entry(row.target).or_insert(CostDates {
-            last: day,
-            raised,
-            newest,
-        });
+        let dates = self
+            .0
+            .entry(row.target)
+            .or_insert(CostDates { last: day, newest });
         dates.last = dates.last.max(day);
-        dates.raised = dates.raised.max(raised);
         dates.newest = dates.newest.max(newest);
     }
 
     /// Checks that the cost of `target`, goods of `product`, did not change after `date`:
-    /// `409 insufficient_stock_at_date` otherwise. For what would give a wrong value to the days
-    /// in between: another correction or its cancellation, and taking out a serial unit, whose
-    /// whole cost leaves with it.
+    /// `409 insufficient_stock_at_date` otherwise, as anything done with them at today's cost
+    /// would give a wrong value to the days in between.
     pub fn check(
         &self,
         target: CostTarget,
@@ -182,17 +171,16 @@ pub fn none_at_date(product: &str, date: NaiveDate) -> ApiError {
 /// lowers every day from `D` on, so it may take only the lowest of them, "after everything"
 /// (what remains now) included.
 ///
-/// A layer whose cost was corrected follows two more rules, so that no day shows it with a
-/// negative value (see [`Reserved::free`]).
+/// A layer whose cost was corrected may give nothing at all, so that no day shows it with a
+/// negative value or with value and no goods (see [`Reserved::free`]).
 #[derive(Debug, Default)]
 pub struct Reserved {
     binding: HashMap<Uuid, (Quantity, i64)>,
-    /// How far below what remains now the cost of a layer is on its cheapest day.
-    cheapest: HashMap<Uuid, i64>,
-    /// The layers whose cost a correction changed.
-    corrected: HashSet<Uuid>,
-    /// Those of them whose cost went up after the operation's date.
-    raised_later: HashSet<Uuid>,
+    /// The layers whose cost on the binding day is not the cost of every day as low in quantity,
+    /// or is above the cost of some other day.
+    uneven: HashSet<Uuid>,
+    /// The layers with a corrected cost that give nothing.
+    withheld: HashSet<Uuid>,
 }
 
 impl Reserved {
@@ -211,11 +199,10 @@ impl Reserved {
         let products: Vec<Uuid> = products.iter().copied().collect();
         let changes = CostChanges::read(ctx, &products, None).await?;
         for (target, dates) in changes.0 {
-            if let CostTarget::Layer(id) = target {
-                reserved.corrected.insert(id);
-                if dates.raised > Some(date) {
-                    reserved.raised_later.insert(id);
-                }
+            if let CostTarget::Layer(id) = target
+                && (dates.last > date || reserved.uneven.contains(&id))
+            {
+                reserved.withheld.insert(id);
             }
         }
         Ok(reserved)
@@ -264,10 +251,10 @@ impl Reserved {
         for (layer_id, days) in layers {
             let mut now = (Quantity::ZERO, 0);
             let mut lowest = now;
-            let mut cheapest = 0;
+            let mut stands = Vec::with_capacity(days.len());
             for (quantity, cost) in days.into_values() {
                 now = (now.0.checked_add(quantity)?, checked_sum([now.1, cost])?);
-                cheapest = cheapest.min(now.1);
+                stands.push(now);
                 if now.0 < Quantity::ZERO {
                     lowest = lowest.min(now);
                 }
@@ -276,8 +263,12 @@ impl Reserved {
                 let binding = (Quantity::ZERO.checked_sub(lowest.0)?, -lowest.1);
                 reserved.binding.insert(layer_id, binding);
             }
-            if cheapest < 0 {
-                reserved.cheapest.insert(layer_id, -cheapest);
+            let (quantity, cost) = lowest;
+            if stands
+                .iter()
+                .any(|day| day.1 < cost || (day.0 == quantity && day.1 != cost))
+            {
+                reserved.uneven.insert(layer_id);
             }
         }
         Ok(reserved)
@@ -296,43 +287,26 @@ impl Reserved {
     /// Dec 21. The formula gives 300 - 400, so an exit of the 6 free ones costs 0: from its date
     /// to Dec 19 the layer shows 0 pieces worth 600, and from Dec 21 on 4 pieces worth 300.
     ///
-    /// A layer with a corrected cost follows two more rules:
+    /// A layer with a corrected cost gives nothing in two cases; its goods are never given at
+    /// another cost instead:
     ///
-    /// - If its cost went up after the operation's date it gives nothing: before that day the
-    ///   layer was not worth what its goods would take out of it.
-    /// - What it gives costs at most what the layer had on its cheapest day from the date on.
-    ///   Goods that left before a correction come back at their old cost, so that is not always
-    ///   the binding day. If the goods it would give are all that remains, it gives nothing
-    ///   instead: the rest of the cost would stay in a layer without goods.
+    /// - Its cost changed after the operation's date, up or down. At today's cost its goods would
+    ///   take out more than they were worth then, or leave value behind without goods.
+    /// - Its binding day does not tell the cost of the other days. Goods that left before the
+    ///   correction come back at their old cost, so a day with more goods can be worth less, and
+    ///   two days with the same goods can be worth different amounts.
     ///
-    /// With both, no exit makes the layer's value negative on any day: from the operation's date on
-    /// corrections only lower its cost, so on each day it is at least what remains now plus the
-    /// consumptions' difference, and the exit takes at most the lowest of those.
+    /// Otherwise, from the operation's date on, its cost changes only with the goods that leave
+    /// and come back, and every day is worth at least the binding day. An exit takes at most that,
+    /// so no day ends below zero, and a day left without goods ends without value.
     pub fn free(&self, layer: &InventoryLayer) -> Result<Layer, ApiError> {
-        let mut free = self.free_goods(layer)?;
-        let nothing = Layer {
-            id: layer.id,
-            qty_remaining: Quantity::ZERO,
-            cost_remaining: 0,
-        };
-        if self.raised_later.contains(&layer.id) {
-            return Ok(nothing);
+        if self.withheld.contains(&layer.id) {
+            return Ok(Layer {
+                id: layer.id,
+                qty_remaining: Quantity::ZERO,
+                cost_remaining: 0,
+            });
         }
-        if self.corrected.contains(&layer.id) {
-            let below = self.cheapest.get(&layer.id).copied().unwrap_or(0);
-            let cheapest = checked_sum([layer.cost_remaining, -below])?.max(0);
-            if free.cost_remaining > cheapest {
-                if free.qty_remaining == layer.qty_remaining {
-                    return Ok(nothing);
-                }
-                free.cost_remaining = cheapest;
-            }
-        }
-        Ok(free)
-    }
-
-    /// What is free of `layer` by its binding day alone.
-    fn free_goods(&self, layer: &InventoryLayer) -> Result<Layer, ApiError> {
         let (quantity, cost) = self
             .binding
             .get(&layer.id)

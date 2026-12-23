@@ -161,7 +161,7 @@ Nada de esto detiene el loop: las tareas se prueban con llaves de prueba.
 5. **Nunca se actualiza sin que presiones "Actualizar",** y no se puede mientras se registra una operación.
 6. **Windows se instala por usuario,** sin pedir administrador.
 7. **La clave de D1 es opcional en la API** (encabezado `Idempotency-Key`): otros programas siguen funcionando sin ella. La app siempre la envía. No caduca.
-8. **Una salida con fecha anterior a una corrección que subió el costo no puede usar ese renglón** (`409 insufficient_stock_at_date`). Si no, un mes pasado podría mostrar inventario con valor negativo.
+8. **Una salida con fecha anterior a una corrección que cambió el costo no puede usar ese renglón** (`409 insufficient_stock_at_date`). Si no, un mes pasado podría mostrar inventario con valor negativo, o con valor pero sin mercancía. *(Ampliada el 2026-12-22 por la revisión de la Tarea 5: antes solo decía "subió"; ahora también cuenta si bajó, y una corrección cancelada en un día posterior.)*
 9. **Corregir el costo no ajusta los productos que ya se hicieron con ese ingrediente.** Solo cambia el ingrediente que queda.
 10. **La imagen Docker es para Intel/AMD y ARM;** corre sin permisos de administrador. La app de Linux solo se compila para Intel/AMD.
 11. **Requisito en Linux:** Ubuntu 22.04, Debian 12 o más nuevos.
@@ -346,7 +346,7 @@ Rules:
 - `related_id` is the opening, so cancelling the opening while a correction is active is `409 has_dependents`.
 - No active opening → `409 no_opening`. Nothing left of the line, or a unit not in stock → `409 layer_consumed`. No line changes its cost → `422`. An unknown or repeated line → `422` with `details.line`.
 - The date follows `check_date` and may not be before `layer_last_moved` (`409 insufficient_stock_at_date`).
-- `StockOut`: a layer whose cost was raised on day R gives nothing to an exit dated before R (agent decision 8).
+- `StockOut`: a layer or serial unit whose cost was changed on day R, up or down, gives nothing to an exit dated before R (agent decision 8, extended by the review of this task).
 - Cancelling is allowed while the layer has exactly the quantity and cost the correction left; otherwise `409 layer_consumed`.
 
 - [x] **Step 1: Write the failing tests** (`engines()`): `corrects_only_what_is_left` (10 kg at 0, 4 used, `cost_base` 18 000 → the layer has 6 kg worth 10 800, the entry is Inventory +10 800 / OpeningBalanceEquity −10 800, the earlier sale's cost is still 0); `next_sale_uses_the_new_cost` (1 kg → 1 800); `closed_months_do_not_change` (the nine JSON reports byte-identical); `lowering_a_cost_works`; `serial_unit_cost_is_corrected`; `backdated_exit_cannot_use_the_raised_layer`; `date_before_the_last_use_is_refused`; `cancel_restores_the_cost_and_is_refused_after_use`; `opening_with_a_correction_cannot_be_cancelled`; `only_owners`; and a property test: after any sequence of sales, corrections and cancellations, the inventory report equals the Inventory account and no product shows a negative value on any date.
@@ -354,10 +354,10 @@ Rules:
 - [x] **Step 5:** Commit `feat(api): correct the cost of an opening line`.
 
 **As built:**
-- `StoreTx::layers_raised_on` (Task 2) became `StoreTx::cost_corrections(product_id)`, which returns each correction of the open layers and in-stock units with its cancellation date. The rules below need units, cancelled corrections and the latest correction, not only active rises of layers.
-- Two rules added by the controller: a serial unit gives nothing to an exit dated before its cost changed, and a correction may not be dated before the latest one of the same line or unit (both `409 insufficient_stock_at_date`). A correction cancelled on a later day counts for both until that day: while it was in force, the cost was another. For a unit, lowering its cost counts too, because its whole cost leaves with it.
+- `StoreTx::layers_raised_on` (Task 2) became `StoreTx::cost_corrections(product_id)`, which returns each correction of the open layers and in-stock units with its date and its cancellation date. The rules below need units and cancelled corrections, not only active rises of layers.
+- An exit dated before the cost of its goods changed cannot use them, whether they are a layer or a serial unit and whether the cost went up or down. It takes the next layer or is refused. A correction may not be dated before the latest one of the same line or unit either (both `409 insufficient_stock_at_date`). A correction cancelled on a later day counts for both until that day: while it was in force, the cost was another.
 - A unit that came back into stock after the correction's date is `409 serial_unavailable_at_date`, as for any exit.
-- Goods used before a correction come back at their old cost when their operation is cancelled. An exit of a corrected layer therefore takes at most what the layer was worth on its cheapest later day, and is refused if it would leave value without goods.
+- Goods used before a correction come back at their old cost when their operation is cancelled, so the day with the least goods does not always tell the cost of the others. A corrected layer then gives nothing if a later day is worth less than that day, or has the same goods at another cost. An exit is never repriced.
 - A correction cannot be cancelled while a later one of the same goods is active, nor an opening or a customer return on a day before its goods were last corrected.
 - Limit of 5000 lines, as in the opening. The label in `reports/i18n.rs` was already there (Task 2).
 

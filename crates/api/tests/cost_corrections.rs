@@ -151,15 +151,23 @@ impl Books {
         units[0].cost
     }
 
+    async fn flour_on(&self, on: &str) -> (i64, i64) {
+        let flour = Uuid::parse_str(&self.flour).unwrap();
+        let mut reader = self.app.store().read_snapshot().await.unwrap();
+        let rows = reader.stock_at(day(on)).await.unwrap();
+        rows.iter()
+            .find(|row| row.product_id == flour)
+            .map_or((0, 0), |row| (row.on_hand.milli(), row.value_base))
+    }
+
     async fn check_every_day(&self) {
         let engine = self.app.engine;
         let store = self.app.store();
         let account = AccountRef::System(SystemAccount::Inventory);
-        let last = day("2027-12-31");
         let days = day("2027-01-01")
             .iter_days()
             .take_while(|on| *on <= day("2027-04-01"))
-            .chain([last]);
+            .chain([day("2027-12-31")]);
         let mut reader = store.read_snapshot().await.unwrap();
         for on in days {
             let rows = reader.stock_at(on).await.unwrap();
@@ -168,8 +176,7 @@ impl Books {
             assert_eq!(total, booked, "{engine}: {on}");
             for row in rows {
                 assert!(row.value_base >= 0, "{engine}: {on}: {row:?}");
-                assert!(row.on_hand.milli() >= 0, "{engine}: {on}: {row:?}");
-                assert!(on != last || row.on_hand.is_positive(), "{engine}: {row:?}");
+                assert!(row.on_hand.is_positive(), "{engine}: {on}: {row:?}");
             }
         }
     }
@@ -278,7 +285,7 @@ async fn lowering_a_cost_works() {
         assert_eq!(net(&lowered, "inventory"), -2_998);
         assert_eq!(net(&lowered, "opening_balance_equity"), 2_998);
         assert_eq!(books.flour_left().await, ("3".to_owned(), 2));
-        books.sell("2027-01-08", "1").await;
+        books.sell("2027-01-10", "1").await;
         books.correct("2027-01-12", flour_line(1_000)).await;
         assert_eq!(books.flour_left().await, ("2".to_owned(), 200));
         books.check_every_day().await;
@@ -425,10 +432,37 @@ async fn a_cancelled_correction_still_counts_on_the_days_it_was_in_force() {
 }
 
 #[tokio::test]
-async fn goods_that_came_back_at_another_cost_do_not_make_a_day_negative() {
-    for (later, gap, cost) in [
-        (("2027-02-25", "3"), ("2027-02-10", "5"), Some(1_000)),
-        (("2027-03-25", "1"), ("2027-02-21", "9"), None),
+async fn backdated_exit_cannot_use_the_lowered_layer() {
+    for books in all_books(10_000).await {
+        books.correct("2027-03-10", flour_line(4_000)).await;
+        for (date, quantity) in [("2027-02-01", "10"), ("2027-03-09", "1")] {
+            let early = sale(&books.flour, date, quantity, None);
+            let answer = books.refused("/sales", &early, AT_DATE).await;
+            assert_eq!(answer["details"]["line"], 0);
+        }
+        books.close("2027-02-28").await;
+        assert_eq!(books.flour_on("2027-02-28").await, (10_000, 10_000));
+        let bought = json!({
+            "date": "2027-03-01", "currency": "MXN", "payment": { "type": "credit" },
+            "lines": [{
+                "product_id": books.flour, "quantity": "2", "unit_price": 500, "tax": "exempt",
+            }],
+        });
+        books.record("/purchases", &bought).await;
+        let next_layer = books.sell("2027-03-09", "2").await;
+        assert_eq!(net(&next_layer, "cost_of_sales"), 1_000);
+        let sold = books.sell("2027-03-10", "10").await;
+        assert_eq!(net(&sold, "cost_of_sales"), 4_000);
+        books.check_every_day().await;
+    }
+}
+
+#[tokio::test]
+async fn goods_that_came_back_at_another_cost_are_not_repriced() {
+    for (later, gap, there) in [
+        (("2027-02-25", "3"), ("2027-02-10", "5"), (5_000, 1_500)),
+        (("2027-02-25", "4"), ("2027-02-10", "5"), (5_000, 1_500)),
+        (("2027-03-25", "1"), ("2027-02-21", "9"), (9_000, 1_500)),
     ] {
         for books in all_books(0).await {
             let cheap = books.sell("2027-01-05", "4").await;
@@ -439,13 +473,14 @@ async fn goods_that_came_back_at_another_cost_do_not_make_a_day_negative() {
             books.undo(&cheap, "2027-02-20").await;
             books.undo(&dear, "2027-03-20").await;
             books.sell(later.0, later.1).await;
+            assert_eq!(books.flour_on(gap.0).await, there);
             let body = sale(&books.flour, gap.0, gap.1, None);
-            if let Some(cost) = cost {
-                let sold = books.record("/sales", &body).await;
-                assert_eq!(net(&sold, "cost_of_sales"), cost);
-            } else {
-                books.refused("/sales", &body, AT_DATE).await;
-            }
+            let answer = books.refused("/sales", &body, AT_DATE).await;
+            assert_eq!(answer["details"]["line"], 0);
+            assert_eq!(books.flour_on(gap.0).await, there);
+            let (left, value) = books.flour_left().await;
+            let last = books.sell("2027-03-25", &left).await;
+            assert_eq!(net(&last, "cost_of_sales"), value);
             books.check_every_day().await;
         }
     }
@@ -678,9 +713,9 @@ impl Books {
         let cost = random.next(20_000) as i64;
         let quantity = (1 + random.next(4)).to_string();
         match random.next(8) {
-            0 | 1 => (PATH, correction(date, &[flour_line(cost)])),
-            2 => (PATH, correction(date, &[unit_line(serial, cost)])),
-            3..=5 => ("/sales", sale(&self.flour, date, &quantity, None)),
+            0 => (PATH, correction(date, &[flour_line(cost)])),
+            1 => (PATH, correction(date, &[unit_line(serial, cost)])),
+            2..=5 => ("/sales", sale(&self.flour, date, &quantity, None)),
             6 => ("/sales", sale(&self.phone, date, "1", Some(&[serial]))),
             _ => (
                 "/inventory-adjustments",
@@ -695,6 +730,15 @@ impl Books {
         }
     }
 
+    async fn used_around_a_correction(&self, random: &mut Seeded) -> Vec<Value> {
+        let quantity = |random: &mut Seeded| (1 + random.next(4)).to_string();
+        let cheap = self.sell("2027-01-05", &quantity(random)).await;
+        let cost = 1_000 + random.next(20_000) as i64;
+        let corrected = self.correct("2027-01-06", flour_line(cost)).await;
+        let dear = self.sell("2027-01-10", &quantity(random)).await;
+        vec![cheap, corrected, dear]
+    }
+
     async fn random_step(
         &self,
         random: &mut Seeded,
@@ -704,7 +748,14 @@ impl Books {
         let days = (day("2027-03-31") - open).num_days() as u64 + 1;
         let date = (open + Duration::days(random.next(days) as i64)).to_string();
         let (name, (status, answer)) = if random.next(3) == 0 && !active.is_empty() {
-            let at = random.next(active.len() as u64) as usize;
+            let closed: Vec<usize> = (0..active.len())
+                .filter(|at| day(active[*at]["date"].as_str().unwrap()) < open)
+                .collect();
+            let at = if closed.is_empty() || random.next(3) == 0 {
+                random.next(active.len() as u64) as usize
+            } else {
+                closed[random.next(closed.len() as u64) as usize]
+            };
             let answer = cancel(&self.app, &self.token, &active[at], &date).await;
             let name = format!("cancel {}", active[at]["kind"].as_str().unwrap());
             if answer.0 == 201 {
@@ -737,19 +788,19 @@ impl Books {
 #[tokio::test]
 async fn inventory_agrees_with_its_account_and_is_never_negative_on_any_date() {
     let mut seen: BTreeMap<String, u32> = BTreeMap::new();
-    for seed in [3, 11] {
+    for seed in [25, 28] {
         for books in all_books(0).await {
             let mut random = Seeded(seed);
-            let mut active: Vec<Value> = Vec::new();
-            for (open, closed) in [
-                ("2027-01-01", None),
-                ("2027-02-01", Some("2027-01-31")),
-                ("2027-03-01", Some("2027-02-28")),
+            let mut active = books.used_around_a_correction(&mut random).await;
+            for (open, closed, steps) in [
+                ("2027-01-01", None, 15),
+                ("2027-02-01", Some("2027-01-31"), 60),
+                ("2027-03-01", Some("2027-02-28"), 45),
             ] {
                 if let Some(through) = closed {
                     books.close(through).await;
                 }
-                for step in 1..=45 {
+                for step in 1..=steps {
                     let outcome = books.random_step(&mut random, day(open), &mut active);
                     *seen.entry(outcome.await).or_default() += 1;
                     if step % 15 == 0 {

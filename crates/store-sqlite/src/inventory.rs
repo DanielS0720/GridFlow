@@ -376,8 +376,7 @@ pub(crate) async fn cost_corrections<'e>(
     sqlx::query!(
         r#"SELECT o.id AS "operation_id!: Hyphenated", a.layer_id AS "layer_id?: Hyphenated",
                   a.serial_item_id AS "serial_item_id?: Hyphenated",
-                  o.op_date AS "corrected_on!: String", back.op_date AS "back_on?: String",
-                  a.amount AS "amount!: i64"
+                  o.op_date AS "corrected_on!: String", back.op_date AS "back_on?: String"
            FROM (SELECT adjusted.* FROM inventory_layers l
                  JOIN cost_adjustments adjusted ON adjusted.layer_id = l.id
                  WHERE l.product_id = ?1 AND l.active = 1 AND l.qty_remaining > 0
@@ -402,7 +401,6 @@ pub(crate) async fn cost_corrections<'e>(
             target: decode_target(row.operation_id, row.layer_id, row.serial_item_id)?,
             corrected_on: decode_date(&row.corrected_on)?,
             back_on: row.back_on.as_deref().map(decode_date).transpose()?,
-            amount: row.amount,
         })
     })
     .collect()

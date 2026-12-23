@@ -24,9 +24,9 @@ use crate::routes::purchases::{PostedOperationResponse, RecordedResponse, record
 /// cost in `cost_base` and the difference as its amounts. Products already made with the goods
 /// keep their cost.
 ///
-/// Afterwards, sales and other exits dated before `date` cannot use goods whose cost went up, nor
-/// a serial unit whose cost changed (`409 insufficient_stock_at_date`), and the opening cannot be
-/// cancelled until its corrections are. A correction can be cancelled
+/// Afterwards, sales and other exits dated before `date` cannot use the corrected goods: they take
+/// others or are refused (`409 insufficient_stock_at_date`). The opening cannot be cancelled until
+/// its corrections are. A correction can be cancelled
 /// (`POST /operations/{id}/cancel`) while its goods are exactly as it left them.
 /// `warnings` is always empty.
 #[utoipa::path(
