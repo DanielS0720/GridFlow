@@ -258,25 +258,25 @@ impl OpeningCostForm {
         let code = api.get("form").unwrap_or_default();
         let detail = api.get("form_detail").unwrap_or_default();
         let mut errors = FormErrors::default();
-        let name;
+        // The goods of the line it names, with the serial number of a unit.
+        let name = named
+            .and_then(|index| self.lines.get(index))
+            .map(|line| line.stock.name())
+            .unwrap_or_default();
+        let goods_and_date = format!("{name} · {}", self.date.trim());
         let (shown, detail, help) = match code {
             "insufficient_stock_at_date" | "serial_unavailable_at_date" => {
                 errors.add("date", "later_date");
-                // The quantity available that day says nothing here: "Harina · 2026-01-09 · 0".
-                let detail = match (code, detail.rsplit_once(" · ")) {
-                    ("insufficient_stock_at_date", Some((goods_and_date, _))) => goods_and_date,
-                    _ => detail,
-                };
-                ("cost_moved_later", detail, Some(HelpTopic::OpeningCost))
+                (
+                    "cost_moved_later",
+                    goods_and_date.as_str(),
+                    Some(HelpTopic::OpeningCost),
+                )
             }
             "layer_consumed" => {
                 if let Some(index) = named {
                     errors.add(line_key(index, "cost"), "nothing_left");
                 }
-                name = named
-                    .and_then(|index| self.lines.get(index))
-                    .map(|line| line.stock.name())
-                    .unwrap_or_default();
                 (
                     "cost_nothing_left",
                     name.as_str(),
@@ -471,7 +471,7 @@ impl Controller {
             return;
         };
         let screen = app.global::<OpeningCost>();
-        let lines = {
+        let lines: Vec<OpeningCostLine> = {
             let inner = self.lock();
             let Some((_, form)) = &inner.opening_cost.form else {
                 return;
@@ -486,6 +486,7 @@ impl Controller {
                 .collect()
         };
         screen.set_currency(base.code().into());
+        screen.set_has_units(lines.iter().any(|line| line.unit));
         screen.set_lines(model(lines));
         self.render_opening_cost_totals(app);
     }
@@ -649,6 +650,7 @@ fn line_row(line: &OpeningCostLineForm, base: Currency, error: &str) -> OpeningC
         new_value: new_value
             .map_or_else(|_| "—".to_owned(), |value| format_amount(value, base))
             .into(),
+        unit: stock.serial.is_some(),
         used_up: stock.used_up(),
         error: error.into(),
     }

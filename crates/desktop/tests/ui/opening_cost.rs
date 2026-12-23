@@ -24,6 +24,8 @@ use super::common::{
 };
 
 const FIELD: &str = "Correct total cost, Harina";
+const ONE_UNIT: &str = "A product with serial numbers has one line for each unit still in stock: write what that unit alone should have cost, not what all the units you loaded cost together.";
+const ONE_UNIT_FIELD: &str = "Correct cost of this unit only, Teléfono (B)";
 const AGAIN: &str =
     "You can load the opening again afterwards, as long as no other operation has been recorded.";
 const NEVER: &str = "There are other active operations, so you could not load the opening again: that is only possible while there is none. Your books would be left without these opening balances.";
@@ -33,7 +35,7 @@ fn mxn() -> Currency {
     Currency::parse("MXN").unwrap()
 }
 
-async fn books(mode: &Mode) -> [Uuid; 2] {
+async fn books(mode: &Mode) -> [Uuid; 3] {
     let (backend, client, _) = connect(mode, &MemoryStore::new(), None).await;
     let form = SetupForm {
         business_name: "Panadería López".into(),
@@ -46,10 +48,11 @@ async fn books(mode: &Mode) -> [Uuid; 2] {
     };
     let client = setup(&client, &form).await.unwrap().client;
     let mut ids = Vec::new();
-    for name in ["Harina", "Azúcar"] {
+    for (name, serial_tracked) in [("Harina", false), ("Azúcar", false), ("Teléfono", true)] {
         let form = ProductForm {
             name: name.into(),
-            unit: "kg".into(),
+            unit: if serial_tracked { "pza" } else { "kg" }.into(),
+            serial_tracked,
             ..ProductForm::default()
         };
         ids.push(create_product(&client, &form).await.unwrap());
@@ -59,15 +62,22 @@ async fn books(mode: &Mode) -> [Uuid; 2] {
         date: "2025-12-31".into(),
         memo: String::new(),
         money: Vec::new(),
-        stock: [(ids[0], "0"), (ids[1], "10.00")]
-            .into_iter()
-            .map(|(id, cost)| OpeningStockForm {
-                product_id: Some(id),
-                quantity: "10".into(),
-                cost: cost.into(),
-                serials: Vec::new(),
-            })
-            .collect(),
+        stock: [
+            (ids[0], "10", "0", &[][..]),
+            (ids[1], "10", "10.00", &[]),
+            (ids[2], "2", "200.00", &["A", "B"]),
+        ]
+        .into_iter()
+        .map(|(id, quantity, cost, serials)| OpeningStockForm {
+            product_id: Some(id),
+            quantity: quantity.into(),
+            cost: cost.into(),
+            serials: serials
+                .iter()
+                .map(|serial: &&str| (*serial).into())
+                .collect(),
+        })
+        .collect(),
         open_items: Vec::new(),
         assets: Vec::new(),
     };
@@ -77,10 +87,10 @@ async fn books(mode: &Mode) -> [Uuid; 2] {
     if let Some(Backend::Local(api)) = backend {
         api.stop().await.unwrap();
     }
-    [ids[0], ids[1]]
+    [ids[0], ids[1], ids[2]]
 }
 
-async fn sell(client: &ApiClient, lines: &[(Uuid, &str)]) {
+async fn sell(client: &ApiClient, lines: &[(Uuid, &str, &[&str])]) {
     let form = DocumentForm {
         kind: DocumentKind::Sale,
         date: "2026-01-10".into(),
@@ -93,12 +103,12 @@ async fn sell(client: &ApiClient, lines: &[(Uuid, &str)]) {
         },
         lines: lines
             .iter()
-            .map(|(product, quantity)| LineForm {
+            .map(|(product, quantity, serials)| LineForm {
                 product_id: Some(*product),
                 quantity: (*quantity).into(),
                 unit_price: "30.00".into(),
                 tax: TaxChoice::Exempt,
-                serials: Vec::new(),
+                serials: serials.iter().map(|serial| (*serial).into()).collect(),
             })
             .collect(),
     };
@@ -139,7 +149,7 @@ fn the_cancel_dialog_offers_the_correction_that_fixes_what_is_left() {
         let mode = Mode::Local {
             database: paths.default_database(),
         };
-        let [flour, sugar] = bridge.block_on(books(&mode));
+        let [flour, sugar, phone] = bridge.block_on(books(&mode));
         let app = AppWindow::new().unwrap();
         app.show().unwrap();
         app.window()
@@ -164,7 +174,10 @@ fn the_cancel_dialog_offers_the_correction_that_fixes_what_is_left() {
         assert!(!has(&app, AccessibleRole::Button, "Correct opening cost"));
         press(&app, "Keep it");
 
-        bridge.block_on(sell(&client, &[(flour, "4"), (sugar, "10")]));
+        bridge.block_on(sell(
+            &client,
+            &[(flour, "4", &[]), (sugar, "10", &[]), (phone, "1", &["A"])],
+        ));
         press(&app, "Operations");
         wait_until(&app, |app| {
             app.global::<Operations>().get_other_operations()
@@ -183,6 +196,8 @@ fn the_cancel_dialog_offers_the_correction_that_fixes_what_is_left() {
         assert!(!has(&app, AccessibleRole::Button, "Cancel operation"));
         in_view(&app, "Post correction");
         assert!(visible_text(&app, USED_UP));
+        assert!(visible_text(&app, ONE_UNIT));
+        assert!(has(&app, AccessibleRole::TextInput, ONE_UNIT_FIELD));
         let used_up = find(
             &app,
             AccessibleRole::TextInput,
@@ -195,8 +210,8 @@ fn the_cancel_dialog_offers_the_correction_that_fixes_what_is_left() {
         fill(&app, FIELD, "180.00");
         assert!(visible_text(&app, "6 kg"));
         assert_eq!(screen.get_lines().row_data(0).unwrap().new_value, "108.00");
-        assert_eq!(screen.get_value_left(), "0.00");
-        assert_eq!(screen.get_new_value_left(), "108.00");
+        assert_eq!(screen.get_value_left(), "100.00");
+        assert_eq!(screen.get_new_value_left(), "208.00");
 
         press(&app, "Back to the operation");
         press(&app, "Correct opening cost");

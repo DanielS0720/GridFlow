@@ -55,11 +55,11 @@ fn refusals_by_date_are_complete_in_spanish() {
         );
         assert_eq!(
             text("serial_unavailable_at_date", "SN1 · 2026-04-20"),
-            "Una pieza no estaba en existencia en esa fecha. Número de serie y fecha: SN1 · 2026-04-20. Entró, regresó o cambió de costo después: usa una fecha posterior o cancela primero la operación que la usó."
+            "Una pieza no estaba en existencia en esa fecha. Número de serie y fecha: SN1 · 2026-04-20. Entró o regresó después: usa una fecha posterior o cancela primero la operación que la usó."
         );
         assert_eq!(
             text("serial_unavailable_at_date", ""),
-            "Una pieza no estaba en existencia en esa fecha. Entró, regresó o cambió de costo después: usa una fecha posterior o cancela primero la operación que la usó."
+            "Una pieza no estaba en existencia en esa fecha. Entró o regresó después: usa una fecha posterior o cancela primero la operación que la usó."
         );
         assert_eq!(
             text("order_without_cost", ""),

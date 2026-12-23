@@ -207,7 +207,7 @@ async fn shows_what_is_left_and_its_new_value() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn records_the_correction() {
-    let books = books(("2", "0")).await;
+    let books = books(("10", "0")).await;
     books.sell("2026-01-10", books.flour, "1", &[]).await;
     let mut form = books.form().await;
     let errors = books.refused(&form).await;
@@ -225,7 +225,7 @@ async fn records_the_correction() {
         .iter()
         .map(|line| line.new_value(mxn()).unwrap())
         .collect();
-    assert_eq!(previews, [3, 5_000, 7_000]);
+    assert_eq!(previews, [5, 5_000, 7_000]);
     let posted = books.correct(&form).await;
     let after = books.form().await;
     let recorded: Vec<i64> = after
@@ -242,6 +242,18 @@ async fn records_the_correction() {
 
     let errors = books.refused(&form).await;
     assert_eq!(errors.get("form"), Some("cost_unchanged"));
+
+    books.sell("2026-01-21", books.flour, "2", &[]).await;
+    let mut again = books.form().await;
+    assert_eq!(again.lines[0].stock.left.to_string(), "7");
+    again.date = "2026-01-21".into();
+    again.lines[0].cost = "100.05".into();
+    assert_eq!(again.lines[0].new_value(mxn()), Ok(7_004));
+    books.correct(&again).await;
+    let after = books.form().await;
+    assert_eq!(after.lines[0].stock.cost_base, 7_004);
+    assert_eq!(after.lines[0].stock.loaded_base, 0);
+    assert_eq!(after.value_left(), again.new_value_left(mxn()));
     books.close().await;
 }
 
@@ -331,6 +343,16 @@ async fn refusals_say_what_to_do_next() {
     assert_eq!(errors.get("form"), Some("cost_moved_later"));
     assert_eq!(errors.get("form_detail"), Some("Harina · 2026-01-14"));
     assert_eq!(errors.get("date"), Some("later_date"));
+
+    let mut unit = books.form().await;
+    unit.date = "2026-01-15".into();
+    unit.lines[2].cost = "70.00".into();
+    books.correct(&unit).await;
+    unit.date = "2026-01-14".into();
+    unit.lines[2].cost = "80.00".into();
+    let errors = books.refused(&unit).await;
+    assert_eq!(errors.get("form"), Some("cost_moved_later"));
+    assert_eq!(errors.get("form_detail"), Some("Teléfono (B) · 2026-01-14"));
 
     let opening = OperationKind::Opening;
     let errors = books

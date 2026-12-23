@@ -711,11 +711,11 @@ msgstr "No hay existencias suficientes en esa fecha. Producto, fecha y cantidad 
 msgid "There is not enough stock on that date. Goods that came in, came back or had their cost corrected later do not count, even if a report shows them on that date: use a later date, or first cancel the operation that used them."
 msgstr "No hay existencias suficientes en esa fecha. Lo que entró, regresó o cambió de costo después no cuenta, aunque un reporte lo muestre en esa fecha: usa una fecha posterior o cancela primero la operación que lo usó."
 
-msgid "A unit was not in stock on that date. Serial number and date: {}. It came in, came back or had its cost corrected later: use a later date, or first cancel the operation that used it."
-msgstr "Una pieza no estaba en existencia en esa fecha. Número de serie y fecha: {}. Entró, regresó o cambió de costo después: usa una fecha posterior o cancela primero la operación que la usó."
+msgid "A unit was not in stock on that date. Serial number and date: {}. It came in or came back later: use a later date, or first cancel the operation that used it."
+msgstr "Una pieza no estaba en existencia en esa fecha. Número de serie y fecha: {}. Entró o regresó después: usa una fecha posterior o cancela primero la operación que la usó."
 
-msgid "A unit was not in stock on that date. It came in, came back or had its cost corrected later: use a later date, or first cancel the operation that used it."
-msgstr "Una pieza no estaba en existencia en esa fecha. Entró, regresó o cambió de costo después: usa una fecha posterior o cancela primero la operación que la usó."
+msgid "A unit was not in stock on that date. It came in or came back later: use a later date, or first cancel the operation that used it."
+msgstr "Una pieza no estaba en existencia en esa fecha. Entró o regresó después: usa una fecha posterior o cancela primero la operación que la usó."
 
 msgid "The ingredients of this order have no cost. If they came in with an inventory adjustment and you have used nothing that came in with it, cancel it in Operations and record it again in Inventory adjustments, with their cost and the date of the cancellation. If they came in with the Opening balances, do not cancel those: an owner can correct their cost in Operations, with “Correct opening cost” on the opening, and the order must not be dated before that correction."
 msgstr "Los ingredientes de esta orden no tienen costo. Si entraron con un ajuste de inventario y no has usado nada de lo que entró con él, cancélalo en Operaciones y regístralo otra vez en Ajustes de inventario, con su costo y la fecha de la cancelación. Si entraron en Saldos iniciales, no los canceles: un dueño puede corregir su costo en Operaciones, con «Corregir costo inicial» en la apertura, y la orden no puede llevar una fecha anterior a esa corrección."
@@ -2692,8 +2692,8 @@ msgstr "Tu orden corregida está en espera. Esta es otra orden que no habías re
 msgid "Correcting the opening cost"
 msgstr "Corregir el costo inicial"
 
-msgid "Sometimes the opening was loaded with a wrong cost, or with none. An owner can correct it without cancelling anything: you write what the whole line should have cost, and what is left takes its share. What you already sold keeps the cost it had, so your past reports do not change; the sales from the date of the correction on use the new cost. The difference goes to the opening balances, inside equity: it is neither income nor an expense. If you correct a line again, the new cost replaces the earlier one.\n\nExample: you loaded 10 kg of flour at $0.00 and sold 4 kg. The 10 kg had really cost you $180.00, that is $18.00 per kg. You write $180.00: the 6 kg left are now worth 6 × $18.00 = $108.00, and those 4 kg keep their cost of $0.00. If you then sell 1 kg, its cost of sales is $18.00."
-msgstr "A veces los saldos iniciales se cargaron con un costo equivocado, o sin costo. Un dueño puede corregirlo sin cancelar nada: escribes lo que debió costar la línea completa y lo que queda toma la parte que le toca. Lo que ya vendiste conserva el costo que tenía, así que tus reportes anteriores no cambian; las ventas a partir de la fecha de la corrección usan el costo nuevo. La diferencia va a los saldos iniciales, dentro del capital: no es ingreso ni gasto. Si corriges otra vez una línea, el costo nuevo sustituye al anterior.\n\nEjemplo: cargaste 10 kg de harina a $0.00 y vendiste 4 kg. En realidad los 10 kg te habían costado $180.00, o sea $18.00 por kg. Escribes $180.00: los 6 kg que quedan ahora valen 6 × $18.00 = $108.00, y esos 4 kg conservan su costo de $0.00. Si después vendes 1 kg, su costo de ventas es de $18.00."
+msgid "Sometimes the opening was loaded with a wrong cost, or with none. An owner can correct it without cancelling anything: you write what the whole line should have cost, and what is left takes its share. For a product with serial numbers you write the cost of each unit on its own. What you already sold keeps the cost it had, so your past reports do not change; the sales from the date of the correction on use the new cost. The difference goes to the opening balances, inside equity: it is neither income nor an expense. If you correct a line again, the new cost replaces the earlier one.\n\nExample: you loaded 10 kg of flour at $0.00 and sold 4 kg. The 10 kg had really cost you $180.00, that is $18.00 per kg. You write $180.00: the 6 kg left are now worth 6 × $18.00 = $108.00, and those 4 kg keep their cost of $0.00. If you then sell 1 kg, its cost of sales is $18.00."
+msgstr "A veces los saldos iniciales se cargaron con un costo equivocado, o sin costo. Un dueño puede corregirlo sin cancelar nada: escribes lo que debió costar la línea completa y lo que queda toma la parte que le toca. En un producto con número de serie escribes el costo de cada pieza por separado. Lo que ya vendiste conserva el costo que tenía, así que tus reportes anteriores no cambian; las ventas a partir de la fecha de la corrección usan el costo nuevo. La diferencia va a los saldos iniciales, dentro del capital: no es ingreso ni gasto. Si corriges otra vez una línea, el costo nuevo sustituye al anterior.\n\nEjemplo: cargaste 10 kg de harina a $0.00 y vendiste 4 kg. En realidad los 10 kg te habían costado $180.00, o sea $18.00 por kg. Escribes $180.00: los 6 kg que quedan ahora valen 6 × $18.00 = $108.00, y esos 4 kg conservan su costo de $0.00. Si después vendes 1 kg, su costo de ventas es de $18.00."
 
 msgid "Correct opening cost"
 msgstr "Corregir costo inicial"
@@ -2770,8 +2770,8 @@ msgstr "Parte de la mercancía de la apertura ya se vendió o se usó, así que 
 msgid "The goods are not as this correction left them: some were sold or used, or their cost was corrected again, so it cannot be cancelled. If the cost is wrong, correct the opening cost again: the new cost replaces this one."
 msgstr "La mercancía ya no está como la dejó esta corrección: una parte se vendió o se usó, o su costo se corrigió otra vez, así que no se puede cancelar. Si el costo está mal, corrige otra vez el costo inicial: el costo nuevo sustituye a este."
 
-msgid "The opening is no longer active: it was cancelled, so there is no cost to correct. If your business has opening balances, load them again in Opening balances."
-msgstr "La apertura ya no está activa: se canceló, así que no hay costo que corregir. Si tu negocio tiene saldos iniciales, cárgalos de nuevo en Saldos iniciales."
+msgid "The opening is no longer active: it was cancelled, so there is no cost to correct. The opening balances can only be loaded again in Opening balances while no other operation is active."
+msgstr "La apertura ya no está activa: se canceló, así que no hay costo que corregir. Los saldos iniciales solo se pueden volver a cargar en Saldos iniciales mientras no haya otra operación activa."
 
 msgid "The cost cannot be corrected on that date, because the goods were used, came back or had their cost corrected after it. Goods and date: {}. Use the date of that last change or a later one."
 msgstr "El costo no se puede corregir en esa fecha, porque la mercancía se usó, regresó o cambió de costo después. Mercancía y fecha: {}. Usa la fecha de ese último cambio o una posterior."
@@ -2799,3 +2799,14 @@ msgstr "No queda nada de esta línea."
 
 msgid "An opening is not corrected here: to change it, cancel it and load it again, while no other operation is active."
 msgstr "Una apertura no se corrige aquí: para cambiarla, cancélala y cárgala de nuevo, mientras no haya otra operación activa."
+
+msgid "A product with serial numbers has one line for each unit still in stock: write what that unit alone should have cost, not what all the units you loaded cost together."
+msgstr "Un producto con número de serie tiene una línea por cada pieza que sigue en existencia: escribe lo que debió costar solo esa pieza, no lo que costaron juntas todas las que cargaste."
+
+
+msgid "This unit only"
+msgstr "Solo esta pieza"
+
+
+msgid "Correct cost of this unit only, {}"
+msgstr "Costo correcto solo de esta pieza, {}"
