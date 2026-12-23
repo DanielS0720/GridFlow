@@ -3,6 +3,7 @@
 use gridflow_api::ops::adjustment::AdjustmentRequest;
 use gridflow_api::ops::asset::{AssetPurchaseRequest, DisposalRequest};
 use gridflow_api::ops::cancel::CancelRequest;
+use gridflow_api::ops::cost_correction::CostCorrectionRequest;
 use gridflow_api::ops::discount::DiscountRequest;
 use gridflow_api::ops::expense::ExpenseRequest;
 use gridflow_api::ops::money::{OwnerMovementRequest, TransferRequest};
@@ -173,6 +174,16 @@ impl ApiClient {
         request: &OpeningRequest,
     ) -> Result<PostedOperationResponse, ClientError> {
         self.post_operation("opening", key, request).await
+    }
+
+    /// `POST /opening/cost-corrections`: records the right cost of what is left of opening lines.
+    pub async fn correct_opening_cost(
+        &self,
+        key: Uuid,
+        request: &CostCorrectionRequest,
+    ) -> Result<PostedOperationResponse, ClientError> {
+        self.post_operation("opening/cost-corrections", key, request)
+            .await
     }
 
     /// `POST /production-orders`: records raw materials turned into finished goods.

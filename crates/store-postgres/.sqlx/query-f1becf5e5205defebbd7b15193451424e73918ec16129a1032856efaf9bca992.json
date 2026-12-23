@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT line_no AS \"line_no!\", serial AS \"serial?\", quantity AS \"quantity!\",\n                  loaded AS \"loaded!\", cost AS \"cost!\"\n           FROM (SELECT l.line_no, NULL::TEXT AS serial, l.qty_remaining AS quantity,\n                        o.subtotal_base AS loaded, l.cost_remaining AS cost\n                 FROM inventory_layers l\n                 JOIN operation_lines o\n                      ON o.operation_id = l.operation_id AND o.line_no = l.line_no\n                 WHERE l.operation_id = $1 AND l.active AND l.qty_remaining > 0\n                 UNION ALL\n                 SELECT m.line_no, i.serial, $2::BIGINT, m.cost, i.cost\n                 FROM serial_movements m JOIN serial_items i ON i.id = m.serial_item_id\n                 WHERE m.operation_id = $1 AND m.direction = 'in' AND i.status = 'in_stock') g\n           ORDER BY line_no, serial COLLATE \"C\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "line_no!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "serial?",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "quantity!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "loaded!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "cost!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "f1becf5e5205defebbd7b15193451424e73918ec16129a1032856efaf9bca992"
+}

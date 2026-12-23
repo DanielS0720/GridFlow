@@ -14,6 +14,7 @@ import { SettlementScreen } from "settlements.slint";
 import { AdjustmentScreen, FixedAssetScreen, OpeningScreen } from "assets.slint";
 import { ProductionScreen } from "production.slint";
 import { OperationScreen } from "operations.slint";
+import { OpeningCost, OpeningCostScreen } from "opening_cost.slint";
 import { DashboardScreen } from "dashboard.slint";
 import { ReportScreen } from "reports.slint";
 import { SettingsScreen } from "settings.slint";
@@ -78,6 +79,7 @@ export component Shell inherits Rectangle {
     property <bool> shows-assets: root.current-screen == "fixed_assets";
     property <bool> shows-opening: root.can-administer && root.current-screen == "opening";
     property <bool> shows-operations: root.current-screen == "operations";
+    property <bool> corrects-cost: root.can-administer && OpeningCost.open;
     property <bool> shows-dashboard: root.current-screen == "dashboard";
     property <bool> shows-reports: root.current-screen == "reports";
     property <bool> shows-settings: root.can-administer && root.current-screen == "settings";
@@ -276,10 +278,15 @@ export component Shell inherits Rectangle {
                     vertical-stretch: 1;
                     busy: root.busy;
                 }
-                if root.shows-operations: OperationScreen {
+                if root.shows-operations && !root.corrects-cost: OperationScreen {
                     vertical-stretch: 1;
                     busy: root.busy;
                     can-write: root.can-write;
+                    can-administer: root.can-administer;
+                }
+                if root.shows-operations && root.corrects-cost: OpeningCostScreen {
+                    vertical-stretch: 1;
+                    busy: root.busy;
                 }
             }
 

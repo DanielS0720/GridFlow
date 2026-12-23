@@ -47,11 +47,11 @@ fn refusals_by_date_are_complete_in_spanish() {
         };
         assert_eq!(
             text("insufficient_stock_at_date", "Harina · 2026-04-20 · 3"),
-            "No hay existencias suficientes en esa fecha. Producto, fecha y cantidad disponible ese día: Harina · 2026-04-20 · 3. Lo que entró o regresó después no cuenta: usa una fecha posterior o cancela primero la operación que lo usó."
+            "No hay existencias suficientes en esa fecha. Producto, fecha y cantidad disponible ese día: Harina · 2026-04-20 · 3. Lo que entró, regresó o cambió de costo después no cuenta, aunque un reporte lo muestre en esa fecha: usa una fecha posterior o cancela primero la operación que lo usó."
         );
         assert_eq!(
             text("insufficient_stock_at_date", ""),
-            "No hay existencias suficientes en esa fecha. Lo que entró o regresó después no cuenta: usa una fecha posterior o cancela primero la operación que lo usó."
+            "No hay existencias suficientes en esa fecha. Lo que entró, regresó o cambió de costo después no cuenta, aunque un reporte lo muestre en esa fecha: usa una fecha posterior o cancela primero la operación que lo usó."
         );
         assert_eq!(
             text("serial_unavailable_at_date", "SN1 · 2026-04-20"),
@@ -63,7 +63,7 @@ fn refusals_by_date_are_complete_in_spanish() {
         );
         assert_eq!(
             text("order_without_cost", ""),
-            "Los ingredientes de esta orden no tienen costo. Si entraron con un ajuste de inventario y no has usado nada de lo que entró con él, cancélalo en Operaciones y regístralo otra vez en Ajustes de inventario, con su costo y la fecha de la cancelación. Si entraron en Saldos iniciales, no los canceles si ya registraste otras operaciones: solo se pueden cargar de nuevo cuando no hay ninguna otra."
+            "Los ingredientes de esta orden no tienen costo. Si entraron con un ajuste de inventario y no has usado nada de lo que entró con él, cancélalo en Operaciones y regístralo otra vez en Ajustes de inventario, con su costo y la fecha de la cancelación. Si entraron en Saldos iniciales, no los canceles: un dueño puede corregir su costo en Operaciones, con «Corregir costo inicial» en la apertura, y la orden no puede llevar una fecha anterior a esa corrección."
         );
         assert!(!text("change_interrupted", "").contains("Algo salió mal"));
         assert!(!text("wait_to_close", "").contains("servidor local"));

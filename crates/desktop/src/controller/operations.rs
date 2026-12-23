@@ -35,8 +35,8 @@ use super::startup::FormErrors;
 use super::{Controller, Screen, UiError, resolve_error};
 use crate::help::HelpTopic;
 use crate::{
-    AppWindow, EntryRow, Messages, MoneyRow, OperationErrors, OperationLineRow, Operations, Orders,
-    PostedWarning,
+    AppWindow, EntryRow, Messages, MoneyRow, OpeningCost, OperationErrors, OperationLineRow,
+    Operations, Orders, PostedWarning,
 };
 
 /// How many operations a page of the list holds; "Load more" reads the next page.
@@ -135,6 +135,9 @@ pub struct LoadedOperation {
     pub asset: Option<FixedAssetDto>,
     /// The products of its lines, as they are now.
     pub products: Vec<ProductDto>,
+    /// Of the active opening: other operations are active, so once cancelled it could not be
+    /// loaded again.
+    pub other_operations: bool,
 }
 
 impl LoadedOperation {
@@ -159,6 +162,32 @@ fn item_kind(kind: OperationKind) -> Option<OpenItemKind> {
         | OperationKind::SupplierReturn
         | OperationKind::PurchaseDiscount => Some(OpenItemKind::Payable),
         _ => None,
+    }
+}
+
+/// Whether any operation other than an opening or a cancellation is active, which is when the API
+/// refuses an opening.
+async fn other_operations(client: &ApiClient) -> Result<bool, ClientError> {
+    let mut cursor = None;
+    loop {
+        let query = OperationsQuery {
+            kind: None,
+            from: None,
+            to: None,
+            status: Some(OperationStatus::Active),
+            contact_id: None,
+            limit: Some(PAGE_SIZE),
+            cursor,
+        };
+        let page = client.operations(&query).await?;
+        let other = |kind| !matches!(kind, OperationKind::Opening | OperationKind::Cancellation);
+        if page.operations.iter().any(|item| other(item.kind)) {
+            return Ok(true);
+        }
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            return Ok(false);
+        }
     }
 }
 
@@ -207,6 +236,9 @@ pub async fn load_operation(client: &ApiClient, id: Uuid) -> Result<LoadedOperat
         products = client.products().await?.products;
         products.retain(|product| used.contains(&product.id));
     }
+    let active_opening = detail.header.kind == OperationKind::Opening
+        && detail.header.status == OperationStatus::Active;
+    let other_operations = active_opening && other_operations(client).await?;
     Ok(LoadedOperation {
         detail,
         closed_through: settings.closed_through,
@@ -214,6 +246,7 @@ pub async fn load_operation(client: &ApiClient, id: Uuid) -> Result<LoadedOperat
         due_date,
         asset,
         products,
+        other_operations,
     })
 }
 
@@ -286,6 +319,10 @@ pub struct OperationDetailView {
     pub blocked: Option<&'static str>,
     /// "Corregir" can open a form of its kind filled in with it.
     pub correctable: bool,
+    /// It is the active opening and it loaded goods: an owner can correct what they cost.
+    pub corrects_cost: bool,
+    /// See [`LoadedOperation::other_operations`].
+    pub other_operations: bool,
     /// A line is of a product tracked by serial number: a correction asks for them again.
     pub serial_tracked: bool,
     /// Its date is in a closed period: the cancellation goes on `cancel_date` instead.
@@ -463,6 +500,10 @@ impl OperationDetailView {
             entry_credits: sum(detail.entry.lines.iter().map(|line| line.credit), base),
             blocked,
             correctable: blocked.is_none() && CorrectionDraft::of(loaded, accounts, "").is_some(),
+            corrects_cost: header.kind == OperationKind::Opening
+                && blocked.is_none()
+                && detail.lines.iter().any(|line| line.product_id.is_some()),
+            other_operations: loaded.other_operations,
             serial_tracked: loaded.serial_tracked(),
             period_closed,
             closed_through: loaded.closed_through,
@@ -610,6 +651,15 @@ fn cancel_refusal(kind: OperationKind, error: ClientError) -> PostError {
             "cancel_production_consumed",
             Some(HelpTopic::CancelAndCorrect),
         ),
+        "layer_consumed" if kind == OperationKind::Opening => {
+            ("cancel_opening_consumed", Some(HelpTopic::OpeningCost))
+        }
+        "layer_consumed" if kind == OperationKind::CostCorrection => {
+            ("cancel_cost_changed", Some(HelpTopic::OpeningCost))
+        }
+        "has_dependents" if kind == OperationKind::Opening => {
+            ("opening_has_dependents", Some(HelpTopic::OpeningCost))
+        }
         "layer_consumed" => (
             "cancel_layer_consumed",
             Some(HelpTopic::InventoryAdjustment),
@@ -748,6 +798,20 @@ pub(super) struct OperationsData {
     on_form: Option<(CorrectionForm, Screen)>,
 }
 
+impl OperationsData {
+    /// The operation shown, as it was read.
+    pub(super) fn shown_operation(&self) -> Option<Arc<LoadedOperation>> {
+        self.loaded.clone()
+    }
+
+    /// The operation shown, ready for the screen, unless its cancellation was not answered.
+    pub(super) fn shown_view(&self) -> Option<&OperationDetailView> {
+        self.view
+            .as_ref()
+            .filter(|view| !self.unanswered.contains_key(&view.id))
+    }
+}
+
 /// A form that can hold a corrected operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CorrectionForm {
@@ -877,7 +941,7 @@ impl Controller {
     /// Reads the first page of the filter on screen with the catalogs that name its rows. A new
     /// filter (`reset`) also drops the operation shown; a reload after a cancellation keeps it
     /// and reads it again.
-    fn load_operations(&self, keep_selection: bool) {
+    pub(super) fn load_operations(&self, keep_selection: bool) {
         let Some((client, mode, shell)) = self.signed_in() else {
             return;
         };
@@ -1119,6 +1183,7 @@ impl Controller {
             let operations = app.global::<Operations>();
             operations.set_confirming("".into());
             operations.set_result("".into());
+            app.global::<OpeningCost>().set_recorded("".into());
             let mut errors = operations.get_errors();
             errors.date = "".into();
             errors.form = "".into();
@@ -1199,7 +1264,7 @@ impl Controller {
                     today_date(),
                 )
             });
-            data.loaded = Some(loaded);
+            data.loaded = Some(loaded.clone());
             data.view
                 .as_ref()
                 .map(|view| view.cancel_date.clone())
@@ -1209,6 +1274,13 @@ impl Controller {
             app.global::<Operations>().set_cancel_date(date.into());
             self.render_operation_detail(app);
         });
+        self.refresh_opening_cost(&loaded);
+    }
+
+    /// Shows `errors` below the operation, as those of its cancellation.
+    pub(super) fn show_operation_errors(&self, app: &AppWindow, errors: &FormErrors) {
+        app.global::<Operations>()
+            .set_errors(operation_errors(errors));
     }
 
     /// Puts the filters and the rows on screen, translated into the current language, keeping
@@ -1366,6 +1438,8 @@ impl Controller {
         operations.set_entry_credits(view.entry_credits.as_str().into());
         operations.set_blocked(view.blocked.unwrap_or_default().into());
         operations.set_can_correct(view.correctable);
+        operations.set_corrects_cost(view.corrects_cost && !retrying);
+        operations.set_other_operations(view.other_operations);
         operations.set_period_closed(view.period_closed);
         operations.set_closed_through(
             view.closed_through
@@ -1404,6 +1478,7 @@ impl Controller {
             }
         }
         operations.set_result("".into());
+        app.global::<OpeningCost>().set_recorded("".into());
         operations.set_errors(OperationErrors::default());
         operations.set_confirming(action.into());
     }

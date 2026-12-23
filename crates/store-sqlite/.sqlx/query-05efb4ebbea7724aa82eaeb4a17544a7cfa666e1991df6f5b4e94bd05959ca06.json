@@ -1,0 +1,69 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT line_no AS \"line_no!: i64\", serial AS \"serial?: String\",\n                  quantity AS \"quantity!: i64\", loaded AS \"loaded!: i64\", cost AS \"cost!: i64\"\n           FROM (SELECT l.line_no, NULL AS serial, l.qty_remaining AS quantity,\n                        o.subtotal_base AS loaded, l.cost_remaining AS cost\n                 FROM inventory_layers l\n                 JOIN operation_lines o\n                      ON o.operation_id = l.operation_id AND o.line_no = l.line_no\n                 WHERE l.operation_id = ?1 AND l.active AND l.qty_remaining > 0\n                 UNION ALL\n                 SELECT m.line_no, i.serial, ?2, m.cost, i.cost\n                 FROM serial_movements m JOIN serial_items i ON i.id = m.serial_item_id\n                 WHERE m.operation_id = ?1 AND m.direction = 'in' AND i.status = 'in_stock')\n           ORDER BY line_no, serial",
+  "describe": {
+    "columns": [
+      {
+        "name": "line_no!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "serial_movements",
+            "name": "line_no"
+          }
+        }
+      },
+      {
+        "name": "serial?: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "serial_items",
+            "name": "serial"
+          }
+        }
+      },
+      {
+        "name": "quantity!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "loaded!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "serial_movements",
+            "name": "cost"
+          }
+        }
+      },
+      {
+        "name": "cost!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "serial_items",
+            "name": "cost"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "05efb4ebbea7724aa82eaeb4a17544a7cfa666e1991df6f5b4e94bd05959ca06"
+}

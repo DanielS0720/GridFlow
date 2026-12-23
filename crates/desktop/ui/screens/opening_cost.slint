@@ -1,0 +1,302 @@
+import { Button, LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { DateField } from "../widgets/date_field.slint";
+import { FieldError, FormField } from "../widgets/form_field.slint";
+import { FormMessage } from "../widgets/form_message.slint";
+import { HelpButton } from "../widgets/help_button.slint";
+
+// A line of the opening, or one of its serial units in stock, already formatted by Rust, with the
+// cost the user types for it (blank keeps the one it has).
+export struct OpeningCostLine {
+    name: string,
+    // What was loaded and what is left, with the unit of measure, and what each costs.
+    loaded: string,
+    loaded-cost: string,
+    left: string,
+    current: string,
+    cost: string,
+    // What is left will cost; a dash while `cost` cannot be read.
+    new-value: string,
+    // One serial unit: its cost is that unit's alone.
+    unit: bool,
+    // Nothing is left: there is no cost to correct.
+    used-up: bool,
+    // A `Messages.field-error` code; empty for none.
+    error: string,
+}
+
+// The errors of the form: `Messages.field-error` codes, empty for none. `form` and `form-detail`
+// are a `Messages.error-text` code and its fallback; `form-help` the help topic that explains it.
+export struct OpeningCostErrors {
+    date: string,
+    memo: string,
+    lines: string,
+    form: string,
+    form-detail: string,
+    form-help: string,
+}
+
+// The correction of what the goods of the opening cost, set from Rust
+// (`controller::opening_cost`). It takes the place of the operations screen while `open`.
+export global OpeningCost {
+    in-out property <bool> open;
+    // The base currency: every amount is in it.
+    in-out property <string> currency;
+    in-out property <string> date;
+    in-out property <string> memo;
+    in-out property <[OpeningCostLine]> lines;
+    // Some line is one serial unit.
+    in-out property <bool> has-units;
+    // What is left of every line, now and with the costs typed; a dash when it cannot be added up.
+    in-out property <string> value-left;
+    in-out property <string> new-value-left;
+    in-out property <OpeningCostErrors> errors;
+    // The date of the correction just recorded, for the operations screen; empty for none.
+    in-out property <string> recorded;
+
+    // Opens the form about the opening shown on the operations screen.
+    callback start();
+    // Goes back to the operation; the form keeps what was typed.
+    callback leave();
+    // Line `row`, new cost.
+    callback edit-cost(int, string);
+    callback clear();
+    callback post();
+}
+
+// A cell as wide as its share of the row whatever its text, so the columns of all rows line up.
+component Cell inherits Text {
+    in property <bool> number: true;
+    min-width: 0;
+    preferred-width: 0;
+    color: Theme.text;
+    horizontal-alignment: root.number ? right : left;
+    vertical-alignment: center;
+    wrap: word-wrap;
+}
+
+component Heading inherits Cell {
+    color: Theme.text-muted;
+}
+
+// The screen: what to do, the lines, the totals and the actions (always in view).
+export component OpeningCostScreen inherits VerticalLayout {
+    in property <bool> busy;
+
+    spacing: Theme.spacing-m;
+
+    HorizontalLayout {
+        spacing: Theme.spacing-s;
+        Text {
+            text: @tr("Correct opening cost");
+            font-size: Theme.font-size-title;
+            font-weight: 700;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        HelpButton {
+            topic: "opening_cost";
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+    }
+    Text {
+        text: @tr("Write what each line should have cost in all when you loaded it, also the part already sold. What is left takes its share of that cost, and what you already sold keeps the cost it had. Leave a line blank to keep it as it is.");
+        color: Theme.text-muted;
+        wrap: word-wrap;
+    }
+
+    if OpeningCost.has-units: Text {
+        text: @tr("A product with serial numbers has one line for each unit still in stock: write what that unit alone should have cost, not what all the units you loaded cost together.");
+        color: Theme.text;
+        font-weight: 700;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        spacing: Theme.spacing-m;
+        DateField {
+            horizontal-stretch: 1;
+            label: @tr("Date");
+            text <=> OpeningCost.date;
+            error: OpeningCost.errors.date;
+        }
+        FormField {
+            horizontal-stretch: 2;
+            label: @tr("Memo");
+            text <=> OpeningCost.memo;
+            error: OpeningCost.errors.memo;
+        }
+    }
+    Text {
+        text: @tr("The new cost counts from this date: a sale or another exit dated before it cannot use these goods.");
+        color: Theme.text-muted;
+        wrap: word-wrap;
+    }
+
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding-right: Theme.spacing-l;
+            spacing: Theme.spacing-s;
+            alignment: start;
+
+            HorizontalLayout {
+                spacing: Theme.spacing-m;
+                Heading {
+                    horizontal-stretch: 3;
+                    number: false;
+                    text: @tr("Product");
+                }
+                Heading {
+                    horizontal-stretch: 2;
+                    text: @tr("Loaded");
+                }
+                Heading {
+                    horizontal-stretch: 2;
+                    text: @tr("Cost loaded");
+                }
+                Heading {
+                    horizontal-stretch: 2;
+                    text: @tr("What is left");
+                }
+                Heading {
+                    horizontal-stretch: 2;
+                    text: @tr("Its cost now");
+                }
+                Heading {
+                    horizontal-stretch: 3;
+                    text: @tr("Correct total cost, in {}", OpeningCost.currency);
+                }
+                Heading {
+                    horizontal-stretch: 2;
+                    text: @tr("New value of what is left");
+                }
+            }
+            for line[row] in OpeningCost.lines: VerticalLayout {
+                spacing: Theme.spacing-xs;
+                HorizontalLayout {
+                    spacing: Theme.spacing-m;
+                    Cell {
+                        horizontal-stretch: 3;
+                        number: false;
+                        text: line.name;
+                    }
+                    Cell {
+                        horizontal-stretch: 2;
+                        text: line.loaded;
+                    }
+                    Cell {
+                        horizontal-stretch: 2;
+                        text: line.loaded-cost;
+                    }
+                    Cell {
+                        horizontal-stretch: 2;
+                        text: line.left;
+                    }
+                    Cell {
+                        horizontal-stretch: 2;
+                        text: line.current;
+                    }
+                    LineEdit {
+                        horizontal-stretch: 3;
+                        min-width: 0;
+                        preferred-width: 0;
+                        text: line.cost;
+                        enabled: !line.used-up;
+                        horizontal-alignment: right;
+                        placeholder-text: line.unit ? @tr("This unit only") : "";
+                        accessible-label: line.unit ? @tr("Correct cost of this unit only, {}", line.name) : @tr("Correct total cost, {}", line.name);
+                        edited(text) => {
+                            OpeningCost.edit-cost(row, text);
+                        }
+                    }
+                    Cell {
+                        horizontal-stretch: 2;
+                        text: line.new-value;
+                        font-weight: 700;
+                    }
+                }
+                if line.used-up: Text {
+                    text: @tr("Nothing is left of this line: it was all sold or used, so there is no cost to correct. What was sold keeps its cost.");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    wrap: word-wrap;
+                }
+                if line.error != "": FieldError {
+                    code: line.error;
+                }
+            }
+            if OpeningCost.errors.lines != "": FieldError {
+                code: OpeningCost.errors.lines;
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding-right: Theme.spacing-l;
+        spacing: Theme.spacing-l;
+        alignment: end;
+        Text {
+            text: @tr("What is left is worth now");
+            color: Theme.text-muted;
+        }
+        Text {
+            text: OpeningCost.value-left;
+            color: Theme.text;
+        }
+        Text {
+            text: @tr("With this correction");
+            color: Theme.text-muted;
+        }
+        Text {
+            text: OpeningCost.new-value-left;
+            color: Theme.text;
+            font-weight: 700;
+        }
+    }
+
+    if OpeningCost.errors.form != "": HorizontalLayout {
+        spacing: Theme.spacing-s;
+        FormMessage {
+            horizontal-stretch: 1;
+            code: OpeningCost.errors.form;
+            detail: OpeningCost.errors.form-detail;
+            busy: root.busy;
+        }
+        if OpeningCost.errors.form-help != "": HelpButton {
+            topic: OpeningCost.errors.form-help;
+        }
+    }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: Theme.spacing-s;
+        Button {
+            text: @tr("Back to the operation");
+            accessible-label: self.text;
+            enabled: !root.busy;
+            clicked => {
+                OpeningCost.leave();
+            }
+        }
+        Button {
+            text: @tr("Clear");
+            accessible-label: self.text;
+            enabled: !root.busy;
+            clicked => {
+                OpeningCost.clear();
+            }
+        }
+        Button {
+            text: @tr("Post correction");
+            accessible-label: self.text;
+            primary: true;
+            enabled: !root.busy;
+            clicked => {
+                OpeningCost.post();
+            }
+        }
+    }
+}
