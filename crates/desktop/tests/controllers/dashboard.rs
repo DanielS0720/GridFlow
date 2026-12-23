@@ -120,7 +120,10 @@ impl Books {
                 "api/v1/reports/income-statement/sankey.svg?{query}"
             ))
             .unwrap();
-        reqwest::Client::new()
+        reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
             .get(url)
             .bearer_auth(self.client.token().unwrap())
             .send()

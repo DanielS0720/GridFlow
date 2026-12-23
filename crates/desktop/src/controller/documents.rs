@@ -33,7 +33,7 @@ use uuid::Uuid;
 use super::catalogs::copy;
 use super::operations::{CorrectionDraft, CorrectionForm};
 use super::startup::FormErrors;
-use super::{Controller, Screen, UiError, parse_money, resolve_error};
+use super::{Controller, DoubtfulForm, Screen, UiError, parse_money, resolve_error};
 use crate::help::HelpTopic;
 use crate::prefs::Mode;
 use crate::secrets::SecretStore;
@@ -1395,6 +1395,22 @@ impl FormKey {
         self.sending || self.doubt.is_some()
     }
 
+    /// Whether nobody knows if the operation was recorded: with another key it could be recorded
+    /// twice.
+    pub(super) fn unanswered(&self) -> bool {
+        self.sending || self.doubt == Some("unconfirmed")
+    }
+
+    /// The session ended: an answer still on its way will not be read. Gives the errors to show
+    /// when the form was being sent.
+    pub(super) fn interrupted(&mut self) -> Option<FormErrors> {
+        if !std::mem::take(&mut self.sending) {
+            return None;
+        }
+        self.doubt.get_or_insert("unconfirmed");
+        Some(self.mark(FormErrors::default()))
+    }
+
     /// The form was not recorded, or may not be: gives the errors to show, [marked](Self::mark).
     pub(super) fn refused(&mut self, errors: FormErrors) -> FormErrors {
         self.sending = false;
@@ -1763,10 +1779,27 @@ impl RateGuard {
         self.invalidate();
     }
 
-    /// A new document, another screen or a sign-out: every suggestion asked for is stale.
+    /// A new document or a sign-out: every suggestion asked for is stale.
     pub fn invalidate(&mut self) {
         self.epoch += 1;
         self.suggested = false;
+    }
+
+    /// The form leaves the view with its rate: every suggestion asked for is stale, but one that
+    /// is on the field stays a suggestion, so that another date asks for a new one.
+    pub fn pause(&mut self) {
+        self.epoch += 1;
+    }
+
+    /// Whether the rate field holds a suggestion the user has not changed.
+    pub fn is_suggestion(&self) -> bool {
+        self.suggested
+    }
+
+    /// A form was put back with its rate, a suggestion or a typed one.
+    pub fn restore(&mut self, suggested: bool) {
+        self.epoch += 1;
+        self.suggested = suggested;
     }
 
     /// Whether the suggestion for `ticket` may fill the rate field, which holds `field`: only
@@ -1895,6 +1928,51 @@ impl Credit {
             Credit::Discount(form) => form.source_kind,
         }
     }
+
+    /// The sale or purchase it is against.
+    fn source(&self) -> Uuid {
+        match self {
+            Credit::Return(form) => form.source_operation_id,
+            Credit::Discount(form) => form.source_operation_id,
+        }
+    }
+
+    /// What it records.
+    fn operation_kind(&self) -> OperationKind {
+        let sale = self.source_kind() == DocumentKind::Sale;
+        match (self, sale) {
+            (Credit::Return(_), true) => OperationKind::CustomerReturn,
+            (Credit::Return(_), false) => OperationKind::SupplierReturn,
+            (Credit::Discount(_), true) => OperationKind::SaleDiscount,
+            (Credit::Discount(_), false) => OperationKind::PurchaseDiscount,
+        }
+    }
+
+    /// The `Credits.mode` of its form.
+    fn mode(&self) -> &'static str {
+        match self {
+            Credit::Return(_) => "return",
+            Credit::Discount(_) => "discount",
+        }
+    }
+}
+
+/// What a form put back on its screen was.
+#[derive(Debug, Clone, Copy)]
+struct Origin {
+    /// A corrected document (§7.7).
+    corrected: bool,
+    /// Its rate is a suggestion that the user has not changed.
+    suggested: bool,
+}
+
+/// What was on a document screen when another document kind was opened, to put it back as it was.
+#[derive(Debug, Default)]
+struct Parked {
+    /// The document and its key; `None` for an empty form.
+    document: Option<(Draft, FormKey, Origin)>,
+    /// The return or discount that was open.
+    credit: Option<(Credit, FormKey)>,
 }
 
 /// What the sale, purchase and expense screens loaded, and how their drop-downs map to ids.
@@ -1931,16 +2009,99 @@ pub(super) struct DocumentData {
     /// Drops a suggested rate asked for before the last change of the currency, the date or the
     /// rate, so it never overwrites what the user typed.
     rate: RateGuard,
-    /// A corrected form (§7.7) not recorded yet, taken off the form when a document of another
-    /// kind was opened: it goes back, with its key, the next time its kind opens. Signing out
-    /// drops it.
-    parked: Option<(DocumentKind, Draft, FormKey)>,
+    /// What was typed on the screens of the other kinds: it goes back, with its keys, when its
+    /// kind opens. Signing out drops it.
+    parked: HashMap<DocumentKind, Parked>,
+    /// The returns and discounts closed before the server said whether it recorded them: opening
+    /// the same one again brings it back with its key.
+    unanswered: Vec<(Credit, FormKey)>,
 }
 
 impl DocumentData {
     /// The screen of the parked corrected form, if there is one.
-    pub(super) fn parked_screen(&self) -> Option<Screen> {
-        self.parked.as_ref().map(|(kind, ..)| kind.screen())
+    pub(super) fn parked_correction(&self) -> Option<Screen> {
+        self.parked
+            .iter()
+            .find(|(_, parked)| matches!(&parked.document, Some((.., origin)) if origin.corrected))
+            .map(|(kind, _)| kind.screen())
+    }
+
+    /// The documents, returns and discounts that nobody knows whether they were recorded, also
+    /// the ones closed without an answer.
+    pub(super) fn doubtful_forms(&self) -> Vec<DoubtfulForm> {
+        let mut forms = Vec::new();
+        for kind in [
+            DocumentKind::Sale,
+            DocumentKind::Purchase,
+            DocumentKind::Expense,
+        ] {
+            let mut add = |key: &FormKey, credit: Option<&Credit>, on_view: bool| {
+                if key.unanswered() {
+                    forms.push(DoubtfulForm {
+                        screen: kind.screen(),
+                        kind: credit.map(Credit::operation_kind),
+                        on_view,
+                    });
+                }
+            };
+            if self.shown == Some(kind) {
+                add(&self.key, None, self.credit.is_none());
+                if let Some(credit) = &self.credit {
+                    add(&self.credit_key, Some(credit), true);
+                }
+            } else if let Some(parked) = self.parked.get(&kind) {
+                if let Some((_, key, _)) = &parked.document {
+                    add(key, None, parked.credit.is_none());
+                }
+                if let Some((credit, key)) = &parked.credit {
+                    add(key, Some(credit), true);
+                }
+            }
+            for (credit, key) in &self.unanswered {
+                if credit.source_kind() == kind {
+                    add(key, Some(credit), false);
+                }
+            }
+        }
+        forms
+    }
+
+    /// The key of the document sent with `sent`, on the form or parked.
+    fn document_key(&mut self, sent: DraftKey) -> Option<&mut FormKey> {
+        let parked = self
+            .parked
+            .values_mut()
+            .filter_map(|parked| parked.document.as_mut())
+            .map(|(_, key, _)| key);
+        std::iter::once(&mut self.key)
+            .chain(parked)
+            .find(|key| key.is(sent))
+    }
+
+    /// The key of the return or discount sent with `sent`, on its form, parked or closed.
+    fn sent_credit_key(&mut self, sent: DraftKey) -> Option<&mut FormKey> {
+        let open = self.credit.is_some().then_some(&mut self.credit_key);
+        let parked = self
+            .parked
+            .values_mut()
+            .filter_map(|parked| parked.credit.as_mut())
+            .map(|(_, key)| key);
+        let closed = self.unanswered.iter_mut().map(|(_, key)| key);
+        open.into_iter()
+            .chain(parked)
+            .chain(closed)
+            .find(|key| key.is(sent))
+    }
+
+    /// What was sent with `sent` is recorded: it is not waiting off screen any more.
+    fn drop_recorded(&mut self, sent: DraftKey) {
+        for parked in self.parked.values_mut() {
+            parked.document.take_if(|(_, key, _)| key.is(sent));
+            parked.credit.take_if(|(_, key)| key.is(sent));
+        }
+        self.parked
+            .retain(|_, parked| parked.document.is_some() || parked.credit.is_some());
+        self.unanswered.retain(|(_, key)| !key.is(sent));
     }
 }
 
@@ -2081,6 +2242,7 @@ impl Controller {
                 this.new_document(app);
                 this.render_documents(app);
             });
+            this.next_corrected_document();
         });
         let this = self.clone();
         documents.on_select_recent(move |row| this.select_recent(row));
@@ -2092,10 +2254,7 @@ impl Controller {
         let this = self.clone();
         credits.on_post(move || this.post_credit());
         let this = self.clone();
-        credits.on_close(move || {
-            this.lock().documents.credit = None;
-            this.with_window(close_credit);
-        });
+        credits.on_close(move || this.close_credit_form());
     }
 
     /// The base currency of the session, if someone is signed in.
@@ -2112,9 +2271,8 @@ impl Controller {
     }
 
     /// The shell opened the screen `key`: a sale, purchase or expense screen loads its catalogs
-    /// and its latest documents. Opening another one starts a new document, but a corrected form
-    /// not recorded yet is parked until its kind opens again; coming back to the same one keeps
-    /// the document (and any return or discount) being typed.
+    /// and its latest documents. What was typed on each of them stays there: opening another one
+    /// parks it, with its key, until its kind opens again.
     pub(super) fn open_documents(&self, key: &str) {
         let Some(kind) = Screen::from_key(key).and_then(DocumentKind::of) else {
             return;
@@ -2122,47 +2280,12 @@ impl Controller {
         let Some((client, mode, shell)) = self.signed_in() else {
             return;
         };
-        self.with_window(|app| self.park_correction(app, kind));
-        let (generation, switching, discarded) = {
-            let mut inner = self.lock();
-            let data = &mut inner.documents;
+        let generation = {
+            let data = &mut self.lock().documents;
             data.generation += 1;
-            let switching = data.shown != Some(kind);
-            // What is left behind without an answer, other than a parked form.
-            let parked = data.parked.as_ref().map(|(of, ..)| *of);
-            let discarded = data.shown.filter(|shown| {
-                switching
-                    && ((data.key.unsettled() && parked != Some(*shown))
-                        || (data.credit.is_some() && data.credit_key.unsettled()))
-            });
-            if switching {
-                let mut rate = std::mem::take(&mut data.rate);
-                rate.invalidate();
-                *data = DocumentData {
-                    shown: Some(kind),
-                    generation: data.generation,
-                    rate,
-                    parked: data.parked.take(),
-                    ..DocumentData::default()
-                };
-            }
-            (data.generation, switching, discarded)
+            data.generation
         };
-        if let Some(discarded) = discarded {
-            self.with_window(|app| {
-                if doubt_toast_of(app, discarded.screen().key()) {
-                    app.set_toast_detail("".into());
-                    app.set_toast_code("unconfirmed_gone".into());
-                }
-            });
-        }
-        if switching {
-            self.with_window(|app| {
-                close_credit(app);
-                self.new_document(app);
-                self.render_documents(app);
-            });
-        }
+        self.with_window(|app| self.switch_document(app, kind));
         let secrets = self.secrets();
         let used_token = client.token();
         let this = self.clone();
@@ -2203,10 +2326,7 @@ impl Controller {
                             );
                             documents.set_row_selected(false);
                             this.render_documents(app);
-                            if let Some((draft, key)) = this.take_document_correction(kind) {
-                                this.put_document(app, &draft, key);
-                                this.correction_on_form(CorrectionForm::Documents, kind.screen());
-                            }
+                            this.place_corrected_document(app, kind);
                         });
                     }
                     Err(error) => this.fail(error),
@@ -2215,38 +2335,192 @@ impl Controller {
         );
     }
 
-    /// Before a document of kind `next` takes the form: a corrected form of another kind on it,
-    /// not recorded yet, is parked with what was typed in it.
-    fn park_correction(&self, app: &AppWindow, next: DocumentKind) {
+    /// Shows the form of `kind`: what is on the form of the kind on view is parked, and what was
+    /// parked of `kind` comes back.
+    fn switch_document(&self, app: &AppWindow, kind: DocumentKind) {
         let shown = self.lock().documents.shown;
-        let Some(kind) = shown.filter(|kind| *kind != next) else {
-            return;
-        };
-        if !self.holds_correction(CorrectionForm::Documents) {
+        if shown == Some(kind) {
             return;
         }
-        if let Some(draft) = self.read_draft(app) {
-            let data = &mut self.lock().documents;
-            data.parked = Some((kind, draft, data.key));
+        let typed = self.document_typed(app);
+        let corrected = self.holds_correction(CorrectionForm::Documents);
+        let draft = self.read_draft(app);
+        self.read_credit(app);
+        let back = {
+            let mut inner = self.lock();
+            let mut old = std::mem::take(&mut inner.documents);
+            let origin = Origin {
+                corrected,
+                suggested: old.rate.is_suggestion(),
+            };
+            if let Some(shown) = shown {
+                let parked = Parked {
+                    document: draft
+                        .filter(|_| typed || corrected || old.key.unsettled())
+                        .map(|draft| (draft, old.key, origin)),
+                    credit: old.credit.take().map(|credit| (credit, old.credit_key)),
+                };
+                if parked.document.is_some() || parked.credit.is_some() {
+                    old.parked.insert(shown, parked);
+                }
+            }
+            let back = old.parked.remove(&kind).unwrap_or_default();
+            old.rate.invalidate();
+            // The lists stay until the ones of this kind are read, so that what comes back finds
+            // what its drop-downs point at.
+            inner.documents = DocumentData {
+                shown: Some(kind),
+                products: old.products,
+                contacts: old.contacts,
+                accounts: old.accounts,
+                categories: old.categories,
+                generation: old.generation,
+                rate: old.rate,
+                parked: old.parked,
+                unanswered: old.unanswered,
+                ..DocumentData::default()
+            };
+            back
+        };
+        close_credit(app);
+        app.global::<Documents>().set_row_selected(false);
+        self.new_document(app);
+        self.render_documents(app);
+        if let Some((draft, key, origin)) = back.document {
+            self.put_document(app, &draft, key, origin);
+            if origin.corrected {
+                self.correction_on_form(CorrectionForm::Documents, kind.screen());
+            }
+        }
+        if let Some((credit, key)) = back.credit {
+            self.put_credit(app, credit, key);
         }
     }
 
-    /// Takes the corrected form of `kind` waiting to go on the form, with its key: one that comes
-    /// from the operations screen, or the parked one.
-    fn take_document_correction(&self, kind: DocumentKind) -> Option<(Draft, FormKey)> {
-        match self.take_correction(|draft| draft.document_kind() == Some(kind)) {
-            Some(CorrectionDraft::Document(form)) => {
-                return Some((Draft::Document(form), FormKey::default()));
-            }
-            Some(CorrectionDraft::Expense(form)) => {
-                return Some((Draft::Expense(form), FormKey::default()));
-            }
-            _ => {}
+    /// Whether something is typed on the document form, whatever its date and its way to pay.
+    fn document_typed(&self, app: &AppWindow) -> bool {
+        if self.lock().documents.shown.is_none() {
+            return false;
         }
-        let parked = &mut self.lock().documents.parked;
-        parked
-            .take_if(|(of, ..)| *of == kind)
-            .map(|(_, draft, key)| (draft, key))
+        let documents = app.global::<Documents>();
+        let typed = |text: SharedString| !text.trim().is_empty();
+        documents.get_contact_index() > 0
+            || typed(documents.get_memo())
+            || typed(documents.get_amount())
+            || typed(documents.get_due_date())
+            || documents.get_currency() != documents.get_base_currency()
+            || documents.get_lines().iter().any(|line| {
+                line.product_index > 0
+                    || line.category_index > 0
+                    || typed(line.description)
+                    || typed(line.quantity)
+                    || typed(line.unit_price)
+                    || typed(line.serials)
+            })
+    }
+
+    /// The lists were just loaded: a corrected document of `kind` (§7.7) waiting for this screen
+    /// goes on the form. It never takes the place of a document, a return or a discount that is
+    /// being typed or may be recorded: a message asks to record or clear that one first.
+    fn place_corrected_document(&self, app: &AppWindow, kind: DocumentKind) {
+        let documents = app.global::<Documents>();
+        if !self.document_staged(kind) {
+            documents.set_correction_waiting(false);
+            return;
+        }
+        let taken = {
+            let inner = self.lock();
+            inner.documents.credit.is_some() || inner.documents.key.unsettled()
+        };
+        if taken || self.document_typed(app) {
+            documents.set_correction_waiting(true);
+            return;
+        }
+        let draft = match self.take_correction(|draft| draft.document_kind() == Some(kind)) {
+            Some(CorrectionDraft::Document(form)) => Draft::Document(form),
+            Some(CorrectionDraft::Expense(form)) => Draft::Expense(form),
+            _ => return,
+        };
+        documents.set_correction_waiting(false);
+        let origin = Origin {
+            corrected: true,
+            suggested: false,
+        };
+        self.put_document(app, &draft, FormKey::default(), origin);
+        self.correction_on_form(CorrectionForm::Documents, kind.screen());
+    }
+
+    /// Whether a corrected document of `kind` waits for its screen.
+    fn document_staged(&self, kind: DocumentKind) -> bool {
+        self.staged_correction(|draft| (draft.document_kind() == Some(kind)).then_some(()))
+            .is_some()
+    }
+
+    /// The form was emptied: a corrected document that waited for it goes on it, once the lists
+    /// are read again.
+    fn next_corrected_document(&self) {
+        let shown = self.lock().documents.shown;
+        if let Some(kind) = shown.filter(|kind| self.document_staged(*kind)) {
+            self.open_documents(kind.screen().key());
+        }
+    }
+
+    /// "Back to the form": the return or discount closes. One that may be recorded is kept aside,
+    /// so that opening it again does not record it twice.
+    fn close_credit_form(&self) {
+        self.with_window(|app| {
+            self.read_credit(app);
+            {
+                let data = &mut self.lock().documents;
+                if let Some(credit) = data.credit.take()
+                    && data.credit_key.unanswered()
+                {
+                    data.unanswered.push((credit, data.credit_key));
+                }
+            }
+            close_credit(app);
+            app.global::<Documents>().set_correction_waiting(false);
+            self.refresh_doubt_toast(app);
+        });
+        self.next_corrected_document();
+    }
+
+    /// Opens the form of `credit`, a return or a discount, with its `key`.
+    fn put_credit(&self, app: &AppWindow, credit: Credit, key: FormKey) {
+        {
+            let data = &mut self.lock().documents;
+            data.credit = Some(credit);
+            data.credit_key = key;
+        }
+        self.render_credit(app);
+        self.refresh_doubt_toast(app);
+    }
+
+    /// The session ended by itself: what is typed stays, with its keys. No answer will come for
+    /// what was being sent.
+    pub(super) fn suspend_documents(&self, app: &AppWindow) {
+        self.leave_documents();
+        let (document, credit) = {
+            let data = &mut self.lock().documents;
+            for parked in data.parked.values_mut() {
+                if let Some((_, key, _)) = &mut parked.document {
+                    key.interrupted();
+                }
+                if let Some((_, key)) = &mut parked.credit {
+                    key.interrupted();
+                }
+            }
+            for (_, key) in &mut data.unanswered {
+                key.interrupted();
+            }
+            (data.key.interrupted(), data.credit_key.interrupted())
+        };
+        if let Some(errors) = document {
+            self.show_document_errors(app, &errors);
+        }
+        if let Some(errors) = credit {
+            self.show_credit_errors(app, &errors);
+        }
     }
 
     /// The sale, purchase or expense on the form, if one is shown.
@@ -2256,11 +2530,12 @@ impl Controller {
             .or_else(|| self.read_document(app).map(Draft::Document))
     }
 
-    /// Puts `draft`, a corrected document (§7.7), with its `key` on the form of the screen on
-    /// view, if it is the screen of its kind: the drop-downs point at its contact, account, products, categories
-    /// and VAT by id (one that is no longer offered shows the drop-down's first entry, and a
-    /// warning names it), and a later rate suggestion never replaces its rate.
-    fn put_document(&self, app: &AppWindow, draft: &Draft, key: FormKey) {
+    /// Puts `draft`, a corrected document (§7.7) or a parked one, with its `key` on the form of the
+    /// screen on view, if it is the screen of its kind: the drop-downs point at its contact,
+    /// account, products, categories and VAT by id (one that is no longer offered shows the
+    /// drop-down's first entry, and a warning names it), and a later rate suggestion only
+    /// replaces a rate that was one.
+    fn put_document(&self, app: &AppWindow, draft: &Draft, key: FormKey, origin: Origin) {
         let documents = app.global::<Documents>();
         let (date, contact_id, currency, rate, memo, payment) = match draft {
             Draft::Document(form) => (
@@ -2291,7 +2566,7 @@ impl Controller {
                 return;
             }
             data.key = key;
-            data.rate.typed();
+            data.rate.restore(origin.suggested);
             data.credit = None;
             let tax_index = |tax: TaxChoice| {
                 data.taxes
@@ -2399,14 +2674,14 @@ impl Controller {
         }));
         documents.set_errors(document_errors(&key.mark(FormErrors::default())));
         self.refresh_preview(app);
-        self.warn_correction_changed(app, &changed);
+        self.warn_changed(app, origin.corrected, &changed);
     }
 
     /// Another screen opened: loads and rate suggestions still running are dropped.
     pub(super) fn leave_documents(&self) {
         let mut inner = self.lock();
         inner.documents.generation += 1;
-        inner.documents.rate.invalidate();
+        inner.documents.rate.pause();
     }
 
     /// Empties the sale, purchase and expense screens: after a sign-out.
@@ -2434,8 +2709,8 @@ impl Controller {
         documents.set_row_selected(false);
         documents.set_lines(ModelRc::default());
         documents.set_errors(DocumentErrors::default());
+        documents.set_correction_waiting(false);
         close_credit(app);
-        app.set_warnings(ModelRc::default());
     }
 
     /// Puts a new, empty document on the form: today, in the base currency, paid now, one line.
@@ -2463,6 +2738,7 @@ impl Controller {
         documents.set_due_date("".into());
         documents.set_lines(model(vec![blank_line()]));
         documents.set_errors(DocumentErrors::default());
+        documents.set_correction_waiting(false);
     }
 
     /// The ids the form's drop-downs point at now.
@@ -2491,12 +2767,13 @@ impl Controller {
 
     /// Puts the loaded catalogs and documents on screen, translated into the current language,
     /// keeping what the form's drop-downs point at by id, then updates the preview and the
-    /// return or discount being typed.
+    /// return or discount being typed. A warning names what a typed form could not keep.
     pub(super) fn render_documents(&self, app: &AppWindow) {
         let messages = app.global::<Messages>();
         let label = |key: &str| messages.invoke_label_text(key.into());
         let documents = app.global::<Documents>();
         let chosen = self.chosen(app);
+        let typed = self.document_typed(app);
         let vat_rates = self
             .lock()
             .session
@@ -2585,6 +2862,28 @@ impl Controller {
             })
             .collect();
         let product_ids = data.product_ids.clone();
+        let gone = |ids: &[Uuid], id: &Option<Uuid>| id.is_some_and(|id| !ids.contains(&id));
+        let no_tax = |tax: &Option<TaxChoice>| tax.is_some_and(|tax| !data.taxes.contains(&tax));
+        let account = gone(&data.account_ids, &chosen.account) && documents.get_cash();
+        let changed: Vec<&str> = [
+            ("contact", gone(&data.contact_ids, &chosen.contact)),
+            ("account", account),
+            (
+                "product",
+                chosen.products.iter().any(|id| gone(&data.product_ids, id)),
+            ),
+            (
+                "category",
+                chosen
+                    .categories
+                    .iter()
+                    .any(|id| gone(&data.category_ids, id)),
+            ),
+            ("tax", chosen.taxes.iter().any(no_tax)),
+        ]
+        .into_iter()
+        .filter_map(|(part, gone)| (typed && gone).then_some(part))
+        .collect();
         drop(inner);
 
         documents.set_product_names(model(product_names));
@@ -2610,6 +2909,7 @@ impl Controller {
         self.refresh_preview(app);
         self.read_credit(app);
         self.render_credit(app);
+        self.warn_form_changed(app, &changed);
     }
 
     /// The sale or purchase form on screen, if one is shown.
@@ -2999,20 +3299,15 @@ impl Controller {
                     return;
                 };
                 app.set_busy(false);
-                let (still_shown, parked) = {
-                    let inner = this.lock();
-                    let data = &inner.documents;
-                    let parked = data.parked.as_ref().is_some_and(|(.., of)| of.is(key));
-                    (data.shown == Some(kind) && data.key.is(key), parked)
+                let (still_shown, kept) = {
+                    let data = &mut this.lock().documents;
+                    (data.key.is(key), data.document_key(key).is_some())
                 };
                 let on_screen = still_shown && Self::kind_on_screen(&app) == Some(kind);
                 match result {
                     Ok(posted) => {
                         this.show_warnings(&app, &posted.warnings);
-                        if parked {
-                            // Parked while it was being recorded: it is not waiting any more.
-                            this.lock().documents.parked = None;
-                        }
+                        this.lock().documents.drop_recorded(key);
                         if still_shown {
                             this.new_document(&app);
                             this.render_documents(&app);
@@ -3027,7 +3322,7 @@ impl Controller {
                             this.show_document_errors(&app, &errors);
                         }
                         if !on_screen {
-                            let kept = (still_shown || parked).then(|| kind.screen());
+                            let kept = kept.then(|| kind.screen());
                             this.fail(left_behind(&errors, kept));
                         }
                     }
@@ -3050,12 +3345,20 @@ impl Controller {
         sent: DraftKey,
         answer: impl FnOnce(&mut FormKey) -> FormErrors,
     ) -> FormErrors {
-        let mut inner = self.lock();
-        let data = &mut inner.documents;
-        let parked = data.parked.as_mut().map(|(.., key)| key);
-        match parked.filter(|key| key.is(sent)) {
+        match self.lock().documents.document_key(sent) {
             Some(key) => answer(key),
-            None if data.key.is(sent) => answer(&mut data.key),
+            None => answer(&mut FormKey::default()),
+        }
+    }
+
+    /// [`Controller::document_answered`] for a return or a discount.
+    fn credit_answered(
+        &self,
+        sent: DraftKey,
+        answer: impl FnOnce(&mut FormKey) -> FormErrors,
+    ) -> FormErrors {
+        match self.lock().documents.sent_credit_key(sent) {
+            Some(key) => answer(key),
             None => answer(&mut FormKey::default()),
         }
     }
@@ -3074,7 +3377,7 @@ impl Controller {
     }
 
     /// Opens a `return` or a `discount` against the highlighted sale or purchase, prefilled from
-    /// it and dated today.
+    /// it and dated today, or as it was left if it may be recorded.
     fn start_credit(&self, mode: &str) {
         let Some(app) = self.window.upgrade() else {
             return;
@@ -3099,6 +3402,16 @@ impl Controller {
             return;
         };
         if kind == DocumentKind::Expense {
+            return;
+        }
+        let unanswered = {
+            let kept = &mut self.lock().documents.unanswered;
+            kept.iter()
+                .position(|(credit, _)| credit.source() == operation_id && credit.mode() == mode)
+                .map(|index| kept.remove(index))
+        };
+        if let Some((credit, key)) = unanswered {
+            self.put_credit(&app, credit, key);
             return;
         }
         let returning = mode == "return";
@@ -3143,12 +3456,7 @@ impl Controller {
                         };
                         let on_screen = current && Self::kind_on_screen(&app) == Some(kind);
                         if on_screen && credit.source_kind() == kind {
-                            {
-                                let data = &mut this.lock().documents;
-                                data.credit = Some(credit);
-                                data.credit_key.renew();
-                            }
-                            this.render_credit(&app);
+                            this.put_credit(&app, credit, FormKey::default());
                         }
                     }
                     Err(error) => this.fail(error),
@@ -3202,6 +3510,7 @@ impl Controller {
                 .map(|account| SharedString::from(account.name.as_str())),
         );
         let refund_index = index_of(&data.refund_ids, refund, 1);
+        let refund_gone = refund.is_some() && refund_index == 0;
         let errors = data.credit_key.mark(FormErrors::default());
         let contact = contact_name(&data.contacts, contact_id);
         let money = Currency::parse(&currency).ok();
@@ -3244,6 +3553,9 @@ impl Controller {
         credits.set_lines(model(lines));
         credits.set_errors(credit_errors(&errors));
         credits.set_mode(mode.into());
+        if refund_gone {
+            self.warn_form_changed(app, &["account"]);
+        }
     }
 
     /// Reads what the user typed on the return or discount form back into it.
@@ -3379,15 +3691,18 @@ impl Controller {
                     return;
                 };
                 app.set_busy(false);
-                let still_open = {
-                    let inner = this.lock();
-                    let data = &inner.documents;
-                    data.shown == Some(kind) && data.credit.is_some() && data.credit_key.is(key)
+                let (still_open, kept) = {
+                    let data = &mut this.lock().documents;
+                    (
+                        data.credit.is_some() && data.credit_key.is(key),
+                        data.sent_credit_key(key).is_some(),
+                    )
                 };
                 let on_screen = still_open && Self::kind_on_screen(&app) == Some(kind);
                 match result {
                     Ok(posted) => {
                         this.show_warnings(&app, &posted.warnings);
+                        this.lock().documents.drop_recorded(key);
                         if still_open {
                             this.lock().documents.credit = None;
                             close_credit(&app);
@@ -3396,19 +3711,19 @@ impl Controller {
                             this.open_documents(&app.get_current_screen());
                         }
                     }
-                    Err(Err(mut errors)) => {
+                    Err(Err(errors)) => {
+                        let errors = this.credit_answered(key, |key| key.refused(errors));
                         if still_open {
-                            errors = this.lock().documents.credit_key.refused(errors);
                             this.show_credit_errors(&app, &errors);
                         }
                         if !on_screen {
-                            let kept = still_open.then(|| kind.screen());
+                            let kept = kept.then(|| kind.screen());
                             this.fail(left_behind(&errors, kept));
                         }
                     }
                     Err(Ok(error)) => {
+                        let errors = this.credit_answered(key, FormKey::failed);
                         if still_open {
-                            let errors = this.lock().documents.credit_key.failed();
                             this.show_credit_errors(&app, &errors);
                         }
                         this.fail(error);

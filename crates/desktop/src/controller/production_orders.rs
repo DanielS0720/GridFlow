@@ -686,6 +686,13 @@ pub(super) struct OrderData {
     generation: u64,
 }
 
+impl OrderData {
+    /// Whether nobody knows if the order was recorded.
+    pub(super) fn in_doubt(&self) -> bool {
+        self.key.unanswered()
+    }
+}
+
 /// The errors of the header and the message of the footer. Errors on fields only still show a
 /// message there, because the field may be scrolled out of view.
 fn order_errors(errors: &FormErrors) -> OrderErrors {
@@ -795,6 +802,15 @@ impl Controller {
         self.lock().orders.generation += 1;
     }
 
+    /// The session ended by itself: the order stays on the form, and no answer will come for it.
+    pub(super) fn suspend_orders(&self, app: &AppWindow) {
+        self.leave_production();
+        let errors = self.lock().orders.key.interrupted();
+        if let Some(errors) = errors {
+            self.show_order_errors(app, &errors);
+        }
+    }
+
     /// Empties the tab: after a sign-out.
     pub(super) fn reset_orders(&self, app: &AppWindow) {
         {
@@ -848,13 +864,14 @@ impl Controller {
 
     /// The products were just loaded: a corrected order (§7.7) waiting for this screen goes on the
     /// form, with the products that can no longer be used marked on their lines. It never takes
-    /// the place of an order being typed: a message asks to record or clear that one first.
+    /// the place of an order being typed or that may be recorded: a message asks to record or clear
+    /// that one first.
     pub(super) fn place_corrected_order(&self, app: &AppWindow) {
         if !self.corrected_order_staged() {
             return;
         }
         let orders = app.global::<Orders>();
-        if !self.read_order(app).is_blank() {
+        if !self.read_order(app).is_blank() || self.lock().orders.key.unsettled() {
             if !orders.get_correction_waiting() {
                 orders.set_correction_waiting(true);
                 orders.set_showing_recipes(false);
@@ -1375,7 +1392,7 @@ mod tests {
     use crate::paths::AppPaths;
     use crate::prefs::Prefs;
     use crate::secrets::MemoryStore;
-    use crate::ui_common::{on_ui_thread, wait_until};
+    use crate::ui_common::{on_ui_thread, wait_for, wait_until};
     use crate::ui_proxy::Proxy;
     use crate::{Adjustments, Operations, Recipes};
 
@@ -1886,6 +1903,13 @@ mod tests {
             let line = orders.get_lines().row_data(0).unwrap();
             assert_eq!(line.product_error, "inactive_product");
             controller.end_session();
+            assert_eq!(controller.pending_correction(), Some(Screen::Production));
+            app.set_login_password("correct horse battery".into());
+            app.invoke_submit_login();
+            wait_for(&app, crate::StartupScreen::Ready);
+            assert_eq!(orders.get_memo(), "Beto");
+            app.invoke_logout();
+            wait_for(&app, crate::StartupScreen::Login);
             assert_eq!(controller.pending_correction(), None);
             assert_eq!(orders.get_memo(), "");
             controller.shutdown();

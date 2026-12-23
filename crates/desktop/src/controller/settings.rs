@@ -1247,7 +1247,7 @@ impl Controller {
         let Some((client, mode, shell)) = self.signed_in() else {
             return;
         };
-        let picker = self.lock().picker.clone();
+        let picker = self.session_picker(&client);
         let screen = app.global::<Settings>();
         screen.set_logo_error("".into());
         screen.set_logo_error_detail("".into());
@@ -1468,9 +1468,10 @@ impl Controller {
         );
     }
 
-    /// The embedded API could not start again: the session cannot go on. The shell closes and
-    /// the startup screen offers Retry (which starts the server again from the saved setting) or
-    /// another mode. An app that uses a server elsewhere goes to the mode picker, which says why.
+    /// The embedded API could not start again: the session cannot go on. The shell closes, keeping
+    /// the forms for the same user, and the startup screen offers Retry (which starts the server
+    /// again from the saved setting) or another mode. An app that uses a server elsewhere goes to
+    /// the mode picker, which says why.
     pub(super) fn server_lost(&self) {
         let mode = {
             let mut inner = self.lock();
@@ -1481,7 +1482,7 @@ impl Controller {
         };
         self.with_window(|app| {
             app.set_busy(false);
-            self.clear_shell(app);
+            self.suspend_shell(app);
         });
         if matches!(mode, Some(Mode::Local { .. })) {
             self.show(super::startup::StartupState::Unreachable {

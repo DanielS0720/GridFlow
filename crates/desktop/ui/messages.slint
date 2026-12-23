@@ -269,6 +269,10 @@ export global Messages {
         if code == "unconfirmed_kept" {
             return @tr("We do not know if it was recorded. Go back to {} and post it again: it will not be recorded twice.", screen-title(fallback));
         }
+        // `fallback` names the forms.
+        if code == "unconfirmed_forms" {
+            return @tr("We do not know if these forms were recorded: {}. Send each one again from its screen: nothing will be recorded twice.", fallback);
+        }
         if code == "unconfirmed_gone" {
             return @tr("We do not know if the operation you left was recorded. Look for it in Operations before you record it again.");
         }
@@ -555,6 +559,11 @@ export global Messages {
             return @tr("You changed your own role or turned yourself off, so your session ended. Sign in again if your access allows it.");
         }
         return "";
+    }
+
+    // A corrected operation waits for a form that holds something not recorded.
+    pure public function correction-waiting() -> string {
+        return @tr("Your corrected operation is waiting. This is another one you had not recorded, so it was left as it is: record it or clear it, and the corrected one opens here.");
     }
 
     // The name of a screen, by `Screen::key`.
@@ -988,6 +997,9 @@ export global Messages {
         }
         if code == "correction_changed" {
             return @tr("The corrected form could not keep {}: no longer offered, so the first choice is shown instead. Check it before you record the form.", fallback);
+        }
+        if code == "form_changed" {
+            return @tr("The form could not keep {}: no longer offered, so the first choice is shown instead. Check it before you record the form.", fallback);
         }
         if code == "correction_rate_kept" {
             return @tr("The corrected form keeps the original exchange rate, {}, although it is dated in the open period. Change it if the new date needs another rate.", fallback);

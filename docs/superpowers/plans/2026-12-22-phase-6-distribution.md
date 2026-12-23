@@ -486,7 +486,7 @@ Rules:
 - [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
 - [x] **Step 5:** Commit `perf: list production orders in one request`.
 
-**As built:** `produced` is only in the list (`GET /operations`) and is left out of every other answer and kind; `Store::list_operations` returns `ListedOperation { operation, produced }`, so `lib.rs` of the three store crates changes too. The query cuts the page first and then joins at most the first output line of each order. The name is the one of the day of the order, the unit the product's current one, as the screen already showed. The app fills `produced` in for the order it has just recorded. A row without it shows its date and status only. A second commit, `fix(client): never use a proxy for loopback`, keeps requests to this computer off the proxy of the system.
+**As built:** `produced` is only in the list (`GET /operations`) and is left out of every other answer and kind; `Store::list_operations` returns `ListedOperation { operation, produced }`, so `lib.rs` of the three store crates changes too. The query cuts the page first and then joins at most the first output line of each order. The name is the one of the day of the order, the unit the product's current one, as the screen already showed. The app fills `produced` in for the order it has just recorded. A row without it shows its date and status only. A second commit, `fix(client): never use a proxy for loopback`, keeps requests to this computer off the proxy that the environment variables name (`HTTP_PROXY` and the like; the app does not read the proxy settings of the system).
 
 ---
 
@@ -496,9 +496,11 @@ Rules:
 
 **Interfaces — Produces:** when a session expires, unfinished forms and their `DraftKey`s stay in memory, never on disk. The same user signing in to the same server or file finds them. Another user, server or file, and an explicit sign-out, discard them. A corrected sale, purchase or expense waits with a notice while another is being typed, as production orders already do (Phase 5 Task 18).
 
-- [ ] **Step 1: Write the failing tests:** `typed_sale_survives_an_expired_session`; `another_user_does_not_see_the_form`; `signing_out_discards_the_forms`; `corrected_sale_waits_for_the_typed_one`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(desktop): keep typed forms`.
+- [x] **Step 1: Write the failing tests:** `typed_sale_survives_an_expired_session`; `another_user_does_not_see_the_form`; `signing_out_discards_the_forms`; `corrected_sale_waits_for_the_typed_one`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(desktop): keep typed forms`.
+
+**As built:** the tests drive the real forms, so they are in `crates/desktop/src/controller/kept_tests.rs`, next to `retry_tests.rs`. The owner of the forms is the user id on one server address or local file; anybody else's sign-in empties everything before the shell shows. A session that ends by itself, one's own new password or role, and a local server that does not start again keep the forms; "Sign out", closing the session in use and changing the mode discard them, without a warning, as before. Going to another server does not discard them by itself, signing in there does, so a mistyped address costs nothing. A form being sent when the session ends comes back as "we do not know if it was recorded", with its key. What is typed on Sales, Purchases, Expenses and each movement of Settlements now stays when another of them opens, sent or not. A return or discount closed without an answer comes back when it is opened again. Corrected settlements and asset forms wait like the corrected documents. A form that a reload leaves without its contact, account, product, category, VAT rate, item or asset says so in a warning. The catalog and recipe forms have no key: the recipe stays, a catalog form is lost, as before.
 
 ---
 

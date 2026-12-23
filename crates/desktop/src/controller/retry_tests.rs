@@ -28,41 +28,43 @@ const UNKNOWN: &str =
 const REUSED: &str =
     "This operation was already recorded with the earlier data. Look for it in Operations.";
 
-struct Desk {
-    _dir: tempfile::TempDir,
-    app: AppWindow,
-    controller: Controller,
-    client: ApiClient,
-    proxy: Proxy,
+pub(super) struct Desk {
+    pub(super) dir: tempfile::TempDir,
+    pub(super) app: AppWindow,
+    pub(super) controller: Controller,
+    pub(super) client: ApiClient,
+    pub(super) through: ApiClient,
+    pub(super) proxy: Proxy,
     contacts: Cell<usize>,
 }
 
 impl Desk {
-    fn new() -> Desk {
+    pub(super) fn new() -> Desk {
         let (dir, app, controller) = signed_in_app(GateStore::new());
         let client = controller.client().unwrap();
         let (through, proxy) = controller.bridge.block_on(Proxy::before(&client));
-        controller.lock().session.as_mut().unwrap().client = through;
+        controller.lock().session.as_mut().unwrap().client = through.clone();
         Desk {
-            _dir: dir,
+            dir,
             app,
             controller,
             client,
+            through,
             proxy,
             contacts: Cell::new(0),
         }
     }
 
-    fn run<T>(&self, work: impl Future<Output = T>) -> T {
+    pub(super) fn run<T>(&self, work: impl Future<Output = T>) -> T {
         self.controller.bridge.block_on(work)
     }
 
-    fn open(&self, screen: &str) {
+    pub(super) fn open(&self, screen: &str) {
         self.app.set_current_screen(screen.into());
         self.app.invoke_navigate(screen.into());
     }
 
-    fn product(&self, name: &str, kind: ProductKind) -> Uuid {
+    pub(super) fn product(&self, name: &str, kind: ProductKind) -> Uuid {
         let form = ProductForm {
             name: name.into(),
             unit: "pza".into(),
@@ -72,11 +74,11 @@ impl Desk {
         self.run(create_product(&self.client, &form)).unwrap()
     }
 
-    fn account(&self, name: &str) {
+    pub(super) fn account(&self, name: &str) {
         self.account_in(name, "MXN");
     }
 
-    fn account_in(&self, name: &str, currency: &str) {
+    pub(super) fn account_in(&self, name: &str, currency: &str) {
         let form = MoneyAccountForm {
             name: name.into(),
             kind: MoneyAccountKind::Cash,
@@ -86,7 +88,7 @@ impl Desk {
         self.run(create_money_account(&self.client, &form)).unwrap();
     }
 
-    fn new_supplier(&self) -> usize {
+    pub(super) fn new_supplier(&self) -> usize {
         let count = self.contacts.get() + 1;
         self.contacts.set(count);
         let form = ContactForm {
@@ -98,7 +100,7 @@ impl Desk {
         count
     }
 
-    fn document(&self, kind: DocumentKind, product: Uuid, quantity: &str, memo: &str) {
+    pub(super) fn document(&self, kind: DocumentKind, product: Uuid, quantity: &str, memo: &str) {
         let form = DocumentForm {
             kind,
             date: "2026-01-04".into(),
@@ -126,19 +128,23 @@ impl Desk {
         });
     }
 
-    fn recorded(&self, kind: OperationKind) -> usize {
+    pub(super) fn recorded(&self, kind: OperationKind) -> usize {
         let query = serde_json::from_value(serde_json::json!({})).unwrap();
         let operations = self.run(self.client.operations(&query)).unwrap().operations;
         operations.iter().filter(|item| item.kind == kind).count()
     }
 
-    fn post(&self, press: impl Fn(&AppWindow)) {
+    pub(super) fn post(&self, press: impl Fn(&AppWindow)) {
         press(&self.app);
         assert!(self.app.get_busy());
         wait_until(&self.app, |app| !app.get_busy());
     }
 
-    fn lose(&self, press: impl Fn(&AppWindow), error: impl Fn(&AppWindow) -> SharedString) {
+    pub(super) fn lose(
+        &self,
+        press: impl Fn(&AppWindow),
+        error: impl Fn(&AppWindow) -> SharedString,
+    ) {
         self.proxy.lose_next();
         self.post(press);
         assert_eq!(error(&self.app), "unconfirmed");
@@ -175,22 +181,26 @@ impl Desk {
         self.app.set_toast_code("".into());
     }
 
-    fn send_and_hold(&self, press: impl Fn(&AppWindow)) -> tokio::sync::oneshot::Sender<()> {
+    pub(super) fn send_and_hold(
+        &self,
+        press: impl Fn(&AppWindow),
+    ) -> tokio::sync::oneshot::Sender<()> {
         self.proxy.lose_next();
+        let before = self.proxy.answered();
         let release = self.proxy.hold_next();
         press(&self.app);
         let proxy = self.proxy.clone();
-        wait_until(&self.app, move |_| proxy.answered() == 1);
+        wait_until(&self.app, move |_| proxy.answered() == before + 1);
         assert!(self.app.get_busy());
         release
     }
 
-    fn release(&self, release: tokio::sync::oneshot::Sender<()>) {
+    pub(super) fn release(&self, release: tokio::sync::oneshot::Sender<()>) {
         release.send(()).unwrap();
         wait_until(&self.app, |app| !app.get_busy());
     }
 
-    fn replayed(&self) {
+    pub(super) fn replayed(&self) {
         let posts = self.proxy.take_posts();
         assert_eq!(posts.len(), 2, "{posts:?}");
         assert_eq!(
@@ -200,14 +210,14 @@ impl Desk {
         assert!(!posts[0].replayed && posts[1].replayed, "{posts:?}");
     }
 
-    fn open_documents(&self, screen: &str) {
+    pub(super) fn open_documents(&self, screen: &str) {
         self.open(screen);
         wait_until(&self.app, |app| {
             app.global::<Documents>().get_account_names().row_count() > 0
         });
     }
 
-    fn type_sale(&self, price: &str) {
+    pub(super) fn type_sale(&self, price: &str) {
         self.open_documents("sales");
         let documents = self.app.global::<Documents>();
         documents.set_date("2026-01-10".into());
@@ -218,7 +228,7 @@ impl Desk {
         documents.invoke_edit_line(0, "unit_price".into(), price.into());
     }
 
-    fn ask_to_correct(&self, memo: &'static str) {
+    pub(super) fn ask_to_correct(&self, memo: &'static str) {
         let row_of = move |app: &AppWindow| {
             let rows = app.global::<Operations>().get_rows();
             rows.iter()
@@ -236,11 +246,11 @@ impl Desk {
     }
 }
 
-fn post_document_form(app: &AppWindow) {
+pub(super) fn post_document_form(app: &AppWindow) {
     app.global::<Documents>().invoke_post();
 }
 
-fn document_error(app: &AppWindow) -> SharedString {
+pub(super) fn document_error(app: &AppWindow) -> SharedString {
     app.global::<Documents>().get_errors().form
 }
 
@@ -577,7 +587,7 @@ fn clearing_the_form_makes_a_new_key() {
         post_document_form(&desk.app);
         desk.open("expenses");
         wait_until(&desk.app, |app| !app.get_busy());
-        assert_eq!(desk.app.get_toast_code(), "unconfirmed_gone");
+        assert_eq!(desk.app.get_toast_code(), "unconfirmed_kept");
         assert_eq!(document_error(&desk.app), "");
         desk.controller.shutdown();
     });
@@ -628,11 +638,11 @@ fn unanswered_cancellation_opens_the_corrected_form_when_retried() {
     });
 }
 
-fn settlement_error(app: &AppWindow) -> SharedString {
+pub(super) fn settlement_error(app: &AppWindow) -> SharedString {
     app.global::<Settlements>().get_errors().form
 }
 
-fn post_settlement_form(app: &AppWindow) {
+pub(super) fn post_settlement_form(app: &AppWindow) {
     app.global::<Settlements>().invoke_post();
 }
 
@@ -829,7 +839,7 @@ fn late_answer_leaves_another_asset_on_the_form_alone() {
 }
 
 #[test]
-fn toast_of_a_discarded_sale_stops_sending_the_user_back() {
+fn toast_of_a_parked_sale_stays_until_its_screen_opens() {
     on_ui_thread(|| {
         let desk = Desk::new();
         desk.product("Afilado", ProductKind::Service);
@@ -840,9 +850,10 @@ fn toast_of_a_discarded_sale_stops_sending_the_user_back() {
         desk.release(release);
         assert_eq!(desk.app.get_toast_code(), "unconfirmed_kept");
         desk.open("expenses");
-        assert_eq!(desk.app.get_toast_code(), "unconfirmed_gone");
+        assert_eq!(desk.app.get_toast_code(), "unconfirmed_kept");
         desk.open("sales");
-        assert_eq!(desk.app.get_toast_code(), "unconfirmed_gone");
+        assert_eq!(desk.app.get_toast_code(), "");
+        assert_eq!(document_error(&desk.app), "unconfirmed");
         desk.controller.shutdown();
     });
 }

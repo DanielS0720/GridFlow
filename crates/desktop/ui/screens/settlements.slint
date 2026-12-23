@@ -64,6 +64,8 @@ export global Settlements {
     // The sum of the amounts applied, formatted; a dash while it cannot be added up.
     in-out property <string> allocated-text: "—";
     in-out property <SettlementErrors> errors;
+    // A corrected movement waits for this form, which holds something not recorded.
+    in-out property <bool> correction-waiting;
     in-out property <[[StandardListViewItem]]> recent-rows;
 
     // A field changed: `mode`, `date`, `account`, `to_account`, `amount`, `received`, `rate`, `memo`.
@@ -343,6 +345,11 @@ export component SettlementScreen inherits VerticalLayout {
             }
         }
 
+        if Settlements.correction-waiting: Text {
+            text: Messages.correction-waiting();
+            font-weight: 700;
+            wrap: word-wrap;
+        }
         if Settlements.errors.form != "": FormMessage {
             code: Settlements.errors.form;
             detail: Settlements.errors.form-detail;

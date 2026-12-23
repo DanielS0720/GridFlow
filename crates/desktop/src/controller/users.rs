@@ -615,9 +615,7 @@ impl Controller {
                 this.with_window(|app| app.set_busy(false));
                 let current = this.lock().users.generation == generation;
                 match result {
-                    Ok(Reset::SignedOut) => this.signed_out(StartupState::Login {
-                        notice: Some(LoginNotice::AccessChanged),
-                    }),
+                    Ok(Reset::SignedOut) => this.session_ended(LoginNotice::AccessChanged),
                     Ok(Reset::Done) if current => this.load_users_screen(Some("changed")),
                     Ok(Reset::Done) => {}
                     Err(UiError::SessionEnded) => this.end_session(),
@@ -733,9 +731,7 @@ impl Controller {
                         clear_reset(app);
                         app.global::<Users>().set_status("password".into());
                     }),
-                    Ok(Reset::SignedOut) => this.signed_out(StartupState::Login {
-                        notice: Some(LoginNotice::PasswordChanged),
-                    }),
+                    Ok(Reset::SignedOut) => this.session_ended(LoginNotice::PasswordChanged),
                     Err(Change::Invalid(errors)) => this.with_window(|app| {
                         let screen = app.global::<Users>();
                         screen.set_reset_confirming(false);

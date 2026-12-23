@@ -560,6 +560,7 @@ impl Controller {
         app.global::<Maintenance>().set_sessions_status("".into());
         app.set_busy(true);
         let generation = self.maintenance_generation();
+        let own = target.current;
         let secrets = self.secrets();
         let used_token = client.token();
         let this = self.clone();
@@ -594,9 +595,10 @@ impl Controller {
                             this.load_all_sessions_tab();
                         }
                     }
-                    Err(Closed::SignedOut) => this.signed_out(StartupState::Login {
+                    Err(Closed::SignedOut) if own => this.signed_out(StartupState::Login {
                         notice: Some(LoginNotice::SessionEnded),
                     }),
+                    Err(Closed::SignedOut) => this.end_session(),
                     Err(Closed::Failed(error)) => this.fail(error),
                 }
             },
@@ -614,7 +616,7 @@ impl Controller {
         let Some((client, mode, shell)) = self.signed_in() else {
             return;
         };
-        let picker = self.lock().picker.clone();
+        let picker = self.session_picker(&client);
         let lang = if app.get_language() == "en" {
             Lang::En
         } else {
@@ -628,16 +630,13 @@ impl Controller {
         app.set_busy(true);
         let secrets = self.secrets();
         let used_token = client.token();
-        let window = self.window.clone();
+        let shown = self.clone();
         let this = self.clone();
         self.bridge.spawn_ui(
             async move {
                 // "Saving" shows once a path is picked, not while the dialog is open.
                 let picked = move || {
-                    let _ = window.upgrade_in_event_loop(|app| {
-                        app.global::<Maintenance>()
-                            .set_backup_status("saving".into());
-                    });
+                    let _ = slint::invoke_from_event_loop(move || shown.show_backup_saving(shell));
                 };
                 let saved = save_backup(&client, picker.as_ref(), lang, today, picked).await;
                 saved.map_err(|error| match backup_error(error) {
@@ -674,6 +673,31 @@ impl Controller {
         );
     }
 
+    /// Says that the backup of session `shell` is being saved, while it is the one on view.
+    pub(super) fn show_backup_saving(&self, shell: u64) {
+        if !self.is_current(shell) {
+            return;
+        }
+        self.with_window(|app| {
+            app.global::<Maintenance>()
+                .set_backup_status("saving".into());
+        });
+    }
+
+    /// Shows how far the move of session `shell` is, while it is the one on view.
+    pub(super) fn show_move_progress(&self, shell: u64, progress: MigrateProgress) {
+        if !self.is_current(shell) {
+            return;
+        }
+        let (code, table, share) = step(progress);
+        self.with_window(|app| {
+            let tab = app.global::<Maintenance>();
+            tab.set_move_step(code.into());
+            tab.set_move_table(table.into());
+            tab.set_move_progress(share);
+        });
+    }
+
     /// Moves the business to the PostgreSQL database typed in the tab
     /// ([`Controller::with_backend`]). The URL field is emptied at once, even when the move does
     /// not start.
@@ -708,15 +732,11 @@ impl Controller {
         tab.set_move_status("moving".into());
         tab.set_move_step("preparing".into());
         tab.set_moved_tables(ModelRc::default());
-        let window = self.window.clone();
+        let shown = self.clone();
         let progress = move |progress: MigrateProgress| {
-            let (code, table, share) = step(progress);
-            let _ = window.upgrade_in_event_loop(move |app| {
-                let tab = app.global::<Maintenance>();
-                tab.set_move_step(code.into());
-                tab.set_move_table(table.into());
-                tab.set_move_progress(share);
-            });
+            let shown = shown.clone();
+            let _ =
+                slint::invoke_from_event_loop(move || shown.show_move_progress(shell, progress));
         };
         let secrets = self.secrets();
         self.with_backend(

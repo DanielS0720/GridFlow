@@ -328,6 +328,13 @@ pub(super) struct OpeningCostData {
     key: FormKey,
 }
 
+impl OpeningCostData {
+    /// Whether nobody knows if the correction was recorded.
+    pub(super) fn in_doubt(&self) -> bool {
+        self.form.is_some() && self.key.unanswered()
+    }
+}
+
 fn form_errors(errors: &FormErrors) -> OpeningCostErrors {
     let get = |field: &str| errors.get(field).unwrap_or_default().into();
     OpeningCostErrors {
@@ -353,6 +360,14 @@ impl Controller {
         screen.on_clear(move || this.with_window(|app| this.new_opening_cost(app)));
         let this = self.clone();
         screen.on_post(move || this.post_opening_cost());
+    }
+
+    /// The session ended by itself: the form stays, and no answer will come for it.
+    pub(super) fn suspend_opening_cost(&self, app: &AppWindow) {
+        let errors = self.lock().opening_cost.key.interrupted();
+        if let Some(errors) = errors {
+            app.global::<OpeningCost>().set_errors(form_errors(&errors));
+        }
     }
 
     /// Empties the form: after a sign-out.
@@ -395,6 +410,7 @@ impl Controller {
         app.global::<Operations>().set_result("".into());
         app.global::<OpeningCost>().set_recorded("".into());
         app.global::<OpeningCost>().set_open(true);
+        self.refresh_doubt_toast(&app);
     }
 
     /// The opening on the operations screen, while its cost can be corrected.
