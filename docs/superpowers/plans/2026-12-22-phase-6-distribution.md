@@ -486,7 +486,7 @@ Rules:
 - [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
 - [x] **Step 5:** Commit `perf: list production orders in one request`.
 
-**As built:** `produced` is only in the list (`GET /operations`) and is left out of every other answer and kind; `Store::list_operations` returns `ListedOperation { operation, produced }`, so `lib.rs` of the three store crates changes too. The query cuts the page first and then joins at most the first output line of each order. The name is the one of the day of the order, the unit the product's current one, as the screen already showed. The app fills `produced` in for the order it has just recorded. A row without it shows its date and status only. A second commit, `fix(client): never use a proxy for loopback`, keeps requests to this computer off the proxy of the system.
+**As built:** `produced` is only in the list (`GET /operations`) and is left out of every other answer and kind; `Store::list_operations` returns `ListedOperation { operation, produced }`, so `lib.rs` of the three store crates changes too. The query cuts the page first and then joins at most the first output line of each order. The name is the one of the day of the order, the unit the product's current one, as the screen already showed. The app fills `produced` in for the order it has just recorded. A row without it shows its date and status only. A second commit, `fix(client): never use a proxy for loopback`, keeps requests to this computer off the proxy that the environment variables name (`HTTP_PROXY` and the like; the app does not read the proxy settings of the system).
 
 ---
 

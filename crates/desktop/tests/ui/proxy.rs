@@ -89,7 +89,8 @@ impl Proxy {
             self.gets.lock().unwrap().push(path.to_owned());
         }
         let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
-        let sent = reqwest::Client::new()
+        let direct = reqwest::Client::builder().no_proxy().build().unwrap();
+        let sent = direct
             .request(parts.method.clone(), format!("{origin}{}", parts.uri))
             .headers(parts.headers.clone())
             .body(body)

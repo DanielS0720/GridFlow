@@ -50,7 +50,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// a login, a logout or a new base URL through one clone is seen by all of them.
 #[derive(Clone)]
 pub struct ApiClient {
-    /// For remote servers: follows the proxy settings of the system.
+    /// For remote servers: follows the proxy environment variables (`HTTPS_PROXY` and the like).
     http: reqwest::Client,
     /// For loopback addresses: never uses a proxy.
     loopback: reqwest::Client,
@@ -85,10 +85,11 @@ impl ApiClient {
     ///
     /// Connecting times out after 5 s and a whole request after 30 s, except the backup (600 s)
     /// and report downloads (120 s). Redirects are never followed, so the token cannot be sent to
-    /// a host `base` did not name. A remote server is reached through the proxy the environment or
-    /// the system sets, if any; this computer never is, so what the app sends to its embedded
-    /// server, passwords included, stays on it. TLS is rustls with the `ring` provider, which this installs for
-    /// the process if none is installed yet.
+    /// a host `base` did not name. A remote server is reached through the proxy that the
+    /// environment variables name, if any; the proxy settings of the system are not read. This
+    /// computer is never reached through one, so what the app sends to its embedded server,
+    /// passwords included, stays on it. TLS is rustls with the `ring` provider, which this
+    /// installs for the process if none is installed yet.
     pub fn new(base: Url) -> Result<ApiClient, ClientError> {
         gridflow_api::fx::install_crypto_provider();
         let builder = || {
