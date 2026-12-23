@@ -7,6 +7,7 @@ mod ui {
     mod dashboard;
     mod data_table;
     mod date_field;
+    mod field_buttons;
     mod i18n;
     mod opening_cost;
     mod operations;

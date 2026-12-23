@@ -4,7 +4,7 @@ import { Messages } from "../messages.slint";
 import { DataTable } from "../widgets/data_table.slint";
 import { DateField } from "../widgets/date_field.slint";
 import { FormMessage } from "../widgets/form_message.slint";
-import { HelpButton } from "../widgets/help_button.slint";
+import { HelpButton, FieldHelp } from "../widgets/help_button.slint";
 
 // A line of the document form. Rust keeps it in step with what the user types and fills the
 // errors (`Messages.field-error` codes, empty for none).
@@ -171,6 +171,7 @@ component HeaderField inherits VerticalLayout {
     in property <string> field;
     in-out property <string> text;
 
+    alignment: start;
     spacing: Theme.spacing-xs;
 
     Text {
@@ -197,6 +198,7 @@ component HeaderChoice inherits VerticalLayout {
     in property <string> error;
     in-out property <int> current-index;
 
+    alignment: start;
     spacing: Theme.spacing-xs;
 
     Text {
@@ -245,6 +247,7 @@ component CreditForm inherits VerticalLayout {
             error: Credits.errors.date;
         }
         VerticalLayout {
+            alignment: start;
             spacing: Theme.spacing-xs;
             Text {
                 text: @tr("Refund account, if it is worth more than what is still owed");
@@ -260,7 +263,7 @@ component CreditForm inherits VerticalLayout {
                 code: Credits.errors.refund-account;
             }
         }
-        HelpButton {
+        FieldHelp {
             topic: root.sale ? "receivables" : "payables";
         }
     }
@@ -418,7 +421,7 @@ export component DocumentScreen inherits VerticalLayout {
                             text <=> Documents.rate;
                             error: Documents.errors.rate;
                         }
-                        HelpButton {
+                        FieldHelp {
                             topic: "fix_rate";
                         }
                     }
@@ -453,7 +456,7 @@ export component DocumentScreen inherits VerticalLayout {
                             Documents.header-edited("due_date");
                         }
                     }
-                    HelpButton {
+                    FieldHelp {
                         topic: root.sale ? "receivables" : "payables";
                     }
                 }

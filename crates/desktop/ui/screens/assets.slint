@@ -4,7 +4,7 @@ import { Messages } from "../messages.slint";
 import { DataTable } from "../widgets/data_table.slint";
 import { DateField } from "../widgets/date_field.slint";
 import { FormMessage } from "../widgets/form_message.slint";
-import { HelpButton } from "../widgets/help_button.slint";
+import { HelpButton, FieldHelp } from "../widgets/help_button.slint";
 
 // A line of an inventory adjustment. Rust keeps it in step with what the user types and fills
 // the errors (`Messages.field-error` codes, empty for none).
@@ -327,6 +327,7 @@ component FormField inherits VerticalLayout {
 
     callback edited();
 
+    alignment: start;
     spacing: Theme.spacing-xs;
 
     Text {
@@ -354,6 +355,7 @@ component FormChoice inherits VerticalLayout {
 
     callback selected();
 
+    alignment: start;
     spacing: Theme.spacing-xs;
 
     Text {
@@ -419,7 +421,7 @@ export component AdjustmentScreen inherits VerticalLayout {
                         Adjustments.edited("date");
                     }
                 }
-                HelpButton {
+                FieldHelp {
                     topic: Adjustments.shrinkage ? "shrinkage" : "inventory_adjustment";
                 }
             }
@@ -631,7 +633,7 @@ component AssetPurchaseForm inherits VerticalLayout {
                     FixedAssets.edited("rate");
                 }
             }
-            HelpButton {
+            FieldHelp {
                 topic: "fix_rate";
             }
         }
@@ -655,7 +657,7 @@ component AssetPurchaseForm inherits VerticalLayout {
                 FixedAssets.edited("category");
             }
         }
-        HelpButton {
+        FieldHelp {
             topic: "fixed_asset";
         }
     }
@@ -694,7 +696,7 @@ component AssetPurchaseForm inherits VerticalLayout {
                 FixedAssets.edited("in_service_date");
             }
         }
-        HelpButton {
+        FieldHelp {
             topic: "depreciation";
         }
     }
@@ -739,7 +741,7 @@ component AssetPurchaseForm inherits VerticalLayout {
                 FixedAssets.edited("due_date");
             }
         }
-        HelpButton {
+        FieldHelp {
             topic: "payables";
         }
     }
@@ -786,7 +788,7 @@ component AssetDisposalForm inherits VerticalLayout {
                 FixedAssets.edited("outcome");
             }
         }
-        HelpButton {
+        FieldHelp {
             topic: "depreciation";
         }
     }
@@ -1405,7 +1407,7 @@ export component OpeningScreen inherits VerticalLayout {
                 OpeningWizard.edited("memo");
             }
         }
-        HelpButton {
+        FieldHelp {
             topic: "opening";
         }
     }
