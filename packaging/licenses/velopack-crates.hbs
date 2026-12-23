@@ -1,0 +1,19 @@
+{{#each licenses}}
+================ {{{name}}}
+
+{{#each used_by}}
+{{#unless (eq crate.repository "https://github.com/velopack/velopack")}}
+{{{crate.name}}} {{{crate.version}}}{{#each crate.authors}}{{#if @first}}, by {{/if}}{{{this}}}{{#unless @last}}, {{/unless}}{{/each}}{{#if crate.repository}} ({{{crate.repository}}}){{/if}}
+{{/unless}}
+{{/each}}
+
+{{#if (eq id "Apache-2.0")}}
+The text of this license is under "Apache License 2.0" in these notices.
+{{else}}
+{{{text}}}
+{{/if}}
+
+{{/each}}
+{{#each crates}}
+<!--crate {{package.name}} {{package.version}} {{{package.manifest_path}}}-->
+{{/each}}

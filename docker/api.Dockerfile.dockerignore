@@ -12,7 +12,7 @@
 !crates
 !packaging/about.hbs
 !packaging/about.toml
-!packaging/licenses
+!packaging/licenses/*.txt
 !scripts/notices.sh
 !scripts/packaging-tools.sh
 !templates

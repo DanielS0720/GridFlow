@@ -87,3 +87,13 @@ vpk() {
   echo "vpk needs .NET 8, 9 or 10" >&2
   return 1
 }
+
+# crate_notices <Cargo.toml>: prints the path of each file with notices that comes with a crate.
+# `cargo about` only knows licences, but the Apache License also asks for the NOTICE file, and some
+# crates keep the notices of what they contain in others.
+crate_notices() {
+  local folder=${1//\\//}
+  find "${folder%/*}" -maxdepth 1 -type f \( -iname 'NOTICE*' -o -iname 'COPYRIGHT*' \
+    -o -iname 'AUTHORS*' -o -iname '*THIRD*PARTY*' -o -name LICENSE-BoringSSL \
+    -o -name LICENSE-other-bits \) | LC_ALL=C sort
+}

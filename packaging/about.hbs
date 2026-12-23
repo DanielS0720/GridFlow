@@ -13,8 +13,8 @@ h3 { margin-top: 2.5rem; }
 <h1>Third-party notices</h1>
 <p>GridFlow is licensed under <a href="https://github.com/DanielS0720/GridFlow/blob/main/LICENSE-MIT">MIT</a> or <a href="https://github.com/DanielS0720/GridFlow/blob/main/LICENSE-APACHE">Apache-2.0</a>, at your option. The desktop app and the server also contain the work of others, under the licences below. This file is the same in every package, so it also names what only one of them, or only one system, uses.</p>
 <ul>
-<li><a href="#components">Slint, Inter, Swagger UI, Velopack, SQLite and Rust</a></li>
-<li><a href="#source">Source code</a> of the parts under the Mozilla Public License 2.0</li>
+<li><a href="#components">Slint, Inter, Swagger UI, Velopack, SQLite, Rust and the data inside the crates</a></li>
+<li><a href="#source">Source code</a> of the parts under the Mozilla Public License or the GNU General Public License</li>
 <li><a href="#crates">Rust crates</a>, by licence</li>
 <li><a href="#notices">Further notices</a> of the crates</li>
 </ul>
@@ -38,9 +38,13 @@ h3 { margin-top: 2.5rem; }
 <p>The source of DOMPurify 3.4.0: <a href="https://github.com/cure53/DOMPurify/tree/3.4.0">https://github.com/cure53/DOMPurify/tree/3.4.0</a>.</p>
 
 <h3>Velopack</h3>
-<p>The updater that comes with the packages that update themselves (<code>Update.exe</code> on Windows), version 1.2.161, <a href="https://github.com/velopack/velopack/tree/1.2.161">https://github.com/velopack/velopack</a>. The Rust crates that it contains are listed in its <a href="https://github.com/velopack/velopack/blob/1.2.161/Cargo.lock">Cargo.lock</a>. MIT License:</p>
+<p>The updater that comes with the packages that update themselves (<code>Update.exe</code> on Windows), version 1.2.161, <a href="https://github.com/velopack/velopack/tree/1.2.161">https://github.com/velopack/velopack</a>. MIT License:</p>
 <pre>
 <!--file packaging/licenses/velopack.txt-->
+</pre>
+<p>The Rust crates inside its programs, on any system:</p>
+<pre>
+<!--file packaging/licenses/velopack-crates.txt-->
 </pre>
 
 <h3>SQLite</h3>
@@ -49,15 +53,26 @@ h3 { margin-top: 2.5rem; }
 <h3>Rust</h3>
 <p>The standard library, © The Rust Project Developers, <a href="https://github.com/rust-lang/rust">https://github.com/rust-lang/rust</a>. MIT or Apache License 2.0, whose text is <a href="#Apache-2.0">below</a>.</p>
 
-<h3>Data inside the crates</h3>
-<ul>
-<li>hypher contains hyphenation patterns, each under the licence that its file states: <a href="https://github.com/typst/hypher/tree/v0.1.8/patterns">https://github.com/typst/hypher/tree/v0.1.8/patterns</a>.</li>
-<li>two-face contains syntax definitions, whose licences are at <a href="https://github.com/CosmicHorrorDev/two-face/blob/v0.4.5/generated/acknowledgements_full.md">https://github.com/CosmicHorrorDev/two-face</a>.</li>
-<li>hayagriva contains citation styles of the Citation Style Language project under CC BY-SA 3.0: <a href="https://github.com/citation-style-language/styles">https://github.com/citation-style-language/styles</a>.</li>
-</ul>
+<h3>Hyphenation patterns</h3>
+<p>The crate hypher 0.1.8 contains the patterns of these files, in another form: <a href="https://github.com/typst/hypher/tree/v0.1.8/patterns">https://github.com/typst/hypher/tree/v0.1.8/patterns</a>. Each has its own licence. Where a file offers several, GridFlow uses the MIT License if it is one of them, and the Mozilla Public License 1.1 for Hungarian. Slovak (<code>hyph-sk.tex</code>) is only offered under the GNU General Public License, version 2 or later, whose text comes after them.</p>
+<pre>
+<!--file packaging/licenses/hypher.txt-->
+</pre>
+<pre>
+<!--file packaging/licenses/gpl-2.0.txt-->
+</pre>
+
+<h3>Syntax definitions</h3>
+<p>The crate two-face 0.4.5, <a href="https://github.com/CosmicHorrorDev/two-face">https://github.com/CosmicHorrorDev/two-face</a>, contains these:</p>
+<pre>
+<!--file packaging/licenses/two-face.txt-->
+</pre>
+
+<h3>Citation styles</h3>
+<p>The crate hayagriva contains styles of the Citation Style Language project under <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>: <a href="https://github.com/citation-style-language/styles">https://github.com/citation-style-language/styles</a>.</p>
 
 <h2 id="source">Source code</h2>
-<p>These crates are under the Mozilla Public License 2.0. GridFlow uses them unchanged. Their source:</p>
+<p>GridFlow uses these parts unchanged. The crates are under the Mozilla Public License 2.0:</p>
 <ul>
 {{#each licenses}}
 {{#if (eq id "MPL-2.0")}}
@@ -66,6 +81,8 @@ h3 { margin-top: 2.5rem; }
 {{/each}}
 {{/if}}
 {{/each}}
+<li>Hungarian hyphenation patterns, Mozilla Public License 1.1: <a href="https://github.com/typst/hypher/blob/v0.1.8/patterns/hyph-hu.tex">https://github.com/typst/hypher/blob/v0.1.8/patterns/hyph-hu.tex</a></li>
+<li>Slovak hyphenation patterns, GNU General Public License 2.0 or later: <a href="https://github.com/typst/hypher/blob/v0.1.8/patterns/hyph-sk.tex">https://github.com/typst/hypher/blob/v0.1.8/patterns/hyph-sk.tex</a></li>
 </ul>
 
 <h2 id="crates">Rust crates</h2>
@@ -90,6 +107,7 @@ h3 { margin-top: 2.5rem; }
 {{/each}}
 
 <h2 id="notices">Further notices</h2>
+<p>These files come with the crates and are shown whole, so some of them also speak of parts that are not in GridFlow. The NOTICE of typst-assets is one: GridFlow is built without that crate's text fonts, so it does not contain Libertinus Serif, New Computer Modern or DejaVu, nor anything under the GNU General Public License 3 that the NOTICE quotes for NewCM10-Regular. Of the fonts named there, GridFlow only contains the Foxit ones.</p>
 {{#each crates}}
 <!--crate {{package.name}} {{package.version}} {{{package.manifest_path}}}-->
 {{/each}}

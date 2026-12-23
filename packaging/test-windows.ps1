@@ -1,5 +1,5 @@
 # Installs a GridFlow .msi, runs it and removes it, in the real folders of the user. Only for a
-# throwaway machine of the CI: it refuses to run anywhere else, and wherever GridFlow already has
+# throwaway machine of GitHub Actions: it refuses to run anywhere else, and wherever GridFlow already has
 # files. Usage: test-windows.ps1 -Msi <file> -Version <version>
 param(
     [Parameter(Mandatory = $true)][string] $Msi,
@@ -13,8 +13,8 @@ $books = Join-Path $local 'GridFlow'
 $install = Join-Path $local 'GridFlowApp'
 
 # --- the refusals: nothing may be written or started above the end of this section -----------------
-if (-not $env:CI) {
-    [Console]::Error.WriteLine('refused: this test installs and removes GridFlow, so it only runs in the CI')
+if (-not $env:CI -or $env:GITHUB_ACTIONS -ne 'true') {
+    [Console]::Error.WriteLine('refused: this test installs and removes GridFlow, so it only runs in GitHub Actions')
     exit 2
 }
 foreach ($folder in $books, $install) {

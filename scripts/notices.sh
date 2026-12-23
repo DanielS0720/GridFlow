@@ -42,7 +42,7 @@ fi
 lock=$(tr -d '\r' <Cargo.lock)
 for crate in 'hypher 0.1.8' 'two-face 0.4.5' 'utoipa-swagger-ui-vendored 0.2.0' 'velopack 1.2.161'; do
   if [[ $lock != *"name = \"${crate% *}\""$'\n'"version = \"${crate#* }\""* ]]; then
-    echo "FAILED: $crate is not in Cargo.lock; bring packaging/about.hbs and packaging/licenses up to date" >&2
+    echo "FAILED: $crate is not in Cargo.lock; see packaging/about.hbs and packaging/licenses/update.sh" >&2
     exit 1
   fi
 done
@@ -51,10 +51,8 @@ escaped() {
   tr -d '\r' <"$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
 }
 
-# `cargo about` only knows licences. The Apache License also asks for the NOTICE file of each crate,
-# and some keep the notices of what they contain in others. The markers are in about.hbs; the paths
-# in them are of this computer and do not stay.
-shopt -s nullglob nocaseglob
+# Puts the files in the places of the markers of about.hbs. The paths in the markers are of this
+# computer and do not stay.
 while IFS= read -r line; do
   case $line in
     '<!--file '*)
@@ -63,15 +61,11 @@ while IFS= read -r line; do
       ;;
     '<!--crate '*)
       read -r name version manifest <<<"${line#'<!--crate '}"
-      manifest=${manifest%'-->'}
-      folder=$(dirname "${manifest//\\//}")
-      for file in "$folder"/{NOTICE,COPYRIGHT,AUTHORS}* "$folder"/*THIRD*PARTY* \
-        "$folder"/LICENSE-{BoringSSL,other-bits}; do
-        [[ -f $file ]] || continue
+      while IFS= read -r file; do
         printf '<h3>%s %s: %s</h3>\n<pre>\n' "$name" "$version" "${file##*/}"
         escaped "$file"
         printf '</pre>\n'
-      done
+      done < <(crate_notices "${manifest%'-->'}")
       ;;
     *) printf '%s\n' "$line" ;;
   esac
@@ -79,7 +73,8 @@ done < <(tr -d '\r' <"$work/raw.html") >"$work/notices.html"
 
 # What the packages must name, whatever happens to the template or the tool.
 for needed in 'id="LicenseRef-Slint-Royalty-free-2.0"' 'The Inter Project Authors' \
-  'SmartBear Software' 'option-ext-' '>typst-assets [0-9.]*: NOTICE<' 'id="Apache-2.0"'; do
+  'SmartBear Software' 'option-ext-' 'hyph-hu.tex' 'syntaxes/02_Extra/' '^zstd-sys ' \
+  '>typst-assets [0-9.]*: NOTICE<' 'id="Apache-2.0"'; do
   grep -q -- "$needed" "$work/notices.html" || {
     echo "FAILED: the notices do not have: $needed" >&2
     exit 1
