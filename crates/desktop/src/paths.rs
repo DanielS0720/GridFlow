@@ -161,7 +161,7 @@ pub(crate) fn create_private_dirs(dir: &Path) -> Result<(), PathsError> {
         .map_err(|source| path_error(dir, source))
 }
 
-pub(crate) fn ensure_writable_dir(dir: &Path) -> Result<(), PathsError> {
+fn ensure_writable_dir(dir: &Path) -> Result<(), PathsError> {
     create_private_dirs(dir)?;
     let probe = dir.join(format!(".gridflow-write-check-{}", std::process::id()));
     OpenOptions::new()

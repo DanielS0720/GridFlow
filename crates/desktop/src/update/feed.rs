@@ -14,12 +14,20 @@ pub(super) const MAX_NOTES: usize = 4_000;
 ///
 /// The signature is checked before anything is parsed. A signed list is refused whole when one of
 /// its assets has no SHA-256 or size, a name that is not a plain file name or a version that
-/// cannot be read. Only the signatures that minisign makes by default (prehashed) are accepted.
+/// cannot be read.
+///
+/// Only prehashed Ed25519 signatures are accepted, which minisign makes with an Ed25519 key
+/// (`minisign -G -E`). The default of minisign 2 is another algorithm, SLH-DSA.
 pub fn verify_feed(
     json: &[u8],
     signature: &str,
     key: &PublicKey,
 ) -> Result<VelopackAssetFeed, UpdateError> {
+    // `ED`, prehashed Ed25519, in base64. With it, `verify` also refuses a key that is not Ed25519.
+    let line = signature.lines().nth(1).unwrap_or_default();
+    if !matches!(line.as_bytes(), [b'R', b'U', b'Q'..=b'T', ..]) {
+        return Err(UpdateError::Signature);
+    }
     let signature = Signature::decode(signature).map_err(|_| UpdateError::Signature)?;
     key.verify(json, &signature, false)
         .map_err(|_| UpdateError::Signature)?;
@@ -75,6 +83,16 @@ pub(super) fn newest(feed: &VelopackAssetFeed, current: &Version) -> Option<Rele
         },
         asset: asset.clone(),
     })
+}
+
+/// The public key in `line`, the second line of a minisign key file. Only Ed25519: `build.rs`
+/// refuses any other key, so this one never should.
+pub(super) fn parse_key(line: &str) -> Result<PublicKey, UpdateError> {
+    // `Ed` in base64.
+    if !matches!(line.as_bytes(), [b'R', b'W', b'Q'..=b'T', ..]) {
+        return Err(UpdateError::Off);
+    }
+    PublicKey::from_base64(line).map_err(|_| UpdateError::Off)
 }
 
 /// A version without build metadata: `0.3.0+1` and `0.3.0` are the same version, but sort apart.

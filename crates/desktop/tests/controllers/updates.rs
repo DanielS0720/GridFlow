@@ -6,10 +6,12 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, channel as progress_channel};
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use blake2::Blake2b512;
+use minisign_verify::PublicKey;
 use rcgen::{CertificateParams, KeyPair, PKCS_ED25519, PublicKeyData, SigningKey};
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::PrivateKeyDer;
@@ -429,7 +431,10 @@ fn package_with_another_hash_is_not_applied() {
     assert_eq!(pc.server.paths().len(), requests);
     let reached_the_updater = pc.updater.apply(&downloaded);
     assert!(
-        matches!(reached_the_updater, Err(UpdateError::Updater(_))),
+        matches!(
+            reached_the_updater,
+            Err(UpdateError::Updater(_) | UpdateError::File(_))
+        ),
         "{reached_the_updater:?}"
     );
 
@@ -653,6 +658,228 @@ fn packaged_install_only_gets_a_notice() {
     assert_eq!(pc.server.paths().len(), requests);
     let offer = offer_of("0.3.0", "0.3.1", InstallKind::Development, None);
     assert_eq!(offer, UpdateOffer::None);
+}
+
+#[test]
+fn only_ed25519_keys_and_signatures_are_accepted() {
+    let published = "U0ydTozIP3s57PgrY/1q9ZDA1h28+6Yg2Omth5KCXI18cSA/YcLZe3ks";
+    let file = format!("untrusted comment: minisign public key\n{published}\n");
+    let error = update_key::public_key(&file).unwrap_err();
+    assert!(error.contains("minisign -G -E"), "{error}");
+    assert!(matches!(feed::parse_key(published), Err(UpdateError::Off)));
+    let good = update_key::public_key(&Signer::new().key_file()).unwrap();
+    feed::parse_key(&good).unwrap();
+
+    let key = "U0wBI0VniavN7yAhIiMkJSYnKCkqKywtLi+ZDOYph5KxKIRqjko6aJVM";
+    let key = PublicKey::from_base64(key).unwrap();
+    let signature = include_str!("../fixtures/slh-dsa.minisig");
+    let decoded = minisign_verify::Signature::decode(signature).unwrap();
+    key.verify(b"test", &decoded, false).unwrap();
+    let result = verify_feed(b"test", signature, &key);
+    assert!(matches!(result, Err(UpdateError::Signature)), "{result:?}");
+}
+
+#[test]
+fn download_checks_what_ends_up_on_disk() {
+    let pc = Pc::new();
+    let asset: VelopackAsset = serde_json::from_value(asset("0.3.1")).unwrap();
+    let path = pc.dir.path().join("package.nupkg");
+    let result = checked_package(&path, &asset, || Ok(std::fs::write(&path, "other")?));
+    assert!(matches!(result, Err(UpdateError::Package)), "{result:?}");
+    assert!(!path.exists());
+    checked_package(&path, &asset, || Ok(std::fs::write(&path, PACKAGE)?)).unwrap();
+    checked_package(&path, &asset, || panic!("it is already there")).unwrap();
+}
+
+#[test]
+fn a_slow_name_lookup_does_not_delay_the_end() {
+    let pc = Pc::new();
+    for cancelled in [false, true] {
+        let source = pc.updater.source.for_download(Arc::new(cancelled.into()));
+        let (release, lookup) = progress_channel::<()>();
+        let start = Instant::now();
+        let result = source.wait(Duration::from_millis(50), async |_| {
+            let slow = tokio::task::spawn_blocking(move || {
+                let _ = lookup.recv_timeout(Duration::from_secs(5));
+            });
+            tokio::task::yield_now().await;
+            let _ = slow.await;
+            Ok(())
+        });
+        assert!(start.elapsed() < Duration::from_secs(4));
+        match result {
+            Err(UpdateError::Cancelled) => assert!(cancelled),
+            Err(UpdateError::Network(text)) => assert!(!cancelled && text == "timeout"),
+            other => panic!("{other:?}"),
+        }
+        drop(release);
+    }
+}
+
+#[test]
+fn error_texts_have_no_paths() {
+    let secret = PathBuf::from("/home/maria/packages");
+    let io = || std::io::Error::other("cannot open /home/maria/packages");
+    let paths = crate::paths::path_error(&secret, io());
+    let errors = [
+        updater_error(velopack::Error::FileNotFound(secret.clone())),
+        updater_error(velopack::Error::SizeInvalid(secret.clone(), 1, 2)),
+        updater_error(velopack::Error::Io(io())),
+        updater_error(velopack::Error::NotInstalled("/home/maria".into())),
+        updater_error(velopack::Error::Other("/home/maria".into())),
+        folder::folder_error(paths),
+        folder::folder_error(crate::paths::PathsError::NotWritable(secret)),
+        UpdateError::from(io()),
+    ];
+    for error in errors {
+        let text = format!("{error} {error:?}");
+        assert!(!text.contains("maria"), "{text}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn packages_folder_must_be_private() {
+    use std::os::unix::fs::{PermissionsExt, chown, symlink};
+    let set_mode = |path: &Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let dir = TempDir::new().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let folder = base.join("cache/gridflow/updates");
+    assert_eq!(private_folder(&folder).unwrap(), folder);
+    for made in [&folder, &base.join("cache")] {
+        assert_eq!(made.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+    }
+    let link = base.join("link");
+    symlink(&folder, &link).unwrap();
+    assert_eq!(private_folder(&link).unwrap(), folder);
+    for (changed, mode, back) in [
+        (&folder, 0o777, 0o700),
+        (&folder, 0o1777, 0o700),
+        (&folder, 0o720, 0o700),
+        (&base.join("cache"), 0o777, 0o700),
+        (&base.join("cache"), 0o770, 0o700),
+    ] {
+        set_mode(changed, mode);
+        for name in [&folder, &link] {
+            let result = private_folder(name);
+            assert!(matches!(result, Err(UpdateError::Folder)), "{mode:o}");
+        }
+        set_mode(changed, back);
+    }
+    set_mode(&base.join("cache"), 0o1777);
+    private_folder(&folder).unwrap();
+    if chown(&folder, Some(12345), None).is_ok() {
+        assert!(matches!(private_folder(&folder), Err(UpdateError::Folder)));
+        chown(&folder, Some(0), None).unwrap();
+        chown(base.join("cache"), Some(12345), None).unwrap();
+        assert!(matches!(private_folder(&folder), Err(UpdateError::Folder)));
+    }
+
+    let (me, root, other) = (1000, 0, 1001);
+    let private = |folders: &[(u32, u32)]| folder::is_private(me, folders);
+    assert!(private(&[(me, 0o755), (root, 0o1777), (root, 0o755)]));
+    assert!(!private(&[(other, 0o700), (root, 0o755)]));
+    assert!(!private(&[(root, 0o700), (root, 0o755)]));
+    assert!(!private(&[(me, 0o700), (other, 0o755)]));
+    assert!(!private(&[(me, 0o700), (root, 0o775)]));
+    assert!(!private(&[]));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_of_another_account_only_gets_a_notice() {
+    use std::os::unix::fs::{PermissionsExt, chown};
+    let pc = Pc::new();
+    let root = pc.dir.path().join("GridFlow.app");
+    std::fs::create_dir(&root).unwrap();
+    let mut install = pc.updater.install.clone().unwrap();
+    install.RootAppDir = root.clone();
+    let kind = || install_kind(false, Some(install.clone())).0;
+    assert_eq!(kind(), InstallKind::SelfUpdating);
+    let set_mode =
+        |mode| std::fs::set_permissions(&root, std::fs::Permissions::from_mode(mode)).unwrap();
+    set_mode(0o555);
+    assert_eq!(kind(), InstallKind::Packaged);
+    set_mode(0o755);
+    if chown(&root, Some(12345), None).is_ok() {
+        assert_eq!(kind(), InstallKind::Packaged);
+    }
+    assert!(folder::can_move(501, 501, 0o755));
+    assert!(!folder::can_move(501, 502, 0o777));
+    assert!(!folder::can_move(501, 0, 0o775));
+}
+
+const INSTALLED_REPORT: &str = "GRIDFLOW_TEST_INSTALLED_REPORT";
+
+#[test]
+fn only_the_velopack_installation_of_this_program_is_found() {
+    if let Some(report) = std::env::var_os(INSTALLED_REPORT) {
+        let found = installed().map(|found| (found.RootAppDir, found.PackagesDir));
+        std::fs::write(report, serde_json::to_vec(&found).unwrap()).unwrap();
+        return;
+    }
+    let ours = channel().unwrap();
+    for (id, channel, expected) in [
+        (PACKAGE_ID, ours, true),
+        ("OtherApp", ours, false),
+        (PACKAGE_ID, "beta", false),
+    ] {
+        let dir = TempDir::new().unwrap();
+        let base = dir.path();
+        let image = base.join("GridFlow.AppImage");
+        std::fs::write(&image, "").unwrap();
+        let (programs, updater, root) = if cfg!(windows) {
+            let updater = base.join("Update.exe");
+            (base.join("current"), updater, base.to_path_buf())
+        } else if cfg!(target_os = "macos") {
+            let programs = base.join("GridFlow.app/Contents/MacOS");
+            let updater = programs.join("UpdateMac");
+            (programs, updater, base.join("GridFlow.app"))
+        } else {
+            let programs = base.join("mount/usr/bin");
+            let updater = programs.join("UpdateNix");
+            (programs, updater, image.clone())
+        };
+        std::fs::create_dir_all(&programs).unwrap();
+        std::fs::write(updater, "").unwrap();
+        let manifest = format!(
+            "<package><metadata><id>{id}</id><version>0.3.0</version>\
+             <channel>{channel}</channel><mainExe>gridflow</mainExe></metadata></package>"
+        );
+        std::fs::write(programs.join("sq.version"), manifest).unwrap();
+        let this = std::env::current_exe().unwrap();
+        let program = programs.join(this.file_name().unwrap());
+        if std::fs::hard_link(&this, &program).is_err() {
+            std::fs::copy(&this, &program).unwrap();
+        }
+        let report = base.join("report.json");
+        let test = "only_the_velopack_installation_of_this_program_is_found";
+        let output = Command::new(&program)
+            .args(["--exact", &format!("update::tests::{test}")])
+            .env(INSTALLED_REPORT, &report)
+            .env("APPIMAGE", &image)
+            .env("XDG_CACHE_HOME", base.join("cache"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let found: Option<(PathBuf, PathBuf)> =
+            serde_json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
+        assert_eq!(found.is_some(), expected, "{id} {channel}");
+        let Some((found_root, packages)) = found else {
+            continue;
+        };
+        assert_eq!(
+            found_root.canonicalize().unwrap(),
+            root.canonicalize().unwrap()
+        );
+        if cfg!(target_os = "linux") {
+            assert_eq!(packages, base.join("cache/gridflow/updates"));
+        } else {
+            assert!(packages.ends_with("packages"), "{packages:?}");
+        }
+    }
 }
 
 #[test]

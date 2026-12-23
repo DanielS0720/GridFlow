@@ -62,11 +62,11 @@ fn main() -> ExitCode {
 
 /// Logs to stderr in debug builds; release builds have no console, so they append to
 /// `gridflow.log` in the data folder (stderr when it cannot be opened). `RUST_LOG` overrides the
-/// `info` level (`warn` for Velopack, which writes every path and argument at `info`). Returns
-/// whether the log goes to the file.
+/// `info` level, and turns on the messages of Velopack, which have paths with the user's name.
+/// Returns whether the log goes to the file.
 fn init_tracing(paths: Option<&AppPaths>) -> bool {
     let filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,velopack=warn"));
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,velopack=off"));
     let builder = tracing_subscriber::fmt().with_env_filter(filter);
     let file = if cfg!(debug_assertions) {
         None

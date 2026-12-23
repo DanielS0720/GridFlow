@@ -17,6 +17,7 @@
 //! never has the bytes, nor the hash, of the signed one.
 
 mod feed;
+mod folder;
 mod source;
 #[cfg(test)]
 #[path = "../../tests/controllers/updates.rs"]
@@ -28,13 +29,12 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 
-use minisign_verify::PublicKey;
 use semver::Version;
 use velopack::locator::{LocationContext, VelopackLocatorConfig, auto_locate_app_manifest};
 use velopack::{UpdateInfo, UpdateManager, VelopackApp, VelopackAsset};
 
-use crate::paths::ensure_writable_dir;
 pub use feed::verify_feed;
+use folder::{can_replace, existing_private_folder, private_folder};
 pub use source::SignedSource;
 
 // `PUBLIC_KEY` and, only in a test build, `EXTRA_ROOT`: written by `build.rs`.
@@ -48,7 +48,8 @@ pub const URL_ENV: &str = "GRIDFLOW_UPDATE_URL";
 /// The file next to the program that the `.deb` and AUR packages install.
 pub const PACKAGED_MARKER: &str = "gridflow.packaged";
 
-/// Why there is no update. The texts never have a network address in them.
+/// Why there is no update. Neither the texts nor what is inside have a network address or a path,
+/// which could name the user: they can be logged and shown.
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
     #[error("this build cannot look for updates")]
@@ -63,6 +64,8 @@ pub enum UpdateError {
     Signature,
     #[error("the signed package list was refused: {0}")]
     Feed(&'static str),
+    #[error("the folder for the packages is not private")]
+    Folder,
     #[error("the package is not the signed one")]
     Package,
     #[error("the download was cancelled")]
@@ -70,9 +73,15 @@ pub enum UpdateError {
     #[error("this copy of GridFlow does not update itself")]
     NotInstalled,
     #[error("a file could not be used: {0}")]
-    File(#[from] std::io::Error),
+    File(std::io::ErrorKind),
     #[error("the updater failed: {0}")]
     Updater(String),
+}
+
+impl From<std::io::Error> for UpdateError {
+    fn from(error: std::io::Error) -> UpdateError {
+        UpdateError::File(error.kind())
+    }
 }
 
 /// How this copy of GridFlow was installed.
@@ -80,8 +89,8 @@ pub enum UpdateError {
 pub enum InstallKind {
     /// By Velopack, in a place where the user can write: it replaces itself.
     SelfUpdating,
-    /// By something else that updates it (`.deb`, AUR), or by Velopack in a place where only an
-    /// administrator can write: it only tells that there is a new version.
+    /// By something else that updates it (`.deb`, AUR), or by Velopack in a place or for an account
+    /// that this user cannot change: it only tells that there is a new version.
     Packaged,
     /// Anything else, such as a build of the source code: updates do not apply.
     Development,
@@ -188,7 +197,7 @@ impl Updater {
     /// system that has no packages.
     pub fn new() -> Result<Updater, UpdateError> {
         let key = PUBLIC_KEY.ok_or(UpdateError::Off)?;
-        let key = PublicKey::from_base64(key).map_err(|_| UpdateError::Off)?;
+        let key = feed::parse_key(key)?;
         let channel = channel().ok_or(UpdateError::Off)?;
         let address = match std::env::var(URL_ENV) {
             Ok(address) => Some(address).filter(|address| !address.is_empty()),
@@ -251,31 +260,22 @@ impl Updater {
         cancel: Arc<AtomicBool>,
     ) -> Result<Downloaded, UpdateError> {
         let asset = release.asset.clone();
-        let install = self.install()?;
-        ensure_writable_dir(&install.PackagesDir)
-            .map_err(|error| UpdateError::Updater(error.to_string()))?;
-        let path = install.PackagesDir.join(&asset.FileName);
-        // Velopack takes a package that is already there without looking at it.
-        if path.exists() {
-            if open_checked(&path, &asset).is_ok() {
-                return Ok(Downloaded { asset });
-            }
-            std::fs::remove_file(&path)?;
-        }
+        let install = self.install_in_private_folder()?;
         let source = self.source.for_download(cancel);
-        // The full package, never deltas: see the module documentation.
-        let update = UpdateInfo {
-            TargetFullRelease: asset.clone(),
-            ..UpdateInfo::default()
-        };
-        UpdateManager::new(source.clone(), None, Some(install.clone()))
-            .and_then(|manager| manager.download_updates(&update, Some(progress)))
-            .map_err(|error| {
-                source
-                    .take_failure()
-                    .unwrap_or_else(|| UpdateError::Updater(error.to_string()))
-            })?;
-        open_checked(&path, &asset)?;
+        checked_package(&install.PackagesDir.join(&asset.FileName), &asset, || {
+            // The full package, never deltas: see the module documentation.
+            let update = UpdateInfo {
+                TargetFullRelease: asset.clone(),
+                ..UpdateInfo::default()
+            };
+            UpdateManager::new(source.clone(), None, Some(install))
+                .and_then(|manager| manager.download_updates(&update, Some(progress)))
+                .map_err(|error| {
+                    source
+                        .take_failure()
+                        .unwrap_or_else(|| updater_error(error))
+                })
+        })?;
         Ok(Downloaded { asset })
     }
 
@@ -285,7 +285,7 @@ impl Updater {
     /// After `Ok`, close the app: the updater waits 60 seconds and then goes on. After an error
     /// nothing was started. A package that changed since the download is deleted.
     pub fn apply(&self, downloaded: &Downloaded) -> Result<(), UpdateError> {
-        let install = self.install()?;
+        let install = self.install_in_private_folder()?;
         let path = install.PackagesDir.join(&downloaded.asset.FileName);
         let package = open_checked(&path, &downloaded.asset).inspect_err(|error| {
             if matches!(error, UpdateError::Package) {
@@ -293,19 +293,22 @@ impl Updater {
             }
         })?;
         let no_args: [&str; 0] = [];
-        UpdateManager::new(self.source.clone(), None, Some(install.clone()))
+        UpdateManager::new(self.source.clone(), None, Some(install))
             .and_then(|manager| {
                 manager.wait_exit_then_apply_updates(&downloaded.asset, false, true, no_args)
             })
-            .map_err(|error| UpdateError::Updater(error.to_string()))?;
+            .map_err(updater_error)?;
         // On Windows nobody can change or replace the file while it is open here, so it stays open
         // until this program ends and the updater takes over.
         std::mem::forget(package);
         Ok(())
     }
 
-    fn install(&self) -> Result<&VelopackLocatorConfig, UpdateError> {
-        self.install.as_ref().ok_or(UpdateError::NotInstalled)
+    /// The installation, with a packages folder that exists and only this user can change.
+    fn install_in_private_folder(&self) -> Result<VelopackLocatorConfig, UpdateError> {
+        let mut install = self.install.clone().ok_or(UpdateError::NotInstalled)?;
+        install.PackagesDir = private_folder(&install.PackagesDir)?;
+        Ok(install)
     }
 }
 
@@ -320,7 +323,14 @@ pub fn run_velopack_app() {
         return;
     }
     let mut app = VelopackApp::build().set_auto_apply_on_startup(false);
-    if let Some(install) = installed() {
+    if let Some(mut install) = installed() {
+        // Velopack reads and tidies the packages folder: only if nobody else can write in it.
+        if install.PackagesDir.exists() {
+            let Ok(folder) = existing_private_folder(&install.PackagesDir) else {
+                return;
+            };
+            install.PackagesDir = folder;
+        }
         app = app.set_locator(install);
     }
     app.run();
@@ -376,25 +386,12 @@ fn install_kind(
 ) -> (InstallKind, Option<VelopackLocatorConfig>) {
     match install {
         _ if packaged => (InstallKind::Packaged, None),
-        // Anywhere else the updater would ask for an administrator's password to install a file
-        // that any program of this user can change.
         Some(install) if can_replace(&install.RootAppDir) => {
             (InstallKind::SelfUpdating, Some(install))
         }
         Some(_) => (InstallKind::Packaged, None),
         None => (InstallKind::Development, None),
     }
-}
-
-/// Whether the updater can replace the program at `root` with the rights of this user: on Windows
-/// it changes what is inside that folder, elsewhere it moves a new file or folder over it.
-fn can_replace(root: &Path) -> bool {
-    let folder = if cfg!(windows) {
-        Some(root)
-    } else {
-        root.parent()
-    };
-    folder.is_some_and(|folder| tempfile::tempfile_in(folder).is_ok())
 }
 
 /// Opens the package at `path` if it is the signed one. On Windows nobody can change, replace or
@@ -410,4 +407,43 @@ fn open_checked(path: &Path, asset: &VelopackAsset) -> Result<File, UpdateError>
     let mut file = options.open(path)?;
     source::check_file(&mut file, asset)?;
     Ok(file)
+}
+
+/// Leaves the signed package at `path`: the one that is there or the one that `fetch` puts there.
+/// Any other file is deleted, before `fetch` (Velopack takes a package that is already there
+/// without looking at it) and after it.
+fn checked_package(
+    path: &Path,
+    asset: &VelopackAsset,
+    fetch: impl FnOnce() -> Result<(), UpdateError>,
+) -> Result<(), UpdateError> {
+    if path.exists() {
+        if open_checked(path, asset).is_ok() {
+            return Ok(());
+        }
+        std::fs::remove_file(path)?;
+    }
+    fetch()?;
+    // `fetch` checked the bytes that it got, not the file that is there now.
+    open_checked(path, asset).map(drop).inspect_err(|_| {
+        let _ = std::fs::remove_file(path);
+    })
+}
+
+/// What failed, in fixed words: the errors of Velopack have paths.
+fn updater_error(error: velopack::Error) -> UpdateError {
+    use velopack::Error;
+    let what = match error {
+        Error::ChecksumInvalid(..) | Error::SizeInvalid(..) => return UpdateError::Package,
+        Error::Io(error) => return error.into(),
+        Error::FileNotFound(_) => "a file is missing",
+        Error::Zip(_) | Error::InvalidPackage(_) => "the package cannot be opened",
+        Error::NotInstalled(_) => "the installation is not complete",
+        #[cfg(windows)]
+        Error::Win32(error) => {
+            return UpdateError::Updater(format!("Windows error {:#010x}", error.code().0));
+        }
+        _ => "unexpected error",
+    };
+    UpdateError::Updater(what.into())
 }

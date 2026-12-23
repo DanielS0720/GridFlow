@@ -26,7 +26,8 @@ fn main() {
 /// Compiles in what the updates trust (spec §12.1), as `update_trust.rs` in `OUT_DIR`.
 ///
 /// The owner's public key is `packaging/update-key.pub`. Without that file the build works and
-/// updates are off; a file that is not a minisign public key stops the build.
+/// updates are off; a file that is not a minisign Ed25519 public key
+/// (`minisign -G -E`) stops the build.
 ///
 /// `GRIDFLOW_UPDATE_KEY_FILE` is for test builds: it names another key file and turns on the
 /// `gridflow_update_test_build` cfg. Only then may `GRIDFLOW_UPDATE_CA_FILE` name a PEM file with
@@ -66,9 +67,8 @@ fn update_trust() {
             .then_some(owner_key),
     };
     let key = key_file.map(|path| {
-        update_key::public_key(&read(&path)).unwrap_or_else(|error| {
-            panic!("{} is not a minisign public key: {error}", path.display())
-        })
+        update_key::public_key(&read(&path))
+            .unwrap_or_else(|error| panic!("{} cannot be the update key: {error}", path.display()))
     });
     let mut code = format!("pub(super) const PUBLIC_KEY: Option<&str> = {key:?};\n");
     if test_key.is_some() {

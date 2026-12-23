@@ -148,7 +148,7 @@ impl SignedSource {
     }
 
     /// Runs `work` on this thread until it ends, `limit` passes or the download is cancelled.
-    fn wait<T>(
+    pub(super) fn wait<T>(
         &self,
         limit: Duration,
         work: impl AsyncFnOnce(Http) -> Result<T, UpdateError>,
@@ -165,7 +165,7 @@ impl SignedSource {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         };
-        runtime.block_on(async {
+        let result = runtime.block_on(async {
             tokio::select! {
                 biased;
                 () = cancelled => Err(UpdateError::Cancelled),
@@ -173,7 +173,10 @@ impl SignedSource {
                     result.unwrap_or_else(|_| Err(UpdateError::Network("timeout".into())))
                 }
             }
-        })
+        });
+        // The system looks names up on a thread that cannot be stopped: do not wait for it.
+        runtime.shutdown_background();
+        result
     }
 
     fn client(
@@ -228,7 +231,7 @@ impl UpdateSource for SignedSource {
 }
 
 /// The two clients of one operation, with the proxy rule of `gridflow_client::ApiClient`.
-struct Http {
+pub(super) struct Http {
     /// Follows the proxy environment variables; the proxy settings of the system are not read.
     remote: Client,
     /// Never uses a proxy.
