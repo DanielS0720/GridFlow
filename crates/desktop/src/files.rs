@@ -96,10 +96,30 @@ impl FilePicker for FakePicker {
     }
 }
 
-/// Shows `folder` in the file manager of the system. It does not wait for it, so an error only
-/// says that the file manager could not start.
-pub fn open_folder(folder: &Path) -> std::io::Result<()> {
-    let mut command = folder_command(folder);
+/// The licences of what GridFlow is made with (`scripts/notices.sh`), under the same name in every
+/// package.
+pub const NOTICES_FILE: &str = "THIRD_PARTY_NOTICES.html";
+
+/// The licences that came with the program at `program`. `None` when there are none, as in a
+/// development build.
+pub fn notices_beside(program: &Path) -> Option<PathBuf> {
+    let folder = program.parent()?;
+    [
+        // Windows and the AppImage: beside the program.
+        folder.join(NOTICES_FILE),
+        // The bundle of macOS.
+        folder.join("../Resources").join(NOTICES_FILE),
+        // The Linux packages: `/usr/bin/gridflow`.
+        folder.join("../share/doc/gridflow").join(NOTICES_FILE),
+    ]
+    .into_iter()
+    .find(|file| file.is_file())
+}
+
+/// Opens `path` with the program that the system has for it: a folder in the file manager, a page
+/// in the browser. It does not wait for it, so an error only says that it could not start.
+pub fn open_path(path: &Path) -> std::io::Result<()> {
+    let mut command = open_command(path);
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -113,8 +133,8 @@ pub fn open_folder(folder: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The system's own opener with the folder as its only argument, without a shell in between.
-fn folder_command(folder: &Path) -> Command {
+/// The system's own opener with the path as its only argument, without a shell in between.
+fn open_command(path: &Path) -> Command {
     let opener = if cfg!(windows) {
         std::env::var_os("SystemRoot").map_or_else(
             || PathBuf::from("explorer.exe"),
@@ -131,12 +151,12 @@ fn folder_command(folder: &Path) -> Command {
         use std::os::windows::process::CommandExt;
         // Always in quotes (a path never holds one): Explorer splits its line at the commas too.
         let mut quoted = std::ffi::OsString::from("\"");
-        quoted.push(folder);
+        quoted.push(path);
         quoted.push("\"");
         command.raw_arg(quoted);
     }
     #[cfg(not(windows))]
-    command.arg(folder);
+    command.arg(path);
     command
 }
 
@@ -196,6 +216,21 @@ mod tests {
         let path = dir.path().join("missing").join("reporte.pdf");
         assert!(write_file(&path, b"%PDF").is_err());
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn the_licences_are_found_where_each_package_puts_them() {
+        for place in ["bin", "Resources", "share/doc/gridflow"] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let program = dir.path().join("bin").join("gridflow");
+            std::fs::create_dir(dir.path().join("bin")).unwrap();
+            assert_eq!(notices_beside(&program), None);
+            let folder = dir.path().join(place);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(NOTICES_FILE), place).unwrap();
+            let found = notices_beside(&program).expect(place);
+            assert_eq!(std::fs::read_to_string(found).unwrap(), place);
+        }
     }
 
     #[test]

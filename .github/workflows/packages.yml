@@ -1,0 +1,75 @@
+# Builds the packages and tests them where they will be installed. It publishes nothing and has no
+# secrets. Temporary: the release workflow takes these jobs over (Phase 6, Task 19).
+#
+# Each job is a release build, so it runs only when what is particular to a package changes: how it
+# is made, what it contains besides the code, and the parts of the app that a package runs
+# differently (its start, its folders, its log, its updates). The rest of the code is tested by
+# ci.yml and desktop-os.yml. Cargo.lock is not in the list, because many ordinary changes touch it:
+# the lint job checks its licences, and the versions that matter here are fixed in Cargo.toml.
+name: Packages
+
+on:
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - "packaging/**"
+      - "scripts/notices.sh"
+      - "scripts/packaging-tools.sh"
+      - "assets/**"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
+      - ".cargo/config.toml"
+      - "crates/desktop/Cargo.toml"
+      - "crates/desktop/build.rs"
+      - "crates/desktop/build/**"
+      - "crates/desktop/src/main.rs"
+      - "crates/desktop/src/log_file.rs"
+      - "crates/desktop/src/paths.rs"
+      - "crates/desktop/src/self_check.rs"
+      - "crates/desktop/src/update/**"
+      - ".github/workflows/packages.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  SQLX_OFFLINE: "true"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    # The limit of the release builds (spec section 18, item 57).
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # No cache: the repository's 10 GB are full, and a release build would push out the ones that
+      # every pull request needs.
+      - name: Make a throwaway update key
+        run: bash packaging/throwaway-key.sh "$RUNNER_TEMP/update-key.pub"
+      - name: Build
+        id: build
+        env:
+          GRIDFLOW_UPDATE_KEY_FILE: ${{ runner.temp }}/update-key.pub
+        run: |
+          version=$(cargo pkgid --package gridflow-desktop)
+          version=${version##*[@#]}
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          time bash packaging/build-windows.sh "$version" "$RUNNER_TEMP/packages"
+      - name: Install, run and remove
+        shell: pwsh
+        timeout-minutes: 6
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          ./packaging/test-windows.ps1 -Version $env:VERSION `
+            -Msi "$env:RUNNER_TEMP/packages/GridFlow-$env:VERSION-win-x64.msi"

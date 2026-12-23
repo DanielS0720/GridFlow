@@ -9,10 +9,15 @@ export component AboutView inherits VerticalBox {
     in property <string> preferences-folder;
     // Without a log file (a debug build) the button names only the data folder.
     in property <bool> has-log-file;
+    // The licences of what GridFlow is made with; empty in a build that was not packaged, which
+    // has no such file.
+    in property <string> notices-file;
 
     callback open-log-folder() -> bool;
+    callback open-notices() -> bool;
 
     property <bool> open-failed;
+    property <bool> notices-failed;
 
     Text {
         text: "GridFlow";
@@ -77,6 +82,22 @@ export component AboutView inherits VerticalBox {
         font-size: Theme.font-size-small;
         wrap: word-wrap;
     }
+    if root.notices-file != "": HorizontalLayout {
+        alignment: start;
+        Button {
+            text: @tr("Third-party licences");
+            accessible-label: self.text;
+            clicked => {
+                root.notices-failed = !root.open-notices();
+            }
+        }
+    }
+    if root.notices-failed: Text {
+        text: @tr("The licences could not be opened. Open this file by hand: {}", root.notices-file);
+        color: Theme.cost-or-loss;
+        font-size: Theme.font-size-small;
+        wrap: word-wrap;
+    }
     AboutSlint { }
 }
 
@@ -85,8 +106,10 @@ export component AboutWindow inherits LightWindow {
     in property <string> data-folder;
     in property <string> preferences-folder;
     in property <bool> has-log-file;
+    in property <string> notices-file;
 
     callback open-log-folder() -> bool;
+    callback open-notices() -> bool;
 
     title: @tr("About GridFlow");
     default-font-family: Theme.font-family;
@@ -97,8 +120,12 @@ export component AboutWindow inherits LightWindow {
         data-folder: root.data-folder;
         preferences-folder: root.preferences-folder;
         has-log-file: root.has-log-file;
+        notices-file: root.notices-file;
         open-log-folder => {
             root.open-log-folder()
+        }
+        open-notices => {
+            root.open-notices()
         }
     }
 }

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GridFlow: third-party notices</title>
+<style>
+body { font-family: Inter, "Segoe UI", sans-serif; line-height: 1.5; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; color: #1b1b1b; background: #fff; }
+pre { white-space: pre-wrap; background: #f4f4f4; padding: 1rem; font-size: 0.8rem; }
+h3 { margin-top: 2.5rem; }
+</style>
+</head>
+<body>
+<h1>Third-party notices</h1>
+<p>GridFlow is licensed under <a href="https://github.com/DanielS0720/GridFlow/blob/main/LICENSE-MIT">MIT</a> or <a href="https://github.com/DanielS0720/GridFlow/blob/main/LICENSE-APACHE">Apache-2.0</a>, at your option. The desktop app and the server also contain the work of others, under the licences below. This file is the same in every package, so it also names what only one of them, or only one system, uses.</p>
+<ul>
+<li><a href="#components">Slint, Inter, Swagger UI, Velopack, SQLite and Rust</a></li>
+<li><a href="#source">Source code</a> of the parts under the Mozilla Public License 2.0</li>
+<li><a href="#crates">Rust crates</a>, by licence</li>
+<li><a href="#notices">Further notices</a> of the crates</li>
+</ul>
+
+<h2 id="components">Components</h2>
+
+<h3>Slint</h3>
+<p>The toolkit that draws the desktop app. © SixtyFPS GmbH, <a href="https://slint.dev">https://slint.dev</a>. GridFlow uses it under the Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0, whose text is <a href="#LicenseRef-Slint-Royalty-free-2.0">below</a>. The app's About window shows the credit "Made with Slint".</p>
+
+<h3>Inter</h3>
+<p>The font of the app and the reports, version 4.1. © The Inter Project Authors, <a href="https://github.com/rsms/inter">https://github.com/rsms/inter</a>. SIL Open Font License 1.1:</p>
+<pre>
+<!--file assets/fonts/OFL.txt-->
+</pre>
+
+<h3>Swagger UI</h3>
+<p>The page at <code>/docs</code> of the server, version 5.32.6. Copyright 2020-2021 SmartBear Software Inc., <a href="https://github.com/swagger-api/swagger-ui">https://github.com/swagger-api/swagger-ui</a>. Apache License 2.0, whose text is <a href="#Apache-2.0">below</a>. It contains the work of others:</p>
+<pre>
+<!--file packaging/licenses/swagger-ui.txt-->
+</pre>
+<p>The source of DOMPurify 3.4.0: <a href="https://github.com/cure53/DOMPurify/tree/3.4.0">https://github.com/cure53/DOMPurify/tree/3.4.0</a>.</p>
+
+<h3>Velopack</h3>
+<p>The updater that comes with the packages that update themselves (<code>Update.exe</code> on Windows), version 1.2.161, <a href="https://github.com/velopack/velopack/tree/1.2.161">https://github.com/velopack/velopack</a>. The Rust crates that it contains are listed in its <a href="https://github.com/velopack/velopack/blob/1.2.161/Cargo.lock">Cargo.lock</a>. MIT License:</p>
+<pre>
+<!--file packaging/licenses/velopack.txt-->
+</pre>
+
+<h3>SQLite</h3>
+<p>The database of the local mode, <a href="https://sqlite.org/copyright.html">https://sqlite.org</a>. Its authors gave it to the public domain.</p>
+
+<h3>Rust</h3>
+<p>The standard library, © The Rust Project Developers, <a href="https://github.com/rust-lang/rust">https://github.com/rust-lang/rust</a>. MIT or Apache License 2.0, whose text is <a href="#Apache-2.0">below</a>.</p>
+
+<h3>Data inside the crates</h3>
+<ul>
+<li>hypher contains hyphenation patterns, each under the licence that its file states: <a href="https://github.com/typst/hypher/tree/v0.1.8/patterns">https://github.com/typst/hypher/tree/v0.1.8/patterns</a>.</li>
+<li>two-face contains syntax definitions, whose licences are at <a href="https://github.com/CosmicHorrorDev/two-face/blob/v0.4.5/generated/acknowledgements_full.md">https://github.com/CosmicHorrorDev/two-face</a>.</li>
+<li>hayagriva contains citation styles of the Citation Style Language project under CC BY-SA 3.0: <a href="https://github.com/citation-style-language/styles">https://github.com/citation-style-language/styles</a>.</li>
+</ul>
+
+<h2 id="source">Source code</h2>
+<p>These crates are under the Mozilla Public License 2.0. GridFlow uses them unchanged. Their source:</p>
+<ul>
+{{#each licenses}}
+{{#if (eq id "MPL-2.0")}}
+{{#each used_by}}
+<li>{{crate.name}} {{crate.version}}: <a href="https://static.crates.io/crates/{{crate.name}}/{{crate.name}}-{{crate.version}}.crate">https://static.crates.io/crates/{{crate.name}}/{{crate.name}}-{{crate.version}}.crate</a>{{#if crate.repository}}, from <a href="{{crate.repository}}">{{crate.repository}}</a>{{/if}}</li>
+{{/each}}
+{{/if}}
+{{/each}}
+</ul>
+
+<h2 id="crates">Rust crates</h2>
+<p>When a crate comes without the text of its licence, the general text is shown, and the copyright belongs to the authors named beside the crate, or else to the authors of its repository.</p>
+<ul>
+{{#each overview}}
+<li><a href="#{{id}}">{{name}}</a></li>
+{{/each}}
+</ul>
+{{#each licenses}}
+<h3{{#if first_of_kind}} id="{{id}}"{{/if}}>{{name}}</h3>
+<ul>
+{{#each used_by}}
+{{#unless (eq crate.repository "https://github.com/DanielS0720/GridFlow")}}
+<li><a href="{{#if crate.repository}}{{crate.repository}}{{else}}https://crates.io/crates/{{crate.name}}{{/if}}">{{crate.name}} {{crate.version}}</a>{{#each crate.authors}}{{#if @first}} — {{/if}}{{this}}{{#unless @last}}, {{/unless}}{{/each}}</li>
+{{/unless}}
+{{/each}}
+</ul>
+<pre>
+{{text}}
+</pre>
+{{/each}}
+
+<h2 id="notices">Further notices</h2>
+{{#each crates}}
+<!--crate {{package.name}} {{package.version}} {{{package.manifest_path}}}-->
+{{/each}}
+</body>
+</html>

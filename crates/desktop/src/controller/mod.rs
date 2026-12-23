@@ -42,7 +42,7 @@ use uuid::Uuid;
 
 use crate::bridge::Bridge;
 use crate::embedded::BanxicoConfig;
-use crate::files::{FilePicker, RfdPicker, open_folder};
+use crate::files::{FilePicker, RfdPicker, notices_beside, open_path};
 use crate::paths::{AppPaths, InstanceLock};
 use crate::prefs::{Mode, Prefs};
 use crate::secrets::{BANXICO_TOKEN_KEY, SecretStore, open_secret_store};
@@ -472,15 +472,15 @@ struct Inner {
     lock_released: bool,
     /// The dialogs that ask where to save a file and which one to open.
     picker: Arc<dyn FilePicker>,
-    /// Shows a folder in the file manager.
-    folder_opener: FolderOpener,
+    /// Opens the data folder and the third-party licences.
+    path_opener: PathOpener,
     /// Where the embedded API asks Banxico for suggested rates; `None` is Banxico's own URL.
     /// Only tests point it elsewhere ([`Controller::install_with_banxico_url`]).
     banxico_url: Option<String>,
 }
 
-/// Shows a folder in the file manager: [`open_folder`], except in tests.
-pub type FolderOpener = Arc<dyn Fn(&Path) -> std::io::Result<()> + Send + Sync>;
+/// Opens a folder or a file with the system's own program: [`open_path`], except in tests.
+pub type PathOpener = Arc<dyn Fn(&Path) -> std::io::Result<()> + Send + Sync>;
 
 /// The startup flow on screen: mode picker, version check, first-run setup, login and logout.
 ///
@@ -556,6 +556,12 @@ impl Controller {
         app.set_default_database(paths.default_database().display().to_string().into());
         app.set_data_folder(paths.data_dir.display().to_string().into());
         app.set_preferences_folder(paths.config_dir.display().to_string().into());
+        let notices = std::env::current_exe()
+            .ok()
+            .and_then(|program| notices_beside(&program));
+        if let Some(notices) = notices {
+            app.set_notices_file(notices.display().to_string().into());
+        }
         app.set_setup_locale_index(i32::from(prefs.language.as_deref() == Some("en")));
         if let Some(username) = &prefs.last_username {
             app.set_login_username(username.as_str().into());
@@ -598,7 +604,7 @@ impl Controller {
                 data_lock: None,
                 lock_released: false,
                 picker: Arc::new(RfdPicker),
-                folder_opener: Arc::new(open_folder),
+                path_opener: Arc::new(open_path),
                 banxico_url,
             })),
         };
@@ -665,6 +671,8 @@ impl Controller {
         let this = self.clone();
         app.on_open_log_folder(move || this.open_log_folder());
         let this = self.clone();
+        app.on_open_notices(move || this.open_notices());
+        let this = self.clone();
         app.on_recheck_forms(move || this.with_window(|app| this.recheck_forms(app)));
         let this = self.clone();
         app.on_quit(move || {
@@ -674,17 +682,30 @@ impl Controller {
         });
     }
 
-    /// Shows folders with `opener` instead of the system's file manager, for tests.
-    pub fn set_folder_opener(&self, opener: FolderOpener) {
-        self.lock().folder_opener = opener;
+    /// Opens folders and files with `opener` instead of the system's own program, for tests.
+    pub fn set_path_opener(&self, opener: PathOpener) {
+        self.lock().path_opener = opener;
     }
 
     /// Shows the data folder, where the log is. False when it could not be opened.
     fn open_log_folder(&self) -> bool {
-        let opener = self.lock().folder_opener.clone();
+        let opener = self.lock().path_opener.clone();
         let opened = opener(&self.paths.data_dir);
         if let Err(error) = &opened {
             tracing::warn!(%error, "the data folder could not be shown");
+        }
+        opened.is_ok()
+    }
+
+    /// Shows the third-party licences. False when they could not be opened.
+    fn open_notices(&self) -> bool {
+        let Some(app) = self.window.upgrade() else {
+            return false;
+        };
+        let opener = self.lock().path_opener.clone();
+        let opened = opener(Path::new(app.get_notices_file().as_str()));
+        if let Err(error) = &opened {
+            tracing::warn!(%error, "the third-party licences could not be shown");
         }
         opened.is_ok()
     }

@@ -2856,6 +2856,12 @@ msgstr "Abrir la carpeta de datos"
 msgid "The folder could not be opened. Its path is above: open it by hand."
 msgstr "No se pudo abrir la carpeta. Su ruta está arriba: ábrela a mano."
 
+msgid "Third-party licences"
+msgstr "Licencias de terceros"
+
+msgid "The licences could not be opened. Open this file by hand: {}"
+msgstr "No se pudieron abrir las licencias. Abre este archivo a mano: {}"
+
 msgid "The update server cannot be reached. Check your internet connection and try again."
 msgstr "No se puede conectar con el servidor de actualizaciones. Revisa tu conexión a internet e inténtalo de nuevo."
 

@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# The tools that make the packages, for the scripts that source this file. Each one has an exact
+# version and is checked against its SHA-256 before it runs. They are kept in target/, and nothing
+# is installed on the system.
+
+readonly CARGO_ABOUT_VERSION=0.9.3
+# The same version as the `velopack` crate in Cargo.toml: change both together, and read again what
+# is noted in crates/desktop/src/update/mod.rs and packaging/build-windows.sh.
+readonly VPK_VERSION=1.2.161
+readonly VPK_SHA256=ac9be73846d9a7a76483f8684abd1503cd50703b992727429dcdc045589c5e08
+
+packaging_tools=${CARGO_TARGET_DIR:-$PWD/target}/packaging-tools
+
+# fetch_tool <url> <sha256> <file>
+fetch_tool() {
+  local url=$1 wanted=$2 file=$3 got
+  curl -sSfL --proto '=https' --retry 3 --max-time 300 -o "$file" "$url" || return
+  if command -v sha256sum >/dev/null; then
+    got=$(sha256sum <"$file")
+  else
+    got=$(shasum -a 256 <"$file")
+  fi
+  if [[ ${got%% *} != "$wanted" ]]; then
+    echo "$url is not the file it should be: its SHA-256 is ${got%% *}" >&2
+    return 1
+  fi
+}
+
+# Prints the path of `cargo-about`.
+cargo_about() {
+  local folder=$packaging_tools/cargo-about-$CARGO_ABOUT_VERSION target sha256 partial
+  if [[ ! -d $folder ]]; then
+    case $(uname -s)-$(uname -m) in
+      Linux-x86_64)
+        target=x86_64-unknown-linux-musl
+        sha256=3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4 ;;
+      Linux-aarch64)
+        target=aarch64-unknown-linux-musl
+        sha256=eb4d9ff6ebd2518152a8308729431a04b3836e71d2bd5ead7aea69f91a71162e ;;
+      Darwin-arm64)
+        target=aarch64-apple-darwin
+        sha256=45520df8680978a6e7c4023ace0e3f311c73efc208cd68e5a7f4ed4822fa0349 ;;
+      MINGW*-x86_64 | MSYS*-x86_64)
+        target=x86_64-pc-windows-msvc
+        sha256=9e2942533ef1c592c4a70bdb384cae1550a3f5fc9ae40379b6662e3d2f16fe02 ;;
+      # An Intel Mac: there is no program to download.
+      *) target='' ;;
+    esac
+    # Under its own name only once it is complete, so a run that was cut short leaves nothing.
+    partial=$folder.partial
+    rm -rf "$partial"
+    mkdir -p "$partial/bin"
+    if [[ -n $target ]]; then
+      fetch_tool "https://github.com/EmbarkStudios/cargo-about/releases/download/$CARGO_ABOUT_VERSION/cargo-about-$CARGO_ABOUT_VERSION-$target.tar.gz" \
+        "$sha256" "$partial/archive.tar.gz" || return
+      tar -xzf - -C "$partial/bin" --strip-components 1 <"$partial/archive.tar.gz" || return
+      rm "$partial/archive.tar.gz"
+    else
+      cargo install --locked --root "$partial" "cargo-about@$CARGO_ABOUT_VERSION" >&2 || return
+    fi
+    mv "$partial" "$folder"
+  fi
+  echo "$folder/bin/cargo-about"
+}
+
+# vpk <arguments>: Velopack's packaging tool. It needs .NET 8, 9 or 10, which the GitHub runners
+# have; the runtime is enough.
+vpk() {
+  local folder=$packaging_tools/vpk-$VPK_VERSION partial runtimes major
+  if [[ ! -d $folder ]]; then
+    partial=$folder.partial
+    rm -rf "$partial"
+    mkdir -p "$partial"
+    fetch_tool "https://api.nuget.org/v3-flatcontainer/vpk/$VPK_VERSION/vpk.$VPK_VERSION.nupkg" \
+      "$VPK_SHA256" "$partial/vpk.zip" || return
+    unzip -q "$partial/vpk.zip" -d "$partial" || return
+    rm "$partial/vpk.zip"
+    mv "$partial" "$folder"
+  fi
+  runtimes=$(dotnet --list-runtimes) || return
+  for major in 10 9 8; do
+    if [[ $runtimes == *"Microsoft.NETCore.App $major."* ]]; then
+      dotnet "$folder/tools/net$major.0/any/vpk.dll" "$@"
+      return
+    fi
+  done
+  echo "vpk needs .NET 8, 9 or 10" >&2
+  return 1
+}

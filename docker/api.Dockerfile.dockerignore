@@ -1,6 +1,7 @@
 # Build context of docker/api.Dockerfile (the repo root): only what `cargo build -p gridflow-api`
-# reads, so target/, databases and the rest stay out. BuildKit reads this file because it sits next
-# to that Dockerfile. Cargo needs the manifest and a target of every crate of the workspace.
+# and scripts/notices.sh read, so target/, databases and the rest stay out. BuildKit reads this
+# file because it sits next to that Dockerfile. Cargo needs the manifest and a target of every
+# crate of the workspace.
 *
 !.cargo/config.toml
 !Cargo.toml
@@ -9,6 +10,11 @@
 !LICENSE-APACHE
 !assets
 !crates
+!packaging/about.hbs
+!packaging/about.toml
+!packaging/licenses
+!scripts/notices.sh
+!scripts/packaging-tools.sh
 !templates
 **/.env
 **/*.db

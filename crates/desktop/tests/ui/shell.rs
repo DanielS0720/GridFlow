@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use gridflow_api::routes::users::CreateUserRequest;
@@ -31,6 +32,8 @@ const BOOKKEEPER: (&str, &str) = ("maria", "another good password");
 const VIEWER: (&str, &str) = ("luis", "a third good password");
 
 const OPEN_FAILED: &str = "The folder could not be opened. Its path is above: open it by hand.";
+const NOTICES_FAILED: &str =
+    "The licences could not be opened. Open this file by hand: notices.html";
 
 const WRITE_SCREENS: [&str; 8] = [
     "Sales",
@@ -265,7 +268,7 @@ fn about_opens_the_log_folder() {
         let (app, controller) = open(&books, Arc::new(MemoryStore::new()));
         let opened = Arc::new(Mutex::new(Vec::new()));
         let seen = opened.clone();
-        controller.set_folder_opener(Arc::new(move |folder| {
+        controller.set_path_opener(Arc::new(move |folder| {
             let mut seen = seen.lock().unwrap();
             seen.push(folder.to_path_buf());
             if seen.len() == 1 {
@@ -287,6 +290,38 @@ fn about_opens_the_log_folder() {
             *opened.lock().unwrap(),
             [books.paths.data_dir.clone(), books.paths.data_dir.clone()]
         );
+
+        controller.shutdown();
+    });
+}
+
+#[test]
+fn about_opens_the_third_party_licences_of_a_package() {
+    on_ui_thread(|| {
+        let books = books();
+        let (app, controller) = open(&books, Arc::new(MemoryStore::new()));
+        let opened = Arc::new(Mutex::new(Vec::new()));
+        let seen = opened.clone();
+        controller.set_path_opener(Arc::new(move |file| {
+            let mut seen = seen.lock().unwrap();
+            seen.push(file.to_path_buf());
+            if seen.len() == 1 {
+                Ok(())
+            } else {
+                Err(std::io::ErrorKind::NotFound.into())
+            }
+        }));
+        sign_in(&app, VIEWER);
+
+        press(&app, "About");
+        assert!(!has(&app, AccessibleRole::Button, "Third-party licences"));
+        app.set_notices_file("notices.html".into());
+        press(&app, "Third-party licences");
+        assert!(!visible_text(&app, NOTICES_FAILED));
+        press(&app, "Third-party licences");
+        assert!(visible_text(&app, NOTICES_FAILED));
+        let notices = PathBuf::from("notices.html");
+        assert_eq!(*opened.lock().unwrap(), [notices.clone(), notices]);
 
         controller.shutdown();
     });

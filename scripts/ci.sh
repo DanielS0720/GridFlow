@@ -14,6 +14,8 @@ esac
 if [[ $stage != test ]]; then
   cargo fmt --all --check
   cargo clippy --workspace --all-targets --all-features -- -D warnings
+  # Fails on a licence that the packages may not contain. The packages make their own copy.
+  bash scripts/notices.sh "${CARGO_TARGET_DIR:-target}/notices/THIRD_PARTY_NOTICES.html"
 fi
 if [[ $stage != lint ]]; then
   # The examples are not built here: each links the whole app. Clippy (--all-targets) still checks

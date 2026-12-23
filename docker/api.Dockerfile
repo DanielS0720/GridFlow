@@ -22,6 +22,10 @@ RUN --mount=type=cache,id=gridflow-api-registry,target=/usr/local/cargo/registry
     --mount=type=cache,id=gridflow-api-target-$TARGETARCH,target=/src/target \
     cargo build --release --locked --package gridflow-api --jobs "$BUILD_JOBS" \
     && install -D target/release/gridflow-api /out/usr/local/bin/gridflow-api
+# The same notices as in the packages of the app, so they also name what only the app has.
+RUN --mount=type=cache,id=gridflow-api-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=gridflow-api-target-$TARGETARCH,target=/src/target \
+    bash scripts/notices.sh /out/licenses/THIRD_PARTY_NOTICES.html
 RUN install -D -m 644 -t /out/licenses LICENSE-MIT LICENSE-APACHE \
     && install -D -m 644 assets/fonts/OFL.txt /out/licenses/Inter-OFL.txt
 

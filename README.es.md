@@ -182,6 +182,8 @@ Licenciado bajo [MIT](LICENSE-MIT) o [Apache-2.0](LICENSE-APACHE), a tu elecció
 
 ## Licencias de terceros
 
+Cada paquete, y la imagen del servidor en `/licenses`, trae la lista completa con el texto de cada licencia: `THIRD_PARTY_NOTICES.html`, que se abre en **Acerca de → Licencias de terceros**. La genera `scripts/notices.sh`. Las partes con condiciones propias:
+
 - **Inter** (fuente de los reportes y del diagrama Sankey), versión 4.1, © The Inter Project Authors, <https://github.com/rsms/inter>. Con licencia [SIL Open Font License 1.1](assets/fonts/OFL.txt). Los archivos incluidos, su origen y sus sumas de verificación están en [assets/fonts/README.md](assets/fonts/README.md).
 - **Swagger UI** (la documentación interactiva de la API en `/docs`, incluida dentro del programa para que funcione sin internet), versión 5.32.6, © 2020-2021 SmartBear Software Inc., <https://github.com/swagger-api/swagger-ui>. Con licencia [Apache License 2.0](LICENSE-APACHE). La empaquetan los crates `utoipa-swagger-ui` (MIT OR Apache-2.0).
 - **Slint** (la biblioteca que dibuja la app de escritorio), versión 1.19.1, © SixtyFPS GmbH, <https://slint.dev>. Slint se ofrece bajo GPL-3.0, la Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0 o una licencia comercial; GridFlow la usa bajo la **licencia libre de regalías**, cuya condición es el reconocimiento: la ventana **Acerca de** de la app muestra el widget `AboutSlint` ("Made with Slint") de Slint. Esa licencia no cubre sistemas embebidos. El código propio de GridFlow sigue siendo MIT OR Apache-2.0.

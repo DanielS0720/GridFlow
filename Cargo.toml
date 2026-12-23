@@ -63,6 +63,12 @@ uuid = { version = "1.29", features = ["v7", "serde"] }
 # Cargo.lock: from there on it brings a second cryptography library (aws-lc-rs).
 velopack = { version = "=1.2.161", features = ["public-utils"] }
 
+# What people download: smaller, for a slower build. Without symbols the backtrace of a crash has no
+# names; build with `--config profile.release.strip=false` to get them.
+[profile.release]
+lto = "thin"
+strip = "symbols"
+
 # The PDF engine is slow when built without optimisation; these keep the debug build and the
 # tests fast (Phase 3, Task 23).
 [profile.dev.package.typst]
