@@ -51,6 +51,8 @@ cargo run -p gridflow-api
 
 Then open <http://127.0.0.1:8080/docs> for the interactive API documentation (Swagger UI, built into the program, so it works without internet). By default the API stores its data in `gridflow.db` (SQLite) in the current directory; set `GRIDFLOW_DATABASE_URL` to a `postgres://` URL to use PostgreSQL and `GRIDFLOW_BIND` to change the address.
 
+After 5 failed sign-ins in 15 minutes for one user from one address (20 from one address, 50 for one user), the server answers `429` for 15 minutes; a restart clears the count. Behind a reverse proxy, set `GRIDFLOW_TRUSTED_PROXIES` to the proxy's address or range (for example `172.28.0.0/16`; several are separated by commas). Without it every client seems to come from the proxy and shares its limit. List only proxies you run: the server believes the `X-Forwarded-For` they send.
+
 ## What the API can do now (Phase 5)
 
 Through the REST API under `/api/v1`, a business can keep its buy-and-sell books and record what it makes. Every operation posts a balanced journal entry in one transaction, on SQLite and PostgreSQL, and is never edited or deleted afterwards: a mistake is fixed with a cancellation plus a new operation. Money is an integer in minor units (`150000` is 1,500.00), quantities are decimal strings with up to 3 decimals (`"12.5"`), and every endpoint is documented, with examples, at `/docs`. Reads need any signed-in user; recording needs an owner or a bookkeeper; settings, closing a period and password resets need an owner.

@@ -10,6 +10,7 @@ use gridflow_store_postgres::PgStore;
 use gridflow_store_sqlite::SqliteStore;
 use thiserror::Error;
 
+use crate::client_ip::TrustedProxies;
 use crate::fx::DEFAULT_BANXICO_URL;
 
 const DEFAULT_DATABASE_URL: &str = "sqlite://gridflow.db";
@@ -22,6 +23,11 @@ pub enum ConfigError {
     InvalidBind { value: String },
     #[error("GRIDFLOW_BANXICO_URL must start with http:// or https://")]
     InvalidBanxicoUrl,
+    #[error(
+        "GRIDFLOW_TRUSTED_PROXIES must be addresses or ranges such as 172.28.0.0/16, separated by \
+         commas, got {value:?}"
+    )]
+    InvalidTrustedProxies { value: String },
 }
 
 /// What the server needs to start.
@@ -36,6 +42,8 @@ pub struct Config {
     pub banxico_token: Option<String>,
     /// Where Banxico's SIE API lives.
     pub banxico_url: String,
+    /// The reverse proxies whose `X-Forwarded-For` is believed.
+    pub trusted_proxies: TrustedProxies,
 }
 
 impl fmt::Debug for Config {
@@ -48,6 +56,7 @@ impl fmt::Debug for Config {
                 &self.banxico_token.as_ref().map(|_| REDACTED),
             )
             .field("banxico_url", &redact_url_password(&self.banxico_url))
+            .field("trusted_proxies", &self.trusted_proxies)
             .finish()
     }
 }
@@ -121,7 +130,8 @@ impl Config {
     /// Reads `GRIDFLOW_DATABASE_URL` (default `sqlite://gridflow.db`), `GRIDFLOW_BIND`
     /// (default `127.0.0.1:8080`), `GRIDFLOW_BANXICO_TOKEN` (default none: exchange-rate
     /// suggestions are off; surrounding whitespace is dropped and an empty value counts as
-    /// none) and `GRIDFLOW_BANXICO_URL` (default Banxico's SIE API).
+    /// none), `GRIDFLOW_BANXICO_URL` (default Banxico's SIE API) and `GRIDFLOW_TRUSTED_PROXIES`
+    /// (addresses or CIDR ranges separated by commas; default none).
     pub fn from_env() -> Result<Config, ConfigError> {
         Config::from_lookup(|name| std::env::var(name).ok())
     }
@@ -142,11 +152,15 @@ impl Config {
         if !banxico_url.starts_with("https://") && !banxico_url.starts_with("http://") {
             return Err(ConfigError::InvalidBanxicoUrl);
         }
+        let trusted_proxies =
+            TrustedProxies::parse(&lookup("GRIDFLOW_TRUSTED_PROXIES").unwrap_or_default())
+                .map_err(|value| ConfigError::InvalidTrustedProxies { value })?;
         Ok(Config {
             database_url,
             bind,
             banxico_token,
             banxico_url,
+            trusted_proxies,
         })
     }
 }
@@ -207,6 +221,7 @@ mod tests {
             config.banxico_url,
             "https://www.banxico.org.mx/SieAPIRest/service/v1"
         );
+        assert_eq!(config.trusted_proxies, TrustedProxies::default());
     }
 
     #[test]
@@ -250,6 +265,20 @@ mod tests {
         let error =
             Config::from_lookup(lookup(&[("GRIDFLOW_BANXICO_URL", "banxico.org.mx")])).unwrap_err();
         assert!(matches!(error, ConfigError::InvalidBanxicoUrl), "{error:?}");
+    }
+
+    #[test]
+    fn trusted_proxies_are_read_and_a_wrong_one_stops_the_start() {
+        let config = Config::from_lookup(lookup(&[(
+            "GRIDFLOW_TRUSTED_PROXIES",
+            "172.28.0.0/16, ::1",
+        )]))
+        .unwrap();
+        let expected = TrustedProxies::parse("172.28.0.0/16,::1").unwrap();
+        assert_eq!(config.trusted_proxies, expected);
+        let error =
+            Config::from_lookup(lookup(&[("GRIDFLOW_TRUSTED_PROXIES", "::1,caddy")])).unwrap_err();
+        assert!(error.to_string().contains("\"caddy\""), "{error}");
     }
 
     #[test]

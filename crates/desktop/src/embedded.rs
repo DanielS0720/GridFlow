@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use gridflow_api::clock::SystemClock;
 use gridflow_api::fx::{BanxicoFix, DEFAULT_BANXICO_URL, FxSource};
-use gridflow_api::{AppState, RenderLimiter, open_sqlite_file, serve};
+use gridflow_api::{
+    AppState, LoginLimiter, RenderLimiter, TrustedProxies, open_sqlite_file, serve,
+};
 use gridflow_store::StoreError;
 use thiserror::Error;
 use tokio::net::TcpListener;
@@ -121,6 +123,8 @@ impl EmbeddedApi {
             fx,
             clock: Arc::new(SystemClock),
             render: RenderLimiter::default(),
+            login: LoginLimiter::default(),
+            trusted_proxies: TrustedProxies::default(),
         };
         let (shutdown, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(async move {

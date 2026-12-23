@@ -1,5 +1,7 @@
 //! The API error type and its JSON representation.
 
+use std::time::Duration;
+
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -118,6 +120,11 @@ pub enum ApiError {
     /// [`crate::RenderLimiter`]). Sent with `Retry-After: 5`.
     #[error("the server is busy rendering other reports; try again shortly")]
     Busy,
+    /// `429 too_many_attempts`: too many sign-ins failed from this address or for this username
+    /// (see [`crate::LoginLimiter`]). Sent with `Retry-After`. The same answer whether or not the
+    /// username exists.
+    #[error("too many failed attempts; try again later")]
+    TooManyAttempts { retry_after: Duration },
     /// `409 backup_not_supported`: the server keeps its data in PostgreSQL, whose backups are
     /// made with `pg_dump`, not through the API.
     #[error("this server keeps its data in PostgreSQL; back it up with pg_dump (see the README)")]
@@ -270,6 +277,9 @@ impl ApiError {
             ApiError::FxSourceDisabled => (StatusCode::CONFLICT, "fx_source_disabled"),
             ApiError::FxSourceError => (StatusCode::BAD_GATEWAY, "fx_source_error"),
             ApiError::Busy => (StatusCode::SERVICE_UNAVAILABLE, "server_busy"),
+            ApiError::TooManyAttempts { .. } => {
+                (StatusCode::TOO_MANY_REQUESTS, "too_many_attempts")
+            }
             ApiError::BackupNotSupported => (StatusCode::CONFLICT, "backup_not_supported"),
             ApiError::AlreadyRecorded(_) | ApiError::Backend(_) => {
                 (StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
@@ -292,7 +302,17 @@ impl IntoResponse for ApiError {
         }
         let (status, code) = error.status_and_code();
         let challenge = matches!(error, ApiError::Unauthenticated);
-        let busy = matches!(error, ApiError::Busy);
+        let retry_after = match &error {
+            ApiError::Busy => Some(HeaderValue::from_static("5")),
+            // Whole seconds, rounded up so that a retry then is not too early.
+            ApiError::TooManyAttempts { retry_after } => {
+                let seconds = retry_after.as_millis().div_ceil(1000).max(1);
+                Some(HeaderValue::from(
+                    u64::try_from(seconds).unwrap_or(u64::MAX),
+                ))
+            }
+            _ => None,
+        };
         let body = ErrorBody {
             code: code.to_owned(),
             message: error.to_string(),
@@ -304,10 +324,10 @@ impl IntoResponse for ApiError {
                 .headers_mut()
                 .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
         }
-        if busy {
+        if let Some(retry_after) = retry_after {
             response
                 .headers_mut()
-                .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+                .insert(header::RETRY_AFTER, retry_after);
         }
         response
     }
@@ -400,6 +420,13 @@ mod tests {
             (ApiError::FxSourceDisabled, 409, "fx_source_disabled"),
             (ApiError::FxSourceError, 502, "fx_source_error"),
             (ApiError::Busy, 503, "server_busy"),
+            (
+                ApiError::TooManyAttempts {
+                    retry_after: Duration::ZERO,
+                },
+                429,
+                "too_many_attempts",
+            ),
             (ApiError::BackupNotSupported, 409, "backup_not_supported"),
             (ApiError::Backend("boom".into()), 500, "internal_error"),
         ];
@@ -409,6 +436,17 @@ mod tests {
             assert_eq!(body["code"], code);
             assert!(body["message"].as_str().is_some_and(|m| !m.is_empty()));
             assert_eq!(body.as_object().unwrap().len(), 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn too_many_attempts_says_how_many_whole_seconds_to_wait() {
+        for (millis, seconds) in [(0, "1"), (1_000, "1"), (1_001, "2"), (900_000, "900")] {
+            let error = ApiError::TooManyAttempts {
+                retry_after: Duration::from_millis(millis),
+            };
+            let (_, headers, _) = render_with_headers(error).await;
+            assert_eq!(headers[header::RETRY_AFTER], seconds, "{millis}");
         }
     }
 

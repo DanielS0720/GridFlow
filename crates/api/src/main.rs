@@ -4,7 +4,7 @@ use std::sync::Arc;
 use gridflow_api::cli::{self, Command};
 use gridflow_api::clock::SystemClock;
 use gridflow_api::fx::{BanxicoFix, FxSource};
-use gridflow_api::{AppState, Config, RenderLimiter, open_store, serve};
+use gridflow_api::{AppState, Config, LoginLimiter, RenderLimiter, open_store, serve};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
@@ -92,6 +92,8 @@ async fn run() -> Result<(), String> {
         fx,
         clock,
         render: RenderLimiter::default(),
+        login: LoginLimiter::default(),
+        trusted_proxies: config.trusted_proxies,
     };
     serve(listener, state, shutdown_signal())
         .await

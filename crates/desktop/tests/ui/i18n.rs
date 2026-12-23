@@ -35,6 +35,26 @@ fn spanish_is_selected_at_runtime() {
 }
 
 #[test]
+fn the_wait_after_too_many_attempts_is_in_spanish() {
+    on_ui_thread(|| {
+        let app = AppWindow::new().expect("the app window opens");
+        let messages = app.global::<Messages>();
+        set_language("es");
+        for (minutes, wait) in [
+            ("15", "15 minutos"),
+            ("1", "1 minuto"),
+            ("", "unos minutos"),
+        ] {
+            assert_eq!(
+                messages.invoke_error_text("too_many_attempts".into(), minutes.into()),
+                format!("Demasiados intentos fallidos. Espera {wait} e inténtalo de nuevo.")
+            );
+        }
+        set_language("en");
+    });
+}
+
+#[test]
 fn refusals_by_date_are_complete_in_spanish() {
     on_ui_thread(|| {
         let app = AppWindow::new().expect("the app window opens");

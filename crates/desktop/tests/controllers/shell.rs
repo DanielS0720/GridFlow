@@ -92,6 +92,28 @@ fn api_errors_become_messages() {
     );
 }
 
+#[test]
+fn the_wait_after_too_many_attempts_is_in_whole_minutes_rounded_up() {
+    for (seconds, minutes) in [
+        (Some(0), "1"),
+        (Some(60), "1"),
+        (Some(61), "2"),
+        (Some(899), "15"),
+        (Some(900), "15"),
+        (None, ""),
+    ] {
+        assert_eq!(
+            handle_error(&ClientError::TooManyAttempts {
+                retry_after: seconds
+            }),
+            UiError::Message {
+                code: "too_many_attempts".into(),
+                fallback: minutes.into(),
+            }
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unauthenticated_becomes_session_ended() {
     let dir = TempDir::new().unwrap();

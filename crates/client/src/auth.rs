@@ -24,7 +24,8 @@ impl ApiClient {
     /// `POST /auth/login`: starts a session and keeps its token for the following requests.
     ///
     /// Wrong credentials are [`ClientError::Api`] with `invalid_credentials`, not
-    /// [`ClientError::Unauthenticated`].
+    /// [`ClientError::Unauthenticated`]. After too many of them the server stops checking passwords
+    /// for a while: [`ClientError::TooManyAttempts`].
     pub async fn login(
         &self,
         username: &str,

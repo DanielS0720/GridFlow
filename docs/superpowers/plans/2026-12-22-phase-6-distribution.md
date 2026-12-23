@@ -394,9 +394,11 @@ Rules:
 - `429 too_many_attempts` with `Retry-After`, answered before the password is checked. `ClientError::TooManyAttempts { retry_after: Option<u64> }`; the app says how many minutes to wait.
 - `GRIDFLOW_TRUSTED_PROXIES` (addresses or CIDR ranges, comma separated; default none). `client_ip(peer: IpAddr, headers: &HeaderMap, trusted: &TrustedProxies) -> IpAddr`: the peer, unless it is trusted; then the right-most `X-Forwarded-For` address that is not trusted. `serve` provides the peer address.
 
-- [ ] **Step 1: Write the failing tests:** unit tests for each limit, the end of the window (injected `Instant`), /64 grouping and the entry cap; `client_ip` with an untrusted peer that forges the header, a trusted proxy, a chain of two, and a malformed header; HTTP `sixth_attempt_is_429_even_with_the_right_password`, `another_address_can_still_log_in`, `login_after_the_wait_works`, `forged_header_does_not_evade_the_limit`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): limit login attempts by address and user`.
+- [x] **Step 1: Write the failing tests:** unit tests for each limit, the end of the window (injected `Instant`), /64 grouping and the entry cap; `client_ip` with an untrusted peer that forges the header, a trusted proxy, a chain of two, and a malformed header; HTTP `sixth_attempt_is_429_even_with_the_right_password`, `another_address_can_still_log_in`, `login_after_the_wait_works`, `forged_header_does_not_evade_the_limit`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): limit login attempts by address and user`.
+
+**As built:** the login handler calls `begin(ip, username, now)`, which checks and reserves a place in one step, so parallel requests cannot pass the limit together; a caller that hangs up counts as a failure and a server error does not. `check` alone reserves nothing. For Task 8: `check_address(ip, now)` and `record_address_failure(ip, now)`, with no username, and the extractor `ClientIp`; compare the code without awaiting between the two. The 10 000 entries are split in three equal parts (pairs, addresses, usernames); when one is full the oldest goes first, except entries that are blocking somebody. `AppState` also gets `trusted_proxies`.
 
 ---
 

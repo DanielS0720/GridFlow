@@ -578,7 +578,7 @@ async fn the_openapi_document_describes_the_auth_routes() {
     let login = &spec["paths"]["/api/v1/auth/login"]["post"];
     assert!(login["requestBody"].is_object());
     assert!(login["security"].is_null());
-    for status in ["200", "401", "409", "422"] {
+    for status in ["200", "401", "409", "422", "429"] {
         assert!(login["responses"][status].is_object(), "login {status}");
     }
     let protected = [

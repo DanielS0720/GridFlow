@@ -52,6 +52,15 @@ msgstr ""
 msgid "Wrong user name or password."
 msgstr "Usuario o contraseña incorrectos."
 
+msgid "Too many failed attempts. Wait 1 minute and try again."
+msgstr "Demasiados intentos fallidos. Espera 1 minuto e inténtalo de nuevo."
+
+msgid "Too many failed attempts. Wait {} minutes and try again."
+msgstr "Demasiados intentos fallidos. Espera {} minutos e inténtalo de nuevo."
+
+msgid "Too many failed attempts. Wait a few minutes and try again."
+msgstr "Demasiados intentos fallidos. Espera unos minutos e inténtalo de nuevo."
+
 msgid "A server on another computer must use https://."
 msgstr "Un servidor en otra computadora debe usar https://."
 

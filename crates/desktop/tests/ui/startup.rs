@@ -65,6 +65,55 @@ fn local_first_run_setup_login_logout() {
 }
 
 #[test]
+fn a_blocked_owner_sees_how_long_to_wait() {
+    on_ui_thread(|| {
+        let dir = TempDir::new().unwrap();
+        let app = AppWindow::new().unwrap();
+        let controller = Controller::install(
+            &app,
+            Arc::new(Bridge::new().unwrap()),
+            AppPaths::at(dir.path()),
+            Prefs::default(),
+            Some(Arc::new(MemoryStore::new())),
+        );
+
+        wait_for(&app, StartupScreen::Mode);
+        press(&app, "Use this computer");
+        wait_for(&app, StartupScreen::Setup);
+        fill(&app, "Business name", "Ferretería López");
+        fill(&app, "Your user name", "daniel");
+        fill(&app, "Your name", "Daniel Suárez");
+        fill(&app, "Password", "correct horse battery");
+        fill(&app, "Password again", "correct horse battery");
+        press(&app, "Create business");
+        wait_for(&app, StartupScreen::Ready);
+        press(&app, "Sign out");
+        wait_for(&app, StartupScreen::Login);
+
+        fill(&app, "Password", "wrong horse battery");
+        for _ in 0..5 {
+            press(&app, "Sign in");
+            wait_until(&app, |app| {
+                !app.get_busy() && app.get_login_error_code() == "invalid_credentials"
+            });
+        }
+        fill(&app, "Password", "correct horse battery");
+        press(&app, "Sign in");
+        wait_until(&app, |app| {
+            !app.get_busy() && app.get_login_error_code() == "too_many_attempts"
+        });
+        assert_eq!(app.get_screen(), StartupScreen::Login);
+        assert!(!visible_text(&app, "Wrong user name or password."));
+        assert!(visible_text(
+            &app,
+            "Too many failed attempts. Wait 15 minutes and try again."
+        ));
+
+        controller.shutdown();
+    });
+}
+
+#[test]
 fn browse_opens_the_picked_database() {
     on_ui_thread(|| {
         let dir = TempDir::new().unwrap();
