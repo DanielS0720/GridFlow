@@ -357,9 +357,14 @@ async fn backup_streams_to_a_file() {
     let client = owner(&server).await;
     let dir = tempfile::tempdir().unwrap();
     let dest = dir.path().join("copy.db");
+    let start = SystemClock.today();
+    let named = |name: &str, prefix: &str| {
+        [start, SystemClock.today()]
+            .iter()
+            .any(|day| name == format!("{prefix}-{day}.db"))
+    };
     let saved = client.backup(None, &dest).await.unwrap();
-    let today = SystemClock.today().format("%Y-%m-%d");
-    assert_eq!(saved.file_name, format!("gridflow-respaldo-{today}.db"));
+    assert!(named(&saved.file_name, "gridflow-respaldo"));
     let bytes = std::fs::read(&dest).unwrap();
     assert_eq!(saved.bytes, bytes.len() as u64);
     assert!(bytes.starts_with(b"SQLite format 3\0"));
@@ -369,7 +374,7 @@ async fn backup_streams_to_a_file() {
         .backup(Some(gridflow_api::reports::i18n::Lang::En), &dest)
         .await
         .unwrap();
-    assert_eq!(english.file_name, format!("gridflow-backup-{today}.db"));
+    assert!(named(&english.file_name, "gridflow-backup"));
     assert!(part_files(dir.path()).is_empty());
 }
 

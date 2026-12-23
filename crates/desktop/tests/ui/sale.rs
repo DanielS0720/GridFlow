@@ -195,12 +195,12 @@ fn record_cash_sale_and_see_it_listed() {
         assert_eq!(documents.get_total_text(), "3,480.00");
         assert!(visible_text(&app, "3,480.00"));
 
+        let date = documents.get_date().to_string();
         press(&app, "Post sale");
         press(&app, "Post sale");
         wait_until(&app, |app| {
             !app.get_busy() && app.global::<Documents>().get_recent_rows().row_count() == 1
         });
-        let date = documents.get_date().to_string();
         let row = documents.get_recent_rows().row_data(0).unwrap();
         assert_eq!(row.row_data(0).unwrap().text, date);
         assert_eq!(documents.get_errors().form, "");
