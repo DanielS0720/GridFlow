@@ -381,6 +381,16 @@ impl Controller {
         screen.set_lines(Default::default());
     }
 
+    /// Whether something is typed on the form, whatever its date.
+    pub(super) fn opening_cost_typed(&self, app: &AppWindow) -> bool {
+        let inner = self.lock();
+        let form = inner.opening_cost.form.as_ref();
+        form.is_some_and(|(_, form)| {
+            form.sent().next().is_some()
+                || !app.global::<OpeningCost>().get_memo().trim().is_empty()
+        })
+    }
+
     /// Shows the list and the operation again; the form keeps what was typed.
     pub(super) fn hide_opening_cost(&self) {
         self.with_window(|app| app.global::<OpeningCost>().set_open(false));
@@ -410,7 +420,7 @@ impl Controller {
         app.global::<Operations>().set_result("".into());
         app.global::<OpeningCost>().set_recorded("".into());
         app.global::<OpeningCost>().set_open(true);
-        self.refresh_doubt_toast(&app);
+        self.recheck_forms(&app);
     }
 
     /// The opening on the operations screen, while its cost can be corrected.

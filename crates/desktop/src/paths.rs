@@ -36,6 +36,19 @@ pub enum PathsError {
     },
 }
 
+impl PathsError {
+    /// The error for the log: its own text names the folder, and with it the user.
+    pub fn without_path(&self) -> String {
+        match self {
+            PathsError::NoHome | PathsError::AlreadyRunning => self.to_string(),
+            PathsError::NotWritable(_) => "a folder is not writable".to_owned(),
+            PathsError::Io { source, .. } => {
+                format!("a file or folder could not be used: {}", source.kind())
+            }
+        }
+    }
+}
+
 /// Maps an error from the operating system to [`PathsError`]: a refused write is `NotWritable`,
 /// anything else is `Io`.
 pub(crate) fn path_error(path: &Path, source: io::Error) -> PathsError {
@@ -191,6 +204,19 @@ mod tests {
     use super::*;
     use std::ffi::OsString;
     use std::fs;
+
+    #[test]
+    fn log_texts_have_no_paths() {
+        let folder = Path::new("C:/Users/daniel/GridFlow");
+        for kind in [io::ErrorKind::PermissionDenied, io::ErrorKind::NotFound] {
+            let text = path_error(folder, io::Error::new(kind, "daniel")).without_path();
+            assert!(!text.is_empty() && !text.contains("daniel"), "{text}");
+        }
+        assert_eq!(
+            PathsError::AlreadyRunning.without_path(),
+            PathsError::AlreadyRunning.to_string()
+        );
+    }
 
     #[test]
     fn a_second_lock_fails() {

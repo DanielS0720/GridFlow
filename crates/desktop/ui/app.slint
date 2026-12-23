@@ -1,4 +1,4 @@
-import { Button, VerticalBox } from "std-widgets.slint";
+import { Button, ScrollView, VerticalBox } from "std-widgets.slint";
 import { LightWindow, Theme } from "theme.slint";
 import { Messages } from "messages.slint";
 import { Help } from "help.slint";
@@ -21,11 +21,12 @@ import { Reports, ReportChange, ReportKpi, ReportColumn, ReportRow, ReportTable,
 import { Settings, SettingsErrors } from "screens/settings.slint";
 import { Users, UserRow, UserErrors } from "screens/users.slint";
 import { MyAccount, SessionItem } from "screens/my_account.slint";
+import { Updates, UpdateDetails, InstallingCover } from "screens/updates.slint";
 import { Maintenance, AnySessionItem, TableCount } from "screens/maintenance.slint";
 import { Forms } from "widgets/form_message.slint";
 import { BandItem, NodeItem, LabelItem, MemberRow } from "widgets/sankey.slint";
 
-export { Theme, Messages, Help, Forms, AboutWindow, SetupErrors, Catalogs, CatalogErrors, Documents, DocumentErrors, DocumentLine, Credits, CreditErrors, CreditLine, Settlements, SettlementErrors, OpenItemLine, PostedWarning, Adjustments, AdjustmentLine, AdjustmentErrors, FixedAssets, AssetErrors, DisposalErrors, OpeningWizard, OpeningMoneyLine, OpeningStockLine, OpeningItemLine, OpeningAssetLine, OpeningErrors, Recipes, RecipeLine, RecipeErrors, Orders, OrderLine, OrderErrors, Operations, OperationErrors, OperationLineRow, MoneyRow, EntryRow, OpeningCost, OpeningCostErrors, OpeningCostLine, Dashboard, KpiCard, BandItem, NodeItem, LabelItem, MemberRow, Reports, ReportChange, ReportKpi, ReportColumn, ReportRow, ReportTable, ReportErrors, Settings, SettingsErrors, Users, UserRow, UserErrors, MyAccount, SessionItem, Maintenance, AnySessionItem, TableCount }
+export { Theme, Messages, Help, Forms, AboutWindow, SetupErrors, Catalogs, CatalogErrors, Documents, DocumentErrors, DocumentLine, Credits, CreditErrors, CreditLine, Settlements, SettlementErrors, OpenItemLine, PostedWarning, Adjustments, AdjustmentLine, AdjustmentErrors, FixedAssets, AssetErrors, DisposalErrors, OpeningWizard, OpeningMoneyLine, OpeningStockLine, OpeningItemLine, OpeningAssetLine, OpeningErrors, Recipes, RecipeLine, RecipeErrors, Orders, OrderLine, OrderErrors, Operations, OperationErrors, OperationLineRow, MoneyRow, EntryRow, OpeningCost, OpeningCostErrors, OpeningCostLine, Dashboard, KpiCard, BandItem, NodeItem, LabelItem, MemberRow, Reports, ReportChange, ReportKpi, ReportColumn, ReportRow, ReportTable, ReportErrors, Settings, SettingsErrors, Users, UserRow, UserErrors, MyAccount, SessionItem, Maintenance, AnySessionItem, TableCount, Updates }
 
 // Which part of the startup flow the window shows.
 export enum StartupScreen {
@@ -133,6 +134,22 @@ export component AppWindow inherits LightWindow {
     in-out property <string> fatal-detail;
     callback quit();
 
+    // A message about the forms is on view: the toast that names the ones in doubt, or what the
+    // updates panel says about them. Both are worked out again (`Controller::recheck_forms`) when
+    // a request gets its answer and, for what is typed or cleared, every moment while they show.
+    callback recheck-forms();
+    property <bool> names-forms: root.toast-code == "unconfirmed_forms" || root.toast-code == "unconfirmed_kept" || root.toast-code == "cancel_unconfirmed" || Updates.waits != "" || Updates.losses != "";
+    changed busy => {
+        root.recheck-forms();
+    }
+    Timer {
+        interval: 300ms;
+        running: root.names-forms;
+        triggered => {
+            root.recheck-forms();
+        }
+    }
+
     if root.screen == StartupScreen.starting: VerticalBox {
         alignment: center;
         Text {
@@ -174,16 +191,33 @@ export component AppWindow inherits LightWindow {
         }
     }
 
-    if root.screen == StartupScreen.incompatible: IncompatibleScreen {
-        busy: root.busy;
-        update-app: root.incompatible-update-app;
-        server-version: root.server-version;
-        app-version: root.app-version;
-        retry => {
-            root.retry();
+    if root.screen == StartupScreen.incompatible: VerticalLayout {
+        IncompatibleScreen {
+            vertical-stretch: 0;
+            busy: root.busy;
+            update-app: root.incompatible-update-app;
+            server-version: root.server-version;
+            app-version: root.app-version;
+            retry => {
+                root.retry();
+            }
+            change-mode => {
+                root.change-mode();
+            }
         }
-        change-mode => {
-            root.change-mode();
+        // A server that was updated first leads here: the app can be updated on the spot.
+        update-scroll := ScrollView {
+            vertical-stretch: 1;
+            HorizontalLayout {
+                width: update-scroll.visible-width;
+                alignment: start;
+                padding: Theme.spacing-m;
+                if Updates.offer != "": UpdateDetails {
+                    width: 480px;
+                    can-work: false;
+                    busy: root.busy || root.restarting;
+                }
+            }
         }
     }
 
@@ -265,6 +299,11 @@ export component AppWindow inherits LightWindow {
         logout => {
             root.logout();
         }
+    }
+
+    if Updates.step == "installing": InstallingCover {
+        width: 100%;
+        height: 100%;
     }
 
     if root.screen == StartupScreen.fatal: VerticalBox {

@@ -26,7 +26,7 @@ use super::documents::{
 };
 use super::operations::{CorrectionDraft, CorrectionForm};
 use super::startup::FormErrors;
-use super::{Controller, DoubtfulForm, Screen, UiError, parse_money, resolve_error};
+use super::{Controller, DoubtfulForm, FormName, Screen, UiError, parse_money, resolve_error};
 use crate::{AppWindow, Messages, OpenItemLine, PostedWarning, SettlementErrors, Settlements};
 
 /// What the screen records.
@@ -889,6 +889,21 @@ impl Controller {
             && !self.lock().settlements.key.unsettled()
     }
 
+    /// The movements typed and not recorded, on view or parked.
+    pub(super) fn typed_settlements(&self, app: &AppWindow) -> Vec<FormName> {
+        let typed =
+            !self.settlement_free(app) || self.holds_correction(CorrectionForm::Settlements);
+        let inner = self.lock();
+        let data = &inner.settlements;
+        Movement::ALL
+            .into_iter()
+            .filter(|movement| {
+                (typed && *movement == data.movement) || data.parked.contains_key(movement)
+            })
+            .map(|movement| (Screen::Settlements, Some(movement.operation_kind())))
+            .collect()
+    }
+
     /// The parked corrected form, if there is one, goes back on view.
     pub(super) fn show_parked_correction(&self, app: &AppWindow) {
         let corrected = self.lock().settlements.corrected_movement();
@@ -1043,7 +1058,7 @@ impl Controller {
         }
         self.render_settlements(app);
         let Some(back) = back else {
-            self.refresh_doubt_toast(app);
+            self.recheck_forms(app);
             return;
         };
         self.put_settlement(app, &back.form, back.corrected);
@@ -1057,7 +1072,7 @@ impl Controller {
             self.correction_on_form(CorrectionForm::Settlements, Screen::Settlements);
         }
         self.drop_settlement_toast(app);
-        self.refresh_doubt_toast(app);
+        self.recheck_forms(app);
     }
 
     /// Drops the toast that sends the user back to a form of this screen that may be recorded,

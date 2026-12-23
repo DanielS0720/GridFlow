@@ -20,6 +20,7 @@ import { ReportScreen } from "reports.slint";
 import { SettingsScreen } from "settings.slint";
 import { UsersScreen } from "users.slint";
 import { MyAccountPanel } from "my_account.slint";
+import { UpdateNotice, UpdatePanel, Updates } from "updates.slint";
 
 export { DataTable, MoneyField, DateField, Toast, HelpButton }
 
@@ -113,6 +114,8 @@ export component Shell inherits Rectangle {
                     font-weight: 700;
                     color: Theme.brand-on-primary;
                     vertical-alignment: center;
+                    // A long name gives way to the buttons.
+                    overflow: elide;
                 }
                 Text {
                     text: root.user-name;
@@ -130,6 +133,7 @@ export component Shell inherits Rectangle {
                 Rectangle {
                     horizontal-stretch: 1;
                 }
+                if Updates.offer != "" && (!Updates.notice-hidden || Updates.step != ""): UpdateNotice { }
                 // Each language is named in its own language, so it is not translated.
                 Button {
                     text: root.language == "es" ? "English" : "Español";
@@ -157,6 +161,7 @@ export component Shell inherits Rectangle {
                     accessible-expanded: root.my-account-open;
                     clicked => {
                         root.my-account-open = !root.my-account-open;
+                        Updates.open = false;
                         root.open-my-account();
                     }
                 }
@@ -293,6 +298,10 @@ export component Shell inherits Rectangle {
             }
 
             if Help.open-topic != "": HelpPanel { }
+
+            if Updates.open: UpdatePanel {
+                busy: root.busy || root.restarting;
+            }
 
             // The "My account" panel: own sessions, the app's preferences, the password note.
             if root.my-account-open: my-account-panel := MyAccountPanel {

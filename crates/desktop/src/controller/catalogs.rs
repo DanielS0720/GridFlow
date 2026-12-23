@@ -999,7 +999,7 @@ impl Controller {
         self.open_reports(key);
         self.open_settings(key);
         self.open_users(key);
-        self.with_window(|app| self.refresh_doubt_toast(app));
+        self.with_window(|app| self.recheck_forms(app));
     }
 
     /// Loads the catalog of the screen `key`, if it shows one; while it loads, the previous

@@ -338,6 +338,20 @@ impl Controller {
         }
     }
 
+    /// Whether a new user or a new password is typed on the screen, if it is on view.
+    pub(super) fn users_typed(app: &AppWindow) -> bool {
+        let screen = app.global::<Users>();
+        app.get_current_screen() == Screen::Users.key()
+            && [
+                screen.get_new_username(),
+                screen.get_new_display_name(),
+                screen.get_new_password(),
+                screen.get_reset_password(),
+            ]
+            .iter()
+            .any(|text| !text.is_empty())
+    }
+
     /// Another screen opened: an answer still running is dropped, and the typed passwords and a
     /// pending change leave the screen.
     pub(super) fn leave_users(&self) {

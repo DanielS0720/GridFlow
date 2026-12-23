@@ -19,6 +19,9 @@ mod retry_tests;
 pub mod settings;
 pub mod settlements;
 pub mod startup;
+#[cfg(test)]
+mod update_tests;
+mod updates;
 pub mod users;
 
 use std::future::Future;
@@ -40,7 +43,7 @@ use uuid::Uuid;
 use crate::bridge::Bridge;
 use crate::embedded::BanxicoConfig;
 use crate::files::{FilePicker, RfdPicker, open_folder};
-use crate::paths::AppPaths;
+use crate::paths::{AppPaths, InstanceLock};
 use crate::prefs::{Mode, Prefs};
 use crate::secrets::{BANXICO_TOKEN_KEY, SecretStore, open_secret_store};
 use crate::{AppWindow, Forms, Messages, SetupErrors, StartupScreen, Theme};
@@ -352,6 +355,9 @@ struct FormsOwner {
     user_id: Uuid,
 }
 
+/// A form, as the texts name it: its screen and, when that screen has several, what it records.
+type FormName = (Screen, Option<OperationKind>);
+
 /// A form that nobody knows whether it was recorded.
 struct DoubtfulForm {
     screen: Screen,
@@ -457,6 +463,13 @@ struct Inner {
     my_account: my_account::MyAccountData,
     /// What the "Backup and sessions" tab of Settings keeps.
     maintenance: maintenance::MaintenanceData,
+    /// The new version found and how far its installation is.
+    updates: updates::UpdatesData,
+    /// The lock of the data folder, while the app has it ([`Controller::keep_lock`]).
+    data_lock: Option<InstanceLock>,
+    /// An update released the lock and the app went on: it has to be taken again before a local
+    /// server starts.
+    lock_released: bool,
     /// The dialogs that ask where to save a file and which one to open.
     picker: Arc<dyn FilePicker>,
     /// Shows a folder in the file manager.
@@ -581,6 +594,9 @@ impl Controller {
                 users: users::UsersData::default(),
                 my_account: my_account::MyAccountData::default(),
                 maintenance: maintenance::MaintenanceData::default(),
+                updates: updates::UpdatesData::default(),
+                data_lock: None,
+                lock_released: false,
                 picker: Arc::new(RfdPicker),
                 folder_opener: Arc::new(open_folder),
                 banxico_url,
@@ -642,11 +658,14 @@ impl Controller {
         self.wire_users(app);
         self.wire_my_account(app);
         self.wire_maintenance(app);
+        self.wire_updates(app);
         let this = self.clone();
         app.window()
             .on_close_requested(move || this.close_requested());
         let this = self.clone();
         app.on_open_log_folder(move || this.open_log_folder());
+        let this = self.clone();
+        app.on_recheck_forms(move || this.with_window(|app| this.recheck_forms(app)));
         let this = self.clone();
         app.on_quit(move || {
             if !this.hold_close() {
@@ -690,6 +709,10 @@ impl Controller {
         };
         if !self.restarting() {
             return false;
+        }
+        if self.installing_update() {
+            // The window closes by itself if it goes well; if not, the user has to see why.
+            return true;
         }
         self.lock().close_pending = true;
         app.set_toast_detail("".into());
@@ -767,6 +790,7 @@ impl Controller {
     }
 
     fn show_mode_picker(&self) {
+        self.with_window(|app| self.leave_updates(app));
         let mode = self.lock().mode.clone();
         self.with_window(|app| {
             app.set_mode_error_code("".into());
@@ -852,7 +876,9 @@ impl Controller {
     }
 
     fn retry(&self) {
-        match self.lock().mode.clone() {
+        // Not in the `match`: it would hold the lock that `connect` takes, and freeze the app.
+        let mode = self.lock().mode.clone();
+        match mode {
             Some(mode) => self.connect(mode),
             None => self.show_mode_picker(),
         }
@@ -884,6 +910,7 @@ impl Controller {
         };
         let secrets = secrets.unwrap_or_else(|| Arc::new(crate::secrets::MemoryStore::new()));
         self.with_window(|app| {
+            self.leave_updates(app);
             app.set_busy(true);
             app.set_screen(StartupScreen::Starting);
         });
@@ -893,6 +920,15 @@ impl Controller {
         let handle = self.bridge.spawn_ui(
             async move {
                 stop_backend(old).await;
+                if let Err(error) = worker.take_lock_again() {
+                    tracing::error!(
+                        error = error.without_path(),
+                        "the data folder cannot be used again"
+                    );
+                    return StartupState::Unreachable {
+                        message_code: "folder_lost".to_owned(),
+                    };
+                }
                 let banxico = match &work_mode {
                     Mode::Local { .. } => read_banxico_token(secrets.clone(), banxico_url).await,
                     Mode::Remote { .. } => None,
@@ -1036,7 +1072,10 @@ impl Controller {
             if reached && inner.prefs.mode.as_ref() != Some(&mode) {
                 inner.prefs.mode = Some(mode);
                 if let Err(error) = inner.prefs.save(&self.paths) {
-                    tracing::warn!(%error, "the chosen mode could not be saved");
+                    tracing::warn!(
+                        error = error.without_path(),
+                        "the chosen mode could not be saved"
+                    );
                 }
             }
         }
@@ -1064,6 +1103,7 @@ impl Controller {
                 app.set_server_version(server.into());
                 app.set_app_version(app_version.into());
                 app.set_screen(StartupScreen::Incompatible);
+                self.show_offer(&app);
             }
             StartupState::Setup { needs_code } => {
                 app.set_setup_needs_code(needs_code);
@@ -1179,18 +1219,31 @@ impl Controller {
         if app.get_my_account_open() {
             self.load_my_account_panel();
         }
+        self.show_offer(app);
     }
 
     /// The forms that nobody knows whether they were recorded, of the screens the user may open.
     fn doubtful_forms(&self, app: &AppWindow) -> Vec<DoubtfulForm> {
-        let administers = app.get_can_administer();
-        let disposing = app.global::<crate::FixedAssets>().get_disposing();
-        let correcting_cost = app.global::<crate::OpeningCost>().get_open();
+        let mut forms = self.every_doubtful_form(app);
         let inner = self.lock();
         let Some(session) = inner.session.as_ref() else {
             return Vec::new();
         };
-        let screens = screens_for(session.user.role);
+        let role = session.user.role;
+        let screens = screens_for(role);
+        forms.retain(|form| {
+            screens.contains(&form.screen)
+                && (form.kind != Some(OperationKind::CostCorrection) || can_administer(role))
+        });
+        forms
+    }
+
+    /// The forms that nobody knows whether they were recorded, also the ones that wait for their
+    /// user to sign in again.
+    fn every_doubtful_form(&self, app: &AppWindow) -> Vec<DoubtfulForm> {
+        let disposing = app.global::<crate::FixedAssets>().get_disposing();
+        let correcting_cost = app.global::<crate::OpeningCost>().get_open();
+        let inner = self.lock();
         let mut forms = inner.documents.doubtful_forms();
         forms.extend(inner.settlements.doubtful_forms());
         forms.extend(inner.fixed_assets.doubtful_forms(disposing));
@@ -1207,30 +1260,59 @@ impl Controller {
                 });
             }
         }
-        if administers && inner.opening_cost.in_doubt() {
+        if inner.opening_cost.in_doubt() {
             forms.push(DoubtfulForm {
                 screen: Screen::Operations,
                 kind: Some(OperationKind::CostCorrection),
                 on_view: correcting_cost,
             });
         }
-        forms.retain(|form| screens.contains(&form.screen));
         forms
+    }
+
+    /// The names of `forms`, each one once, in the current language.
+    fn form_names(app: &AppWindow, forms: impl IntoIterator<Item = FormName>) -> String {
+        let messages = app.global::<Messages>();
+        let mut names: Vec<String> = Vec::new();
+        for (screen, kind) in forms {
+            let title = messages.invoke_screen_title(screen.key().into());
+            let name = match kind {
+                Some(kind) => {
+                    format!("{title} ({})", messages.invoke_kind_text(kind.key().into()))
+                }
+                None => title.into(),
+            };
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names.join(", ")
     }
 
     /// Something that is not on view may be recorded: a toast names every form in doubt, so that
     /// the user sends each one again. A single form that is alone on its screen gets the toast of
     /// a lost answer ([`documents::left_behind`]), and so does a cancellation.
     fn remind_of_doubt(&self, app: &AppWindow) {
+        if let Some((code, detail)) = self.doubt_reminder(app) {
+            self.fail(UiError::Message {
+                code: code.to_owned(),
+                fallback: detail,
+            });
+        }
+    }
+
+    /// The code and the detail of the toast of [`Controller::remind_of_doubt`], if it has
+    /// something to say.
+    fn doubt_reminder(&self, app: &AppWindow) -> Option<(&'static str, String)> {
         if !app.get_can_write() {
-            return;
+            return None;
         }
         let current = Screen::from_key(&app.get_current_screen());
         let mut hidden = self.doubtful_forms(app);
         hidden.retain(|form| !form.on_view || Some(form.screen) != current);
         let cancelling = self.lock().operations.in_doubt() && current != Some(Screen::Operations);
-        let (code, detail) = match hidden.as_slice() {
-            [] if !cancelling => return,
+        Some(match hidden.as_slice() {
+            [] if !cancelling => return None,
             [] => ("cancel_unconfirmed", String::new()),
             [form] if form.kind.is_none() && Some(form.screen) != current && !cancelling => {
                 ("unconfirmed_kept", form.screen.key().to_owned())
@@ -1243,36 +1325,40 @@ impl Controller {
                         on_view: false,
                     });
                 }
-                let messages = app.global::<Messages>();
-                let mut names: Vec<String> = Vec::new();
-                for form in &hidden {
-                    let title = messages.invoke_screen_title(form.screen.key().into());
-                    let name = match form.kind {
-                        Some(kind) => {
-                            format!("{title} ({})", messages.invoke_kind_text(kind.key().into()))
-                        }
-                        None => title.into(),
-                    };
-                    if !names.contains(&name) {
-                        names.push(name);
-                    }
-                }
-                ("unconfirmed_forms", names.join(", "))
+                let names = hidden.iter().map(|form| (form.screen, form.kind));
+                ("unconfirmed_forms", Self::form_names(app, names))
             }
-        };
-        self.fail(UiError::Message {
-            code: code.to_owned(),
-            fallback: detail,
-        });
+        })
     }
 
-    /// Another form is on view, or the language changed: the toast that names the forms in doubt
-    /// names the ones that are off view now, and goes when there are none.
+    /// Works out again what is on view about the forms: the toast that sends the user to the ones
+    /// in doubt, and the updates panel. A form that is recorded or cleared must not be named: the
+    /// user would record it a second time. The one place for this: the window calls it when a
+    /// request ends and while such a message shows, and the screens when another form is on view.
+    fn recheck_forms(&self, app: &AppWindow) {
+        self.refresh_doubt_toast(app);
+        self.recheck_update(app);
+    }
+
+    /// The part of [`Controller::recheck_forms`] about the toast: it names the forms that are off
+    /// view now, and goes when there are none.
     fn refresh_doubt_toast(&self, app: &AppWindow) {
-        if app.get_toast_code() == "unconfirmed_forms" {
-            app.set_toast_code("".into());
-            app.set_toast_detail("".into());
-            self.remind_of_doubt(app);
+        let (code, detail) = (app.get_toast_code(), app.get_toast_detail());
+        let (code_now, detail_now) = match code.as_str() {
+            "unconfirmed_forms" => self.doubt_reminder(app).unwrap_or_default(),
+            "unconfirmed_kept" => {
+                let forms = self.every_doubtful_form(app);
+                if forms.iter().any(|form| detail == form.screen.key()) {
+                    return;
+                }
+                Default::default()
+            }
+            "cancel_unconfirmed" if !self.lock().operations.in_doubt() => Default::default(),
+            _ => return,
+        };
+        if code != code_now || detail != detail_now {
+            app.set_toast_detail(detail_now.into());
+            app.set_toast_code(code_now.into());
         }
     }
 
@@ -1326,6 +1412,7 @@ impl Controller {
 
     /// Empties everything in the shell but the forms that record operations.
     fn close_shell(&self, app: &AppWindow) {
+        self.leave_updates(app);
         app.set_correcting(false);
         app.set_business_name("".into());
         app.set_user_name("".into());
@@ -1525,7 +1612,7 @@ impl Controller {
                 self.render_forms(app);
             }
             self.render_dashboard(app);
-            self.refresh_doubt_toast(app);
+            self.recheck_forms(app);
         });
         let mut inner = self.lock();
         if inner.prefs.language.as_deref() == Some(code) {
@@ -1533,7 +1620,10 @@ impl Controller {
         }
         inner.prefs.language = Some(code.to_owned());
         if let Err(error) = inner.prefs.save(&self.paths) {
-            tracing::warn!(%error, "the language could not be saved");
+            tracing::warn!(
+                error = error.without_path(),
+                "the language could not be saved"
+            );
         }
     }
 
@@ -1553,7 +1643,10 @@ impl Controller {
         }
         inner.prefs.last_username = Some(username.to_owned());
         if let Err(error) = inner.prefs.save(&self.paths) {
-            tracing::warn!(%error, "the user name could not be saved");
+            tracing::warn!(
+                error = error.without_path(),
+                "the user name could not be saved"
+            );
         }
     }
 
@@ -1681,13 +1774,15 @@ impl Controller {
     }
 
     /// Waits for any connect still running, then stops the embedded API, if any (at most 5 s
-    /// for the stop). Call once the window has closed, from the thread that ran it, and before
-    /// the data folder lock is released: afterwards no server of this app has the database open.
-    /// Logging out does not stop the server; closing the app does.
+    /// for the stop), then releases the data folder ([`Controller::keep_lock`]): no server of this
+    /// app has the database open any more. Call once the window has closed, from the thread that
+    /// ran it. A download of an update is cancelled, and nobody waits for it. Logging out does not
+    /// stop the server; closing the app does.
     pub fn shutdown(&self) {
         let connecting = {
             let mut inner = self.lock();
             inner.closing = true;
+            inner.updates.cancel_download();
             std::mem::take(&mut inner.connecting)
         };
         self.bridge.block_on(wait_for_connects(connecting));
@@ -1698,6 +1793,7 @@ impl Controller {
             inner.backend.take()
         };
         self.bridge.block_on(stop_backend(backend));
+        self.lock().data_lock = None;
     }
 }
 

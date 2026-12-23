@@ -2,7 +2,7 @@ import { Button, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Messages } from "../messages.slint";
 import { DateField } from "../widgets/date_field.slint";
-import { HelpButton } from "../widgets/help_button.slint";
+import { FieldHelp } from "../widgets/help_button.slint";
 import { SankeyView, BandItem, NodeItem, LabelItem, MemberRow } from "../widgets/sankey.slint";
 
 // A change of a key figure against another period, printed by Rust.
@@ -139,6 +139,7 @@ component Choice inherits VerticalLayout {
     in-out property <int> current-index;
     callback selected();
 
+    alignment: start;
     spacing: Theme.spacing-xs;
     Text {
         text: root.label;
@@ -267,11 +268,8 @@ export component ReportScreen inherits VerticalLayout {
                     Reports.report-changed();
                 }
             }
-            if Reports.topic != "": VerticalLayout {
-                alignment: end;
-                HelpButton {
-                    topic: Reports.topic;
-                }
+            if Reports.topic != "": FieldHelp {
+                topic: Reports.topic;
             }
         }
         Choice {
@@ -280,6 +278,7 @@ export component ReportScreen inherits VerticalLayout {
             current-index <=> Reports.period-index;
         }
         if Reports.period-index != 3: VerticalLayout {
+            alignment: start;
             spacing: Theme.spacing-xs;
             Text {
                 text: @tr("Year");
@@ -298,6 +297,7 @@ export component ReportScreen inherits VerticalLayout {
             }
         }
         if Reports.period-index == 0: VerticalLayout {
+            alignment: start;
             Choice {
                 label: @tr("Month");
                 model: [@tr("January"), @tr("February"), @tr("March"), @tr("April"), @tr("May"), @tr("June"), @tr("July"), @tr("August"), @tr("September"), @tr("October"), @tr("November"), @tr("December")];
@@ -308,6 +308,7 @@ export component ReportScreen inherits VerticalLayout {
             }
         }
         if Reports.period-index == 1: VerticalLayout {
+            alignment: start;
             Choice {
                 label: @tr("Quarter");
                 model: ["1", "2", "3", "4"];
@@ -342,11 +343,8 @@ export component ReportScreen inherits VerticalLayout {
                 model: [@tr("Previous period and last year"), @tr("Previous period"), @tr("Same period last year"), @tr("No comparison")];
                 current-index <=> Reports.compare-index;
             }
-            VerticalLayout {
-                alignment: end;
-                HelpButton {
-                    topic: "comparatives";
-                }
+            FieldHelp {
+                topic: "comparatives";
             }
         }
         Choice {

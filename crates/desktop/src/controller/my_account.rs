@@ -378,7 +378,10 @@ impl Controller {
             match saved {
                 Ok(()) => panel.set_status("renderer".into()),
                 Err(error) => {
-                    tracing::warn!(%error, "the graphics mode could not be saved");
+                    tracing::warn!(
+                        error = error.without_path(),
+                        "the graphics mode could not be saved"
+                    );
                     app.set_toast_detail(error.to_string().into());
                     app.set_toast_code("prefs".into());
                 }

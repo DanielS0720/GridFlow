@@ -23,6 +23,7 @@ mod source;
 #[path = "../../tests/controllers/updates.rs"]
 mod tests;
 
+use std::cmp::Ordering;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -127,7 +128,9 @@ pub enum UpdateOffer {
 /// What to offer to a copy of version `current` when `available` is the newest version.
 ///
 /// `server_version` is the version of the remote server in use, `None` in local mode. A version
-/// whose major and minor numbers are not the server's is never offered for installing.
+/// whose major and minor numbers are not the server's is never offered for installing: a newer one
+/// has to wait for the server ([`UpdateOffer::ServerFirst`]), and an older one, or a server whose
+/// version cannot be read, offers nothing.
 pub fn decide(
     current: &str,
     available: Option<&Available>,
@@ -145,11 +148,16 @@ pub fn decide(
         return UpdateOffer::None;
     }
     if let Some(server) = server_version {
-        let same = Version::parse(server)
-            .is_ok_and(|server| (server.major, server.minor) == (new.major, new.minor));
-        if !same {
-            let server = server.to_owned();
-            return UpdateOffer::ServerFirst { version, server };
+        let Ok(parsed) = Version::parse(server) else {
+            return UpdateOffer::None;
+        };
+        match (new.major, new.minor).cmp(&(parsed.major, parsed.minor)) {
+            Ordering::Greater => {
+                let server = server.to_owned();
+                return UpdateOffer::ServerFirst { version, server };
+            }
+            Ordering::Less => return UpdateOffer::None,
+            Ordering::Equal => {}
         }
     }
     if kind == InstallKind::SelfUpdating {
@@ -172,12 +180,82 @@ impl Release {
     pub fn available(&self) -> &Available {
         &self.available
     }
+
+    /// The size of the download in bytes, as the signed list gives it.
+    pub fn size(&self) -> u64 {
+        self.asset.Size
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fake(version: &str, notes: &str, size: u64) -> Release {
+        Release {
+            available: Available {
+                version: version.into(),
+                notes: notes.into(),
+            },
+            asset: VelopackAsset {
+                Size: size,
+                ..VelopackAsset::default()
+            },
+        }
+    }
 }
 
 /// A package on disk that matched the signed list. Only [`Updater::download`] makes one.
 #[derive(Debug)]
 pub struct Downloaded {
     asset: VelopackAsset,
+}
+
+#[cfg(test)]
+impl Downloaded {
+    pub(crate) fn fake() -> Downloaded {
+        Downloaded {
+            asset: VelopackAsset::default(),
+        }
+    }
+}
+
+/// What the screens need from an [`Updater`], whose methods these are: their tests use another one,
+/// without a network or an installation.
+pub trait UpdateService: Send + Sync {
+    fn kind(&self) -> InstallKind;
+    fn check(&self) -> Result<Option<Release>, UpdateError>;
+    fn offer(&self, release: Option<&Release>, server_version: Option<&str>) -> UpdateOffer;
+    fn download(
+        &self,
+        release: &Release,
+        progress: Sender<i16>,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Downloaded, UpdateError>;
+    fn apply(&self, downloaded: &Downloaded) -> Result<(), UpdateError>;
+}
+
+impl UpdateService for Updater {
+    fn kind(&self) -> InstallKind {
+        Updater::kind(self)
+    }
+
+    fn check(&self) -> Result<Option<Release>, UpdateError> {
+        Updater::check(self)
+    }
+
+    fn offer(&self, release: Option<&Release>, server_version: Option<&str>) -> UpdateOffer {
+        Updater::offer(self, release, server_version)
+    }
+
+    fn download(
+        &self,
+        release: &Release,
+        progress: Sender<i16>,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Downloaded, UpdateError> {
+        Updater::download(self, release, progress, cancel)
+    }
+
+    fn apply(&self, downloaded: &Downloaded) -> Result<(), UpdateError> {
+        Updater::apply(self, downloaded)
+    }
 }
 
 /// Looks for updates, downloads them and starts their installation: three separate steps.

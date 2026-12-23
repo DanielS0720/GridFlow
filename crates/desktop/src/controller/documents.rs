@@ -33,7 +33,7 @@ use uuid::Uuid;
 use super::catalogs::copy;
 use super::operations::{CorrectionDraft, CorrectionForm};
 use super::startup::FormErrors;
-use super::{Controller, DoubtfulForm, Screen, UiError, parse_money, resolve_error};
+use super::{Controller, DoubtfulForm, FormName, Screen, UiError, parse_money, resolve_error};
 use crate::help::HelpTopic;
 use crate::prefs::Mode;
 use crate::secrets::SecretStore;
@@ -2419,6 +2419,34 @@ impl Controller {
             })
     }
 
+    /// The documents, returns and discounts typed and not recorded, on view or parked.
+    pub(super) fn typed_documents(&self, app: &AppWindow) -> Vec<FormName> {
+        let typed = self.document_typed(app) || self.holds_correction(CorrectionForm::Documents);
+        let inner = self.lock();
+        let data = &inner.documents;
+        let mut forms = Vec::new();
+        for kind in [
+            DocumentKind::Sale,
+            DocumentKind::Purchase,
+            DocumentKind::Expense,
+        ] {
+            let parked = data.parked.get(&kind);
+            let (document, credit) = if data.shown == Some(kind) {
+                (typed || data.key.unsettled(), data.credit.as_ref())
+            } else {
+                (
+                    parked.is_some_and(|parked| parked.document.is_some()),
+                    parked.and_then(|parked| Some(&parked.credit.as_ref()?.0)),
+                )
+            };
+            if document {
+                forms.push((kind.screen(), None));
+            }
+            forms.extend(credit.map(|credit| (kind.screen(), Some(credit.operation_kind()))));
+        }
+        forms
+    }
+
     /// The lists were just loaded: a corrected document of `kind` (§7.7) waiting for this screen
     /// goes on the form. It never takes the place of a document, a return or a discount that is
     /// being typed or may be recorded: a message asks to record or clear that one first.
@@ -2480,7 +2508,7 @@ impl Controller {
             }
             close_credit(app);
             app.global::<Documents>().set_correction_waiting(false);
-            self.refresh_doubt_toast(app);
+            self.recheck_forms(app);
         });
         self.next_corrected_document();
     }
@@ -2493,7 +2521,7 @@ impl Controller {
             data.credit_key = key;
         }
         self.render_credit(app);
-        self.refresh_doubt_toast(app);
+        self.recheck_forms(app);
     }
 
     /// The session ended by itself: what is typed stays, with its keys. No answer will come for

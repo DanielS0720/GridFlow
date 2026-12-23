@@ -806,6 +806,12 @@ impl OperationsData {
         !self.unanswered.is_empty()
     }
 
+    /// The screens of the corrected forms that wait for them, oldest first.
+    pub(super) fn staged_screens(&self) -> Vec<Screen> {
+        let screens = self.staged.iter().map(|staged| staged.draft.screen());
+        screens.collect()
+    }
+
     /// The operation shown, as it was read.
     pub(super) fn shown_operation(&self) -> Option<Arc<LoadedOperation>> {
         self.loaded.clone()
@@ -1609,13 +1615,8 @@ impl Controller {
                         this.lock().operations.unanswered.insert(id, sent);
                     }
                     Ok(_) | Err(Err(_)) => {
-                        let settled = {
-                            let unanswered = &mut this.lock().operations.unanswered;
-                            unanswered.remove(&id).is_some() && unanswered.is_empty()
-                        };
-                        if settled && app.get_toast_code() == "cancel_unconfirmed" {
-                            app.set_toast_code("".into());
-                        }
+                        this.lock().operations.unanswered.remove(&id);
+                        this.recheck_forms(&app);
                     }
                     // It says nothing about the cancellation, such as a server that is busy.
                     Err(Ok(_)) => {}

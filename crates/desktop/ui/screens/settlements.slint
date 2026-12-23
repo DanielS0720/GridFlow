@@ -4,7 +4,7 @@ import { Messages } from "../messages.slint";
 import { DataTable } from "../widgets/data_table.slint";
 import { DateField } from "../widgets/date_field.slint";
 import { FormMessage } from "../widgets/form_message.slint";
-import { HelpButton } from "../widgets/help_button.slint";
+import { HelpButton, FieldHelp } from "../widgets/help_button.slint";
 
 // An open receivable or payable, already formatted by Rust, with the amount the user applies to
 // it (in its own currency; blank leaves it out).
@@ -94,6 +94,7 @@ component Field inherits VerticalLayout {
     in property <string> field;
     in-out property <string> text;
 
+    alignment: start;
     spacing: Theme.spacing-xs;
 
     Text {
@@ -119,6 +120,7 @@ component Choice inherits VerticalLayout {
     in property <string> error;
     in-out property <int> current-index;
 
+    alignment: start;
     spacing: Theme.spacing-xs;
 
     Text {
@@ -187,10 +189,10 @@ export component SettlementScreen inherits VerticalLayout {
                     current-index <=> Settlements.to-account-index;
                     error: Settlements.errors.to-account;
                 }
-                if root.settling: HelpButton {
+                if root.settling: FieldHelp {
                     topic: root.collecting ? "receivables" : "payables";
                 }
-                if root.settling: HelpButton {
+                if root.settling: FieldHelp {
                     topic: "exchange_difference";
                 }
             }
@@ -217,7 +219,7 @@ export component SettlementScreen inherits VerticalLayout {
                         text <=> Settlements.rate;
                         error: Settlements.errors.rate;
                     }
-                    HelpButton {
+                    FieldHelp {
                         topic: "fix_rate";
                     }
                 }

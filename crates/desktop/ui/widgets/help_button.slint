@@ -25,6 +25,26 @@ export component HelpButton inherits Button {
     }
 }
 
+// The help button of a row of fields that have their label above: with its usual size, on the
+// line of the inputs whatever else the row has.
+export component FieldHelp inherits VerticalLayout {
+    in property <string> topic;
+
+    alignment: start;
+    spacing: Theme.spacing-xs;
+    // The row shares its spare width among the fields only.
+    max-width: button.preferred-width;
+
+    // As tall as the labels.
+    Text {
+        text: " ";
+        accessible-role: none;
+    }
+    button := HelpButton {
+        topic: root.topic;
+    }
+}
+
 // The side panel that explains `Help.open-topic`. The shell shows it while a topic is open.
 export component HelpPanel inherits Rectangle {
     width: 360px;

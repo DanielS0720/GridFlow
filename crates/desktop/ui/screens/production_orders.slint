@@ -5,7 +5,7 @@ import { DataTable } from "../widgets/data_table.slint";
 import { DateField } from "../widgets/date_field.slint";
 import { FieldError, FormField } from "../widgets/form_field.slint";
 import { FormMessage } from "../widgets/form_message.slint";
-import { HelpButton } from "../widgets/help_button.slint";
+import { HelpButton, FieldHelp } from "../widgets/help_button.slint";
 
 // An ingredient of the order form. Rust fills the units, the plan and the errors
 // (`Messages.field-error` codes, empty for none).
@@ -115,6 +115,7 @@ component OrderForm inherits ScrollView {
             spacing: Theme.spacing-m;
             VerticalLayout {
                 horizontal-stretch: 2;
+                alignment: start;
                 spacing: Theme.spacing-xs;
                 Text {
                     text: @tr("What you made");
@@ -146,11 +147,8 @@ component OrderForm inherits ScrollView {
                 text <=> Orders.date;
                 error: Orders.errors.date;
             }
-            VerticalLayout {
-                alignment: start;
-                HelpButton {
-                    topic: "production_order";
-                }
+            FieldHelp {
+                topic: "production_order";
             }
         }
 

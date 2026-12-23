@@ -65,8 +65,22 @@ jobs:
       # A slow build then fails the step instead of cancelling the job, and the cache is still
       # saved, so the next run starts warm.
       - name: Build tests
+        id: build
         timeout-minutes: 10
         run: cargo test --no-run $TEST_PACKAGES --lib --bins --tests
+      # A step that runs out of time leaves cargo and rustc running. They keep writing in target/,
+      # tar then fails with "file changed as we read it", and no cache is ever saved.
+      - name: Stop a build that ran out of time
+        if: failure() && steps.build.outcome == 'failure'
+        run: |
+          for name in cargo rustc; do
+            if [ "$RUNNER_OS" = Windows ]; then
+              taskkill //F //T //IM "$name.exe" || true
+            else
+              pkill -9 -x "$name" || true
+            fi
+          done
+          sleep 10
       # The `ui` target runs its tests one at a time on a single UI thread, so it runs next to the
       # other targets instead of between them. Its lines carry an `[ui]` prefix, and a failure on
       # either side fails the step. `--skip ui::` matches only the module that wraps every test of

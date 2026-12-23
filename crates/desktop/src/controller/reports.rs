@@ -972,6 +972,11 @@ impl Controller {
         });
     }
 
+    /// Whether a report is being downloaded and saved.
+    pub(super) fn saving_report(&self) -> bool {
+        self.lock().reports.downloading
+    }
+
     /// Downloads `target` for the form's period and saves it where the user chooses. The save
     /// dialog runs off the UI thread; only one download runs at a time, also across a
     /// sign-out.

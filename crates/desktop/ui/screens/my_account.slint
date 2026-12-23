@@ -1,6 +1,7 @@
 import { Button, CheckBox, ComboBox, ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Messages } from "../messages.slint";
+import { UpdatePreferences, Updates } from "updates.slint";
 
 // One of the user's own sessions; the times are local, `YYYY-MM-DD HH:MM`. `current` marks the
 // session this app is using.
@@ -205,6 +206,12 @@ export component MyAccountPanel inherits Rectangle {
                 text: @tr("Signs you out and goes back to choosing between this computer and a server.");
             }
 
+            if Updates.available: Heading {
+                text: @tr("Updates");
+            }
+            if Updates.available: UpdatePreferences {
+                busy: root.busy;
+            }
         }
     }
 }

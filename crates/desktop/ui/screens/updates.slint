@@ -1,0 +1,350 @@
+import { Button, CheckBox, ProgressIndicator, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Reports } from "reports.slint";
+
+// The updates of the app, set from Rust (`controller::updates`).
+export global Updates {
+    // This copy can look for updates; without it nothing here is shown.
+    in-out property <bool> available;
+    // What there is for the user where they are: `install`, `notice` (this copy does not update
+    // itself), `server_first` (the server has to be updated before) or empty for nothing.
+    in-out property <string> offer;
+    in-out property <string> version;
+    // The version of the server, for `server_first`.
+    in-out property <string> server;
+    // Plain text, shown as it is.
+    in-out property <string> notes;
+    // The size of the download; 0 when it is not known.
+    in-out property <int> size-mb;
+    in-out property <bool> notice-hidden;
+    in-out property <bool> open;
+    // `downloading`, `cancelling`, `installing` or empty.
+    in-out property <string> step;
+    in-out property <int> progress;
+    // The package is here: what is left is to install it.
+    in-out property <bool> downloaded;
+    // The forms that would be lost, while the panel asks about them; empty otherwise.
+    in-out property <string> losses;
+    // One of them may already be recorded.
+    in-out property <bool> losses-doubt;
+    // Why it did not go on: `recording`, `doubt` (the forms are `waits-for`) or empty.
+    in-out property <string> waits;
+    in-out property <string> waits-for;
+    // Why it failed (`error-text`); empty for nothing.
+    in-out property <string> error;
+    in-out property <bool> check-on-start: true;
+    // The answer to "Look for updates": `checking`, `none`, an `error-text` code or empty.
+    in-out property <string> check-status;
+
+    callback hide-notice();
+    callback show();
+    callback update();
+    callback confirm();
+    callback cancel-download();
+    callback check();
+    callback set-check-on-start(bool);
+
+    pure public function error-text(code: string) -> string {
+        if code == "network" {
+            return @tr("The update server cannot be reached. Check your internet connection and try again.");
+        }
+        if code == "list" {
+            return @tr("GridFlow could not confirm that the new version is genuine, so it left everything as it was. Try again later.");
+        }
+        if code == "package" {
+            return @tr("The file that arrived is not the genuine one, so GridFlow deleted it. Try again.");
+        }
+        if code == "by_hand" {
+            return @tr("This copy of GridFlow cannot update itself on this computer. Download the new version and install it by hand:");
+        }
+        if code == "file" {
+            return @tr("The update could not be saved. Check that there is free space on the disk and try again.");
+        }
+        if code == "stop" {
+            return @tr("GridFlow could not close your books to install the update. Nothing was installed. Try again in a moment.");
+        }
+        return @tr("The update could not be installed. GridFlow goes on with the version you have. Try again.");
+    }
+}
+
+component Line inherits Text {
+    color: Theme.text;
+    wrap: word-wrap;
+}
+
+component Problem inherits Line {
+    color: Theme.cost-or-loss;
+}
+
+component Muted inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.font-size-small;
+    wrap: word-wrap;
+}
+
+// Not translated: an address.
+component ReleasesAddress inherits Line {
+    text: "github.com/DanielS0720/GridFlow/releases";
+    font-weight: 600;
+    wrap: char-wrap;
+}
+
+// The new version and what can be done about it.
+export component UpdateDetails inherits VerticalLayout {
+    in property <bool> busy;
+    // The rest of the app can be used meanwhile.
+    in property <bool> can-work: true;
+
+    property <bool> idle: Updates.step == "";
+    property <bool> can-download: root.idle && Updates.losses == "" && !Updates.downloaded && Updates.error != "by_hand";
+
+    spacing: Theme.spacing-s;
+    alignment: start;
+
+    Text {
+        text: @tr("GridFlow {} is available", Updates.version);
+        font-size: 16px;
+        font-weight: 700;
+        color: Theme.brand-secondary;
+        wrap: word-wrap;
+    }
+
+    if Updates.offer == "server_first": Line {
+        text: @tr("Your server uses GridFlow {}, which does not work with the new version. Ask whoever runs the server to update it first; then this app can be updated.", Updates.server);
+    }
+    if Updates.offer == "notice": Line {
+        text: @tr("This copy of GridFlow does not update itself. Update it the way you installed it: with the updates of your system, or by downloading the new version from:");
+    }
+    if Updates.offer == "notice": ReleasesAddress { }
+
+    if Updates.offer == "install": VerticalLayout {
+        spacing: Theme.spacing-s;
+        alignment: start;
+
+        if root.can-download && Updates.size-mb > 0: Muted {
+            text: @tr("Download size: {} MB", Updates.size-mb);
+        }
+        if root.can-download: Muted {
+            text: root.can-work ? @tr("You can go on working while it downloads. Then GridFlow closes, installs it and opens again by itself.")
+                : @tr("GridFlow closes and opens again by itself.");
+        }
+        if root.idle && Updates.losses == "" && Updates.downloaded: Line {
+            text: @tr("The update is downloaded. GridFlow closes, installs it and opens again by itself.");
+        }
+
+        if Updates.waits == "recording": Problem {
+            text: @tr("GridFlow is recording or saving something. Wait until it finishes and press the button again.");
+        }
+        if Updates.waits == "doubt": Problem {
+            text: @tr("We do not know if this was recorded: {}. Before updating, post it again from its screen, or clear it. If GridFlow closed now, you could record it twice.", Updates.waits-for);
+        }
+        if Updates.error != "": Problem {
+            text: Updates.error-text(Updates.error);
+        }
+        if Updates.error == "by_hand": ReleasesAddress { }
+
+        if Updates.losses != "": Problem {
+            text: @tr("What you typed here is not recorded and will be lost if you update now: {}.", Updates.losses);
+        }
+        if Updates.losses != "" && Updates.losses-doubt: Line {
+            text: @tr("Part of it may already be recorded. After updating, look in Operations before you type it again.");
+        }
+        if Updates.losses != "": VerticalLayout {
+            spacing: Theme.spacing-s;
+            Button {
+                text: @tr("Go back without updating");
+                accessible-label: self.text;
+                primary: true;
+                clicked => {
+                    Updates.losses = "";
+                }
+            }
+            Button {
+                text: @tr("Update and lose it");
+                accessible-label: self.text;
+                enabled: !root.busy && !Reports.downloading;
+                clicked => {
+                    Updates.confirm();
+                }
+            }
+        }
+
+        if root.idle && Updates.losses == "" && Updates.error != "by_hand": HorizontalLayout {
+            alignment: start;
+            Button {
+                text: Updates.downloaded ? @tr("Install and restart") : @tr("Update GridFlow");
+                accessible-label: self.text;
+                primary: true;
+                enabled: !root.busy && !Reports.downloading;
+                clicked => {
+                    Updates.update();
+                }
+            }
+        }
+
+        if Updates.step == "downloading": Line {
+            text: @tr("Downloading… {} %", Updates.progress);
+        }
+        if Updates.step == "downloading": ProgressIndicator {
+            progress: Updates.progress / 100;
+            accessible-label: @tr("Download of the update");
+        }
+        if Updates.step == "downloading": HorizontalLayout {
+            alignment: start;
+            Button {
+                text: @tr("Cancel the download");
+                accessible-label: self.text;
+                clicked => {
+                    Updates.cancel-download();
+                }
+            }
+        }
+        if Updates.step == "cancelling": Line {
+            text: @tr("Cancelling the download…");
+        }
+
+        // Last, because they can be long: the buttons stay in view.
+        if Updates.losses == "" && Updates.notes != "": Text {
+            text: @tr("What is new");
+            font-weight: 700;
+            color: Theme.text;
+        }
+        if Updates.losses == "" && Updates.notes != "": Line {
+            text: Updates.notes;
+        }
+    }
+}
+
+// The side panel of the shell.
+export component UpdatePanel inherits Rectangle {
+    in property <bool> busy;
+
+    width: 320px;
+    background: Theme.surface;
+    border-color: Theme.border;
+    border-width: 1px;
+
+    VerticalLayout {
+        scroll := ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                width: scroll.visible-width;
+                padding: Theme.spacing-m;
+                alignment: start;
+                UpdateDetails {
+                    busy: root.busy;
+                }
+            }
+        }
+        HorizontalLayout {
+            padding: Theme.spacing-m;
+            alignment: end;
+            Button {
+                text: @tr("Close");
+                accessible-label: @tr("Close the updates panel");
+                clicked => {
+                    Updates.open = false;
+                }
+            }
+        }
+    }
+}
+
+// The notice in the header.
+export component UpdateNotice inherits HorizontalLayout {
+    spacing: Theme.spacing-xs;
+
+    Button {
+        text: Updates.step == "downloading" ? @tr("Downloading… {} %", Updates.progress)
+            : Updates.step == "" && Updates.downloaded ? @tr("Update ready")
+            : @tr("New version {}", Updates.version);
+        accessible-label: self.text;
+        primary: Updates.open;
+        accessible-expandable: true;
+        accessible-expanded: Updates.open;
+        clicked => {
+            if Updates.open {
+                Updates.open = false;
+            } else {
+                Updates.show();
+            }
+        }
+    }
+    if Updates.step == "": Button {
+        text: "×";
+        accessible-label: @tr("Hide the notice of the new version");
+        clicked => {
+            Updates.hide-notice();
+        }
+    }
+}
+
+// The preferences of "My account".
+export component UpdatePreferences inherits VerticalLayout {
+    in property <bool> busy;
+
+    spacing: Theme.spacing-s;
+
+    CheckBox {
+        text: @tr("Look for new versions at start");
+        checked: Updates.check-on-start;
+        enabled: !root.busy;
+        accessible-label: self.text;
+        toggled => {
+            Updates.set-check-on-start(self.checked);
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        Button {
+            text: @tr("Look for updates");
+            accessible-label: self.text;
+            enabled: Updates.check-status != "checking" && Updates.step == "";
+            clicked => {
+                Updates.check();
+            }
+        }
+    }
+    if Updates.check-status == "checking": Muted {
+        text: @tr("Looking for a new version…");
+    }
+    if Updates.check-status == "none": Line {
+        text: @tr("There is no new version to install.");
+    }
+    if Updates.check-status != "" && Updates.check-status != "checking" && Updates.check-status != "none": Problem {
+        text: Updates.error-text(Updates.check-status);
+    }
+    Muted {
+        text: @tr("GridFlow asks the page where its versions are published. It sends nothing about your business.");
+    }
+}
+
+// Covers the window while the update is being installed: nothing can be typed that would be lost.
+export component InstallingCover inherits Rectangle {
+    background: Theme.background;
+    TouchArea { }
+    scope := FocusScope {
+        key-pressed(event) => {
+            accept
+        }
+    }
+    init => {
+        scope.focus();
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: Theme.spacing-s;
+        Text {
+            text: @tr("Installing the update…");
+            font-size: Theme.font-size-title;
+            font-weight: 700;
+            color: Theme.text;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: @tr("GridFlow closes and opens again by itself.");
+            color: Theme.text-muted;
+            horizontal-alignment: center;
+        }
+    }
+}
