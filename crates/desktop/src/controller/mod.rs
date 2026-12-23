@@ -1818,6 +1818,17 @@ impl Controller {
     }
 }
 
+impl Controller {
+    /// The last step of the app: [`Controller::shutdown`], and then the end of the background work
+    /// ([`Bridge::end`]). An update does not wait for that work: the caller ends the process.
+    pub fn finish(&self) {
+        self.shutdown();
+        if !self.update_started() {
+            self.bridge.end();
+        }
+    }
+}
+
 /// Waits until every connect in `connecting` has ended.
 async fn wait_for_connects(connecting: Vec<JoinHandle<()>>) {
     for running in connecting {
@@ -2038,6 +2049,33 @@ mod tests {
 
             controller.shutdown();
         });
+    }
+
+    /// An answer that comes once the window has closed stays in the queue of the event loop, with
+    /// its controller, and goes away with the main thread. Windows has ended every other thread
+    /// by then.
+    #[test]
+    fn a_late_answer_does_not_break_the_end_of_the_program() {
+        const CHILD: &str = "GRIDFLOW_TEST_LATE_ANSWER";
+        thread_local! {
+            static QUEUE: std::cell::OnceCell<Controller> = const { std::cell::OnceCell::new() };
+        }
+        if std::env::var_os(CHILD).is_some() {
+            on_ui_thread(|| {
+                let (dir, app, controller) = open_app(GateStore::new());
+                assert!(QUEUE.with(|queue| queue.set(controller.clone()).is_ok()));
+                controller.finish();
+                drop((controller, app, dir));
+                std::process::exit(0);
+            });
+        }
+        let name = std::thread::current().name().unwrap().to_owned();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
     }
 
     #[test]

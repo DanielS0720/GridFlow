@@ -89,11 +89,12 @@ function Get-Running {
     Get-Process -Name gridflow -ErrorAction Ignore | Where-Object { $_.Path -eq $program }
 }
 
-# Closes the window as its user would, and returns the exit code.
+# Closes the window as its user would, and returns the exit code. It waits for the title: before the
+# window is there, .NET takes an internal one of the app, that nobody can see or close, for it.
 function Close-App([Diagnostics.Process] $Process) {
     # Without the handle, .NET cannot tell the exit code of a program that it did not start.
     $null = $Process.Handle
-    Wait-Until { $Process.Refresh(); $Process.MainWindowHandle -ne 0 } 'the window is not there'
+    Wait-Until { $Process.Refresh(); $Process.MainWindowTitle -eq 'GridFlow' } 'the window is not there'
     $null = $Process.CloseMainWindow()
     Assert $Process.WaitForExit(60000) 'the app does not close'
     return $Process.ExitCode
@@ -206,6 +207,15 @@ try {
     }
     Write-Host "ok: removed; the $($before.Count) files of the books are the same, byte for byte"
     Write-Host 'windows package test passed'
+}
+catch {
+    # What the app and Windows know about it. A crash of the app is not in its own log.
+    $log = Join-Path $books 'data\gridflow.log'
+    Write-Host "--- the log of the app:`n$(Read-Shared $log)"
+    Write-Host '--- the crashes that Windows recorded:'
+    Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1001 } -MaxEvents 5 -ErrorAction Ignore |
+        Where-Object { $_.Message -like '*gridflow*' } | ForEach-Object { Write-Host $_.TimeCreated $_.Message }
+    throw
 }
 finally {
     Get-Running | Stop-Process -Force
