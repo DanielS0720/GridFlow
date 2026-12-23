@@ -207,7 +207,7 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 | T7 | Límite de intentos de login por usuario y dirección | [#140](https://github.com/DanielS0720/GridFlow/pull/140) | ✅ |
 | T8 | Código de configuración en servidores nuevos (D3) | [#141](https://github.com/DanielS0720/GridFlow/pull/141) | ✅ |
 | T9 | Endurecer el servidor: apagado limpio, `healthcheck`, un respaldo a la vez, código `tls` | [#142](https://github.com/DanielS0720/GridFlow/pull/142) | ✅ |
-| T10 | Imagen Docker, Compose con HTTPS y guía de despliegue (D9) | — | ✅ |
+| T10 | Imagen Docker, Compose con HTTPS y guía de despliegue (D9) | [#143](https://github.com/DanielS0720/GridFlow/pull/143) | ✅ |
 | T11 | Rotación del registro, icono y autoprueba de la app | — | ⬜ |
 | T12 | Lista de órdenes de producción en una sola petición (D10) | — | ⬜ |
 | T13 | Formularios que sobreviven a una sesión expirada y a una corrección (D10) | — | ⬜ |
