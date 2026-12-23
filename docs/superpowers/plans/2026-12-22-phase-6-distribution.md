@@ -472,7 +472,7 @@ Rules:
 - [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
 - [x] **Step 5:** Commit `feat(desktop): log rotation, icon and self-check`.
 
-**As built:** a debug build has no log file, so there the About button says "Open the data folder"; it opens the same folder. When the rename fails the log goes on in the same file and tries again after another tenth of the limit. The PNG, ICO and ICNS are made from `packaging/icon/gridflow.svg` by `cargo run -p gridflow-desktop --example make_icons`, and the G is a placeholder. The icon and version of the executable come from `winresource`, a build dependency on Windows only. `--self-check` without a FILE is an error (exit 1); a failed check says why on stderr and reports `"ok": false`, with `"schema_version": null` when it did not get that far. A second commit draws the label of the date fields, which only screen readers got.
+**As built:** a debug build has no log file, so there the About button says "Open the data folder"; it opens the same folder. When the rename fails the log goes on in the same file and tries again after another tenth of the limit. The PNG, ICO and ICNS are made from `packaging/icon/gridflow.svg` by `cargo run -p gridflow-desktop --example make_icons`, and the G is a placeholder. The icon and version of the executable come from `winresource`, a build dependency on Windows only. `--self-check` without a FILE is an error (exit 1); a failed check says why on stderr and reports `"ok": false`, with `"schema_version": null` when it did not get that far. A second commit draws the label of the date fields, which only screen readers got, and a third keeps the "nothing recorded yet" text of the short lists from falling on the buttons or outside the window.
 
 ---
 
