@@ -1,0 +1,14 @@
+{
+	# Nothing here changes while it runs: `docker compose restart caddy` reads this file again.
+	admin off
+	servers {
+		# No HTTP/3: its port, 443/udp, is not published.
+		protocols h1 h2
+	}
+}
+
+# Caddy gets the certificate of this domain and renews it, and sends http:// to https://. It tells
+# the API the address of each visitor in X-Forwarded-For, and drops the one a visitor sends.
+{$GRIDFLOW_DOMAIN} {
+	reverse_proxy api:8080
+}

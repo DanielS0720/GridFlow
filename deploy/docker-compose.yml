@@ -1,0 +1,91 @@
+# GridFlow on a server: Caddy (HTTPS), the API and PostgreSQL. The guide is docs/DEPLOYMENT.md
+# (docs/es/DESPLIEGUE.md in Spanish). The settings are in the file .env next to this one.
+name: gridflow-server
+
+services:
+  # The only service that the internet reaches. It gets and renews the certificate by itself.
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      GRIDFLOW_DOMAIN: ${GRIDFLOW_DOMAIN:?write your domain in .env, for example gridflow.example.com}
+    # IPv4 only: Docker would hand over every IPv6 visitor with one and the same address, and they
+    # would share the limit of failed sign-ins.
+    ports:
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      default:
+        ipv4_address: 10.231.57.2
+    depends_on:
+      - api
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    logging: &logging
+      # Unlike Docker's default, it deletes old lines instead of filling the disk.
+      driver: local
+
+  api:
+    image: ghcr.io/daniels0720/gridflow-api:${GRIDFLOW_VERSION:?write the version of GridFlow in .env, for example 0.3.0}
+    restart: unless-stopped
+    environment:
+      GRIDFLOW_DATABASE_URL: postgres://gridflow:${POSTGRES_PASSWORD:?write a password in .env; make one with openssl rand -hex 24}@postgres:5432/gridflow
+      GRIDFLOW_BANXICO_TOKEN: ${GRIDFLOW_BANXICO_TOKEN:-}
+      # Caddy's address and no other. Not the whole network: Docker itself has an address there.
+      GRIDFLOW_TRUSTED_PROXIES: 10.231.57.2
+    depends_on:
+      postgres:
+        condition: service_healthy
+    read_only: true
+    # In memory, so it is small. Only the backup of a SQLite database needs room in /tmp, and this
+    # server keeps its data in PostgreSQL, which is backed up with pg_dump.
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+
+  postgres:
+    # Not a newer major version: PostgreSQL 18 cannot open the files of 17.
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: gridflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?write a password in .env; make one with openssl rand -hex 24}
+      POSTGRES_DB: gridflow
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      default:
+        # Fixed, for the SSH tunnel that moves a local database here (see the guide).
+        ipv4_address: 10.231.57.3
+    healthcheck:
+      # Over TCP: while it creates the database it listens only on its socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U gridflow -d gridflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+      start_interval: 1s
+    # Time to write everything down before Docker kills it.
+    stop_grace_period: 1m
+    logging: *logging
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.231.57.0/24
+          gateway: 10.231.57.1
+          # Docker hands out these, so it never gives one of the fixed addresses to another container.
+          ip_range: 10.231.57.128/25
+
+volumes:
+  postgres-data:
+  caddy-data:
+  caddy-config:
