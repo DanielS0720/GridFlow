@@ -203,7 +203,7 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 | T3 | API: registrar dos veces lo mismo devuelve la operación ya guardada (D1) | [#136](https://github.com/DanielS0720/GridFlow/pull/136) | ✅ |
 | T4 | App: reintentar sin duplicar (D1) | [#137](https://github.com/DanielS0720/GridFlow/pull/137) | ✅ |
 | T5 | API: corregir el costo inicial de lo que queda (D2) | [#138](https://github.com/DanielS0720/GridFlow/pull/138) | ✅ |
-| T6 | App: pantalla para corregir el costo inicial (D2) | — | ✅ |
+| T6 | App: pantalla para corregir el costo inicial (D2) | [#139](https://github.com/DanielS0720/GridFlow/pull/139) | ✅ |
 | T7 | Límite de intentos de login por usuario y dirección | — | ⬜ |
 | T8 | Código de configuración en servidores nuevos (D3) | — | ⬜ |
 | T9 | Endurecer el servidor: apagado limpio, `healthcheck`, un respaldo a la vez, código `tls` | — | ⬜ |
