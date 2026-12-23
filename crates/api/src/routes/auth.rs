@@ -8,7 +8,7 @@ use axum::http::header::{CACHE_CONTROL, USER_AGENT};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
 use chrono::{DateTime, Utc};
-use gridflow_store::{Session, normalize_username};
+use gridflow_store::{Session, User, normalize_username};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -18,6 +18,7 @@ use crate::auth::SESSION_TTL;
 use crate::auth::extract::AuthUser;
 use crate::auth::password::{MAX_PASSWORD_CHARS, dummy_verify_blocking, verify_password_blocking};
 use crate::auth::token::new_token;
+use crate::client_ip::ClientIp;
 use crate::dto::{REDACTED, UserDto};
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::{ApiJson, ApiPath};
@@ -123,10 +124,34 @@ fn plausible(username: &str, password: &str) -> bool {
         && !username.chars().any(char::is_control)
 }
 
+/// The active user with these credentials; `username` is already normalised. Every refusal is the
+/// same [`ApiError::InvalidCredentials`] and spends the time of one password check.
+async fn authenticate(
+    state: &AppState,
+    username: &str,
+    password: String,
+) -> Result<User, ApiError> {
+    if !plausible(username, &password) {
+        dummy_verify_blocking(String::new()).await?;
+        return Err(ApiError::InvalidCredentials);
+    }
+    let Some((user, password_hash)) = state.store.credentials_by_username(username).await? else {
+        dummy_verify_blocking(password).await?;
+        return Err(ApiError::InvalidCredentials);
+    };
+    let password_matches = verify_password_blocking(password, password_hash).await?;
+    if !password_matches || !user.active {
+        return Err(ApiError::InvalidCredentials);
+    }
+    Ok(user)
+}
+
 /// Logs in with a username and password and starts a session that lasts 30 days.
 ///
 /// A wrong password, an unknown user, an inactive user and implausible credentials all give the
-/// same `401 invalid_credentials` response, and all spend the time of one password check.
+/// same `401 invalid_credentials` response, and all spend the time of one password check. After 5
+/// of them in 15 minutes for one username from one address, 20 from one address or 50 for one
+/// username, further attempts are refused for 15 minutes without checking the password.
 #[utoipa::path(
     post,
     path = "/auth/login",
@@ -137,11 +162,13 @@ fn plausible(username: &str, password: &str) -> bool {
         (status = 401, description = "The username or password is wrong, or the user is inactive (`invalid_credentials`)", body = ErrorBody),
         (status = 409, description = "The business has not been set up yet (`not_initialized`)", body = ErrorBody),
         (status = 422, description = "The body is not the expected JSON (`validation_error`)", body = ErrorBody),
+        (status = 429, description = "Too many attempts failed (`too_many_attempts`); `Retry-After` says how many seconds to wait", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )
 )]
 pub async fn login(
     State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
     headers: HeaderMap,
     ApiJson(request): ApiJson<LoginRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -150,18 +177,24 @@ pub async fn login(
     }
     let LoginRequest { username, password } = request;
     let username = normalize_username(&username);
-    if !plausible(&username, &password) {
-        dummy_verify_blocking(String::new()).await?;
-        return Err(ApiError::InvalidCredentials);
-    }
-    let Some((user, password_hash)) = state.store.credentials_by_username(&username).await? else {
-        dummy_verify_blocking(password).await?;
-        return Err(ApiError::InvalidCredentials);
+    let attempt = state
+        .login
+        .begin(ip, &username, state.login.now())
+        .map_err(|retry_after| ApiError::TooManyAttempts { retry_after })?;
+    let user = match authenticate(&state, &username, password).await {
+        Ok(user) => {
+            attempt.succeeded();
+            user
+        }
+        Err(ApiError::InvalidCredentials) => {
+            attempt.failed(state.login.now());
+            return Err(ApiError::InvalidCredentials);
+        }
+        Err(error) => {
+            attempt.abandoned();
+            return Err(error);
+        }
     };
-    let password_matches = verify_password_blocking(password, password_hash).await?;
-    if !password_matches || !user.active {
-        return Err(ApiError::InvalidCredentials);
-    }
     let (token, token_hash) = new_token();
     let session = state
         .store

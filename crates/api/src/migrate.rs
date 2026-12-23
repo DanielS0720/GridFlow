@@ -25,7 +25,7 @@ use crate::error::ApiError;
 use crate::reports::i18n::Lang;
 use crate::reports::query::{Compare, PeriodKind, ReportQuery};
 use crate::routes::reports::bundle::json_reports;
-use crate::{AppState, RenderLimiter};
+use crate::{AppState, LoginLimiter, RenderLimiter, TrustedProxies};
 
 /// The infix of the backup the migration makes of the SQLite file before it copies anything:
 /// `<file>.backup-before-postgres-<YYYYMMDDTHHMMSSZ>.db`, next to the file.
@@ -608,6 +608,8 @@ async fn compare_reports(
         fx: None,
         clock: Arc::clone(&clock),
         render: RenderLimiter::default(),
+        login: LoginLimiter::default(),
+        trusted_proxies: TrustedProxies::default(),
     };
     let sqlite_state = state(Arc::new(source));
     let pg_state = state(Arc::new(target));

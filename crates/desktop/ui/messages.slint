@@ -36,6 +36,16 @@ export global Messages {
         if code == "invalid_credentials" {
             return @tr("Wrong user name or password.");
         }
+        // `fallback` is the number of minutes to wait.
+        if code == "too_many_attempts" && fallback == "1" {
+            return @tr("Too many failed attempts. Wait 1 minute and try again.");
+        }
+        if code == "too_many_attempts" && fallback != "" {
+            return @tr("Too many failed attempts. Wait {} minutes and try again.", fallback);
+        }
+        if code == "too_many_attempts" {
+            return @tr("Too many failed attempts. Wait a few minutes and try again.");
+        }
         if code == "insecure_url" {
             return @tr("A server on another computer must use https://.");
         }

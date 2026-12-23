@@ -10,7 +10,7 @@ use std::thread::JoinHandle;
 
 use gridflow_api::clock::SystemClock;
 use gridflow_api::routes::setup::{Locale, SetupRequest};
-use gridflow_api::{AppState, RenderLimiter, open_store, serve};
+use gridflow_api::{AppState, LoginLimiter, RenderLimiter, TrustedProxies, open_store, serve};
 use gridflow_client::ApiClient;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -64,6 +64,8 @@ pub async fn spawn_api_with(render: RenderLimiter) -> TestServer {
                 fx: None,
                 clock: Arc::new(SystemClock),
                 render,
+                login: LoginLimiter::default(),
+                trusted_proxies: TrustedProxies::default(),
             };
             serve(listener, state, async {
                 let _ = shutdown_signal.await;

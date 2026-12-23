@@ -3,6 +3,7 @@
 use chrono::Duration;
 
 pub mod extract;
+pub mod limiter;
 pub mod password;
 pub mod token;
 

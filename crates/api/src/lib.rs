@@ -1,6 +1,7 @@
 #![doc = "GridFlow REST API: configuration, error mapping, routing and OpenAPI documentation."]
 
 use std::future::Future;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::Router;
@@ -13,6 +14,7 @@ use utoipa_axum::router::OpenApiRouter;
 
 pub mod auth;
 pub mod cli;
+pub mod client_ip;
 pub mod clock;
 pub mod config;
 pub mod dto;
@@ -27,6 +29,8 @@ pub mod reports;
 pub mod routes;
 pub(crate) mod validate;
 
+pub use auth::limiter::LoginLimiter;
+pub use client_ip::TrustedProxies;
 pub use config::{Config, ConfigError, database_url_from_env, open_sqlite_file, open_store};
 pub use error::ApiError;
 pub use reports::limit::RenderLimiter;
@@ -42,6 +46,10 @@ pub struct AppState {
     pub clock: Arc<dyn Clock>,
     /// The limit on concurrent PNG and PDF renders.
     pub render: RenderLimiter,
+    /// The count of failed sign-ins.
+    pub login: LoginLimiter,
+    /// The reverse proxies whose `X-Forwarded-For` is believed.
+    pub trusted_proxies: TrustedProxies,
 }
 
 /// The path prefix of every API route.
@@ -62,13 +70,15 @@ pub fn build_router(state: AppState) -> Router {
 }
 
 /// Serves [`build_router`] on `listener` until `shutdown` completes, then stops accepting
-/// connections and lets in-flight requests finish.
+/// connections and lets in-flight requests finish. Handlers learn each connection's peer address,
+/// which [`client_ip::ClientIp`] needs.
 pub async fn serve(
     listener: TcpListener,
     state: AppState,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
-    axum::serve(listener, build_router(state))
+    let app = build_router(state).into_make_service_with_connect_info::<SocketAddr>();
+    axum::serve(listener, app)
         .with_graceful_shutdown(shutdown)
         .await
 }

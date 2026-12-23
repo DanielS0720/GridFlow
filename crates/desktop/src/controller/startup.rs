@@ -155,10 +155,15 @@ impl FormErrors {
     }
 }
 
-/// The server's message for an API error, the error's own text otherwise. Never holds a secret.
+/// The server's message for an API error, the whole minutes to wait (rounded up, empty when the
+/// server does not say) for too many attempts, the error's own text otherwise. Never holds a
+/// secret.
 pub fn message_of(error: &ClientError) -> String {
     match error {
         ClientError::Api { message, .. } => message.clone(),
+        ClientError::TooManyAttempts { retry_after } => retry_after
+            .map(|seconds| seconds.div_ceil(60).max(1).to_string())
+            .unwrap_or_default(),
         other => other.to_string(),
     }
 }

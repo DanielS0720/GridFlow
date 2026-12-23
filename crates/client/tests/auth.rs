@@ -92,6 +92,29 @@ async fn wrong_password_is_invalid_credentials() {
 }
 
 #[tokio::test]
+async fn too_many_wrong_passwords_say_how_long_to_wait() {
+    let server = spawn_api().await;
+    let client = ApiClient::new(server.url.clone()).unwrap();
+    client.setup(&setup_request()).await.unwrap();
+    for _ in 0..5 {
+        let error = client.login(OWNER_USERNAME, "wrong").await.unwrap_err();
+        assert_eq!(error.code(), "invalid_credentials");
+    }
+    let error = client
+        .login(OWNER_USERNAME, OWNER_PASSWORD)
+        .await
+        .unwrap_err();
+    let ClientError::TooManyAttempts {
+        retry_after: Some(seconds),
+    } = error
+    else {
+        panic!("expected a wait, got {error:?}");
+    };
+    assert!((600..=900).contains(&seconds), "{seconds}");
+    assert_eq!(client.token(), None);
+}
+
+#[tokio::test]
 async fn revoked_token_is_unauthenticated() {
     let server = spawn_api().await;
     let first = ApiClient::new(server.url.clone()).unwrap();

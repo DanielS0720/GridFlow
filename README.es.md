@@ -51,6 +51,8 @@ cargo run -p gridflow-api
 
 Después abre <http://127.0.0.1:8080/docs> para ver la documentación interactiva de la API (Swagger UI, incluida en el programa, así que funciona sin internet). Por defecto la API guarda sus datos en `gridflow.db` (SQLite) dentro del directorio actual; define `GRIDFLOW_DATABASE_URL` con una URL `postgres://` para usar PostgreSQL y `GRIDFLOW_BIND` para cambiar la dirección.
 
+Tras 5 inicios de sesión fallidos en 15 minutos del mismo usuario desde la misma dirección (20 desde una dirección, 50 de un usuario), el servidor responde `429` durante 15 minutos; reiniciarlo borra la cuenta. Detrás de un proxy inverso, define `GRIDFLOW_TRUSTED_PROXIES` con la dirección o el rango del proxy (por ejemplo `172.28.0.0/16`; varios se separan con comas). Sin eso, todos los clientes parecen venir del proxy y comparten su límite. Pon solo proxies tuyos: el servidor cree el `X-Forwarded-For` que envían.
+
 ## Qué puede hacer la API hoy (Fase 5)
 
 Con la API REST bajo `/api/v1`, un negocio puede llevar sus libros de compra-venta y registrar lo que produce. Cada operación registra un asiento contable balanceado en una sola transacción, en SQLite y PostgreSQL, y después nunca se edita ni se borra: un error se corrige con una cancelación más una operación nueva. El dinero es un entero en unidades menores (`150000` es 1,500.00), las cantidades son cadenas decimales con hasta 3 decimales (`"12.5"`) y cada endpoint está documentado, con ejemplos, en `/docs`. Para leer basta con haber iniciado sesión; para registrar hace falta ser dueño o auxiliar contable (rol `bookkeeper`); la configuración, el cierre de periodo y el cambio de contraseñas requieren ser dueño.

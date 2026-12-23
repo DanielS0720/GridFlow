@@ -8,7 +8,7 @@ use gridflow_api::migrate::BACKUP_INFIX;
 use gridflow_api::reports::i18n::Lang;
 use gridflow_api::routes::operations::OperationsQuery;
 use gridflow_api::routes::users::CreateUserRequest;
-use gridflow_api::{AppState, RenderLimiter};
+use gridflow_api::{AppState, LoginLimiter, RenderLimiter, TrustedProxies};
 use gridflow_client::{ApiClient, ClientError};
 use gridflow_core::Currency;
 use gridflow_desktop::controller::catalogs::{ProductForm, create_product};
@@ -207,6 +207,8 @@ async fn serve_postgres(url: &str) -> String {
         fx: None,
         clock: Arc::new(SystemClock),
         render: RenderLimiter::default(),
+        login: LoginLimiter::default(),
+        trusted_proxies: TrustedProxies::default(),
     };
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await

@@ -22,6 +22,10 @@ pub enum ClientError {
     /// The server is too busy (`503`); `retry_after` is its `Retry-After` in seconds, if any.
     #[error("the server is busy")]
     Busy { retry_after: Option<u64> },
+    /// Too many sign-ins failed, so the server refuses more for now (`429`); `retry_after` is its
+    /// `Retry-After` in seconds, if any. The password was not checked.
+    #[error("too many failed attempts")]
+    TooManyAttempts { retry_after: Option<u64> },
     /// The server took too long to accept the connection or to answer.
     #[error("the server took too long to answer")]
     Timeout,
@@ -44,13 +48,14 @@ pub enum ClientError {
 
 impl ClientError {
     /// A stable machine-readable code: the server's own code for [`ClientError::Api`], otherwise
-    /// `unauthenticated`, `server_busy`, `timeout`, `network`, `insecure_url`, `invalid_url`,
-    /// `decode` or `file`.
+    /// `unauthenticated`, `server_busy`, `too_many_attempts`, `timeout`, `network`,
+    /// `insecure_url`, `invalid_url`, `decode` or `file`.
     pub fn code(&self) -> &str {
         match self {
             ClientError::Api { code, .. } => code,
             ClientError::Unauthenticated => "unauthenticated",
             ClientError::Busy { .. } => "server_busy",
+            ClientError::TooManyAttempts { .. } => "too_many_attempts",
             ClientError::Timeout => "timeout",
             ClientError::Network(_) => "network",
             ClientError::InsecureUrl => "insecure_url",
@@ -81,6 +86,10 @@ mod tests {
             }
             .code(),
             "server_busy"
+        );
+        assert_eq!(
+            ClientError::TooManyAttempts { retry_after: None }.code(),
+            "too_many_attempts"
         );
         assert_eq!(ClientError::Timeout.code(), "timeout");
         assert_eq!(ClientError::Network(String::new()).code(), "network");

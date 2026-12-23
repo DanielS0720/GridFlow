@@ -150,12 +150,12 @@ impl ApiClient {
             return Err(ClientError::Unauthenticated);
         }
         if status == StatusCode::SERVICE_UNAVAILABLE {
-            let retry_after = response
-                .headers()
-                .get(RETRY_AFTER)
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.trim().parse().ok());
+            let retry_after = retry_after(&response);
             return Err(ClientError::Busy { retry_after });
+        }
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            let retry_after = retry_after(&response);
+            return Err(ClientError::TooManyAttempts { retry_after });
         }
         let body: ErrorBody = decode(response).await?;
         Err(ClientError::Api {
@@ -222,6 +222,12 @@ impl ApiClient {
             .json(body);
         self.json(request, On401::Unauthenticated).await
     }
+}
+
+/// The `Retry-After` of `response` when it is a number of seconds.
+fn retry_after(response: &Response) -> Option<u64> {
+    let value = response.headers().get(RETRY_AFTER)?;
+    value.to_str().ok()?.trim().parse().ok()
 }
 
 /// Reads `response` as JSON of type `T`; anything else is [`ClientError::Decode`].

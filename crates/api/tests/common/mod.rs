@@ -16,7 +16,7 @@ use std::time::Duration;
 use chrono::NaiveDate;
 use gridflow_api::clock::{Clock, FixedClock, SystemClock};
 use gridflow_api::fx::{FxSource, install_crypto_provider};
-use gridflow_api::{AppState, RenderLimiter, serve};
+use gridflow_api::{AppState, LoginLimiter, RenderLimiter, TrustedProxies, serve};
 use gridflow_store::Store;
 use gridflow_store_postgres::PgStore;
 use gridflow_store_sqlite::SqliteStore;
@@ -212,6 +212,13 @@ async fn connect(target: &Target) -> Arc<dyn Store> {
     }
 }
 
+#[derive(Default)]
+pub struct ServerOptions {
+    pub render: RenderLimiter,
+    pub login: LoginLimiter,
+    pub trusted_proxies: TrustedProxies,
+}
+
 async fn start(
     engine: &'static str,
     target: Target,
@@ -219,7 +226,7 @@ async fn start(
     database: Option<PgDatabase>,
     fx: Option<Arc<dyn FxSource>>,
     clock: Arc<dyn Clock>,
-    render: RenderLimiter,
+    options: ServerOptions,
 ) -> TestApp {
     install_crypto_provider();
     let (shutdown, shutdown_signal) = oneshot::channel();
@@ -238,7 +245,9 @@ async fn start(
                 store,
                 fx,
                 clock,
-                render,
+                render: options.render,
+                login: options.login,
+                trusted_proxies: options.trusted_proxies,
             };
             serve(listener, state, async {
                 let _ = shutdown_signal.await;
@@ -273,19 +282,27 @@ pub async fn spawn_app_at(today: NaiveDate) -> TestApp {
 }
 
 pub async fn spawn_app_with_limiter(limiter: RenderLimiter) -> TestApp {
-    spawn_sqlite_app_with(None, Arc::new(SystemClock), limiter).await
+    let options = ServerOptions {
+        render: limiter,
+        ..ServerOptions::default()
+    };
+    spawn_app_with(options).await
+}
+
+pub async fn spawn_app_with(options: ServerOptions) -> TestApp {
+    spawn_sqlite_app_with(None, Arc::new(SystemClock), options).await
 }
 
 async fn spawn_sqlite_app(fx: Option<Arc<dyn FxSource>>, clock: Arc<dyn Clock>) -> TestApp {
-    spawn_sqlite_app_with(fx, clock, RenderLimiter::default()).await
+    spawn_sqlite_app_with(fx, clock, ServerOptions::default()).await
 }
 
 async fn spawn_sqlite_app_with(
     fx: Option<Arc<dyn FxSource>>,
     clock: Arc<dyn Clock>,
-    render: RenderLimiter,
+    options: ServerOptions,
 ) -> TestApp {
-    spawn_sqlite_app_in(TempDir::new().unwrap(), fx, clock, render).await
+    spawn_sqlite_app_in(TempDir::new().unwrap(), fx, clock, options).await
 }
 
 pub async fn spawn_sqlite_app_on(dir: TempDir, today: NaiveDate) -> TestApp {
@@ -293,7 +310,7 @@ pub async fn spawn_sqlite_app_on(dir: TempDir, today: NaiveDate) -> TestApp {
         dir,
         None,
         Arc::new(FixedClock(today)),
-        RenderLimiter::default(),
+        ServerOptions::default(),
     )
     .await
 }
@@ -302,7 +319,7 @@ async fn spawn_sqlite_app_in(
     dir: TempDir,
     fx: Option<Arc<dyn FxSource>>,
     clock: Arc<dyn Clock>,
-    render: RenderLimiter,
+    options: ServerOptions,
 ) -> TestApp {
     let path = dir.path().join("test.db");
     let url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
@@ -313,7 +330,7 @@ async fn spawn_sqlite_app_in(
         None,
         fx,
         clock,
-        render,
+        options,
     )
     .await
 }
@@ -331,7 +348,7 @@ async fn spawn_postgres_app(
         Some(database),
         fx,
         clock,
-        RenderLimiter::default(),
+        ServerOptions::default(),
     )
     .await
 }
@@ -358,7 +375,7 @@ pub async fn spawn_postgres_app_on(database: PgDatabase, url: String, today: Nai
         Some(database),
         None,
         Arc::new(FixedClock(today)),
-        RenderLimiter::default(),
+        ServerOptions::default(),
     )
     .await
 }
