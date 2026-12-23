@@ -10,13 +10,16 @@ mod reports;
 mod url;
 mod version;
 
+use std::error::Error;
 use std::fmt;
+use std::io;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use reqwest::header::RETRY_AFTER;
 use reqwest::redirect::Policy;
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
+use rustls::CertificateError;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -245,13 +248,34 @@ fn transport_error(error: reqwest::Error) -> ClientError {
         ClientError::Timeout
     } else if error.is_decode() {
         ClientError::Decode(error_chain(&error))
+    } else if let Some(reason) = certificate_error(&error) {
+        ClientError::Tls(reason.to_string())
     } else {
         ClientError::Network(error_chain(&error))
     }
 }
 
+/// Why the server's certificate was refused, if that is what is behind `error`.
+fn certificate_error<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a CertificateError> {
+    let mut next = Some(error);
+    while let Some(error) = next {
+        if let Some(rustls::Error::InvalidCertificate(reason)) = error.downcast_ref() {
+            return Some(reason);
+        }
+        // The `source` of an I/O error skips the error that it wraps, which here is rustls's.
+        let wrapped = error
+            .downcast_ref::<io::Error>()
+            .and_then(io::Error::get_ref);
+        next = match wrapped {
+            Some(wrapped) => Some(wrapped),
+            None => error.source(),
+        };
+    }
+    None
+}
+
 /// The error and its causes, joined with `: `.
-fn error_chain(error: &dyn std::error::Error) -> String {
+fn error_chain(error: &dyn Error) -> String {
     let mut text = error.to_string();
     let mut source = error.source();
     while let Some(cause) = source {
@@ -277,6 +301,25 @@ mod tests {
         let text = format!("{client:?}");
         assert!(!text.contains("secret-token-value"), "{text}");
         assert!(text.contains("has_token: true"), "{text}");
+    }
+
+    #[test]
+    fn only_a_refused_certificate_is_a_certificate_error() {
+        let wrapped = |error: rustls::Error| {
+            io::Error::other(io::Error::new(io::ErrorKind::InvalidData, error))
+        };
+        for reason in [
+            CertificateError::Expired,
+            CertificateError::NotValidForName,
+            CertificateError::UnknownIssuer,
+        ] {
+            let error = wrapped(rustls::Error::InvalidCertificate(reason.clone()));
+            assert_eq!(certificate_error(&error), Some(&reason));
+        }
+        let alert = rustls::Error::AlertReceived(rustls::AlertDescription::HandshakeFailure);
+        assert_eq!(certificate_error(&wrapped(alert)), None);
+        let refused = io::Error::from(io::ErrorKind::ConnectionRefused);
+        assert_eq!(certificate_error(&refused), None);
     }
 
     #[test]

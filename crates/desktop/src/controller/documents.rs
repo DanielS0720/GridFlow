@@ -1295,7 +1295,8 @@ pub enum PostError {
 }
 
 /// Whether the operation of a request that failed with `error` may be recorded all the same: the
-/// server did not say.
+/// server did not say. A certificate that is not trusted ([`ClientError::Tls`]) ends the
+/// connection before the request is sent.
 pub fn may_be_recorded(error: &ClientError) -> bool {
     match error {
         ClientError::Timeout | ClientError::Network(_) | ClientError::Decode(_) => true,

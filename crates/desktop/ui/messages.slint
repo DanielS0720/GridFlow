@@ -15,11 +15,14 @@ export global Messages {
         if code == "network" {
             return @tr("Cannot reach the server. Check your internet connection.");
         }
+        if code == "tls" {
+            return @tr("The server's security certificate is not valid or has expired.");
+        }
         if code == "timeout" {
             return @tr("The server took too long to answer. Try again.");
         }
         if code == "server_busy" {
-            return @tr("The server is busy generating other reports; try again in a few seconds.");
+            return @tr("The server is busy with other reports or a backup; try again in a few seconds.");
         }
         if code == "unauthenticated" {
             return @tr("Your session has ended. Sign in again.");
@@ -216,6 +219,9 @@ export global Messages {
         }
         if code == "target_not_empty" {
             return @tr("The PostgreSQL database is not empty, so nothing was written to it. Use a new database or an empty GridFlow one.");
+        }
+        if code == "target_in_use" {
+            return @tr("Another program is using the PostgreSQL database, so nothing was copied. Close it and try again.");
         }
         if code == "source_schema" {
             return @tr("The local database is not at the version this GridFlow expects, so nothing was copied: {}", fallback);

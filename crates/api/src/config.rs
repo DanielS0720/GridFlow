@@ -136,6 +136,18 @@ pub fn database_url_from_env() -> String {
     database_url(&|name| std::env::var(name).ok())
 }
 
+/// `GRIDFLOW_BIND`, or `127.0.0.1:8080` when it is not set.
+fn bind_address(lookup: &impl Fn(&str) -> Option<String>) -> Result<SocketAddr, ConfigError> {
+    let bind = lookup("GRIDFLOW_BIND").unwrap_or_else(|| DEFAULT_BIND.to_owned());
+    bind.parse()
+        .map_err(|_| ConfigError::InvalidBind { value: bind })
+}
+
+/// The address alone, read like [`Config::from_env`] reads it, for the health check.
+pub fn bind_from_env() -> Result<SocketAddr, ConfigError> {
+    bind_address(&|name| std::env::var(name).ok())
+}
+
 impl Config {
     /// Reads `GRIDFLOW_DATABASE_URL` (default `sqlite://gridflow.db`), `GRIDFLOW_BIND`
     /// (default `127.0.0.1:8080`), `GRIDFLOW_BANXICO_TOKEN` (default none: exchange-rate
@@ -149,10 +161,7 @@ impl Config {
 
     fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Config, ConfigError> {
         let database_url = database_url(&lookup);
-        let bind = lookup("GRIDFLOW_BIND").unwrap_or_else(|| DEFAULT_BIND.to_owned());
-        let bind = bind
-            .parse()
-            .map_err(|_| ConfigError::InvalidBind { value: bind })?;
+        let bind = bind_address(&lookup)?;
         let banxico_token = lookup("GRIDFLOW_BANXICO_TOKEN")
             .map(|token| token.trim().to_owned())
             .filter(|token| !token.is_empty());

@@ -11,7 +11,8 @@ use std::thread::JoinHandle;
 use gridflow_api::clock::SystemClock;
 use gridflow_api::routes::setup::{Locale, SetupRequest};
 use gridflow_api::{
-    AppState, LoginLimiter, RenderLimiter, SetupGate, TrustedProxies, open_store, serve,
+    AppState, BackupLimiter, LoginLimiter, RenderLimiter, SetupGate, TrustedProxies, open_store,
+    serve,
 };
 use gridflow_client::ApiClient;
 use serde::de::DeserializeOwned;
@@ -66,6 +67,7 @@ pub async fn spawn_api_with(render: RenderLimiter) -> TestServer {
                 fx: None,
                 clock: Arc::new(SystemClock),
                 render,
+                backup: BackupLimiter::default(),
                 login: LoginLimiter::default(),
                 trusted_proxies: TrustedProxies::default(),
                 setup: SetupGate::Open,

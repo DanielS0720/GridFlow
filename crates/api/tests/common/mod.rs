@@ -4,6 +4,7 @@
 )]
 
 pub mod bakery;
+pub mod binary;
 pub mod scenario;
 
 use std::net::SocketAddr;
@@ -16,7 +17,9 @@ use std::time::Duration;
 use chrono::NaiveDate;
 use gridflow_api::clock::{Clock, FixedClock, SystemClock};
 use gridflow_api::fx::{FxSource, install_crypto_provider};
-use gridflow_api::{AppState, LoginLimiter, RenderLimiter, SetupGate, TrustedProxies, serve};
+use gridflow_api::{
+    AppState, BackupLimiter, LoginLimiter, RenderLimiter, SetupGate, TrustedProxies, serve,
+};
 use gridflow_store::Store;
 use gridflow_store_postgres::PgStore;
 use gridflow_store_sqlite::SqliteStore;
@@ -214,6 +217,7 @@ async fn connect(target: &Target) -> Arc<dyn Store> {
 
 pub struct ServerOptions {
     pub render: RenderLimiter,
+    pub backup: BackupLimiter,
     pub login: LoginLimiter,
     pub trusted_proxies: TrustedProxies,
     pub setup: SetupGate,
@@ -223,10 +227,24 @@ impl Default for ServerOptions {
     fn default() -> Self {
         ServerOptions {
             render: RenderLimiter::default(),
+            backup: BackupLimiter::default(),
             login: LoginLimiter::default(),
             trusted_proxies: TrustedProxies::default(),
             setup: SetupGate::Open,
         }
+    }
+}
+
+pub fn state(store: Arc<dyn Store>, options: ServerOptions) -> AppState {
+    AppState {
+        store,
+        fx: None,
+        clock: Arc::new(SystemClock),
+        render: options.render,
+        backup: options.backup,
+        login: options.login,
+        trusted_proxies: options.trusted_proxies,
+        setup: options.setup,
     }
 }
 
@@ -253,13 +271,9 @@ async fn start(
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             ready.send(listener.local_addr().unwrap()).unwrap();
             let state = AppState {
-                store,
                 fx,
                 clock,
-                render: options.render,
-                login: options.login,
-                trusted_proxies: options.trusted_proxies,
-                setup: options.setup,
+                ..state(store, options)
             };
             serve(listener, state, async {
                 let _ = shutdown_signal.await;

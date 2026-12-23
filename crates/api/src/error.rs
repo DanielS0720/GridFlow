@@ -120,9 +120,10 @@ pub enum ApiError {
     /// credentials or answer.
     #[error("the exchange-rate source failed")]
     FxSourceError,
-    /// `503 server_busy`: every render permit stayed taken for the whole wait (see
-    /// [`crate::RenderLimiter`]). Sent with `Retry-After: 5`.
-    #[error("the server is busy rendering other reports; try again shortly")]
+    /// `503 server_busy`: every render permit, or the one of the backups, stayed taken for the
+    /// whole wait (see [`crate::RenderLimiter`] and [`crate::BackupLimiter`]). Sent with
+    /// `Retry-After: 5`.
+    #[error("the server is busy with other reports or a backup; try again shortly")]
     Busy,
     /// `429 too_many_attempts`: too many sign-ins or setup codes failed from this address, or
     /// too many sign-ins for this username (see [`crate::LoginLimiter`]). Sent with `Retry-After`. The same answer whether or not the
@@ -569,7 +570,7 @@ mod tests {
         assert_eq!(body["code"], "server_busy");
         assert_eq!(
             body["message"],
-            "the server is busy rendering other reports; try again shortly"
+            "the server is busy with other reports or a backup; try again shortly"
         );
         assert_eq!(headers[header::RETRY_AFTER], "5");
         let (_, headers, _) = render_with_headers(ApiError::NotFound).await;

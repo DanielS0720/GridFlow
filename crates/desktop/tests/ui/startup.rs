@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use gridflow_api::clock::SystemClock;
 use gridflow_api::{
-    AppState, LoginLimiter, RenderLimiter, SetupCode, SetupGate, TrustedProxies, open_sqlite_file,
+    AppState, BackupLimiter, LoginLimiter, RenderLimiter, SetupCode, SetupGate, TrustedProxies,
+    open_sqlite_file,
 };
 use gridflow_desktop::bridge::Bridge;
 use gridflow_desktop::controller::Controller;
@@ -34,6 +35,7 @@ fn serve_with_code(database: std::path::PathBuf) -> String {
                 fx: None,
                 clock: Arc::new(SystemClock),
                 render: RenderLimiter::default(),
+                backup: BackupLimiter::default(),
                 login: LoginLimiter::default(),
                 trusted_proxies: TrustedProxies::default(),
                 setup: SetupGate::new(&SetupCode::parse("7KQ0-M1XW-93TB").unwrap()),

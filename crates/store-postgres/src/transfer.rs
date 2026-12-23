@@ -6,16 +6,43 @@ use gridflow_store::StoreError;
 use gridflow_store::transfer::{
     Cell, DATE_TEXT_FORMAT, SESSIONS_TABLE, TABLES, TIMESTAMP_TEXT_FORMAT, TableRows,
 };
-use sqlx::postgres::PgRow;
+use sqlx::migrate::MigrateError;
+use sqlx::postgres::{PgPoolOptions, PgRow};
 use sqlx::query_builder::Separated;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, Postgres, QueryBuilder, Row};
 use uuid::Uuid;
 
-use crate::{PgStore, backend};
+use crate::{PgStore, apply_migrations};
 
 /// The [`StoreError::Conflict`] code of [`copy_all`] when the target is no longer empty once its
 /// tables are locked.
 pub const TARGET_NOT_EMPTY: &str = "target_not_empty";
+
+/// The [`StoreError::Conflict`] code of a step of the move that waited 10 s for a lock that another
+/// program holds.
+pub const TARGET_IN_USE: &str = "target_in_use";
+
+/// How long each statement of a move waits for a lock on the target, as PostgreSQL reads it. Only
+/// the connections that this module opens have it, never those of a running server.
+const LOCK_TIMEOUT: &str = "SET lock_timeout = '10s'";
+
+/// The SQLSTATE of a statement that waited longer than `lock_timeout`.
+const LOCK_NOT_AVAILABLE: &str = "55P03";
+
+fn backend(error: sqlx::Error) -> StoreError {
+    let mut cause = &error;
+    if let sqlx::Error::Migrate(migration) = cause
+        && let MigrateError::Execute(inner) | MigrateError::ExecuteMigration(inner, _) =
+            &**migration
+    {
+        cause = inner;
+    }
+    let code = cause.as_database_error().and_then(|error| error.code());
+    if code.as_deref() == Some(LOCK_NOT_AVAILABLE) {
+        return StoreError::Conflict(TARGET_IN_USE);
+    }
+    crate::backend(error)
+}
 
 /// The most bind parameters one `INSERT` carries; PostgreSQL's limit is 65 535.
 const MAX_BIND_PARAMETERS: usize = 60_000;
@@ -35,9 +62,28 @@ pub enum TargetState {
 /// writes nothing.
 pub async fn probe(url: &str) -> Result<TargetState, StoreError> {
     let mut conn = PgConnection::connect(url).await.map_err(backend)?;
+    sqlx::query(LOCK_TIMEOUT)
+        .execute(&mut conn)
+        .await
+        .map_err(backend)?;
     let state = probe_on(&mut conn).await;
     conn.close().await.map_err(backend)?;
     state
+}
+
+/// Opens the target of a move, which [`probe`] found to be new or empty, and applies the embedded
+/// migrations. Unlike [`PgStore::connect`], its connections do not wait for a lock longer than
+/// 10 s: then they fail with [`StoreError::Conflict`]`(`[`TARGET_IN_USE`]`)`.
+pub async fn connect(url: &str) -> Result<PgStore, StoreError> {
+    let pool = PgPoolOptions::new()
+        .after_connect(|conn, _| {
+            Box::pin(async move { sqlx::query(LOCK_TIMEOUT).execute(conn).await.map(drop) })
+        })
+        .connect(url)
+        .await
+        .map_err(backend)?;
+    apply_migrations(&pool).await.map_err(backend)?;
+    Ok(PgStore { pool })
 }
 
 async fn probe_on(conn: &mut PgConnection) -> Result<TargetState, StoreError> {
