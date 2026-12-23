@@ -2,7 +2,7 @@ import { Button, DatePickerPopup, LineEdit } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Messages } from "../messages.slint";
 
-// A date typed as YYYY-MM-DD or picked from a calendar. Rust checks the text.
+// A date typed as YYYY-MM-DD or picked from a calendar, with its label above. Rust checks the text.
 export component DateField inherits VerticalLayout {
     in property <string> label;
     in property <bool> enabled: true;
@@ -18,6 +18,10 @@ export component DateField inherits VerticalLayout {
 
     spacing: Theme.spacing-xs;
 
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+    }
     HorizontalLayout {
         spacing: Theme.spacing-s;
         LineEdit {

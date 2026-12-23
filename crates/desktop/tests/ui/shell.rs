@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use gridflow_api::routes::users::CreateUserRequest;
 use gridflow_client::ApiClient;
@@ -29,6 +29,8 @@ use super::common::{
 const OWNER: (&str, &str) = ("daniel", "correct horse battery");
 const BOOKKEEPER: (&str, &str) = ("maria", "another good password");
 const VIEWER: (&str, &str) = ("luis", "a third good password");
+
+const OPEN_FAILED: &str = "The folder could not be opened. Its path is above: open it by hand.";
 
 const WRITE_SCREENS: [&str; 8] = [
     "Sales",
@@ -250,6 +252,40 @@ fn about_is_reachable_from_the_header() {
         assert_eq!(
             ElementHandle::find_by_element_type_name(&app, "AboutSlint").count(),
             0
+        );
+
+        controller.shutdown();
+    });
+}
+
+#[test]
+fn about_opens_the_log_folder() {
+    on_ui_thread(|| {
+        let books = books();
+        let (app, controller) = open(&books, Arc::new(MemoryStore::new()));
+        let opened = Arc::new(Mutex::new(Vec::new()));
+        let seen = opened.clone();
+        controller.set_folder_opener(Arc::new(move |folder| {
+            let mut seen = seen.lock().unwrap();
+            seen.push(folder.to_path_buf());
+            if seen.len() == 1 {
+                Ok(())
+            } else {
+                Err(std::io::ErrorKind::NotFound.into())
+            }
+        }));
+        sign_in(&app, VIEWER);
+
+        press(&app, "About");
+        assert!(has(&app, AccessibleRole::Button, "Open the data folder"));
+        app.set_has_log_file(true);
+        press(&app, "Open the log folder");
+        assert!(!visible_text(&app, OPEN_FAILED));
+        press(&app, "Open the log folder");
+        assert!(visible_text(&app, OPEN_FAILED));
+        assert_eq!(
+            *opened.lock().unwrap(),
+            [books.paths.data_dir.clone(), books.paths.data_dir.clone()]
         );
 
         controller.shutdown();

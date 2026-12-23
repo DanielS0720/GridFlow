@@ -141,18 +141,10 @@ component OrderForm inherits ScrollView {
                     Orders.quantity-edited();
                 }
             }
-            VerticalLayout {
-                alignment: start;
-                spacing: Theme.spacing-xs;
-                Text {
-                    text: @tr("Date");
-                    color: Theme.text-muted;
-                }
-                DateField {
-                    label: @tr("Date");
-                    text <=> Orders.date;
-                    error: Orders.errors.date;
-                }
+            DateField {
+                label: @tr("Date");
+                text <=> Orders.date;
+                error: Orders.errors.date;
             }
             VerticalLayout {
                 alignment: start;

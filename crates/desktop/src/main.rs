@@ -1,16 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::fs::OpenOptions;
 use std::process::{Command, ExitCode};
 use std::sync::{Arc, Mutex};
 
 use gridflow_desktop::bridge::Bridge;
 use gridflow_desktop::controller::Controller;
+use gridflow_desktop::log_file::{LOG_FILE, MAX_LOG_BYTES, RotatingFile};
 use gridflow_desktop::paths::{AppPaths, PathsError};
 use gridflow_desktop::prefs::{Prefs, initial_language, os_locale};
 use gridflow_desktop::{
     AppWindow, RENDERER_ENV, RendererChoice, RunError, StartupScreen, renderer_choice,
-    select_backend, set_language,
+    select_backend, self_check, set_language,
 };
 use tracing_subscriber::EnvFilter;
 
@@ -18,12 +18,13 @@ use tracing_subscriber::EnvFilter;
 /// restarts again.
 const RELAUNCHED_ENV: &str = "GRIDFLOW_RENDERER_RELAUNCHED";
 
-/// The log of release builds, in the data folder. It never holds a password or a token.
-const LOG_FILE: &str = "gridflow.log";
-
 fn main() -> ExitCode {
+    // Before anything touches the data folder, the log, the keyring or the window system.
+    if let Some(report) = self_check::requested(std::env::args_os()) {
+        return self_check::run(report.as_deref());
+    }
     let paths = AppPaths::from_os().and_then(|paths| paths.ensure().map(|()| paths));
-    init_tracing(paths.as_ref().ok());
+    let has_log_file = init_tracing(paths.as_ref().ok());
     let prefs = paths.as_ref().map(Prefs::load).unwrap_or_default();
     let env = std::env::var(RENDERER_ENV).ok();
     let choice = renderer_choice(prefs.gpu_renderer, env.as_deref());
@@ -32,7 +33,7 @@ fn main() -> ExitCode {
         eprintln!("gridflow: no window system is available: {err}");
         return ExitCode::FAILURE;
     }
-    match open_and_run(paths, prefs) {
+    match open_and_run(paths, prefs, has_log_file) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(err)
@@ -58,21 +59,18 @@ fn main() -> ExitCode {
 
 /// Logs to stderr in debug builds; release builds have no console, so they append to
 /// `gridflow.log` in the data folder (stderr when it cannot be opened). `RUST_LOG` overrides the
-/// `info` level.
-fn init_tracing(paths: Option<&AppPaths>) {
+/// `info` level. Returns whether the log goes to the file.
+fn init_tracing(paths: Option<&AppPaths>) -> bool {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let builder = tracing_subscriber::fmt().with_env_filter(filter);
     let file = if cfg!(debug_assertions) {
         None
     } else {
         paths.and_then(|paths| {
-            OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(paths.data_dir.join(LOG_FILE))
-                .ok()
+            RotatingFile::open(&paths.data_dir.join(LOG_FILE), MAX_LOG_BYTES).ok()
         })
     };
+    let has_log_file = file.is_some();
     let _ = match file {
         Some(file) => builder
             .with_ansi(false)
@@ -80,6 +78,7 @@ fn init_tracing(paths: Option<&AppPaths>) {
             .try_init(),
         None => builder.with_writer(std::io::stderr).try_init(),
     };
+    has_log_file
 }
 
 /// Opens the window and runs the app until it closes. `Ok(false)` means the app could not work
@@ -87,11 +86,16 @@ fn init_tracing(paths: Option<&AppPaths>) {
 ///
 /// The data folder lock is taken here, in the process that shows the window, and released before
 /// this returns, so a restart with the software renderer can take it.
-fn open_and_run(paths: Result<AppPaths, PathsError>, prefs: Prefs) -> Result<bool, RunError> {
+fn open_and_run(
+    paths: Result<AppPaths, PathsError>,
+    prefs: Prefs,
+    has_log_file: bool,
+) -> Result<bool, RunError> {
     let app = AppWindow::new().map_err(|error| RunError {
         error,
         rendered: false,
     })?;
+    app.set_has_log_file(has_log_file);
     let language = prefs
         .language
         .clone()

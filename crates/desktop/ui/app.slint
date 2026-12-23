@@ -115,6 +115,8 @@ export component AppWindow inherits LightWindow {
     in-out property <bool> about-open;
     in-out property <string> data-folder;
     in-out property <string> preferences-folder;
+    // The log goes to a file in the data folder: only in release builds.
+    in-out property <bool> has-log-file;
     in-out property <string> toast-code;
     in-out property <string> toast-detail;
     in-out property <[PostedWarning]> warnings;
@@ -123,6 +125,8 @@ export component AppWindow inherits LightWindow {
     callback open-my-account();
     callback refresh();
     callback logout();
+    // Shows the data folder, where the log is; false when it could not be opened.
+    callback open-log-folder() -> bool;
 
     // Cannot run.
     in-out property <string> fatal-code;
@@ -239,6 +243,10 @@ export component AppWindow inherits LightWindow {
         app-version: root.app-version;
         data-folder: root.data-folder;
         preferences-folder: root.preferences-folder;
+        has-log-file: root.has-log-file;
+        open-log-folder => {
+            root.open-log-folder()
+        }
         toast-code <=> root.toast-code;
         toast-detail: root.toast-detail;
         warnings <=> root.warnings;

@@ -2834,3 +2834,12 @@ msgstr "Solo esta pieza"
 
 msgid "Correct cost of this unit only, {}"
 msgstr "Costo correcto solo de esta pieza, {}"
+
+msgid "Open the log folder"
+msgstr "Abrir la carpeta del registro de la app"
+
+msgid "Open the data folder"
+msgstr "Abrir la carpeta de datos"
+
+msgid "The folder could not be opened. Its path is above: open it by hand."
+msgstr "No se pudo abrir la carpeta. Su ruta está arriba: ábrela a mano."
