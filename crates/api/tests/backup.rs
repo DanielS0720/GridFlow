@@ -167,7 +167,7 @@ async fn owner_downloads_backup() {
             .await
             .unwrap();
         assert_eq!(sales.len(), 1);
-        assert_eq!(sales[0].memo, "Backed up");
+        assert_eq!(sales[0].operation.memo, "Backed up");
         drop(copy);
 
         let english = download(&app, "?lang=en", Some(&token)).await;

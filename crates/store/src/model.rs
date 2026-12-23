@@ -672,6 +672,27 @@ pub struct Operation {
     pub created_at: DateTime<Utc>,
 }
 
+/// A row of [`Store::list_operations`](crate::Store::list_operations).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedOperation {
+    pub operation: Operation,
+    /// What a production order made. `None` on every other kind.
+    pub produced: Option<Produced>,
+}
+
+/// What a production order made: its output line, and the unit of the product.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Produced {
+    pub product_id: Uuid,
+    /// The product's name when the order was recorded.
+    pub name: String,
+    pub quantity: Quantity,
+    /// The product's own unit, which `quantity` is in.
+    pub unit: String,
+    /// What the goods were worth when the order put them into stock, in the base currency.
+    pub cost_base: i64,
+}
+
 /// One line of an operation. Money is in minor units of the operation's currency except the
 /// `*_base` fields, which are in the base currency.
 #[derive(Debug, Clone, PartialEq, Eq)]

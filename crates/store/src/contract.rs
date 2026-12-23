@@ -22,13 +22,13 @@ use uuid::Uuid;
 use crate::{
     AdjustmentKind, AssetStatus, BusinessProfile, BusinessSettings, Category, Consumption, Contact,
     ContactKind, CostAdjustment, CostCorrection, CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD,
-    Direction, FixedAsset, FixedAssetAt, IdempotencyRecord, InventoryLayer, LaterConsumption, Logo,
-    MoneyAccount, MoneyAccountKind, MoneyMovement, MoneyMovementRow, NewCategory, NewContact,
-    NewMoneyAccount, NewProduct, NewRecipe, NewUser, OpenItem, OpenItemAt, OpenItemKind, Operation,
-    OperationDetail, OperationFilter, OperationKind, OperationLine, OperationStatus, Product,
-    ProductKind, ProductionRole, REVERSED_ENTRY_NOT_FOUND, Recipe, RecipeLine, ReportLine,
-    ReportReader, Role, SerialItem, SerialMovement, SerialStatus, Session, SettlementRow, StockRow,
-    Store, StoreError, StoreTx, User,
+    Direction, FixedAsset, FixedAssetAt, IdempotencyRecord, InventoryLayer, LaterConsumption,
+    ListedOperation, Logo, MoneyAccount, MoneyAccountKind, MoneyMovement, MoneyMovementRow,
+    NewCategory, NewContact, NewMoneyAccount, NewProduct, NewRecipe, NewUser, OpenItem, OpenItemAt,
+    OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind, OperationLine,
+    OperationStatus, Produced, Product, ProductKind, ProductionRole, REVERSED_ENTRY_NOT_FOUND,
+    Recipe, RecipeLine, ReportLine, ReportReader, Role, SerialItem, SerialMovement, SerialStatus,
+    Session, SettlementRow, StockRow, Store, StoreError, StoreTx, User,
 };
 
 /// Runs every contract check, each against a fresh empty store from `make`.
@@ -127,6 +127,7 @@ pub async fn run_all<S: Store + 'static>(make: impl Fn() -> BoxFuture<'static, S
     run_check!(tx_fixed_asset_locks_serialize);
     run_check!(adjustment_kind_written);
     run_check!(production_lines_keep_their_role);
+    run_check!(listed_orders_say_what_they_made);
     run_check!(put_then_read_recipe);
     run_check!(put_replaces_the_lines);
     run_check!(recipe_of_unknown_product_is_invalid);
@@ -3553,6 +3554,9 @@ async fn list_operations_filters<S: Store>(store: &S) {
             .list_operations(filter.clone())
             .await
             .unwrap_or_else(|error| panic!("list_operations({filter:?}) failed: {error}"))
+            .into_iter()
+            .map(|row| row.operation)
+            .collect::<Vec<_>>()
     };
     assert_eq!(
         listed(OperationFilter::default()).await,
@@ -3673,10 +3677,11 @@ async fn list_operations_is_capped<S: Store>(store: &S) {
         .await
         .expect("list_operations");
     assert_eq!(listed.len(), 500, "at most 500 operations");
-    assert_eq!(listed[0].id, op_id(501), "the newest first");
-    assert_eq!(listed[250].id, op_id(251), "the last of the newer date");
-    assert_eq!(listed[251].id, op_id(250), "the older date follows");
-    assert_eq!(listed[499].id, op_id(2), "the oldest operation is cut off");
+    let id = |index: usize| listed[index].operation.id;
+    assert_eq!(id(0), op_id(501), "the newest first");
+    assert_eq!(id(250), op_id(251), "the last of the newer date");
+    assert_eq!(id(251), op_id(250), "the older date follows");
+    assert_eq!(id(499), op_id(2), "the oldest operation is cut off");
 }
 
 async fn list_operations_pages_without_gaps_or_repeats<S: Store>(store: &S) {
@@ -3698,7 +3703,7 @@ async fn list_operations_pages_without_gaps_or_repeats<S: Store>(store: &S) {
         .await
         .expect("list_operations");
     assert_eq!(
-        full.iter().map(|o| o.id).collect::<Vec<_>>(),
+        full.iter().map(|o| o.operation.id).collect::<Vec<_>>(),
         [0x1A, 0x10, 0x0F, 0x0A, 0x09, 0x02, 0x01].map(op_id),
         "date descending, then id descending"
     );
@@ -3716,7 +3721,10 @@ async fn list_operations_pages_without_gaps_or_repeats<S: Store>(store: &S) {
                 .unwrap_or_else(|error| panic!("list_operations({filter:?}) failed: {error}"))
         }
     };
-    let cursor = |rows: &[Operation]| rows.last().map(|o| (o.date, o.id));
+    let cursor = |rows: &[ListedOperation]| {
+        rows.last()
+            .map(|row| (row.operation.date, row.operation.id))
+    };
 
     let first = page(None, 3).await;
     assert_eq!(first, full[0..3], "the first page is the head of the list");
@@ -3729,7 +3737,7 @@ async fn list_operations_pages_without_gaps_or_repeats<S: Store>(store: &S) {
     let third = page(cursor(&second), 3).await;
     assert_eq!(third, full[6..7], "the last page is the short one");
     assert_eq!(page(cursor(&third), 3).await, Vec::new(), "nothing is left");
-    let walked: Vec<Operation> = [first, second, third].concat();
+    let walked: Vec<ListedOperation> = [first, second, third].concat();
     assert_eq!(walked, full, "the pages join into the full list");
 
     let by_one = {
@@ -3737,7 +3745,7 @@ async fn list_operations_pages_without_gaps_or_repeats<S: Store>(store: &S) {
         let mut after = None;
         loop {
             let next = page(after, 1).await;
-            let Some(last) = next.last().map(|o| (o.date, o.id)) else {
+            let Some(last) = cursor(&next) else {
                 break;
             };
             walked.extend(next);
@@ -6762,6 +6770,72 @@ async fn production_lines_keep_their_role<S: Store>(store: &S) {
             .map(|line| report_line(date(2027, 1, 10), &order.1, 1, line))
             .collect::<Vec<_>>(),
         "report_lines keeps each role"
+    );
+}
+
+/// Of two output lines, which the API never writes, the first one counts and the order is still
+/// one row of the page.
+async fn listed_orders_say_what_they_made<S: Store>(store: &S) {
+    let owner = init_owner(store).await;
+    let cake = store
+        .create_product(new_product(None, "Cake", ProductKind::FinishedGood))
+        .await
+        .expect("create_product");
+    let made = |operation_id, line_no, milli, cost_base| OperationLine {
+        product_id: Some(cake.id),
+        quantity: Some(Quantity::from_milli(milli)),
+        production_role: Some(ProductionRole::Output),
+        cost_base,
+        ..plain_line(operation_id, line_no, 0)
+    };
+    let older = drafted(&owner, 1, OperationKind::Production, date(2027, 1, 10));
+    let sale = drafted(&owner, 2, OperationKind::Sale, date(2027, 1, 10));
+    let newer = drafted(&owner, 3, OperationKind::Production, date(2027, 1, 11));
+    let used = OperationLine {
+        production_role: Some(ProductionRole::Input),
+        ..made(older.1.id, 0, 5_000, 700)
+    };
+    let older_lines = [
+        used,
+        made(older.1.id, 1, 2_500, 700),
+        made(older.1.id, 2, 9_000, 1),
+    ];
+    write_operation(store, &older, &older_lines).await;
+    let sold = OperationLine {
+        production_role: None,
+        ..made(sale.1.id, 0, 1_000, 280)
+    };
+    write_operation(store, &sale, &[sold]).await;
+    write_operation(store, &newer, &[made(newer.1.id, 0, 1_000, 90)]).await;
+
+    let row = |operation: &Operation, produced: Option<(i32, i64, i64)>| ListedOperation {
+        operation: operation.clone(),
+        produced: produced.map(|(line_no, milli, cost_base)| Produced {
+            product_id: cake.id,
+            name: format!("line {line_no}"),
+            quantity: Quantity::from_milli(milli),
+            unit: "pza".into(),
+            cost_base,
+        }),
+    };
+    let expected = vec![
+        row(&newer.1, Some((0, 1_000, 90))),
+        row(&sale.1, None),
+        row(&older.1, Some((1, 2_500, 700))),
+    ];
+    assert_eq!(
+        store.list_operations(OperationFilter::default()).await,
+        Ok(expected.clone())
+    );
+    let last = OperationFilter {
+        after: Some((sale.1.date, sale.1.id)),
+        limit: 1,
+        ..Default::default()
+    };
+    assert_eq!(
+        store.list_operations(last).await,
+        Ok(expected[2..].to_vec()),
+        "a page of one order"
     );
 }
 

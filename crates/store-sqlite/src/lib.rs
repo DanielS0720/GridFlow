@@ -22,10 +22,10 @@ use gridflow_core::{
     AccountRef, CategoryLevel, Currency, IsrConfig, JournalEntry, JournalLine, SystemAccount,
 };
 use gridflow_store::{
-    BusinessProfile, BusinessSettings, Category, Contact, ContactKind, FixedAsset, Logo,
-    MoneyAccount, MoneyAccountKind, NewCategory, NewContact, NewMoneyAccount, NewProduct,
-    NewRecipe, NewUser, OpenItem, OpenItemKind, Operation, OperationDetail, OperationFilter,
-    Product, ProductKind, Recipe, ReportReader, Role, SerialItem, SerialStatus, Session, StockLeft,
+    BusinessProfile, BusinessSettings, Category, Contact, ContactKind, FixedAsset, ListedOperation,
+    Logo, MoneyAccount, MoneyAccountKind, NewCategory, NewContact, NewMoneyAccount, NewProduct,
+    NewRecipe, NewUser, OpenItem, OpenItemKind, OperationDetail, OperationFilter, Product,
+    ProductKind, Recipe, ReportReader, Role, SerialItem, SerialStatus, Session, StockLeft,
     StockRow, Store, StoreError, StoreTx, User, isr_columns, isr_from_columns, normalize_username,
     product_key, vat_rates_column, vat_rates_from_column,
 };
@@ -1589,7 +1589,10 @@ impl Store for SqliteStore {
         inventory::opening_stock_left(&self.pool, id).await
     }
 
-    async fn list_operations(&self, filter: OperationFilter) -> Result<Vec<Operation>, StoreError> {
+    async fn list_operations(
+        &self,
+        filter: OperationFilter,
+    ) -> Result<Vec<ListedOperation>, StoreError> {
         operations::list_operations(&self.pool, &filter).await
     }
 

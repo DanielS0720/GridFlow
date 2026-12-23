@@ -20,13 +20,13 @@ pub use model::{
     AdjustmentKind, AssetStatus, BusinessProfile, BusinessSettings, Category, Consumption, Contact,
     ContactKind, CostAdjustment, CostCorrection, CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD,
     DEFAULT_VAT_RATES_BP, Direction, FixedAsset, IdempotencyRecord, InventoryLayer,
-    LaterConsumption, Logo, MoneyAccount, MoneyAccountKind, MoneyMovement, NewCategory, NewContact,
-    NewMoneyAccount, NewProduct, NewRecipe, NewUser, OpenItem, OpenItemKind, Operation,
-    OperationDetail, OperationFilter, OperationKind, OperationLine, OperationStatus, Product,
-    ProductKeyFix, ProductKeyRow, ProductKind, ProductionRole, Recipe, RecipeLine, Role,
-    SerialItem, SerialMovement, SerialStatus, Session, SettlementRow, StockLeft, StockRow, User,
-    isr_columns, isr_from_columns, normalize_username, plan_product_key_backfill, product_key,
-    vat_rates_column, vat_rates_from_column,
+    LaterConsumption, ListedOperation, Logo, MoneyAccount, MoneyAccountKind, MoneyMovement,
+    NewCategory, NewContact, NewMoneyAccount, NewProduct, NewRecipe, NewUser, OpenItem,
+    OpenItemKind, Operation, OperationDetail, OperationFilter, OperationKind, OperationLine,
+    OperationStatus, Produced, Product, ProductKeyFix, ProductKeyRow, ProductKind, ProductionRole,
+    Recipe, RecipeLine, Role, SerialItem, SerialMovement, SerialStatus, Session, SettlementRow,
+    StockLeft, StockRow, User, isr_columns, isr_from_columns, normalize_username,
+    plan_product_key_backfill, product_key, vat_rates_column, vat_rates_from_column,
 };
 pub use report::{
     FixedAssetAt, LayerSums, MoneyMovementRow, OpenItemAt, ReportLine, ReportReader, SerialSums,
@@ -339,8 +339,11 @@ pub trait Store: Send + Sync {
     /// descending. At most `filter.limit` are returned (500 by default), starting after
     /// `filter.after` when it is set, so a long list is read page by page: each page's
     /// `after` is the `(date, id)` of the last row of the previous one. The store takes any
-    /// `limit` as it is: the caller bounds it.
-    async fn list_operations(&self, filter: OperationFilter) -> Result<Vec<Operation>, StoreError>;
+    /// `limit` as it is: the caller bounds it. Each production order comes with what it made.
+    async fn list_operations(
+        &self,
+        filter: OperationFilter,
+    ) -> Result<Vec<ListedOperation>, StoreError>;
 
     /// The open items of `kind`, each with the date of the operation that created it, by due date
     /// (those without one last) and then id. With `only_open` set, only active items with

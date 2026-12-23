@@ -36,6 +36,7 @@ pub use version::{Compatibility, MIN_SCHEMA_VERSION, check_compatibility};
 use gridflow_api::API_PREFIX;
 use gridflow_api::error::ErrorBody;
 use gridflow_api::extract::IDEMPOTENCY_KEY;
+use url::is_loopback;
 use uuid::Uuid;
 
 /// How long connecting to the server may take.
@@ -49,7 +50,10 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// a login, a logout or a new base URL through one clone is seen by all of them.
 #[derive(Clone)]
 pub struct ApiClient {
+    /// For remote servers: follows the proxy settings of the system.
     http: reqwest::Client,
+    /// For loopback addresses: never uses a proxy.
+    loopback: reqwest::Client,
     base: Arc<RwLock<Url>>,
     token: Arc<RwLock<Option<String>>>,
 }
@@ -81,18 +85,26 @@ impl ApiClient {
     ///
     /// Connecting times out after 5 s and a whole request after 30 s, except the backup (600 s)
     /// and report downloads (120 s). Redirects are never followed, so the token cannot be sent to
-    /// a host `base` did not name. TLS is rustls with the `ring` provider, which this installs for
+    /// a host `base` did not name. A remote server is reached through the proxy the environment or
+    /// the system sets, if any; this computer never is, so what the app sends to its embedded
+    /// server, passwords included, stays on it. TLS is rustls with the `ring` provider, which this installs for
     /// the process if none is installed yet.
     pub fn new(base: Url) -> Result<ApiClient, ClientError> {
         gridflow_api::fx::install_crypto_provider();
-        let http = reqwest::Client::builder()
-            .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(REQUEST_TIMEOUT)
-            .redirect(Policy::none())
-            .build()
-            .map_err(|error| ClientError::Network(error_chain(&error)))?;
+        let builder = || {
+            reqwest::Client::builder()
+                .connect_timeout(CONNECT_TIMEOUT)
+                .timeout(REQUEST_TIMEOUT)
+                .redirect(Policy::none())
+        };
+        let build = |builder: reqwest::ClientBuilder| {
+            builder
+                .build()
+                .map_err(|error| ClientError::Network(error_chain(&error)))
+        };
         Ok(ApiClient {
-            http,
+            http: build(builder())?,
+            loopback: build(builder().no_proxy())?,
             base: Arc::new(RwLock::new(base)),
             token: Arc::new(RwLock::new(None)),
         })
@@ -135,7 +147,13 @@ impl ApiClient {
             .base_url()
             .join(&relative)
             .map_err(|error| ClientError::InvalidUrl(error.to_string()))?;
-        let request = self.http.request(method, url);
+        // Decided for each request: `set_base_url` can move the client from one to the other.
+        let http = if is_loopback(&url) {
+            &self.loopback
+        } else {
+            &self.http
+        };
+        let request = http.request(method, url);
         Ok(match self.token() {
             Some(token) => request.bearer_auth(token),
             None => request,

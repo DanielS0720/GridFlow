@@ -482,9 +482,11 @@ Rules:
 
 **Interfaces — Produces:** `OperationDto.produced: Option<ProducedDto>`, `ProducedDto { product_id: Uuid, name: String, quantity: Quantity, unit: String, cost_base: i64 }`, only for `production`, read with the page in one query.
 
-- [ ] **Step 1: Write the failing tests:** `production_rows_say_what_they_made`; `other_kinds_have_no_produced`; desktop `order_list_needs_one_request` (a counting test server).
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `perf: list production orders in one request`.
+- [x] **Step 1: Write the failing tests:** `production_rows_say_what_they_made`; `other_kinds_have_no_produced`; desktop `order_list_needs_one_request` (a counting test server).
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `perf: list production orders in one request`.
+
+**As built:** `produced` is only in the list (`GET /operations`) and is left out of every other answer and kind; `Store::list_operations` returns `ListedOperation { operation, produced }`, so `lib.rs` of the three store crates changes too. The query cuts the page first and then joins at most the first output line of each order. The name is the one of the day of the order, the unit the product's current one, as the screen already showed. The app fills `produced` in for the order it has just recorded. A row without it shows its date and status only. A second commit, `fix(client): never use a proxy for loopback`, keeps requests to this computer off the proxy of the system.
 
 ---
 

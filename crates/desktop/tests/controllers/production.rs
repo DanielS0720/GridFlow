@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use gridflow_api::ops::adjustment::{AdjustmentDirection, AdjustmentKind};
 use gridflow_api::ops::cancel::CancelRequest;
 use gridflow_api::routes::products::ProductDto;
@@ -19,7 +17,7 @@ use gridflow_desktop::controller::production::{
     recipe_outputs, recipe_rows, remove_recipe, save_recipe, unit_options,
 };
 use gridflow_desktop::controller::production_orders::{
-    ProductionForm, ProductionInputForm, keep_posted, latest_orders, made_by, order_rows,
+    ProductionForm, ProductionInputForm, keep_posted, latest_orders, listed_order, order_rows,
     post_production, unit_cost,
 };
 use gridflow_desktop::controller::startup::{Backend, FormErrors, SetupForm, connect, setup};
@@ -29,6 +27,8 @@ use gridflow_desktop::secrets::MemoryStore;
 use gridflow_store::{ProductKind, Role};
 use tempfile::TempDir;
 use uuid::Uuid;
+
+use crate::proxy::Proxy;
 
 const CAKE: usize = 0;
 const FLOUR: usize = 1;
@@ -773,13 +773,7 @@ async fn posted_order_shows_unit_cost() {
     let ids: Vec<Uuid> = recent.iter().map(|order| order.id).collect();
     assert_eq!(ids, [second.operation_id, first.operation_id]);
     let mxn = Currency::parse("MXN").unwrap();
-    let pending = order_rows(&recent, &HashMap::new(), &products, mxn);
-    assert_eq!(
-        (pending[1].date.as_str(), pending[1].product.as_str()),
-        ("2026-01-05", "")
-    );
-    let made: HashMap<_, _> = made_by(client, ids).await.unwrap().into_iter().collect();
-    let rows = order_rows(&recent, &made, &products, mxn);
+    let rows = order_rows(&recent, mxn);
     assert_eq!(
         (rows[0].status_key, rows[1].status_key),
         ("cancelled", "active")
@@ -788,6 +782,57 @@ async fn posted_order_shows_unit_cost() {
     assert_eq!(rows[1].quantity, "10 pza");
     assert_eq!(rows[1].total_cost, "$497.00");
     assert_eq!(rows[1].unit_cost, "$49.70");
+    assert_eq!(rows[0].product, "Pastel de vainilla");
+    assert_eq!(rows[0].quantity, "4 pza");
+    assert_eq!(rows[0].total_cost, "$40.00");
+    assert_eq!(rows[0].unit_cost, "$10.00");
+
+    let mut without = recent;
+    without[1].produced = None;
+    let bare = order_rows(&without, mxn);
+    assert_eq!(bare[0], rows[0]);
+    assert_eq!(
+        (bare[1].date.as_str(), bare[1].status_key),
+        ("2026-01-05", "active")
+    );
+    assert_eq!(
+        (bare[1].product.as_str(), bare[1].total_cost.as_str()),
+        ("", "")
+    );
+    books.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn order_list_needs_one_request() {
+    let books = books().await;
+    let products = products(&books.client).await;
+    stocked(&books.client, &products).await;
+    let form = ProductionForm {
+        date: "2026-01-05".into(),
+        product_id: Some(products[CAKE].id),
+        quantity: "2".into(),
+        memo: String::new(),
+        inputs: vec![typed(&products[EGG], "3", "pza")],
+        corrected: false,
+    };
+    for _ in 0..6 {
+        post_production(&books.client, DraftKey::new(), &form)
+            .await
+            .unwrap();
+    }
+    let (client, proxy) = Proxy::before(&books.client).await;
+    let recent = latest_orders(&client).await.unwrap();
+    let rows = order_rows(&recent, Currency::parse("MXN").unwrap());
+    assert_eq!(proxy.take_gets(), ["operations"]);
+    assert_eq!(rows.len(), 6);
+    for row in rows {
+        assert_eq!(row.product, "Pastel de vainilla");
+        assert_eq!(row.quantity, "2 pza");
+        assert_eq!(
+            (row.total_cost.as_str(), row.unit_cost.as_str()),
+            ("$9.00", "$4.50")
+        );
+    }
     books.close().await;
 }
 
@@ -874,7 +919,7 @@ async fn posted_order_takes_its_place_in_the_list() {
         .unwrap();
     let mut recent = Vec::new();
     for order in [&earlier, &first, &first] {
-        keep_posted(&mut recent, order.operation.header.clone());
+        keep_posted(&mut recent, listed_order(&order.operation, &products));
     }
     assert_eq!(recent, latest_orders(client).await.unwrap());
 

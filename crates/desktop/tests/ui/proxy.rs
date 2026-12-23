@@ -22,6 +22,7 @@ pub struct Proxy {
     hold_next: Arc<Mutex<Option<oneshot::Receiver<()>>>>,
     refuse_next: Arc<Mutex<Option<StatusCode>>>,
     posts: Arc<Mutex<Vec<Post>>>,
+    gets: Arc<Mutex<Vec<String>>>,
 }
 
 impl Proxy {
@@ -68,6 +69,10 @@ impl Proxy {
         std::mem::take(&mut self.posts.lock().unwrap())
     }
 
+    pub fn take_gets(&self) -> Vec<String> {
+        std::mem::take(&mut self.gets.lock().unwrap())
+    }
+
     async fn pass(&self, origin: &str, request: Request) -> Response {
         let refused = if request.method() == Method::POST {
             self.refuse_next.lock().unwrap().take()
@@ -79,6 +84,10 @@ impl Proxy {
             return (status, body).into_response();
         }
         let (parts, body) = request.into_parts();
+        if parts.method == Method::GET {
+            let path = parts.uri.path().trim_start_matches("/api/v1/");
+            self.gets.lock().unwrap().push(path.to_owned());
+        }
         let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
         let sent = reqwest::Client::new()
             .request(parts.method.clone(), format!("{origin}{}", parts.uri))
