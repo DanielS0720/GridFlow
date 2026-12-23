@@ -211,7 +211,7 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 | T11 | Rotación del registro, icono y autoprueba de la app | [#144](https://github.com/DanielS0720/GridFlow/pull/144) | ✅ |
 | T12 | Lista de órdenes de producción en una sola petición (D10) | [#145](https://github.com/DanielS0720/GridFlow/pull/145) | ✅ |
 | T13 | Formularios que sobreviven a una sesión expirada y a una corrección (D10) | [#146](https://github.com/DanielS0720/GridFlow/pull/146) | ✅ |
-| T14 | Actualizaciones firmadas: lista de paquetes y reglas (D5, D7) | — | ✅ |
+| T14 | Actualizaciones firmadas: lista de paquetes y reglas (D5, D7) | [#147](https://github.com/DanielS0720/GridFlow/pull/147) | ✅ |
 | T15 | Actualizar desde la app | — | ⬜ |
 | T16 | Avisos de terceros e instalador de Windows (`.msi`) | — | ⬜ |
 | T17 | Imagen de disco para macOS (`.dmg`) (D7) | — | ⬜ |
