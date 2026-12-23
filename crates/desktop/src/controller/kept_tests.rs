@@ -1,3 +1,9 @@
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+
+use gridflow_api::migrate::MigrateProgress;
 use gridflow_store::{OperationKind, ProductKind, Role};
 use slint::{ComponentHandle, Model, SharedString};
 use uuid::Uuid;
@@ -9,11 +15,12 @@ use super::retry_tests::{
     Desk, document_error, post_document_form, post_settlement_form, settlement_error,
 };
 use super::users::{UserForm, change_role, create_user};
+use crate::files::FilePicker;
 use crate::prefs::Mode;
 use crate::ui_common::{on_ui_thread, visible_text, wait_for, wait_until};
 use crate::{
     Adjustments, AppWindow, Credits, Documents, FixedAssets, Maintenance, OpeningWizard,
-    Operations, Orders, Settings, Settlements, StartupScreen, Users,
+    Operations, Orders, Reports, Settings, Settlements, StartupScreen, Users,
 };
 
 const PASSWORD: &str = "correct horse battery";
@@ -222,8 +229,11 @@ fn every_form_off_screen_survives_an_expired_session() {
         desk.expire();
         assert_eq!(app.get_toast_code(), "");
         desk.sign_in("daniel");
-        assert_eq!(app.get_toast_code(), "unconfirmed_kept");
-        assert_eq!(app.get_toast_detail(), "fixed_assets");
+        assert_eq!(app.get_toast_code(), "unconfirmed_forms");
+        assert_eq!(
+            app.get_toast_detail(),
+            "Fixed assets (Fixed asset purchase)"
+        );
         desk.open("adjustments");
         assert_eq!(app.global::<Adjustments>().get_memo(), "Merma");
         desk.open("production");
@@ -265,7 +275,6 @@ fn another_user_does_not_see_the_form() {
         desk.type_sale("77.00");
         desk.proxy.take_posts();
         let sent = desk.send_and_hold(post_document_form);
-        desk.proxy.answer_next();
 
         desk.expire();
         assert!(desk.holds("Secreto") && desk.holds("Beto"));
@@ -759,6 +768,384 @@ fn a_correction_being_sent_survives_an_expired_session() {
         desk.replayed();
         wait_until(app, |app| app.global::<Documents>().get_memo() == "Ana");
         assert_eq!(desk.recorded(OperationKind::Cancellation), 1);
+        desk.controller.shutdown();
+    });
+}
+
+struct GatedPicker {
+    path: PathBuf,
+    calls: AtomicUsize,
+    gate: Mutex<Receiver<()>>,
+}
+
+impl GatedPicker {
+    fn answer(&self) -> Option<PathBuf> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.gate.lock().unwrap().recv().ok()?;
+        Some(self.path.clone())
+    }
+}
+
+impl FilePicker for GatedPicker {
+    fn save(&self, _: &str) -> Option<PathBuf> {
+        self.answer()
+    }
+
+    fn open_image(&self) -> Option<PathBuf> {
+        self.answer()
+    }
+
+    fn open_database(&self) -> Option<PathBuf> {
+        None
+    }
+}
+
+impl Desk {
+    fn gated_picker(&self, name: &str) -> (Arc<GatedPicker>, Sender<()>) {
+        let (open, gate) = channel();
+        let picker = Arc::new(GatedPicker {
+            path: self.dir.path().join(name),
+            calls: AtomicUsize::new(0),
+            gate: Mutex::new(gate),
+        });
+        self.controller.set_file_picker(picker.clone());
+        (picker, open)
+    }
+
+    fn wait_asked(&self, picker: &Arc<GatedPicker>) {
+        let picker = picker.clone();
+        wait_until(&self.app, move |_| picker.calls.load(Ordering::SeqCst) == 1);
+    }
+
+    fn open_reports(&self) {
+        self.open("reports");
+        wait_until(&self.app, |app| app.global::<Reports>().get_loaded());
+    }
+
+    fn wait_dropped(&self, picker: &Arc<GatedPicker>) {
+        let picker = picker.clone();
+        wait_until(&self.app, move |_| Arc::strong_count(&picker) == 3);
+    }
+
+    fn switch_off(&self, name: &str) {
+        let accounts = self.run(self.client.money_accounts()).unwrap();
+        let account = accounts
+            .money_accounts
+            .iter()
+            .find(|account| account.name == name)
+            .unwrap();
+        let off = MoneyAccountForm {
+            name: account.name.clone(),
+            kind: account.kind,
+            currency: account.currency.code().into(),
+            active: false,
+        };
+        self.run(update_money_account(&self.client, account, &off))
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_download_of_another_session_is_never_offered_nor_saved() {
+    on_ui_thread(|| {
+        let desk = Desk::shop();
+        let app = &desk.app;
+        let reports = app.global::<Reports>();
+        desk.colleague("ana", Role::Owner);
+        desk.open_reports();
+        let (picker, open) = desk.gated_picker("abierto.pdf");
+        reports.invoke_download_pdf();
+        desk.wait_asked(&picker);
+        app.invoke_refresh();
+        wait_until(app, |app| !app.get_busy());
+        open.send(()).unwrap();
+        wait_until(app, |app| !app.global::<Reports>().get_downloading());
+        assert!(picker.path.exists(), "a refresh is the same session");
+
+        let (picker, open) = desk.gated_picker("ajeno.pdf");
+        reports.invoke_download_pdf();
+        desk.wait_asked(&picker);
+        desk.expire();
+        desk.sign_in("ana");
+        open.send(()).unwrap();
+        wait_until(app, |app| !app.global::<Reports>().get_downloading());
+        assert!(!picker.path.exists());
+
+        desk.open_reports();
+        let (picker, open) = desk.gated_picker("tarde.pdf");
+        open.send(()).unwrap();
+        let release = desk.proxy.hold_get("pdf");
+        reports.invoke_download_pdf();
+        let proxy = desk.proxy.clone();
+        wait_until(app, move |_| proxy.holding_get());
+        desk.expire();
+        desk.sign_in("daniel");
+        release.send(()).unwrap();
+        wait_until(app, |app| !app.global::<Reports>().get_downloading());
+        assert_eq!(picker.calls.load(Ordering::SeqCst), 0);
+        assert!(!picker.path.exists());
+        assert_eq!(app.get_toast_code(), "");
+        desk.controller.shutdown();
+    });
+}
+
+#[test]
+fn a_backup_and_a_logo_of_another_session_are_dropped() {
+    on_ui_thread(|| {
+        let desk = Desk::shop();
+        let app = &desk.app;
+        desk.colleague("ana", Role::Owner);
+        let logo = desk.dir.path().join("logo.svg");
+        std::fs::write(&logo, r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4"/></svg>"#).unwrap();
+
+        let (picker, open) = desk.gated_picker("logo.svg");
+        app.global::<Settings>().invoke_choose_logo();
+        desk.wait_asked(&picker);
+        desk.expire();
+        desk.sign_in("ana");
+        open.send(()).unwrap();
+        desk.wait_dropped(&picker);
+        let (picker, open) = desk.gated_picker("copia.db");
+        app.global::<Maintenance>().invoke_backup();
+        desk.wait_asked(&picker);
+        desk.expire();
+        desk.sign_in("daniel");
+        open.send(()).unwrap();
+        desk.wait_dropped(&picker);
+        assert!(!picker.path.exists());
+        assert_eq!(app.global::<Maintenance>().get_backup_status(), "");
+        let profile = desk.run(desk.client.business_profile()).unwrap();
+        assert!(!profile.has_logo);
+        desk.controller.shutdown();
+    });
+}
+
+#[test]
+fn progress_of_another_session_is_not_shown() {
+    on_ui_thread(|| {
+        let desk = Desk::shop();
+        let tab = desk.app.global::<Maintenance>();
+        desk.colleague("ana", Role::Owner);
+        let before = desk.controller.lock().shell_generation;
+        desk.controller.show_backup_saving(before);
+        assert_eq!(tab.get_backup_status(), "saving");
+        desk.controller
+            .show_move_progress(before, MigrateProgress::BackingUp);
+        assert_ne!(tab.get_move_step(), "");
+        desk.expire();
+        desk.sign_in("ana");
+        assert_eq!(tab.get_backup_status(), "");
+        desk.controller.show_backup_saving(before);
+        desk.controller
+            .show_move_progress(before, MigrateProgress::BackingUp);
+        assert_eq!(tab.get_backup_status(), "");
+        assert_eq!(tab.get_move_step(), "");
+        desk.controller.shutdown();
+    });
+}
+
+#[test]
+fn every_form_in_doubt_is_named_after_an_expired_session() {
+    on_ui_thread(|| {
+        let desk = Desk::shop();
+        let app = &desk.app;
+        desk.account("Banco");
+        let service = desk.product("Pintura", ProductKind::Service);
+        desk.document(DocumentKind::Sale, service, "3", "Ana");
+        let credits = app.global::<Credits>();
+        let discount = || {
+            wait_until(app, |app| {
+                app.global::<Documents>().get_recent_rows().row_count() == 1
+            });
+            app.global::<Documents>().invoke_select_recent(0);
+            app.global::<Documents>()
+                .invoke_start_credit("discount".into());
+            wait_until(app, |app| !app.get_busy());
+            assert_eq!(credits.get_mode(), "discount");
+        };
+        desk.open("sales");
+        discount();
+        credits.invoke_edit_line(0, "amount".into(), "20.00".into());
+        desk.lose(
+            |app| app.global::<Credits>().invoke_post(),
+            |app| app.global::<Credits>().get_errors().form,
+        );
+        credits.invoke_close();
+        let settlements = app.global::<Settlements>();
+        desk.open_settlements_with_one_item();
+        settlements.set_date("2026-01-20".into());
+        settlements.invoke_edit_item(0, "100.00".into());
+        desk.lose(post_settlement_form, settlement_error);
+        desk.type_transfer("Traspaso");
+
+        desk.expire();
+        desk.sign_in("daniel");
+        assert_eq!(settlements.get_mode(), "transfer");
+        assert_eq!(app.get_toast_code(), "unconfirmed_forms");
+        assert_eq!(
+            app.get_toast_detail(),
+            "Sales (Sale discount), Collections and payments (Collection)"
+        );
+        settlements.set_mode_index(0);
+        settlements.invoke_edited("mode".into());
+        assert_eq!(settlement_error(app), "unconfirmed");
+        assert_eq!(app.get_toast_detail(), "Sales (Sale discount)");
+        desk.open("sales");
+        assert_eq!(
+            app.get_toast_detail(),
+            "Sales (Sale discount), Collections and payments (Collection)"
+        );
+        discount();
+        assert_eq!(credits.get_errors().form, "unconfirmed");
+        assert_eq!(
+            app.get_toast_detail(),
+            "Collections and payments (Collection)"
+        );
+        desk.open("settlements");
+        assert_eq!(app.get_toast_detail(), "Sales (Sale discount)");
+        app.invoke_switch_language("es".into());
+        assert_eq!(app.get_toast_detail(), "Ventas (Descuento sobre venta)");
+        app.invoke_switch_language("en".into());
+        app.set_toast_code("".into());
+        desk.open("dashboard");
+        assert_eq!(app.get_toast_code(), "");
+        desk.controller.shutdown();
+    });
+}
+
+fn document_rate(app: &AppWindow) -> SharedString {
+    app.global::<Documents>().get_rate()
+}
+
+fn settlement_rate(app: &AppWindow) -> SharedString {
+    app.global::<Settlements>().get_rate()
+}
+
+#[test]
+fn a_restored_document_updates_only_a_suggested_rate() {
+    on_ui_thread(|| {
+        let desk = Desk::shop();
+        let app = &desk.app;
+        desk.proxy.suggest_rates();
+        let documents = app.global::<Documents>();
+        let date = |date: &str| {
+            documents.set_date(date.into());
+            documents.invoke_header_edited("date".into());
+        };
+        desk.type_sale("100.00");
+        documents.set_currency("USD".into());
+        documents.invoke_header_edited("currency".into());
+        wait_until(app, |app| document_rate(app) == "18.100000");
+        desk.open("expenses");
+        desk.open("sales");
+        assert_eq!(document_rate(app), "18.100000");
+        date("2026-01-11");
+        wait_until(app, |app| document_rate(app) == "18.110000");
+        desk.open("dashboard");
+        desk.open("sales");
+        date("2026-01-12");
+        wait_until(app, |app| document_rate(app) == "18.120000");
+
+        documents.set_rate("17.50".into());
+        documents.invoke_header_edited("rate".into());
+        desk.open("expenses");
+        desk.open("sales");
+        desk.open("dashboard");
+        desk.open("sales");
+        date("2026-01-13");
+        assert_eq!(document_rate(app), "17.50");
+        desk.controller.shutdown();
+    });
+}
+
+#[test]
+fn a_restored_settlement_updates_only_a_suggested_rate() {
+    on_ui_thread(|| {
+        let desk = Desk::shop();
+        let app = &desk.app;
+        desk.proxy.suggest_rates();
+        desk.account_in("Dólares", "USD");
+        let settlements = app.global::<Settlements>();
+        let choose = |index: i32| {
+            settlements.set_mode_index(index);
+            settlements.invoke_edited("mode".into());
+        };
+        let reopen = || {
+            desk.open("dashboard");
+            settlements.set_account_names(Default::default());
+            desk.open_settlements_with_accounts();
+        };
+        let date = |date: &str| {
+            settlements.set_date(date.into());
+            settlements.invoke_edited("date".into());
+        };
+        desk.open_settlements_with_accounts();
+        choose(3);
+        let names = settlements.get_account_names();
+        let index = names.iter().position(|name| name.starts_with("Dólares"));
+        settlements.set_account_index(index.unwrap() as i32);
+        settlements.set_amount("10.00".into());
+        settlements.invoke_edited("account".into());
+        date("2026-01-10");
+        wait_until(app, |app| settlement_rate(app) == "18.100000");
+        choose(2);
+        choose(3);
+        assert_eq!(settlement_rate(app), "18.100000");
+        date("2026-01-11");
+        wait_until(app, |app| settlement_rate(app) == "18.110000");
+        reopen();
+        date("2026-01-12");
+        wait_until(app, |app| settlement_rate(app) == "18.120000");
+
+        settlements.set_rate("17.50".into());
+        settlements.invoke_edited("rate".into());
+        choose(2);
+        choose(3);
+        reopen();
+        date("2026-01-13");
+        assert_eq!(settlement_rate(app), "17.50");
+        desk.controller.shutdown();
+    });
+}
+
+#[test]
+fn a_typed_form_that_comes_back_changed_is_not_called_corrected() {
+    on_ui_thread(|| {
+        let desk = Desk::shop();
+        let app = &desk.app;
+        desk.account("Banco");
+        let documents = app.global::<Documents>();
+        let settlements = app.global::<Settlements>();
+        let warned = |app: &AppWindow| {
+            let warnings = app.get_warnings();
+            let codes: Vec<_> = warnings.iter().map(|warning| warning.code).collect();
+            app.set_warnings(Default::default());
+            codes
+        };
+        desk.type_sale("100.00");
+        documents.set_payment_index(0);
+        let names = documents.get_account_names();
+        let index = names.iter().position(|name| name.starts_with("Caja"));
+        documents.set_account_index(index.unwrap() as i32);
+        documents.invoke_header_edited("account".into());
+        desk.open_settlements_with_accounts();
+        desk.type_transfer("Traspaso");
+        settlements.set_mode_index(3);
+        settlements.invoke_edited("mode".into());
+        desk.switch_off("Caja");
+        desk.open("expenses");
+        wait_until(app, |app| {
+            app.global::<Documents>().get_account_names().row_count() == 1
+        });
+        desk.open("sales");
+        assert_eq!(warned(app), ["form_changed"]);
+        desk.open("settlements");
+        wait_until(app, |app| {
+            app.global::<Settlements>().get_account_names().row_count() == 1
+        });
+        settlements.set_mode_index(2);
+        settlements.invoke_edited("mode".into());
+        assert_eq!(warned(app), ["form_changed"]);
         desk.controller.shutdown();
     });
 }

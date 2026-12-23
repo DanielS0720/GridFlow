@@ -410,6 +410,7 @@ impl Controller {
         app.global::<Operations>().set_result("".into());
         app.global::<OpeningCost>().set_recorded("".into());
         app.global::<OpeningCost>().set_open(true);
+        self.refresh_doubt_toast(&app);
     }
 
     /// The opening on the operations screen, while its cost can be corrected.

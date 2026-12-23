@@ -78,7 +78,7 @@ impl Desk {
         self.account_in(name, "MXN");
     }
 
-    fn account_in(&self, name: &str, currency: &str) {
+    pub(super) fn account_in(&self, name: &str, currency: &str) {
         let form = MoneyAccountForm {
             name: name.into(),
             kind: MoneyAccountKind::Cash,

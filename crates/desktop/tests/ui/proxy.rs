@@ -16,6 +16,8 @@ pub struct Post {
     pub replayed: bool,
 }
 
+type HeldGet = (String, oneshot::Receiver<()>);
+
 #[derive(Clone, Default)]
 pub struct Proxy {
     lose_next: Arc<AtomicBool>,
@@ -23,6 +25,8 @@ pub struct Proxy {
     refuse_next: Arc<Mutex<Option<StatusCode>>>,
     posts: Arc<Mutex<Vec<Post>>>,
     gets: Arc<Mutex<Vec<String>>>,
+    suggest_rates: Arc<AtomicBool>,
+    hold_get: Arc<Mutex<Option<HeldGet>>>,
 }
 
 impl Proxy {
@@ -61,6 +65,20 @@ impl Proxy {
         *self.refuse_next.lock().unwrap() = Some(StatusCode::from_u16(status).unwrap());
     }
 
+    pub fn suggest_rates(&self) {
+        self.suggest_rates.store(true, Ordering::SeqCst);
+    }
+
+    pub fn hold_get(&self, part: &str) -> oneshot::Sender<()> {
+        let (release, released) = oneshot::channel();
+        *self.hold_get.lock().unwrap() = Some((part.to_owned(), released));
+        release
+    }
+
+    pub fn holding_get(&self) -> bool {
+        self.hold_get.lock().unwrap().is_none()
+    }
+
     pub fn answered(&self) -> usize {
         self.posts.lock().unwrap().len()
     }
@@ -87,6 +105,22 @@ impl Proxy {
         if parts.method == Method::GET {
             let path = parts.uri.path().trim_start_matches("/api/v1/");
             self.gets.lock().unwrap().push(path.to_owned());
+            let query = parts.uri.query().unwrap_or_default();
+            if path == "exchange-rates/suggested" && self.suggest_rates.load(Ordering::SeqCst) {
+                let date = query.split("date=").nth(1).unwrap().get(..10).unwrap();
+                let day = &date[8..];
+                let body = format!(
+                    r#"{{"currency":"USD","date":"{date}","rate":"18.{day}0000","source":"stub"}}"#
+                );
+                return (StatusCode::OK, body).into_response();
+            }
+            let held = {
+                let mut held = self.hold_get.lock().unwrap();
+                held.take_if(|(part, _)| path.contains(part.as_str()))
+            };
+            if let Some((_, released)) = held {
+                let _ = released.await;
+            }
         }
         let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
         let direct = reqwest::Client::builder().no_proxy().build().unwrap();

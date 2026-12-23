@@ -1796,16 +1796,18 @@ impl Controller {
 
     /// Says which parts of a form that outlived a reload (`changed`) are no longer offered.
     pub(super) fn warn_form_changed(&self, app: &AppWindow, changed: &[&str]) {
-        self.warn_changed(app, "form_changed", changed);
+        self.warn_changed(app, false, changed);
     }
 
     /// Says which parts of a corrected form (`changed`, `Messages.label-text` keys after
     /// `changed_`) are no longer offered, so its drop-downs show their first entry instead.
     pub(super) fn warn_correction_changed(&self, app: &AppWindow, changed: &[&str]) {
-        self.warn_changed(app, "correction_changed", changed);
+        self.warn_changed(app, true, changed);
     }
 
-    fn warn_changed(&self, app: &AppWindow, code: &str, changed: &[&str]) {
+    /// [`Controller::warn_correction_changed`] for a `corrected` form, and
+    /// [`Controller::warn_form_changed`] for any other.
+    pub(super) fn warn_changed(&self, app: &AppWindow, corrected: bool, changed: &[&str]) {
         if changed.is_empty() {
             return;
         }
@@ -1819,6 +1821,11 @@ impl Controller {
                 names.push(name);
             }
         }
+        let code = if corrected {
+            "correction_changed"
+        } else {
+            "form_changed"
+        };
         push_warning(app, code, names.join(", "));
     }
 }

@@ -269,6 +269,10 @@ export global Messages {
         if code == "unconfirmed_kept" {
             return @tr("We do not know if it was recorded. Go back to {} and post it again: it will not be recorded twice.", screen-title(fallback));
         }
+        // `fallback` names the forms.
+        if code == "unconfirmed_forms" {
+            return @tr("We do not know if these forms were recorded: {}. Send each one again from its screen: nothing will be recorded twice.", fallback);
+        }
         if code == "unconfirmed_gone" {
             return @tr("We do not know if the operation you left was recorded. Look for it in Operations before you record it again.");
         }

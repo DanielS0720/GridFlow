@@ -30,7 +30,7 @@ use gridflow_api::auth::password::{MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS};
 use gridflow_api::routes::business_profile::BusinessProfileDto;
 use gridflow_client::{ApiClient, ClientError, Compatibility, LogoFile};
 use gridflow_core::{AmountError, Currency, Sign, parse_amount};
-use gridflow_store::Role;
+use gridflow_store::{OperationKind, Role};
 use slint::{
     Color, ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
 };
@@ -350,6 +350,54 @@ fn decode_logo(file: LogoFile) -> Option<LogoData> {
 struct FormsOwner {
     mode: Mode,
     user_id: Uuid,
+}
+
+/// A form that nobody knows whether it was recorded.
+struct DoubtfulForm {
+    screen: Screen,
+    /// What it records, when its screen has several forms.
+    kind: Option<OperationKind>,
+    /// It is the form that its screen shows.
+    on_view: bool,
+}
+
+/// The file dialogs of one session. When it ends while a dialog is open or before it opens, the
+/// answer is as if the user had cancelled: whoever signed in meanwhile neither sees nor saves a
+/// file of somebody else, nor sends one in their name. A refresh is still the same session.
+struct SessionPicker {
+    picker: Arc<dyn FilePicker>,
+    controller: Controller,
+    /// The token of the session.
+    token: Option<String>,
+}
+
+impl SessionPicker {
+    fn is_current(&self) -> bool {
+        let inner = self.controller.lock();
+        let session = inner.session.as_ref();
+        self.token.is_some() && session.and_then(|session| session.client.token()) == self.token
+    }
+
+    fn ask(&self, dialog: impl FnOnce(&dyn FilePicker) -> Option<PathBuf>) -> Option<PathBuf> {
+        if !self.is_current() {
+            return None;
+        }
+        dialog(self.picker.as_ref()).filter(|_| self.is_current())
+    }
+}
+
+impl FilePicker for SessionPicker {
+    fn save(&self, suggested_name: &str) -> Option<PathBuf> {
+        self.ask(|picker| picker.save(suggested_name))
+    }
+
+    fn open_image(&self) -> Option<PathBuf> {
+        self.ask(|picker| picker.open_image())
+    }
+
+    fn open_database(&self) -> Option<PathBuf> {
+        self.ask(|picker| picker.open_database())
+    }
 }
 
 /// What the startup flow keeps between screens.
@@ -1114,7 +1162,7 @@ impl Controller {
         let current = app.get_current_screen();
         if returning {
             self.release_corrections();
-            self.remind_of_doubt(app, &screens);
+            self.remind_of_doubt(app);
         }
         self.open_catalog(&current);
         self.open_documents(&current);
@@ -1133,47 +1181,98 @@ impl Controller {
         }
     }
 
-    /// A form off screen may be recorded: the toast sends the user back to it, as when its answer
-    /// was lost ([`documents::left_behind`]). `screens` are the ones the user may open.
-    fn remind_of_doubt(&self, app: &AppWindow, screens: &[Screen]) {
+    /// The forms that nobody knows whether they were recorded, of the screens the user may open.
+    fn doubtful_forms(&self, app: &AppWindow) -> Vec<DoubtfulForm> {
+        let administers = app.get_can_administer();
+        let disposing = app.global::<crate::FixedAssets>().get_disposing();
+        let correcting_cost = app.global::<crate::OpeningCost>().get_open();
+        let inner = self.lock();
+        let Some(session) = inner.session.as_ref() else {
+            return Vec::new();
+        };
+        let screens = screens_for(session.user.role);
+        let mut forms = inner.documents.doubtful_forms();
+        forms.extend(inner.settlements.doubtful_forms());
+        forms.extend(inner.fixed_assets.doubtful_forms(disposing));
+        for (doubt, screen) in [
+            (inner.adjustments.in_doubt(), Screen::Adjustments),
+            (inner.orders.in_doubt(), Screen::Production),
+            (inner.opening.in_doubt(), Screen::Opening),
+        ] {
+            if doubt {
+                forms.push(DoubtfulForm {
+                    screen,
+                    kind: None,
+                    on_view: true,
+                });
+            }
+        }
+        if administers && inner.opening_cost.in_doubt() {
+            forms.push(DoubtfulForm {
+                screen: Screen::Operations,
+                kind: Some(OperationKind::CostCorrection),
+                on_view: correcting_cost,
+            });
+        }
+        forms.retain(|form| screens.contains(&form.screen));
+        forms
+    }
+
+    /// Something that is not on view may be recorded: a toast names every form in doubt, so that
+    /// the user sends each one again. A single form that is alone on its screen gets the toast of
+    /// a lost answer ([`documents::left_behind`]), and so does a cancellation.
+    fn remind_of_doubt(&self, app: &AppWindow) {
         if !app.get_can_write() {
             return;
         }
-        let administers = app.get_can_administer();
         let current = Screen::from_key(&app.get_current_screen());
-        let (doubtful, cancelling) = {
-            let inner = self.lock();
-            let mut doubtful = inner.documents.doubtful_screens();
-            for (doubt, screen) in [
-                (inner.settlements.in_doubt(), Screen::Settlements),
-                (inner.adjustments.in_doubt(), Screen::Adjustments),
-                (inner.orders.in_doubt(), Screen::Production),
-                (inner.fixed_assets.in_doubt(), Screen::FixedAssets),
-                (inner.opening.in_doubt(), Screen::Opening),
-                (
-                    administers && inner.opening_cost.in_doubt(),
-                    Screen::Operations,
-                ),
-            ] {
-                if doubt {
-                    doubtful.push(screen);
-                }
+        let mut hidden = self.doubtful_forms(app);
+        hidden.retain(|form| !form.on_view || Some(form.screen) != current);
+        let cancelling = self.lock().operations.in_doubt() && current != Some(Screen::Operations);
+        let (code, detail) = match hidden.as_slice() {
+            [] if !cancelling => return,
+            [] => ("cancel_unconfirmed", String::new()),
+            [form] if form.kind.is_none() && Some(form.screen) != current && !cancelling => {
+                ("unconfirmed_kept", form.screen.key().to_owned())
             }
-            (doubtful, inner.operations.in_doubt())
+            _ => {
+                if cancelling {
+                    hidden.push(DoubtfulForm {
+                        screen: Screen::Operations,
+                        kind: Some(OperationKind::Cancellation),
+                        on_view: false,
+                    });
+                }
+                let messages = app.global::<Messages>();
+                let mut names: Vec<String> = Vec::new();
+                for form in &hidden {
+                    let title = messages.invoke_screen_title(form.screen.key().into());
+                    let name = match form.kind {
+                        Some(kind) => {
+                            format!("{title} ({})", messages.invoke_kind_text(kind.key().into()))
+                        }
+                        None => title.into(),
+                    };
+                    if !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
+                ("unconfirmed_forms", names.join(", "))
+            }
         };
-        let other = doubtful
-            .into_iter()
-            .find(|screen| Some(*screen) != current && screens.contains(screen));
-        if let Some(screen) = other {
-            self.fail(UiError::Message {
-                code: "unconfirmed_kept".to_owned(),
-                fallback: screen.key().to_owned(),
-            });
-        } else if cancelling && current != Some(Screen::Operations) {
-            self.fail(UiError::Message {
-                code: "cancel_unconfirmed".to_owned(),
-                fallback: String::new(),
-            });
+        self.fail(UiError::Message {
+            code: code.to_owned(),
+            fallback: detail,
+        });
+    }
+
+    /// Another form is on view, or the language changed: the toast that names the forms in doubt
+    /// names the ones that are off view now, and goes when there are none.
+    fn refresh_doubt_toast(&self, app: &AppWindow) {
+        if app.get_toast_code() == "unconfirmed_forms" {
+            app.set_toast_code("".into());
+            app.set_toast_detail("".into());
+            self.remind_of_doubt(app);
         }
     }
 
@@ -1270,6 +1369,16 @@ impl Controller {
     fn is_current(&self, generation: u64) -> bool {
         let inner = self.lock();
         inner.session.is_some() && inner.shell_generation == generation
+    }
+
+    /// The file dialogs for the session of `client` ([`SessionPicker`]): every download, backup
+    /// and upload asks through them.
+    fn session_picker(&self, client: &ApiClient) -> Arc<dyn FilePicker> {
+        Arc::new(SessionPicker {
+            picker: self.lock().picker.clone(),
+            controller: self.clone(),
+            token: client.token(),
+        })
     }
 
     fn load_logo(&self, generation: u64, client: ApiClient) {
@@ -1416,6 +1525,7 @@ impl Controller {
                 self.render_forms(app);
             }
             self.render_dashboard(app);
+            self.refresh_doubt_toast(app);
         });
         let mut inner = self.lock();
         if inner.prefs.language.as_deref() == Some(code) {

@@ -26,7 +26,7 @@ use super::documents::{
 };
 use super::operations::{CorrectionDraft, CorrectionForm};
 use super::startup::FormErrors;
-use super::{Controller, Screen, UiError, parse_money, resolve_error};
+use super::{Controller, DoubtfulForm, Screen, UiError, parse_money, resolve_error};
 use crate::{AppWindow, Messages, OpenItemLine, PostedWarning, SettlementErrors, Settlements};
 
 /// What the screen records.
@@ -693,12 +693,29 @@ struct Parked {
     key: FormKey,
     /// Whether it is a corrected form (§7.7).
     corrected: bool,
+    /// Whether its rate is a suggestion that the user has not changed.
+    suggested: bool,
 }
 
 impl SettlementData {
-    /// Whether nobody knows if a form of this screen was recorded.
-    pub(super) fn in_doubt(&self) -> bool {
-        self.key.unanswered() || self.parked_in_doubt().is_some()
+    /// The forms that nobody knows whether they were recorded, one per movement.
+    pub(super) fn doubtful_forms(&self) -> Vec<DoubtfulForm> {
+        Movement::ALL
+            .into_iter()
+            .filter_map(|movement| {
+                let on_view = movement == self.movement;
+                let key = if on_view {
+                    &self.key
+                } else {
+                    &self.parked.get(&movement)?.key
+                };
+                key.unanswered().then(|| DoubtfulForm {
+                    screen: Screen::Settlements,
+                    kind: Some(movement.operation_kind()),
+                    on_view,
+                })
+            })
+            .collect()
     }
 
     /// A movement off view that nobody knows whether it was recorded, if there is one.
@@ -958,9 +975,11 @@ impl Controller {
                                 }
                                 unsettled
                             };
+                            let settlements = app.global::<Settlements>();
+                            let currency = settlements.get_rate_currency();
                             this.render_settlements(app);
                             if let Some(draft) = draft {
-                                this.put_settlement(app, &draft);
+                                this.put_settlement(app, &draft, true);
                                 this.correction_on_form(
                                     CorrectionForm::Settlements,
                                     Screen::Settlements,
@@ -970,8 +989,11 @@ impl Controller {
                             app.global::<Settlements>().set_correction_waiting(
                                 this.staged_correction(draft_movement).is_some(),
                             );
-                            // Another rate would make it another operation.
-                            if !unsettled {
+                            // Another rate would make it another operation, and the one it has is
+                            // still right for the same currency.
+                            let same = settlements.get_rate_currency() == currency
+                                && !settlements.get_rate().trim().is_empty();
+                            if !unsettled && !same {
                                 this.ask_for_settlement_rate(app);
                             }
                         });
@@ -1003,6 +1025,7 @@ impl Controller {
                     rows,
                     key: data.key,
                     corrected,
+                    suggested: data.rate.is_suggestion(),
                 };
                 data.parked.insert(shown, parked);
             }
@@ -1020,15 +1043,21 @@ impl Controller {
         }
         self.render_settlements(app);
         let Some(back) = back else {
+            self.refresh_doubt_toast(app);
             return;
         };
-        self.put_settlement(app, &back.form);
-        self.lock().settlements.key = back.key;
+        self.put_settlement(app, &back.form, back.corrected);
+        {
+            let data = &mut self.lock().settlements;
+            data.key = back.key;
+            data.rate.restore(back.suggested);
+        }
         settlements.set_errors(settlement_errors(&back.key.mark(FormErrors::default())));
         if back.corrected {
             self.correction_on_form(CorrectionForm::Settlements, Screen::Settlements);
         }
         self.drop_settlement_toast(app);
+        self.refresh_doubt_toast(app);
     }
 
     /// Drops the toast that sends the user back to a form of this screen that may be recorded,
@@ -1043,8 +1072,9 @@ impl Controller {
 
     /// Puts `draft` on the form, if the screen shows its movement: the accounts by id, the
     /// amounts, the rate (kept from later suggestions), the memo and, for a collection or a
-    /// payment, the amount applied to each item it settled.
-    fn put_settlement(&self, app: &AppWindow, draft: &CorrectionDraft) {
+    /// payment, the amount applied to each item it settled. The warning about what is no longer
+    /// offered says whether it is a `corrected` form (§7.7).
+    fn put_settlement(&self, app: &AppWindow, draft: &CorrectionDraft, corrected: bool) {
         let settlements = app.global::<Settlements>();
         let items = settlements.get_items();
         let (account_index, to_index, item_ids, changed) = {
@@ -1124,14 +1154,14 @@ impl Controller {
         }
         settlements.set_errors(SettlementErrors::default());
         self.refresh_settlement(app);
-        self.warn_correction_changed(app, &changed);
+        self.warn_changed(app, corrected, &changed);
     }
 
     /// Another screen opened: loads and rate suggestions still running are dropped.
     pub(super) fn leave_settlements(&self) {
         let mut inner = self.lock();
         inner.settlements.generation += 1;
-        inner.settlements.rate.invalidate();
+        inner.settlements.rate.pause();
     }
 
     /// Empties the screen: after a sign-out.

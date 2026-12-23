@@ -616,7 +616,7 @@ impl Controller {
         let Some((client, mode, shell)) = self.signed_in() else {
             return;
         };
-        let picker = self.lock().picker.clone();
+        let picker = self.session_picker(&client);
         let lang = if app.get_language() == "en" {
             Lang::En
         } else {
@@ -630,19 +630,13 @@ impl Controller {
         app.set_busy(true);
         let secrets = self.secrets();
         let used_token = client.token();
-        let window = self.window.clone();
         let shown = self.clone();
         let this = self.clone();
         self.bridge.spawn_ui(
             async move {
                 // "Saving" shows once a path is picked, not while the dialog is open.
                 let picked = move || {
-                    let _ = window.upgrade_in_event_loop(move |app| {
-                        if shown.is_current(shell) {
-                            app.global::<Maintenance>()
-                                .set_backup_status("saving".into());
-                        }
-                    });
+                    let _ = slint::invoke_from_event_loop(move || shown.show_backup_saving(shell));
                 };
                 let saved = save_backup(&client, picker.as_ref(), lang, today, picked).await;
                 saved.map_err(|error| match backup_error(error) {
@@ -679,6 +673,31 @@ impl Controller {
         );
     }
 
+    /// Says that the backup of session `shell` is being saved, while it is the one on view.
+    pub(super) fn show_backup_saving(&self, shell: u64) {
+        if !self.is_current(shell) {
+            return;
+        }
+        self.with_window(|app| {
+            app.global::<Maintenance>()
+                .set_backup_status("saving".into());
+        });
+    }
+
+    /// Shows how far the move of session `shell` is, while it is the one on view.
+    pub(super) fn show_move_progress(&self, shell: u64, progress: MigrateProgress) {
+        if !self.is_current(shell) {
+            return;
+        }
+        let (code, table, share) = step(progress);
+        self.with_window(|app| {
+            let tab = app.global::<Maintenance>();
+            tab.set_move_step(code.into());
+            tab.set_move_table(table.into());
+            tab.set_move_progress(share);
+        });
+    }
+
     /// Moves the business to the PostgreSQL database typed in the tab
     /// ([`Controller::with_backend`]). The URL field is emptied at once, even when the move does
     /// not start.
@@ -713,20 +732,11 @@ impl Controller {
         tab.set_move_status("moving".into());
         tab.set_move_step("preparing".into());
         tab.set_moved_tables(ModelRc::default());
-        let window = self.window.clone();
         let shown = self.clone();
         let progress = move |progress: MigrateProgress| {
-            let (code, table, share) = step(progress);
             let shown = shown.clone();
-            let _ = window.upgrade_in_event_loop(move |app| {
-                if !shown.is_current(shell) {
-                    return;
-                }
-                let tab = app.global::<Maintenance>();
-                tab.set_move_step(code.into());
-                tab.set_move_table(table.into());
-                tab.set_move_progress(share);
-            });
+            let _ =
+                slint::invoke_from_event_loop(move || shown.show_move_progress(shell, progress));
         };
         let secrets = self.secrets();
         self.with_backend(

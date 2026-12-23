@@ -44,7 +44,7 @@ use super::documents::{
 use super::operations::{CorrectionDraft, CorrectionForm};
 use super::settlements::{account_field, rate_field};
 use super::startup::FormErrors;
-use super::{Controller, Screen, UiError, parse_money, resolve_error};
+use super::{Controller, DoubtfulForm, Screen, UiError, parse_money, resolve_error};
 use crate::{
     AdjustmentErrors, AdjustmentLine as AdjustmentRow, Adjustments, AppWindow, AssetErrors,
     DisposalErrors, FixedAssets, Messages, OpeningAssetLine, OpeningErrors, OpeningItemLine,
@@ -1224,9 +1224,20 @@ pub(super) struct AssetData {
 }
 
 impl AssetData {
-    /// Whether nobody knows if the purchase or the disposal was recorded.
-    pub(super) fn in_doubt(&self) -> bool {
-        self.purchase_key.unanswered() || self.disposal_key.unanswered()
+    /// The forms that nobody knows whether they were recorded; `disposing` is the one on view.
+    pub(super) fn doubtful_forms(&self, disposing: bool) -> Vec<DoubtfulForm> {
+        [
+            (&self.purchase_key, OperationKind::AssetPurchase, !disposing),
+            (&self.disposal_key, OperationKind::AssetDisposal, disposing),
+        ]
+        .into_iter()
+        .filter(|(key, ..)| key.unanswered())
+        .map(|(_, kind, on_view)| DoubtfulForm {
+            screen: Screen::FixedAssets,
+            kind: Some(kind),
+            on_view,
+        })
+        .collect()
     }
 }
 
@@ -2133,7 +2144,7 @@ impl Controller {
     pub(super) fn leave_fixed_assets(&self) {
         let mut inner = self.lock();
         inner.fixed_assets.generation += 1;
-        inner.fixed_assets.rate.invalidate();
+        inner.fixed_assets.rate.pause();
     }
 
     /// The session ended by itself: what is typed stays, and no answer will come for it.
@@ -2447,6 +2458,9 @@ impl Controller {
             assets.set_disposal_errors(disposal_errors(&disposal));
         }
         self.refresh_asset(&app);
+        if field == "mode" {
+            self.refresh_doubt_toast(&app);
+        }
         match field {
             "rate" => self.lock().fixed_assets.rate.typed(),
             "currency" | "date" => self.ask_for_asset_rate(&app),

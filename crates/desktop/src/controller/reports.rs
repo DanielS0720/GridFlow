@@ -1000,11 +1000,8 @@ impl Controller {
         let screen = app.global::<Reports>();
         screen.set_downloading(true);
         screen.set_saved_path("".into());
-        let picker = {
-            let mut inner = self.lock();
-            inner.reports.downloading = true;
-            inner.picker.clone()
-        };
+        self.lock().reports.downloading = true;
+        let picker = self.session_picker(&client);
         let secrets = self.secrets();
         let used_token = client.token();
         let this = self.clone();
