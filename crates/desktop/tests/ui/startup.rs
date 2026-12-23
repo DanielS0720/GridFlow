@@ -50,6 +50,14 @@ fn serve_with_code(database: std::path::PathBuf) -> String {
     format!("http://{}", address.recv().unwrap())
 }
 
+fn assert_button_fits(app: &AppWindow) {
+    for (language, label) in [("es", "Crear negocio"), ("en", "Create business")] {
+        gridflow_desktop::set_language(language);
+        let bottom = rect(&button(app, label)).3;
+        assert!(bottom <= 720.0, "{language}: {bottom}");
+    }
+}
+
 #[test]
 fn a_new_server_asks_for_its_setup_code() {
     on_ui_thread(|| {
@@ -71,6 +79,27 @@ fn a_new_server_asks_for_its_setup_code() {
         );
 
         wait_for(&app, StartupScreen::Setup);
+        fill(&app, "Currency of the books (ISO code, such as MXN)", "");
+        fill(&app, "Password again", "correct");
+        press(&app, "Create business");
+        wait_until(&app, |app| {
+            let errors = app.get_setup_errors();
+            !app.get_busy()
+                && [
+                    errors.setup_code,
+                    errors.business_name,
+                    errors.base_currency,
+                    errors.username,
+                    errors.display_name,
+                    errors.password,
+                    errors.password_again,
+                ]
+                .iter()
+                .all(|error| !error.is_empty())
+        });
+        assert_button_fits(&app);
+
+        fill(&app, "Currency of the books (ISO code, such as MXN)", "MXN");
         fill(&app, "Business name", "Ferretería López");
         fill(&app, "Your user name", "daniel");
         fill(&app, "Your name", "Daniel Suárez");
@@ -81,16 +110,7 @@ fn a_new_server_asks_for_its_setup_code() {
         wait_until(&app, |app| {
             !app.get_busy() && app.get_setup_errors().setup_code == "wrong_code"
         });
-        for language in ["es", "en"] {
-            gridflow_desktop::set_language(language);
-            let label = if language == "es" {
-                "Crear negocio"
-            } else {
-                "Create business"
-            };
-            let bottom = rect(&button(&app, label)).3;
-            assert!(bottom <= 720.0, "{language}: {bottom}");
-        }
+        assert_button_fits(&app);
 
         fill(&app, SETUP_CODE_LABEL, "7kq0 m1xw 93tb");
         press(&app, "Create business");

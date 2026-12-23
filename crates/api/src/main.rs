@@ -108,6 +108,9 @@ async fn start() -> Result<(TcpListener, AppState), String> {
     let store = open_store(&config.database_url)
         .await
         .map_err(|error| format!("cannot open the database: {error}"))?;
+    let (setup, code_to_log) = server_gate(store.as_ref(), config.setup_code)
+        .await
+        .map_err(|error| error.to_string())?;
     let fx = match &config.banxico_token {
         Some(token) => {
             let source = BanxicoFix::new(&config.banxico_url, token).map_err(|error| {
@@ -121,9 +124,6 @@ async fn start() -> Result<(TcpListener, AppState), String> {
             None
         }
     };
-    let (setup, code_to_log) = server_gate(store.as_ref(), config.setup_code)
-        .await
-        .map_err(|error| format!("cannot read the database: {error}"))?;
     let listener = TcpListener::bind(config.bind)
         .await
         .map_err(|error| format!("cannot listen on {}: {error}", config.bind))?;

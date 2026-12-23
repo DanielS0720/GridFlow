@@ -265,24 +265,22 @@ impl LoginLimiter {
     /// It reserves nothing: parallel requests can all pass it before any of them fails. Code
     /// that checks a password uses [`LoginLimiter::begin`].
     pub fn check(&self, ip: IpAddr, username: &str, now: Instant) -> Result<(), Duration> {
-        let wait = self
-            .tables()
-            .check(address_key(ip), username_key(username), now);
+        let (address, username) = (address_key(ip), username_key(username));
+        let wait = self.tables().check(address, username, now);
         wait.map_or(Ok(()), Err)
     }
 
     /// Counts a failed sign-in, against all three limits.
     pub fn record_failure(&self, ip: IpAddr, username: &str, now: Instant) {
-        self.tables()
-            .fail(address_key(ip), username_key(username), now);
+        let (address, username) = (address_key(ip), username_key(username));
+        self.tables().fail(address, username, now);
     }
 
     /// Forgets the failures of `username` from `ip`. Those of the address and of the username
     /// elsewhere still count: signing in to one account must not buy guesses at another.
     pub fn record_success(&self, ip: IpAddr, username: &str, _now: Instant) {
-        self.tables()
-            .pairs
-            .forget_failures((address_key(ip), username_key(username)));
+        let pair = (address_key(ip), username_key(username));
+        self.tables().pairs.forget_failures(pair);
     }
 
     /// [`LoginLimiter::check`], and in the same step takes a place under every limit until the
@@ -568,6 +566,18 @@ mod tests {
             Some(BLOCK),
             "an attempt whose caller hung up counts as a failure"
         );
+    }
+
+    #[test]
+    fn an_attempt_that_did_not_fail_leaves_no_counter() {
+        let limiter = LoginLimiter::default();
+        let now = Instant::now();
+        for end in [LoginAttempt::abandoned, LoginAttempt::succeeded] {
+            let attempt = limiter.begin(address(1), "daniel", now).unwrap();
+            assert_eq!(limiter.tables().sizes(), [1, 1, 1]);
+            end(attempt);
+            assert_eq!(limiter.tables().sizes(), [0, 0, 0]);
+        }
     }
 
     #[test]

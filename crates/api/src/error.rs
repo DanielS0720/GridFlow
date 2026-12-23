@@ -126,8 +126,8 @@ pub enum ApiError {
     #[error("the server is busy with other reports or a backup; try again shortly")]
     Busy,
     /// `429 too_many_attempts`: too many sign-ins or setup codes failed from this address, or
-    /// too many sign-ins for this username (see [`crate::LoginLimiter`]). Sent with `Retry-After`. The same answer whether or not the
-    /// username exists.
+    /// too many sign-ins for this username (see [`crate::LoginLimiter`]). Sent with
+    /// `Retry-After`. The same answer whether or not the username exists.
     #[error("too many failed attempts; try again later")]
     TooManyAttempts { retry_after: Duration },
     /// `409 backup_not_supported`: the server keeps its data in PostgreSQL, whose backups are

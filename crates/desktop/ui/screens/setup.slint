@@ -23,6 +23,7 @@ component FormField inherits VerticalLayout {
     in property <InputType> input-type: InputType.text;
     in-out property <string> text;
 
+    alignment: start;
     spacing: Theme.spacing-xs;
 
     Text {
@@ -122,19 +123,27 @@ export component SetupScreen inherits VerticalBox {
         error: root.errors.display-name;
         enabled: !root.busy;
     }
-    FormField {
-        label: @tr("Password");
-        text <=> root.password;
-        input-type: InputType.password;
-        error: root.errors.password;
-        enabled: !root.busy;
-    }
-    FormField {
-        label: @tr("Password again");
-        text <=> root.password-again;
-        input-type: InputType.password;
-        error: root.errors.password-again;
-        enabled: !root.busy;
+    // Side by side, so that the button fits in a window 720 px high with every error shown.
+    HorizontalLayout {
+        spacing: Theme.spacing-m;
+        FormField {
+            horizontal-stretch: 1;
+            preferred-width: 0px;
+            label: @tr("Password");
+            text <=> root.password;
+            input-type: InputType.password;
+            error: root.errors.password;
+            enabled: !root.busy;
+        }
+        FormField {
+            horizontal-stretch: 1;
+            preferred-width: 0px;
+            label: @tr("Password again");
+            text <=> root.password-again;
+            input-type: InputType.password;
+            error: root.errors.password-again;
+            enabled: !root.busy;
+        }
     }
     if root.errors.form != "": Text {
         text: Messages.error-text(root.errors.form, root.errors.form-detail);

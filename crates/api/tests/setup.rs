@@ -482,4 +482,14 @@ async fn the_code_can_be_chosen_and_a_weak_one_stops_the_start() {
     assert!(shown.contains("GRIDFLOW_SETUP_CODE"), "{shown}");
     assert!(!shown.contains("hunter2"), "{shown}");
     assert!(refused.stdout.is_empty());
+
+    let first = start(dir.path(), Some(CODE));
+    assert_eq!(setup_with(&first, CODE).await, 201);
+    drop(first);
+    let ignored = start(dir.path(), Some("hunter2hunter2"));
+    assert_eq!(setup_with(&ignored, CODE).await, 409);
+    let log = ignored.stop();
+    assert!(log.contains("GRIDFLOW_SETUP_CODE"), "{log}");
+    assert!(log.contains("ignored"), "{log}");
+    assert!(!log.contains("hunter2"), "{log}");
 }

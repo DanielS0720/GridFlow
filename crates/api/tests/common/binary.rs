@@ -2,6 +2,8 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
 
+use gridflow_api::fx::install_crypto_provider;
+
 pub fn command(workdir: &Path, env: &[(&str, &str)]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_gridflow-api"));
     for (name, _) in std::env::vars() {
@@ -28,6 +30,7 @@ pub struct Server {
 
 impl Server {
     pub fn start(workdir: &Path, env: &[(&str, &str)]) -> Server {
+        install_crypto_provider();
         let mut child = command(workdir, env).spawn().unwrap();
         let mut server = Server {
             stdout: BufReader::new(child.stdout.take().unwrap()),
