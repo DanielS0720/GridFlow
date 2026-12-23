@@ -30,13 +30,12 @@ pub use error::ClientError;
 pub use gridflow_api as api;
 pub use gridflow_api::error::ErrorDetails;
 pub use reports::{Download, ReportFile};
-pub use url::parse_server_url;
+pub use url::{is_loopback, parse_server_url};
 pub use version::{Compatibility, MIN_SCHEMA_VERSION, check_compatibility};
 
 use gridflow_api::API_PREFIX;
 use gridflow_api::error::ErrorBody;
 use gridflow_api::extract::IDEMPOTENCY_KEY;
-use url::is_loopback;
 use uuid::Uuid;
 
 /// How long connecting to the server may take.

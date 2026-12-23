@@ -518,9 +518,11 @@ Rules:
 - `VelopackApp::build().set_auto_apply_on_startup(false).run()` is the first statement of `main`.
 - Channels: `win-x64`, `osx-arm64`, `osx-x64`, `linux-x64`.
 
-- [ ] **Step 1: Write the failing tests** (a local HTTP server and a key made in the test): `valid_feed_is_offered`; `tampered_unsigned_and_wrong_key_feeds_are_refused`; `feed_without_sha256_is_refused`; `package_with_another_hash_is_not_applied`; `older_or_equal_version_is_ignored`; `offline_and_html_answers_are_quiet`; `server_mode_never_offers_an_incompatible_version`; `packaged_install_only_gets_a_notice`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(desktop): signed update feed`.
+- [x] **Step 1: Write the failing tests** (a local HTTP server and a key made in the test): `valid_feed_is_offered`; `tampered_unsigned_and_wrong_key_feeds_are_refused`; `feed_without_sha256_is_refused`; `package_with_another_hash_is_not_applied`; `older_or_equal_version_is_ignored`; `offline_and_html_answers_are_quiet`; `server_mode_never_offers_an_incompatible_version`; `packaged_install_only_gets_a_notice`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(desktop): signed update feed`.
+
+**As built:** the tests are unit tests of `update` (the file stays in `tests/controllers/`), so the certificate that they inject does not exist in the program. **Updates always download the full package, never deltas**, although §12.1 says "solo lo que cambió": Velopack 1.2.161 compresses a rebuilt package again, so it can never match the signed SHA-256, and on Windows it replaces `Update.exe` with the one inside the unchecked package. Whether to have deltas in some other way is the owner's decision. A signed feed is also refused when it is for another package id or channel (the file names carry the channel). On Linux the packages go to the user's cache folder, not Velopack's `/var/tmp/velopack`, which another user could create first. A Velopack install in a place that needs an administrator only gets the notice. The marker file is `gridflow.packaged`. A test build (`GRIDFLOW_UPDATE_KEY_FILE`) may also set `GRIDFLOW_UPDATE_CA_FILE`, one PEM root trusted instead of the system's; without the key file it stops the build. `ureq` stays below 3.6 in `Cargo.lock`, because 3.6 links a second cryptography library.
 
 ---
 

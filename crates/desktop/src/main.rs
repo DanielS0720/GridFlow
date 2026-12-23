@@ -19,6 +19,9 @@ use tracing_subscriber::EnvFilter;
 const RELAUNCHED_ENV: &str = "GRIDFLOW_RENDERER_RELAUNCHED";
 
 fn main() -> ExitCode {
+    // First of all: the installer and the updater start this program with their own arguments and
+    // wait for it to end.
+    gridflow_desktop::update::run_velopack_app();
     // Before anything touches the data folder, the log, the keyring or the window system.
     if let Some(report) = self_check::requested(std::env::args_os()) {
         return self_check::run(report.as_deref());
@@ -59,9 +62,11 @@ fn main() -> ExitCode {
 
 /// Logs to stderr in debug builds; release builds have no console, so they append to
 /// `gridflow.log` in the data folder (stderr when it cannot be opened). `RUST_LOG` overrides the
-/// `info` level. Returns whether the log goes to the file.
+/// `info` level (`warn` for Velopack, which writes every path and argument at `info`). Returns
+/// whether the log goes to the file.
 fn init_tracing(paths: Option<&AppPaths>) -> bool {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,velopack=warn"));
     let builder = tracing_subscriber::fmt().with_env_filter(filter);
     let file = if cfg!(debug_assertions) {
         None

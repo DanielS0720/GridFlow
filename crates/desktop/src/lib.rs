@@ -13,6 +13,7 @@ pub mod prefs;
 pub mod sankey_view;
 pub mod secrets;
 pub mod self_check;
+pub mod update;
 
 // The UI tests' event loop helpers, for the unit tests that drive a private part of a `Controller`.
 #[cfg(test)]

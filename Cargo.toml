@@ -28,6 +28,7 @@ chrono = { version = "0.4", default-features = false, features = ["std", "serde"
 futures = "0.3"
 getrandom = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+minisign-verify = "0.3"
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 resvg = { version = "0.47", default-features = false }
@@ -35,6 +36,7 @@ rpassword = "7.5"
 rust_decimal = "1.43"
 rust_decimal_macros = "1.40"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+semver = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serde_urlencoded = "0.7"
@@ -55,6 +57,11 @@ utoipa = "6"
 utoipa-axum = "0.3"
 utoipa-swagger-ui = { version = "10.0.2", default-features = false, features = ["axum", "vendored"] }
 uuid = { version = "1.29", features = ["v7", "serde"] }
+# The same version as the `vpk` that makes the packages. Its checks were read in this version: read
+# them again before changing it (`crates/desktop/src/update/mod.rs`).
+# `public-utils` only makes public the types that an update source needs. Keep `ureq` below 3.6 in
+# Cargo.lock: from there on it brings a second cryptography library (aws-lc-rs).
+velopack = { version = "=1.2.161", features = ["public-utils"] }
 
 # The PDF engine is slow when built without optimisation; these keep the debug build and the
 # tests fast (Phase 3, Task 23).

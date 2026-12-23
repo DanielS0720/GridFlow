@@ -26,10 +26,14 @@ gridflow-core = { path = "../core" }
 gridflow-store = { path = "../store" }
 image = { workspace = true }
 keyring = "4.2"
+minisign-verify = { workspace = true }
+reqwest = { workspace = true, features = ["rustls-no-provider"] }
 resvg = { workspace = true }
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+semver = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
@@ -39,8 +43,10 @@ tracing-subscriber = { workspace = true }
 url = "2"
 usvg = { workspace = true }
 uuid = { workspace = true }
+velopack = { workspace = true }
 
 [build-dependencies]
+minisign-verify = { workspace = true }
 slint-build = "=1.19.1"
 
 # Puts the icon and the version in `gridflow.exe`.
@@ -49,11 +55,14 @@ winresource = { version = "0.1.34", default-features = false }
 
 [dev-dependencies]
 axum = { workspace = true }
+base64 = { workspace = true }
+# Signs like minisign in the tests, with rcgen's Ed25519; argon2 already brings it.
+blake2 = "0.11"
 chrono = { workspace = true }
 gridflow-store-postgres = { path = "../store-postgres" }
 gridflow-store-sqlite = { path = "../store-sqlite" }
 i-slint-backend-testing = "=1.19.1"
-reqwest = { workspace = true }
-sha2 = { workspace = true }
+rcgen = { workspace = true }
+rustls = { workspace = true }
 sqlx = { workspace = true, features = ["postgres", "sqlite"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
