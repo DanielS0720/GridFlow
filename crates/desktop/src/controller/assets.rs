@@ -1935,6 +1935,7 @@ impl Controller {
             assets.set_correction_waiting(true);
             assets.set_mode_index(i32::from(form == CorrectionForm::Disposal));
             self.refresh_asset(app);
+            self.recheck_forms(app);
         }
     }
 
@@ -2476,7 +2477,7 @@ impl Controller {
         }
         self.refresh_asset(&app);
         if field == "mode" {
-            self.refresh_doubt_toast(&app);
+            self.recheck_forms(&app);
         }
         match field {
             "rate" => self.lock().fixed_assets.rate.typed(),

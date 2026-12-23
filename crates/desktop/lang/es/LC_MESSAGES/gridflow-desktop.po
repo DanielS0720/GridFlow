@@ -2969,3 +2969,6 @@ msgstr "GridFlow se cierra y se vuelve a abrir solo."
 
 msgid "Updates"
 msgstr "Actualizaciones"
+
+msgid "The update was not installed, and GridFlow cannot use its data folder now: another GridFlow may be open. Close it and try again."
+msgstr "La actualización no se instaló y GridFlow no puede usar ahora su carpeta de datos: quizá haya otro GridFlow abierto. Ciérralo e inténtalo de nuevo."

@@ -69,6 +69,9 @@ pub(super) struct UpdatesData {
     hidden: Option<String>,
     /// The updater waits for this process to end.
     started: bool,
+    /// The looks for updates whose answer was dealt with.
+    #[cfg(test)]
+    pub(super) answers: usize,
 }
 
 impl UpdatesData {
@@ -244,6 +247,10 @@ impl Controller {
                 self.open_update_panel(&app);
             }
         }
+        #[cfg(test)]
+        {
+            self.lock().updates.answers += 1;
+        }
     }
 
     /// Keeps the newest version found, unless the one before is being installed.
@@ -308,7 +315,7 @@ impl Controller {
         self.render_updates(app);
     }
 
-    /// Puts on screen how far the update is, and the names of the forms in the current language.
+    /// Puts on screen how far the update is, and what the panel says about the forms.
     pub(super) fn render_updates(&self, app: &AppWindow) {
         let panel = app.global::<Updates>();
         let version = panel.get_version();
@@ -321,13 +328,39 @@ impl Controller {
             panel.set_downloaded(updates.downloaded.is_some());
             panel.set_notice_hidden(updates.hidden.as_deref() == Some(version.as_str()));
         }
+        self.recheck_update(app);
+    }
+
+    /// The part of [`Controller::recheck_forms`] about the panel: what it says about the forms is
+    /// true now, in the current language, and goes when there is nothing left to say.
+    pub(super) fn recheck_update(&self, app: &AppWindow) {
+        let panel = app.global::<Updates>();
         if !panel.get_losses().is_empty() {
-            let (losses, _) = self.losses(app);
+            let (losses, doubt) = self.losses(app);
             panel.set_losses(losses.into());
+            panel.set_losses_doubt(doubt);
         }
-        if panel.get_waits() == "doubt" {
-            panel.set_waits_for(self.forms_to_settle(app).into());
+        match panel.get_waits().as_str() {
+            "recording" if !self.recording(app) => panel.set_waits("".into()),
+            "doubt" => {
+                let unsettled = self.forms_to_settle(app);
+                if unsettled.is_empty() {
+                    panel.set_waits("".into());
+                }
+                panel.set_waits_for(unsettled.into());
+            }
+            _ => {}
         }
+    }
+
+    /// Whether something is being recorded or saved.
+    fn recording(&self, app: &AppWindow) -> bool {
+        app.get_busy() || self.restarting() || self.saving_report()
+    }
+
+    /// Whether the update is being installed: closing the window waits for the result.
+    pub(super) fn installing_update(&self) -> bool {
+        self.lock().updates.step == Step::Installing
     }
 
     fn hide_update_notice(&self) {
@@ -392,7 +425,10 @@ impl Controller {
         self.with_window(|app| {
             app.global::<Updates>().set_check_on_start(on);
             if let Err(error) = saved {
-                tracing::warn!(%error, "the choice about updates could not be saved");
+                tracing::warn!(
+                    error = error.without_path(),
+                    "the choice about updates could not be saved"
+                );
                 app.set_toast_detail(error.to_string().into());
                 app.set_toast_code("prefs".into());
             }
@@ -411,7 +447,7 @@ impl Controller {
         }
         let accepted = panel.get_losses();
         self.clear_update_messages(&app);
-        if app.get_busy() || self.restarting() || self.saving_report() {
+        if self.recording(&app) {
             panel.set_waits("recording".into());
             return;
         }
@@ -608,7 +644,10 @@ impl Controller {
                     };
                     let backend = match (worker.take_lock_again(), database) {
                         (Err(error), _) => {
-                            tracing::error!(%error, "the data folder cannot be used again");
+                            tracing::error!(
+                                error = error.without_path(),
+                                "the data folder cannot be used again"
+                            );
                             None
                         }
                         (Ok(()), None) => Some(Backend::Remote),

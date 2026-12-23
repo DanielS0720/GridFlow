@@ -115,9 +115,13 @@ impl Desk {
     }
 
     fn open_settlements_with_accounts(&self) {
+        self.open_settlements_with_accounts_of(2);
+    }
+
+    fn open_settlements_with_accounts_of(&self, count: usize) {
         self.open("settlements");
-        wait_until(&self.app, |app| {
-            app.global::<Settlements>().get_account_names().row_count() == 2
+        wait_until(&self.app, move |app| {
+            app.global::<Settlements>().get_account_names().row_count() == count
         });
     }
 
@@ -1146,6 +1150,49 @@ fn a_typed_form_that_comes_back_changed_is_not_called_corrected() {
         settlements.set_mode_index(2);
         settlements.invoke_edited("mode".into());
         assert_eq!(warned(app), ["form_changed"]);
+        desk.controller.shutdown();
+    });
+}
+
+#[test]
+fn the_reminder_drops_a_form_when_its_answer_arrives() {
+    on_ui_thread(|| {
+        let desk = Desk::shop();
+        let app = &desk.app;
+        desk.open_settlements_with_accounts_of(1);
+        let settlements = app.global::<Settlements>();
+        settlements.set_mode_index(3);
+        settlements.invoke_edited("mode".into());
+        settlements.set_date("2026-01-22".into());
+        settlements.set_amount("10.00".into());
+        desk.lose(post_settlement_form, settlement_error);
+        desk.type_sale("90.00");
+        desk.lose(post_document_form, document_error);
+        desk.open("dashboard");
+        desk.expire();
+        desk.sign_in("daniel");
+        let both = "Sales, Collections and payments (Owner contribution)";
+        assert_eq!(app.get_toast_code(), "unconfirmed_forms");
+        assert_eq!(app.get_toast_detail(), both);
+
+        desk.open_documents("sales");
+        let sent = desk.proxy.hold_next();
+        post_document_form(app);
+        desk.open("dashboard");
+        app.set_toast_detail(both.into());
+        app.set_toast_code("unconfirmed_forms".into());
+        sent.send(()).unwrap();
+        wait_until(app, |app| !app.get_busy());
+        wait_until(app, |app| {
+            app.get_toast_detail() == "Collections and payments (Owner contribution)"
+        });
+        assert_eq!(app.get_toast_code(), "unconfirmed_forms");
+
+        desk.open("settlements");
+        app.set_toast_detail("settlements".into());
+        app.set_toast_code("unconfirmed_kept".into());
+        desk.post(post_settlement_form);
+        wait_until(app, |app| app.get_toast_code() == "");
         desk.controller.shutdown();
     });
 }

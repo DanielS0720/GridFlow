@@ -79,6 +79,9 @@ export global Messages {
         if code == "already_running" {
             return @tr("GridFlow is already open with this data folder.");
         }
+        if code == "folder_lost" {
+            return @tr("The update was not installed, and GridFlow cannot use its data folder now: another GridFlow may be open. Close it and try again.");
+        }
         if code == "already_initialized" {
             return @tr("This business is already set up. Sign in instead.");
         }

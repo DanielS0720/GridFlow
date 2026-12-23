@@ -134,6 +134,22 @@ export component AppWindow inherits LightWindow {
     in-out property <string> fatal-detail;
     callback quit();
 
+    // A message about the forms is on view: the toast that names the ones in doubt, or what the
+    // updates panel says about them. Both are worked out again (`Controller::recheck_forms`) when
+    // a request gets its answer and, for what is typed or cleared, every moment while they show.
+    callback recheck-forms();
+    property <bool> names-forms: root.toast-code == "unconfirmed_forms" || root.toast-code == "unconfirmed_kept" || root.toast-code == "cancel_unconfirmed" || Updates.waits != "" || Updates.losses != "";
+    changed busy => {
+        root.recheck-forms();
+    }
+    Timer {
+        interval: 300ms;
+        running: root.names-forms;
+        triggered => {
+            root.recheck-forms();
+        }
+    }
+
     if root.screen == StartupScreen.starting: VerticalBox {
         alignment: center;
         Text {

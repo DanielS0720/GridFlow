@@ -2508,7 +2508,7 @@ impl Controller {
             }
             close_credit(app);
             app.global::<Documents>().set_correction_waiting(false);
-            self.refresh_doubt_toast(app);
+            self.recheck_forms(app);
         });
         self.next_corrected_document();
     }
@@ -2521,7 +2521,7 @@ impl Controller {
             data.credit_key = key;
         }
         self.render_credit(app);
-        self.refresh_doubt_toast(app);
+        self.recheck_forms(app);
     }
 
     /// The session ended by itself: what is typed stays, with its keys. No answer will come for

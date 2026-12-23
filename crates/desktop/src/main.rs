@@ -111,7 +111,10 @@ fn open_and_run(
     let (paths, lock) = match locked {
         Ok(locked) => locked,
         Err(error) => {
-            tracing::error!(%error, "the data folder cannot be used");
+            tracing::error!(
+                error = error.without_path(),
+                "the data folder cannot be used"
+            );
             let code = match error {
                 PathsError::AlreadyRunning => "already_running",
                 _ => "paths",

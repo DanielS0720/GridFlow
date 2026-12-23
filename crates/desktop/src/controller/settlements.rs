@@ -1058,7 +1058,7 @@ impl Controller {
         }
         self.render_settlements(app);
         let Some(back) = back else {
-            self.refresh_doubt_toast(app);
+            self.recheck_forms(app);
             return;
         };
         self.put_settlement(app, &back.form, back.corrected);
@@ -1072,7 +1072,7 @@ impl Controller {
             self.correction_on_form(CorrectionForm::Settlements, Screen::Settlements);
         }
         self.drop_settlement_toast(app);
-        self.refresh_doubt_toast(app);
+        self.recheck_forms(app);
     }
 
     /// Drops the toast that sends the user back to a form of this screen that may be recorded,

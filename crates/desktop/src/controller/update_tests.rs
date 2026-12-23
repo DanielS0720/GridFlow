@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -6,11 +7,14 @@ use std::time::Duration;
 use gridflow_store::ProductKind;
 use i_slint_backend_testing::AccessibleRole;
 use slint::ComponentHandle;
+use sqlx::Connection;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
 
 use super::Controller;
+use super::documents::DocumentKind;
 use super::kept_tests::PASSWORD;
 use super::retry_tests::{Desk, document_error, post_document_form};
-use super::startup::{APP_VERSION, StartupState};
+use super::startup::{APP_VERSION, Backend, StartupState};
 use super::tests::{GateStore, signed_in_app};
 use crate::prefs::{Mode, Prefs};
 use crate::ui_common::{
@@ -19,7 +23,10 @@ use crate::ui_common::{
 use crate::update::{
     Downloaded, InstallKind, Release, UpdateError, UpdateOffer, UpdateService, decide,
 };
-use crate::{Adjustments, AppWindow, Catalogs, Documents, MyAccount, StartupScreen, Updates};
+use crate::{
+    Adjustments, AppWindow, Catalogs, Documents, Messages, MyAccount, Operations, StartupScreen,
+    Updates,
+};
 
 const NEW: &str = "99.0.1";
 const NOTICE: &str = "New version 99.0.1";
@@ -236,9 +243,72 @@ fn update_waits_for_a_recording() {
         desk.open_documents("sales");
         desk.post(post_document_form);
         assert_eq!(document_error(app), "");
+        wait_until(app, |app| panel(app).get_waits() == "");
+        assert_eq!(panel(app).get_waits_for(), "");
         press(app, "Update GridFlow");
-        assert_eq!(panel(app).get_waits(), "");
         wait_closed(app, &desk.controller, &fake);
+        desk.controller.shutdown();
+    });
+}
+
+#[test]
+fn what_the_panel_says_follows_the_forms() {
+    on_ui_thread(|| {
+        let fake = Fake::new();
+        let desk = offered_desk(&fake);
+        let app = &desk.app;
+        desk.type_sale("90.00");
+        let sent = desk.send_and_hold(post_document_form);
+        panel(app).invoke_update();
+        assert_eq!(panel(app).get_waits(), "recording");
+        desk.release(sent);
+        wait_until(app, |app| panel(app).get_waits() == "");
+
+        press(app, "Update GridFlow");
+        assert_eq!(panel(app).get_waits(), "doubt");
+        app.global::<Documents>().invoke_clear();
+        wait_until(app, |app| panel(app).get_waits() == "");
+
+        desk.type_sale("90.00");
+        press(app, "Update GridFlow");
+        assert_eq!(panel(app).get_losses(), "Sales");
+        desk.open("adjustments");
+        app.global::<Adjustments>().set_memo("Merma".into());
+        wait_until(app, |app| {
+            panel(app).get_losses() == "Sales, Inventory adjustments"
+        });
+        app.global::<Adjustments>().invoke_clear();
+        desk.open_documents("sales");
+        desk.post(post_document_form);
+        wait_until(app, |app| panel(app).get_losses() == "");
+        assert!(button(app, "Update GridFlow"));
+        assert_eq!(fake.counts(), (1, 0, 0));
+        desk.controller.shutdown();
+    });
+}
+
+#[test]
+fn a_cancellation_that_got_its_answer_is_not_named() {
+    on_ui_thread(|| {
+        let fake = Fake::new();
+        let desk = offered_desk(&fake);
+        let app = &desk.app;
+        let service = desk.product("Pintura", ProductKind::Service);
+        desk.document(DocumentKind::Sale, service, "1", "Ana");
+        let confirm = |app: &AppWindow| app.global::<Operations>().invoke_confirm();
+        desk.ask_to_correct("Ana");
+        app.global::<Operations>().invoke_ask("cancel".into());
+        desk.proxy.lose_next();
+        desk.post(confirm);
+        press(app, "Update GridFlow");
+        assert_eq!(panel(app).get_waits_for(), "Operations (Cancellation)");
+        wait_until(app, |app| {
+            app.global::<Operations>().get_errors().form == "cancel_unconfirmed"
+        });
+        app.global::<Operations>().invoke_ask("cancel".into());
+        desk.post(confirm);
+        wait_until(app, |app| panel(app).get_waits() == "");
+        assert_eq!(fake.counts(), (1, 0, 0));
         desk.controller.shutdown();
     });
 }
@@ -392,6 +462,121 @@ fn failed_installation_brings_the_app_back() {
 }
 
 #[test]
+fn closing_the_window_while_installing_waits_for_the_result() {
+    on_ui_thread(|| {
+        let fake = Fake::new();
+        let (_dir, app, controller) = offered(&fake);
+        app.global::<Adjustments>().set_memo("Merma".into());
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        *fake.at_apply.lock().unwrap() = Some(Box::new(move || released.recv().unwrap()));
+        fail(&fake.fail_apply, UpdateError::Updater("x".into()));
+        press(&app, "Update GridFlow");
+        press(&app, "Update and lose it");
+        wait_until(&app, |app| panel(app).get_downloaded());
+        press(&app, "Update and lose it");
+        assert!(controller.hold_close());
+        release.send(()).unwrap();
+        wait_until(&app, |app| panel(app).get_error() == "install");
+        assert!(app.window().is_visible());
+        assert_eq!(app.get_toast_code(), "");
+        assert_eq!(app.global::<Adjustments>().get_memo(), "Merma");
+        controller.shutdown();
+    });
+}
+
+#[test]
+fn a_server_that_does_not_stop_keeps_the_app() {
+    on_ui_thread(|| {
+        let fake = Fake::new();
+        let (_dir, app, controller) = offered(&fake);
+        let url = controller.client().unwrap().base_url();
+        let server = (url.host_str().unwrap(), url.port().unwrap());
+        let mut pending = std::net::TcpStream::connect(server).unwrap();
+        let request = "POST /api/v1/auth/login HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+                       Content-Type: application/json\r\nContent-Length: 90\r\n\r\n{";
+        pending.write_all(request.as_bytes()).unwrap();
+        refreshed(&app);
+        press(&app, "Update GridFlow");
+        wait_until(&app, |app| panel(app).get_error() == "stop");
+        assert_eq!(fake.counts(), (1, 1, 0));
+        assert!(controller.paths.lock().is_err());
+        refreshed(&app);
+        drop(pending);
+        controller.shutdown();
+    });
+}
+
+#[test]
+fn a_folder_lost_in_server_mode_says_so() {
+    on_ui_thread(|| {
+        let fake = Fake::new();
+        let (_dir, app, controller) = offered(&fake);
+        controller.lock().mode = Some(Mode::Remote { url: SERVER.into() });
+        let server = controller.lock().backend.replace(Backend::Remote);
+        let paths = controller.paths.clone();
+        let (sender, taken) = std::sync::mpsc::channel();
+        *fake.at_apply.lock().unwrap() = Some(Box::new(move || sender.send(paths.lock()).unwrap()));
+        fail(&fake.fail_apply, UpdateError::Updater("x".into()));
+        press(&app, "Update GridFlow");
+        wait_for(&app, StartupScreen::Unreachable);
+        assert_eq!(app.get_unreachable_code(), "folder_lost");
+        assert_ne!(app.get_mode_error_code(), "change_interrupted");
+        for language in ["es", "en"] {
+            crate::set_language(language);
+            let text = |code: &str| {
+                let messages = app.global::<Messages>();
+                messages.invoke_error_text(code.into(), "".into())
+            };
+            assert_ne!(text("folder_lost"), text("no_such_code"));
+        }
+        drop(taken.recv().unwrap());
+        drop(server);
+        controller.shutdown();
+    });
+}
+
+#[test]
+fn a_newer_local_database_can_be_opened_after_updating() {
+    on_ui_thread(|| {
+        let fake = Fake::new();
+        let (_dir, app, controller) = offered(&fake);
+        let database = controller.paths.default_database();
+        app.invoke_logout();
+        wait_for(&app, StartupScreen::Login);
+        controller.bridge.block_on(async {
+            let options = SqliteConnectOptions::new().filename(&database);
+            let mut books = SqliteConnection::connect_with(&options).await.unwrap();
+            sqlx::query(
+                "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
+                 VALUES (9999, 'future', 1, x'00', 0)",
+            )
+            .execute(&mut books)
+            .await
+            .unwrap();
+            books.close().await.unwrap();
+        });
+        app.invoke_retry();
+        wait_for(&app, StartupScreen::Incompatible);
+        assert!(controller.lock().backend.is_none());
+        fail(&fake.fail_apply, UpdateError::Updater("x".into()));
+        press(&app, "Update GridFlow");
+        wait_until(&app, |app| panel(app).get_error() == "install");
+        assert_eq!(app.get_screen(), StartupScreen::Incompatible);
+        assert!(!app.get_busy() && controller.paths.lock().is_err());
+        *fake.at_apply.lock().unwrap() = None;
+        press(&app, "Install and restart");
+        let weak = app.as_weak();
+        run_until(
+            move || weak.upgrade().is_some_and(|app| !app.window().is_visible()),
+            WAIT,
+        );
+        assert!(controller.update_started());
+        assert_eq!(fake.counts().2, 2);
+        controller.shutdown();
+    });
+}
+
+#[test]
 fn a_folder_taken_meanwhile_is_not_used() {
     on_ui_thread(|| {
         let fake = Fake::new();
@@ -403,9 +588,11 @@ fn a_folder_taken_meanwhile_is_not_used() {
         press(&app, "Update GridFlow");
         wait_for(&app, StartupScreen::Unreachable);
         let other = taken.recv().unwrap().unwrap();
+        assert_eq!(app.get_unreachable_code(), "folder_lost");
+        app.set_unreachable_code("".into());
         assert_eq!(panel(&app).get_step(), "");
         app.invoke_retry();
-        wait_until(&app, |app| app.get_unreachable_code() == "already_running");
+        wait_until(&app, |app| app.get_unreachable_code() == "folder_lost");
         assert!(controller.lock().backend.is_none());
         drop(other);
         app.invoke_retry();
@@ -511,9 +698,9 @@ fn a_look_nobody_asked_for_fails_in_silence() {
         let fake = Fake::new();
         fail(&fake.fail_check, UpdateError::Signature);
         controller.start_updates_with(fake.clone());
-        let asked = fake.clone();
-        wait_until(&app, move |_| asked.fail_check.lock().unwrap().is_none());
-        refreshed(&app);
+        let answered = controller.clone();
+        wait_until(&app, move |_| answered.lock().updates.answers == 1);
+        assert_eq!(fake.counts(), (1, 0, 0));
         assert_eq!(panel(&app).get_check_status(), "");
         assert_eq!(panel(&app).get_offer(), "");
         assert_eq!(app.get_toast_code(), "");

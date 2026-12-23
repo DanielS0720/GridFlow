@@ -1488,22 +1488,28 @@ impl Controller {
     /// The embedded API could not start again: the session cannot go on. The shell closes, keeping
     /// the forms for the same user, and the startup screen offers Retry (which starts the server
     /// again from the saved setting) or another mode. An app that uses a server elsewhere goes to
-    /// the mode picker, which says why.
+    /// the mode picker, which says why. When an update could not take the data folder back, Retry
+    /// takes it, whatever the mode.
     pub(super) fn server_lost(&self) {
-        let mode = {
+        let (mode, folder_lost) = {
             let mut inner = self.lock();
             inner.shell_generation += 1;
             inner.session = None;
             inner.client = None;
-            inner.mode.clone()
+            (inner.mode.clone(), inner.lock_released)
         };
         self.with_window(|app| {
             app.set_busy(false);
             self.suspend_shell(app);
         });
-        if matches!(mode, Some(Mode::Local { .. })) {
+        if folder_lost || matches!(mode, Some(Mode::Local { .. })) {
+            let code = if folder_lost {
+                "folder_lost"
+            } else {
+                "local_server"
+            };
             self.show(super::startup::StartupState::Unreachable {
-                message_code: "local_server".to_owned(),
+                message_code: code.to_owned(),
             });
         } else {
             self.show_mode_picker();

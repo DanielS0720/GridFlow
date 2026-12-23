@@ -665,6 +665,8 @@ impl Controller {
         let this = self.clone();
         app.on_open_log_folder(move || this.open_log_folder());
         let this = self.clone();
+        app.on_recheck_forms(move || this.with_window(|app| this.recheck_forms(app)));
+        let this = self.clone();
         app.on_quit(move || {
             if !this.hold_close() {
                 let _ = slint::quit_event_loop();
@@ -707,6 +709,10 @@ impl Controller {
         };
         if !self.restarting() {
             return false;
+        }
+        if self.installing_update() {
+            // The window closes by itself if it goes well; if not, the user has to see why.
+            return true;
         }
         self.lock().close_pending = true;
         app.set_toast_detail("".into());
@@ -915,9 +921,12 @@ impl Controller {
             async move {
                 stop_backend(old).await;
                 if let Err(error) = worker.take_lock_again() {
-                    tracing::error!(%error, "the data folder cannot be used again");
+                    tracing::error!(
+                        error = error.without_path(),
+                        "the data folder cannot be used again"
+                    );
                     return StartupState::Unreachable {
-                        message_code: "already_running".to_owned(),
+                        message_code: "folder_lost".to_owned(),
                     };
                 }
                 let banxico = match &work_mode {
@@ -1063,7 +1072,10 @@ impl Controller {
             if reached && inner.prefs.mode.as_ref() != Some(&mode) {
                 inner.prefs.mode = Some(mode);
                 if let Err(error) = inner.prefs.save(&self.paths) {
-                    tracing::warn!(%error, "the chosen mode could not be saved");
+                    tracing::warn!(
+                        error = error.without_path(),
+                        "the chosen mode could not be saved"
+                    );
                 }
             }
         }
@@ -1281,15 +1293,26 @@ impl Controller {
     /// the user sends each one again. A single form that is alone on its screen gets the toast of
     /// a lost answer ([`documents::left_behind`]), and so does a cancellation.
     fn remind_of_doubt(&self, app: &AppWindow) {
+        if let Some((code, detail)) = self.doubt_reminder(app) {
+            self.fail(UiError::Message {
+                code: code.to_owned(),
+                fallback: detail,
+            });
+        }
+    }
+
+    /// The code and the detail of the toast of [`Controller::remind_of_doubt`], if it has
+    /// something to say.
+    fn doubt_reminder(&self, app: &AppWindow) -> Option<(&'static str, String)> {
         if !app.get_can_write() {
-            return;
+            return None;
         }
         let current = Screen::from_key(&app.get_current_screen());
         let mut hidden = self.doubtful_forms(app);
         hidden.retain(|form| !form.on_view || Some(form.screen) != current);
         let cancelling = self.lock().operations.in_doubt() && current != Some(Screen::Operations);
-        let (code, detail) = match hidden.as_slice() {
-            [] if !cancelling => return,
+        Some(match hidden.as_slice() {
+            [] if !cancelling => return None,
             [] => ("cancel_unconfirmed", String::new()),
             [form] if form.kind.is_none() && Some(form.screen) != current && !cancelling => {
                 ("unconfirmed_kept", form.screen.key().to_owned())
@@ -1305,20 +1328,37 @@ impl Controller {
                 let names = hidden.iter().map(|form| (form.screen, form.kind));
                 ("unconfirmed_forms", Self::form_names(app, names))
             }
-        };
-        self.fail(UiError::Message {
-            code: code.to_owned(),
-            fallback: detail,
-        });
+        })
     }
 
-    /// Another form is on view, or the language changed: the toast that names the forms in doubt
-    /// names the ones that are off view now, and goes when there are none.
+    /// Works out again what is on view about the forms: the toast that sends the user to the ones
+    /// in doubt, and the updates panel. A form that is recorded or cleared must not be named: the
+    /// user would record it a second time. The one place for this: the window calls it when a
+    /// request ends and while such a message shows, and the screens when another form is on view.
+    fn recheck_forms(&self, app: &AppWindow) {
+        self.refresh_doubt_toast(app);
+        self.recheck_update(app);
+    }
+
+    /// The part of [`Controller::recheck_forms`] about the toast: it names the forms that are off
+    /// view now, and goes when there are none.
     fn refresh_doubt_toast(&self, app: &AppWindow) {
-        if app.get_toast_code() == "unconfirmed_forms" {
-            app.set_toast_code("".into());
-            app.set_toast_detail("".into());
-            self.remind_of_doubt(app);
+        let (code, detail) = (app.get_toast_code(), app.get_toast_detail());
+        let (code_now, detail_now) = match code.as_str() {
+            "unconfirmed_forms" => self.doubt_reminder(app).unwrap_or_default(),
+            "unconfirmed_kept" => {
+                let forms = self.every_doubtful_form(app);
+                if forms.iter().any(|form| detail == form.screen.key()) {
+                    return;
+                }
+                Default::default()
+            }
+            "cancel_unconfirmed" if !self.lock().operations.in_doubt() => Default::default(),
+            _ => return,
+        };
+        if code != code_now || detail != detail_now {
+            app.set_toast_detail(detail_now.into());
+            app.set_toast_code(code_now.into());
         }
     }
 
@@ -1572,8 +1612,7 @@ impl Controller {
                 self.render_forms(app);
             }
             self.render_dashboard(app);
-            self.refresh_doubt_toast(app);
-            self.render_updates(app);
+            self.recheck_forms(app);
         });
         let mut inner = self.lock();
         if inner.prefs.language.as_deref() == Some(code) {
@@ -1581,7 +1620,10 @@ impl Controller {
         }
         inner.prefs.language = Some(code.to_owned());
         if let Err(error) = inner.prefs.save(&self.paths) {
-            tracing::warn!(%error, "the language could not be saved");
+            tracing::warn!(
+                error = error.without_path(),
+                "the language could not be saved"
+            );
         }
     }
 
@@ -1601,7 +1643,10 @@ impl Controller {
         }
         inner.prefs.last_username = Some(username.to_owned());
         if let Err(error) = inner.prefs.save(&self.paths) {
-            tracing::warn!(%error, "the user name could not be saved");
+            tracing::warn!(
+                error = error.without_path(),
+                "the user name could not be saved"
+            );
         }
     }
 
