@@ -11,6 +11,7 @@ export struct SetupErrors {
     display-name: string,
     password: string,
     password-again: string,
+    setup-code: string,
     form: string,
     form-detail: string,
 }
@@ -53,8 +54,12 @@ export component SetupScreen inherits VerticalBox {
     in-out property <string> display-name;
     in-out property <string> password;
     in-out property <string> password-again;
+    // A new server asks for the code in its log; the app's own server never does.
+    in property <bool> needs-code;
+    in-out property <string> setup-code;
 
     callback submit();
+    callback change-mode();
 
     alignment: start;
     spacing: Theme.spacing-m;
@@ -64,6 +69,21 @@ export component SetupScreen inherits VerticalBox {
         font-size: Theme.font-size-title;
         font-weight: 700;
         color: Theme.text;
+    }
+    if root.needs-code: VerticalLayout {
+        spacing: Theme.spacing-xs;
+        FormField {
+            label: @tr("Setup code of the server");
+            text <=> root.setup-code;
+            error: root.errors.setup-code;
+            enabled: !root.busy;
+        }
+        Text {
+            text: @tr("The server writes this code in its log when it starts, while it has no business. With Docker: docker compose logs api. Without Docker: look in the window where gridflow-api runs or, if it is a Linux service, use journalctl -u gridflow-api.");
+            color: Theme.text-muted;
+            font-size: Theme.font-size-small;
+            wrap: word-wrap;
+        }
     }
     FormField {
         label: @tr("Business name");
@@ -123,6 +143,7 @@ export component SetupScreen inherits VerticalBox {
     }
     HorizontalLayout {
         alignment: start;
+        spacing: Theme.spacing-s;
         Button {
             text: @tr("Create business");
             accessible-label: self.text;
@@ -130,6 +151,14 @@ export component SetupScreen inherits VerticalBox {
             primary: true;
             clicked => {
                 root.submit();
+            }
+        }
+        Button {
+            text: @tr("Change mode");
+            accessible-label: self.text;
+            enabled: !root.busy;
+            clicked => {
+                root.change-mode();
             }
         }
     }

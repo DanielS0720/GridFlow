@@ -31,6 +31,9 @@ The server is configured through environment variables (see the README). reset-o
 reads GRIDFLOW_DATABASE_URL (default sqlite://gridflow.db) and opens that database like the
 server does, applying pending migrations first, but it never creates a missing SQLite file.
 
+While the database has no business, the server logs a setup code each time it starts, and
+whoever creates the business must type it. GRIDFLOW_SETUP_CODE sets your own.
+
 reset-owner never takes the password as an argument, which other users of the machine could
 read. On a terminal it asks for the new password twice, without echoing it. When standard
 input is not a terminal it reads the password from the first line of standard input:

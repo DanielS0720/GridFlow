@@ -939,7 +939,7 @@ impl Controller {
     fn connected(&self, generation: u64, mode: Mode, state: StartupState) {
         let reached = matches!(
             state,
-            StartupState::Setup | StartupState::Login { .. } | StartupState::Ready(_)
+            StartupState::Setup { .. } | StartupState::Login { .. } | StartupState::Ready(_)
         );
         {
             let mut inner = self.lock();
@@ -979,7 +979,9 @@ impl Controller {
                 app.set_app_version(app_version.into());
                 app.set_screen(StartupScreen::Incompatible);
             }
-            StartupState::Setup => {
+            StartupState::Setup { needs_code } => {
+                app.set_setup_needs_code(needs_code);
+                app.set_setup_code("".into());
                 app.set_setup_errors(SetupErrors::default());
                 app.set_screen(StartupScreen::Setup);
             }
@@ -1027,6 +1029,7 @@ impl Controller {
         app.set_login_password("".into());
         app.set_setup_password("".into());
         app.set_setup_password_again("".into());
+        app.set_setup_code("".into());
         let has_logo = session.profile.has_logo;
         let client = session.client.clone();
         let generation = {
@@ -1306,6 +1309,9 @@ impl Controller {
             display_name: app.get_setup_display_name().into(),
             password: app.get_setup_password().into(),
             password_again: app.get_setup_password_again().into(),
+            setup_code: app
+                .get_setup_needs_code()
+                .then(|| app.get_setup_code().into()),
         };
         app.set_busy(true);
         let this = self.clone();
@@ -1328,7 +1334,13 @@ impl Controller {
                         app.set_login_username(username.into());
                         this.show_ready(&app, session);
                     }
-                    Err(errors) => app.set_setup_errors(setup_errors(&errors)),
+                    Err(errors) => {
+                        if errors.get("setup_code").is_some() {
+                            // The server may have started to ask for it after the screen opened.
+                            app.set_setup_needs_code(true);
+                        }
+                        app.set_setup_errors(setup_errors(&errors));
+                    }
                 }
             },
         );
@@ -1490,6 +1502,7 @@ fn setup_errors(errors: &FormErrors) -> SetupErrors {
         display_name: get("display_name"),
         password: get("password"),
         password_again: get("password_again"),
+        setup_code: get("setup_code"),
         form: get("form"),
         form_detail: get("form_detail"),
     }
@@ -1757,6 +1770,7 @@ mod tests {
                     display_name: "Daniel Suárez".into(),
                     password: "correct horse battery".into(),
                     password_again: "correct horse battery".into(),
+                    setup_code: None,
                 };
                 let client = ApiClient::new(server.base_url()).unwrap();
                 startup::setup(&client, &form).await.unwrap();

@@ -10,7 +10,7 @@ use gridflow_api::clock::FixedClock;
 use gridflow_api::reports::pdf::{DocumentSummary, PdfDocument, Template};
 use gridflow_api::reports::query::ReportQuery;
 use gridflow_api::routes::reports::{income_statement_pdf_document, pdf_document};
-use gridflow_api::{AppState, LoginLimiter, RenderLimiter, TrustedProxies};
+use gridflow_api::{AppState, LoginLimiter, RenderLimiter, SetupGate, TrustedProxies};
 use gridflow_core::sankey::LayoutOptions;
 use gridflow_store::Logo;
 use reqwest::header::HeaderMap;
@@ -80,6 +80,7 @@ fn state(app: &TestApp) -> AppState {
         render: RenderLimiter::default(),
         login: LoginLimiter::default(),
         trusted_proxies: TrustedProxies::default(),
+        setup: SetupGate::Open,
     }
 }
 

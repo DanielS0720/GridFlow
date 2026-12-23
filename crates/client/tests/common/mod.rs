@@ -10,7 +10,9 @@ use std::thread::JoinHandle;
 
 use gridflow_api::clock::SystemClock;
 use gridflow_api::routes::setup::{Locale, SetupRequest};
-use gridflow_api::{AppState, LoginLimiter, RenderLimiter, TrustedProxies, open_store, serve};
+use gridflow_api::{
+    AppState, LoginLimiter, RenderLimiter, SetupGate, TrustedProxies, open_store, serve,
+};
 use gridflow_client::ApiClient;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -66,6 +68,7 @@ pub async fn spawn_api_with(render: RenderLimiter) -> TestServer {
                 render,
                 login: LoginLimiter::default(),
                 trusted_proxies: TrustedProxies::default(),
+                setup: SetupGate::Open,
             };
             serve(listener, state, async {
                 let _ = shutdown_signal.await;
@@ -91,6 +94,7 @@ pub fn setup_request() -> SetupRequest {
         display_name: "Daniel Suarez".into(),
         password: OWNER_PASSWORD.into(),
         locale: Locale::Es,
+        setup_code: None,
     }
 }
 

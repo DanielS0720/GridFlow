@@ -297,6 +297,9 @@ export global Messages {
         if code == "mismatch" {
             return @tr("The passwords do not match.");
         }
+        if code == "wrong_code" {
+            return @tr("The server did not accept this code. Look for the latest one in its log: it can change each time the server starts.");
+        }
         if code == "invalid_month" {
             return @tr("Write the month as YYYY-MM, such as 2027-03.");
         }

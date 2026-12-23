@@ -47,6 +47,7 @@ fn books() -> Books {
             display_name: "Daniel Suárez".into(),
             password: "correct horse battery".into(),
             password_again: "correct horse battery".into(),
+            setup_code: None,
         };
         setup(&client, &form).await.unwrap();
         if let Some(Backend::Local(api)) = backend {

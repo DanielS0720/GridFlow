@@ -1,10 +1,19 @@
 mod common;
 
-use common::{TestApp, spawn_app};
+use std::io::{BufRead, BufReader, Read};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+
+use common::{ServerOptions, TestApp, spawn_app, spawn_app_with};
 use gridflow_api::auth::password::{MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS, verify_password};
+use gridflow_api::{SetupCode, SetupGate, TrustedProxies};
 use gridflow_store::Role;
 use reqwest::Response;
 use serde_json::{Value, json};
+use tempfile::TempDir;
+
+const CODE: &str = "7KQ0-M1XW-93TB";
+const WRONG_CODE: &str = "7KQ0-M1XW-93TC";
 
 fn payload() -> Value {
     json!({
@@ -295,11 +304,233 @@ async fn the_openapi_document_describes_the_setup_route() {
         .unwrap();
     let operation = &spec["paths"]["/api/v1/setup"]["post"];
     assert!(operation["requestBody"].is_object());
-    for status in ["201", "409", "422"] {
+    for status in ["201", "403", "409", "422", "429"] {
         assert!(operation["responses"][status].is_object(), "{status}");
     }
     let password = &spec["components"]["schemas"]["SetupRequest"]["properties"]["password"];
     assert_eq!(password["minLength"], MIN_PASSWORD_CHARS);
     assert_eq!(password["maxLength"], MAX_PASSWORD_CHARS);
     assert!(!spec.to_string().contains("password_hash"));
+}
+
+async fn spawn_with_code() -> TestApp {
+    spawn_app_with(ServerOptions {
+        trusted_proxies: TrustedProxies::parse("127.0.0.0/8").unwrap(),
+        setup: SetupGate::new(&SetupCode::parse(CODE).unwrap()),
+        ..ServerOptions::default()
+    })
+    .await
+}
+
+async fn setup_from(app: &TestApp, forwarded: &str, code: Option<&str>) -> (u16, Value) {
+    let mut body = payload();
+    if let Some(code) = code {
+        body["setup_code"] = json!(code);
+    }
+    let response = app
+        .client
+        .post(app.url("/api/v1/setup"))
+        .header("x-forwarded-for", forwarded)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap())
+}
+
+async fn asks_for_the_code(app: &TestApp) -> bool {
+    let response = app
+        .client
+        .get(app.url("/api/v1/health"))
+        .send()
+        .await
+        .unwrap();
+    let text = response.text().await.unwrap();
+    assert!(!text.contains("7KQ0"), "{text}");
+    let body: Value = serde_json::from_str(&text).unwrap();
+    body["capabilities"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("setup_code"))
+}
+
+#[tokio::test]
+async fn setup_without_the_code_is_refused() {
+    let app = spawn_with_code().await;
+    assert!(asks_for_the_code(&app).await);
+    let missing = setup_from(&app, "198.51.100.7", None).await;
+    assert_eq!(missing.0, 403);
+    assert_eq!(missing.1["code"], "setup_code_required");
+    for code in ["", WRONG_CODE] {
+        let refused = setup_from(&app, "198.51.100.7", Some(code)).await;
+        assert_eq!(refused, missing, "{code:?}");
+    }
+    assert!(!health_initialized(&app).await);
+}
+
+#[tokio::test]
+async fn setup_with_the_code_works_in_any_case_and_without_dashes() {
+    let app = spawn_with_code().await;
+    let created = setup_from(&app, "198.51.100.7", Some(" 7kqo mlxw93tb ")).await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    assert!(health_initialized(&app).await);
+    assert!(!asks_for_the_code(&app).await);
+    let mut answers = Vec::new();
+    for code in [Some(CODE), Some(WRONG_CODE), None] {
+        answers.push(setup_from(&app, "198.51.100.7", code).await);
+    }
+    assert_eq!(answers[0].0, 409);
+    assert_eq!(answers[0].1["code"], "already_initialized");
+    assert_eq!(answers[1], answers[0]);
+    assert_eq!(answers[2], answers[0]);
+}
+
+#[tokio::test]
+async fn two_setups_with_the_code_at_once_create_one_business() {
+    let app = spawn_with_code().await;
+    let (a, b) = tokio::join!(
+        setup_from(&app, "198.51.100.7", Some(CODE)),
+        setup_from(&app, "198.51.100.8", Some(CODE))
+    );
+    let mut statuses = [a.0, b.0];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [201, 409]);
+    assert_eq!(app.store().list_users().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn guessing_is_limited() {
+    let app = spawn_with_code().await;
+    for _ in 0..25 {
+        assert_eq!(setup_from(&app, "198.51.100.7", None).await.0, 403);
+    }
+    for _ in 0..20 {
+        let guess = setup_from(&app, "198.51.100.7", Some(WRONG_CODE)).await;
+        assert_eq!(guess.0, 403);
+    }
+    let blocked = setup_from(&app, "198.51.100.7", Some(CODE)).await;
+    assert_eq!(blocked.0, 429);
+    assert_eq!(blocked.1["code"], "too_many_attempts");
+    let other = setup_from(&app, "198.51.100.8", Some(CODE)).await;
+    assert_eq!(other.0, 201, "{}", other.1);
+    let after = setup_from(&app, "198.51.100.7", Some(CODE)).await;
+    assert_eq!(after.0, 409);
+}
+
+fn server(workdir: &Path, code: Option<&str>) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gridflow-api"));
+    for (name, _) in std::env::vars() {
+        if name.starts_with("GRIDFLOW_") || name == "RUST_LOG" {
+            command.env_remove(name);
+        }
+    }
+    command
+        .current_dir(workdir)
+        .env("GRIDFLOW_BIND", "127.0.0.1:0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(code) = code {
+        command.env("GRIDFLOW_SETUP_CODE", code);
+    }
+    command
+}
+
+struct Server {
+    child: Child,
+    stdout: BufReader<std::process::ChildStdout>,
+    url: String,
+    log: String,
+}
+
+impl Server {
+    fn start(workdir: &Path, code: Option<&str>) -> Server {
+        let mut child = server(workdir, code).spawn().unwrap();
+        let mut server = Server {
+            stdout: BufReader::new(child.stdout.take().unwrap()),
+            child,
+            url: String::new(),
+            log: String::new(),
+        };
+        while !server.log.contains("GridFlow API listening") {
+            assert_ne!(server.stdout.read_line(&mut server.log).unwrap(), 0);
+        }
+        let address = server.log.rsplit("127.0.0.1:").next().unwrap();
+        let port: String = address.chars().take_while(char::is_ascii_digit).collect();
+        server.url = format!("http://127.0.0.1:{port}/api/v1");
+        server
+    }
+
+    async fn setup(&self, code: &str) -> u16 {
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        client
+            .post(format!("{}/setup", self.url))
+            .json(&with("setup_code", json!(code)))
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    }
+
+    fn stop(mut self) -> String {
+        self.child.kill().unwrap();
+        self.stdout.read_to_string(&mut self.log).unwrap();
+        let mut errors = self.child.stderr.take().unwrap();
+        errors.read_to_string(&mut self.log).unwrap();
+        std::mem::take(&mut self.log)
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn logged_code(log: &str) -> Option<String> {
+    let (_, rest) = log.split_once("setup code: ")?;
+    Some(rest.chars().take(14).collect())
+}
+
+#[tokio::test]
+async fn a_new_server_logs_its_code_once_until_there_is_a_business() {
+    let dir = TempDir::new().unwrap();
+    let mut first = Server::start(dir.path(), None);
+    first.stdout.read_line(&mut first.log).unwrap();
+    let old = logged_code(&first.log).unwrap();
+    drop(first);
+
+    let mut second = Server::start(dir.path(), None);
+    second.stdout.read_line(&mut second.log).unwrap();
+    let code = logged_code(&second.log).unwrap();
+    assert_ne!(code, old);
+    assert_eq!(second.setup(&old).await, 403);
+    assert_eq!(second.setup(&code).await, 201);
+    let log = second.stop();
+    assert_eq!(log.matches(&code).count(), 1, "{log}");
+
+    let third = Server::start(dir.path(), Some(CODE));
+    assert_eq!(third.setup(CODE).await, 409);
+    let log = third.stop();
+    assert!(logged_code(&log).is_none(), "{log}");
+    assert!(!log.contains(CODE), "{log}");
+}
+
+#[tokio::test]
+async fn the_code_can_be_chosen_and_a_weak_one_stops_the_start() {
+    let dir = TempDir::new().unwrap();
+    let mut chosen = Server::start(dir.path(), Some("7kq0m1xw93tb"));
+    chosen.stdout.read_line(&mut chosen.log).unwrap();
+    assert_eq!(logged_code(&chosen.log).as_deref(), Some(CODE));
+    drop(chosen);
+
+    let refused = server(dir.path(), Some("hunter2hunter2")).output().unwrap();
+    assert_eq!(refused.status.code(), Some(1));
+    let shown = String::from_utf8_lossy(&refused.stderr);
+    assert!(shown.contains("GRIDFLOW_SETUP_CODE"), "{shown}");
+    assert!(!shown.contains("hunter2"), "{shown}");
+    assert!(refused.stdout.is_empty());
 }

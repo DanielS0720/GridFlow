@@ -4,6 +4,7 @@ use std::sync::Arc;
 use gridflow_api::cli::{self, Command};
 use gridflow_api::clock::SystemClock;
 use gridflow_api::fx::{BanxicoFix, FxSource};
+use gridflow_api::setup_code::server_gate;
 use gridflow_api::{AppState, Config, LoginLimiter, RenderLimiter, open_store, serve};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -79,6 +80,9 @@ async fn run() -> Result<(), String> {
             None
         }
     };
+    let (setup, code_to_log) = server_gate(store.as_ref(), config.setup_code)
+        .await
+        .map_err(|error| format!("cannot read the database: {error}"))?;
     let listener = TcpListener::bind(config.bind)
         .await
         .map_err(|error| format!("cannot listen on {}: {error}", config.bind))?;
@@ -86,6 +90,13 @@ async fn run() -> Result<(), String> {
         .local_addr()
         .map_err(|error| format!("cannot read the bound address: {error}"))?;
     tracing::info!(%address, "GridFlow API listening");
+    if let Some(code) = code_to_log {
+        // The only place that shows the code. A warning, so that it is seen with `RUST_LOG=warn`.
+        tracing::warn!(
+            "this server has no business yet; whoever creates it must type this setup code: {}",
+            code.reveal()
+        );
+    }
     let clock = Arc::new(SystemClock);
     let state = AppState {
         store,
@@ -94,6 +105,7 @@ async fn run() -> Result<(), String> {
         render: RenderLimiter::default(),
         login: LoginLimiter::default(),
         trusted_proxies: config.trusted_proxies,
+        setup,
     };
     serve(listener, state, shutdown_signal())
         .await

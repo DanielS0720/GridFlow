@@ -3180,7 +3180,7 @@ mod tests {
     use super::*;
     use crate::clock::FixedClock;
     use crate::reports::limit::RenderLimiter;
-    use crate::{LoginLimiter, TrustedProxies};
+    use crate::{LoginLimiter, SetupGate, TrustedProxies};
 
     #[tokio::test]
     async fn a_product_added_before_the_snapshot_is_described_from_a_second_read() {
@@ -3205,6 +3205,7 @@ mod tests {
             render: RenderLimiter::default(),
             login: LoginLimiter::default(),
             trusted_proxies: TrustedProxies::default(),
+            setup: SetupGate::Open,
         };
         let request: ReportQuery = serde_urlencoded::from_str("period=year&year=2027").unwrap();
         let prepared = Prepared::new(&state, request, ReportKind::PointInTime)

@@ -16,7 +16,7 @@ use std::time::Duration;
 use chrono::NaiveDate;
 use gridflow_api::clock::{Clock, FixedClock, SystemClock};
 use gridflow_api::fx::{FxSource, install_crypto_provider};
-use gridflow_api::{AppState, LoginLimiter, RenderLimiter, TrustedProxies, serve};
+use gridflow_api::{AppState, LoginLimiter, RenderLimiter, SetupGate, TrustedProxies, serve};
 use gridflow_store::Store;
 use gridflow_store_postgres::PgStore;
 use gridflow_store_sqlite::SqliteStore;
@@ -212,11 +212,22 @@ async fn connect(target: &Target) -> Arc<dyn Store> {
     }
 }
 
-#[derive(Default)]
 pub struct ServerOptions {
     pub render: RenderLimiter,
     pub login: LoginLimiter,
     pub trusted_proxies: TrustedProxies,
+    pub setup: SetupGate,
+}
+
+impl Default for ServerOptions {
+    fn default() -> Self {
+        ServerOptions {
+            render: RenderLimiter::default(),
+            login: LoginLimiter::default(),
+            trusted_proxies: TrustedProxies::default(),
+            setup: SetupGate::Open,
+        }
+    }
 }
 
 async fn start(
@@ -248,6 +259,7 @@ async fn start(
                 render: options.render,
                 login: options.login,
                 trusted_proxies: options.trusted_proxies,
+                setup: options.setup,
             };
             serve(listener, state, async {
                 let _ = shutdown_signal.await;

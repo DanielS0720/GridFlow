@@ -73,6 +73,7 @@ fn books() -> Books {
             display_name: "Daniel Suárez".into(),
             password: OWNER.1.into(),
             password_again: OWNER.1.into(),
+            setup_code: None,
         };
         setup(&client, &form).await.unwrap();
         for ((username, password), role) in [(BOOKKEEPER, Role::Bookkeeper), (VIEWER, Role::Viewer)]

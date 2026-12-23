@@ -52,6 +52,7 @@ async fn books() -> Books {
         display_name: "Daniel Suárez".into(),
         password: OWNER_PASSWORD.into(),
         password_again: OWNER_PASSWORD.into(),
+        setup_code: None,
     };
     let owner = setup(&client, &form).await.unwrap();
     Books {

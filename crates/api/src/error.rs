@@ -40,6 +40,10 @@ pub enum ApiError {
     Unauthenticated,
     #[error("you do not have permission to perform this action")]
     Forbidden,
+    /// `403 setup_code_required`: the setup code is missing or wrong; the answer does not say
+    /// which (see [`crate::SetupGate`]).
+    #[error("this server needs its setup code: look for it in the server's log")]
+    SetupCodeRequired,
     #[error("resource not found")]
     NotFound,
     #[error("the method is not allowed for this resource")]
@@ -120,8 +124,8 @@ pub enum ApiError {
     /// [`crate::RenderLimiter`]). Sent with `Retry-After: 5`.
     #[error("the server is busy rendering other reports; try again shortly")]
     Busy,
-    /// `429 too_many_attempts`: too many sign-ins failed from this address or for this username
-    /// (see [`crate::LoginLimiter`]). Sent with `Retry-After`. The same answer whether or not the
+    /// `429 too_many_attempts`: too many sign-ins or setup codes failed from this address, or
+    /// too many sign-ins for this username (see [`crate::LoginLimiter`]). Sent with `Retry-After`. The same answer whether or not the
     /// username exists.
     #[error("too many failed attempts; try again later")]
     TooManyAttempts { retry_after: Duration },
@@ -254,6 +258,7 @@ impl ApiError {
             ApiError::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid_credentials"),
             ApiError::Unauthenticated => (StatusCode::UNAUTHORIZED, "unauthenticated"),
             ApiError::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+            ApiError::SetupCodeRequired => (StatusCode::FORBIDDEN, "setup_code_required"),
             ApiError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
             ApiError::MethodNotAllowed => (StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed"),
             ApiError::AlreadyInitialized => (StatusCode::CONFLICT, "already_initialized"),
@@ -404,6 +409,7 @@ mod tests {
             (ApiError::InvalidCredentials, 401, "invalid_credentials"),
             (ApiError::Unauthenticated, 401, "unauthenticated"),
             (ApiError::Forbidden, 403, "forbidden"),
+            (ApiError::SetupCodeRequired, 403, "setup_code_required"),
             (ApiError::NotFound, 404, "not_found"),
             (ApiError::MethodNotAllowed, 405, "method_not_allowed"),
             (ApiError::AlreadyInitialized, 409, "already_initialized"),

@@ -50,6 +50,7 @@ async fn books() -> Books {
         display_name: "Daniel Suárez".into(),
         password: "correct horse battery".into(),
         password_again: "correct horse battery".into(),
+        setup_code: None,
     };
     let owner = setup(&client, &form).await.unwrap();
     for (username, role) in [("maria", Role::Bookkeeper), ("luis", Role::Viewer)] {

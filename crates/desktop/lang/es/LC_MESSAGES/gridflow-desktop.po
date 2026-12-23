@@ -202,6 +202,15 @@ msgstr "Conectar"
 msgid "Set up your business"
 msgstr "Configura tu negocio"
 
+msgid "Setup code of the server"
+msgstr "Código de configuración del servidor"
+
+msgid "The server writes this code in its log when it starts, while it has no business. With Docker: docker compose logs api. Without Docker: look in the window where gridflow-api runs or, if it is a Linux service, use journalctl -u gridflow-api."
+msgstr "El servidor escribe este código en su registro cada vez que arranca, mientras no tenga un negocio. Con Docker: docker compose logs api. Sin Docker: búscalo en la ventana donde corre gridflow-api o, si es un servicio de Linux, con journalctl -u gridflow-api."
+
+msgid "The server did not accept this code. Look for the latest one in its log: it can change each time the server starts."
+msgstr "El servidor no aceptó este código. Busca el más reciente en su registro: puede cambiar cada vez que el servidor arranca."
+
 msgid "Business name"
 msgstr "Nombre del negocio"
 

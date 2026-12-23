@@ -8,6 +8,7 @@ use std::fmt;
 use gridflow_api::auth::password::{MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS};
 use gridflow_api::dto::UserDto;
 use gridflow_api::routes::business_profile::BusinessProfileDto;
+use gridflow_api::routes::health::SETUP_CODE_CAPABILITY;
 use gridflow_api::routes::settings::SettingsDto;
 use gridflow_api::routes::setup::{Locale, SetupRequest};
 use gridflow_client::{ApiClient, ClientError, Compatibility, Url, check_compatibility};
@@ -79,8 +80,8 @@ pub enum StartupState {
     Unreachable { message_code: String },
     /// The app and the server (or the local database) cannot work together.
     Incompatible(Compatibility),
-    /// The business has not been set up.
-    Setup,
+    /// The business has not been set up. `needs_code`: the server asks for its setup code.
+    Setup { needs_code: bool },
     /// The user must sign in.
     Login { notice: Option<LoginNotice> },
     /// A remembered session was accepted.
@@ -98,9 +99,11 @@ pub struct SetupForm {
     pub display_name: String,
     pub password: String,
     pub password_again: String,
+    /// The server's setup code; `None` when the server does not ask for one.
+    pub setup_code: Option<String>,
 }
 
-/// Hides both passwords, so a form can be logged safely.
+/// Hides both passwords and the setup code, so a form can be logged safely.
 impl fmt::Debug for SetupForm {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SetupForm")
@@ -111,6 +114,7 @@ impl fmt::Debug for SetupForm {
             .field("display_name", &self.display_name)
             .field("password", &"***")
             .field("password_again", &"***")
+            .field("setup_code", &self.setup_code.as_ref().map(|_| "***"))
             .finish()
     }
 }
@@ -248,7 +252,11 @@ async fn check_server(
         }
     }
     if !health.initialized {
-        return StartupState::Setup;
+        let needs_code = health
+            .capabilities
+            .iter()
+            .any(|name| name == SETUP_CODE_CAPABILITY);
+        return StartupState::Setup { needs_code };
     }
     let key = mode.secret_key();
     let token = off_worker(|| secrets.get(&key)).unwrap_or_else(|error| {
@@ -345,13 +353,21 @@ pub async fn load_session(client: &ApiClient) -> Result<Session, ClientError> {
 }
 
 /// Checks the form, creates the business and its owner, and signs the owner in. The session is
-/// not remembered here: see [`remember_session`]. A form with errors sends no request.
+/// not remembered here: see [`remember_session`]. A form with errors sends no request. A setup
+/// code that the server refuses is the error `wrong_code` of the field `setup_code`.
 pub async fn setup(client: &ApiClient, form: &SetupForm) -> Result<Session, FormErrors> {
     let request = validate_setup(form)?;
     client
         .setup(&request)
         .await
-        .map_err(|error| FormErrors::from_client(&error))?;
+        .map_err(|error| match error.code() {
+            "setup_code_required" => {
+                let mut errors = FormErrors::default();
+                errors.add("setup_code", "wrong_code");
+                errors
+            }
+            _ => FormErrors::from_client(&error),
+        })?;
     client
         .login(&request.username, &request.password)
         .await
@@ -372,6 +388,9 @@ fn validate_setup(form: &SetupForm) -> Result<SetupRequest, FormErrors> {
     required(&mut errors, "base_currency", &form.base_currency);
     required(&mut errors, "username", &form.username);
     required(&mut errors, "display_name", &form.display_name);
+    if let Some(code) = &form.setup_code {
+        required(&mut errors, "setup_code", code);
+    }
     let locale = match form.locale.trim() {
         "" | "es" => Locale::Es,
         "en" => Locale::En,
@@ -399,6 +418,7 @@ fn validate_setup(form: &SetupForm) -> Result<SetupRequest, FormErrors> {
         display_name: form.display_name.trim().to_owned(),
         password: form.password.clone(),
         locale,
+        setup_code: form.setup_code.clone(),
     })
 }
 
