@@ -1,0 +1,239 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.id AS \"id!\", o.kind AS \"kind!\", o.op_date AS \"op_date!\",\n                  o.contact_id AS \"contact_id?\", o.currency AS \"currency!\",\n                  o.rate_micro AS \"rate_micro?\", o.memo AS \"memo!\", o.status AS \"status!\",\n                  o.related_id AS \"related_id?\", o.cancels_id AS \"cancels_id?\",\n                  o.journal_entry_id AS \"journal_entry_id!\", o.created_by AS \"created_by!\",\n                  o.created_at AS \"created_at!\", p.id AS \"made_id?\",\n                  l.description AS \"made_name?\", l.quantity AS \"made_quantity?\",\n                  p.unit AS \"made_unit?\", l.cost_base AS \"made_cost?\"\n           FROM (\n               SELECT * FROM operations\n               WHERE ($1::TEXT IS NULL OR kind = $1) AND ($2::DATE IS NULL OR op_date >= $2)\n                 AND ($3::DATE IS NULL OR op_date <= $3) AND ($4::TEXT IS NULL OR status = $4)\n                 AND ($5::UUID IS NULL OR contact_id = $5)\n                 AND ($6::DATE IS NULL OR (op_date, id) < ($6, $7::UUID))\n               ORDER BY op_date DESC, id DESC LIMIT $8\n           ) o\n           LEFT JOIN operation_lines l\n             ON o.kind = 'production' AND l.operation_id = o.id AND l.line_no = (\n                SELECT MIN(line_no) FROM operation_lines\n                WHERE operation_id = o.id AND production_role = 'output')\n           LEFT JOIN products p ON p.id = l.product_id\n           ORDER BY o.op_date DESC, o.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "op_date!",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "op_date"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "contact_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "contact_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "currency!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "currency"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "rate_micro?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "rate_micro"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "memo!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "memo"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "status!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "related_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "related_id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "cancels_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "cancels_id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "journal_entry_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "journal_entry_id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "created_by!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "created_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "made_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "made_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "made_quantity?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "quantity"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "made_unit?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "unit"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "made_cost?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "cost_base"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Date",
+        "Date",
+        "Text",
+        "Uuid",
+        "Date",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "911fca7a167286c3b650e5db04d5f7811d55995c8a16aaf65e6cebf1ed2e23ab"
+}

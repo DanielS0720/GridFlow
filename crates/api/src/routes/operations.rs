@@ -5,8 +5,8 @@ use axum::extract::State;
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use gridflow_core::{AccountRef, ExchangeRate, JournalEntry, Quantity, TaxTreatment};
 use gridflow_store::{
-    MoneyMovement, Operation, OperationDetail, OperationFilter, OperationKind, OperationLine,
-    OperationStatus, ProductionRole, SettlementRow, StockLeft,
+    ListedOperation, MoneyMovement, Operation, OperationDetail, OperationFilter, OperationKind,
+    OperationLine, OperationStatus, Produced, ProductionRole, SettlementRow, StockLeft,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -57,6 +57,41 @@ pub struct OperationDto {
     /// The user who recorded it.
     pub created_by: Uuid,
     pub created_at: DateTime<Utc>,
+    /// What a production order made. Only in the list of operations (`GET /operations`), and left
+    /// out for every other kind; the `output` line of one operation says the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub produced: Option<ProducedDto>,
+}
+
+/// What a production order made.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct ProducedDto {
+    pub product_id: Uuid,
+    /// The product's name when the order was recorded.
+    #[schema(example = "Pastel de vainilla")]
+    pub name: String,
+    /// In the product's own unit, a decimal string with up to 3 decimals.
+    #[schema(value_type = String, example = "10")]
+    pub quantity: Quantity,
+    /// The product's own unit.
+    #[schema(example = "pza")]
+    pub unit: String,
+    /// What the goods were worth when the order put them into stock, which is what its inputs
+    /// cost. In minor units of the base currency.
+    #[schema(example = 49_700)]
+    pub cost_base: i64,
+}
+
+impl From<Produced> for ProducedDto {
+    fn from(made: Produced) -> Self {
+        ProducedDto {
+            product_id: made.product_id,
+            name: made.name,
+            quantity: made.quantity,
+            unit: made.unit,
+            cost_base: made.cost_base,
+        }
+    }
 }
 
 impl From<Operation> for OperationDto {
@@ -75,6 +110,16 @@ impl From<Operation> for OperationDto {
             journal_entry_id: op.journal_entry_id,
             created_by: op.created_by,
             created_at: op.created_at,
+            produced: None,
+        }
+    }
+}
+
+impl From<ListedOperation> for OperationDto {
+    fn from(row: ListedOperation) -> Self {
+        OperationDto {
+            produced: row.produced.map(Into::into),
+            ..row.operation.into()
         }
     }
 }
@@ -375,7 +420,8 @@ pub struct OperationsQuery {
 
 /// Lists operations, newest first (by date, then id), a page at a time: at most `limit` (500 by
 /// default) come back with a `next_cursor` to pass as `cursor` for the next page, or `null` when
-/// there are no more. Any signed-in user can read them.
+/// there are no more. A production order says what it made in `produced`. Any signed-in user can
+/// read them.
 #[utoipa::path(
     get,
     path = "/operations",
@@ -420,7 +466,7 @@ pub async fn list_operations(
     let has_more = operations.len() > limit as usize;
     operations.truncate(limit as usize);
     let next_cursor = if has_more {
-        operations.last().map(encode_cursor)
+        operations.last().map(|row| encode_cursor(&row.operation))
     } else {
         None
     };

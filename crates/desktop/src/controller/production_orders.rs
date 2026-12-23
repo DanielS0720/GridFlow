@@ -5,13 +5,13 @@
 //! The products and the recipes are the ones `controller::production` loads: both tabs of the
 //! screen see the same ones.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use gridflow_api::ops::production::{NO_COST_MESSAGE, ProductionInput, ProductionRequest};
 use gridflow_api::ops::recipe::MAX_INPUTS;
 use gridflow_api::reports::format::money;
 use gridflow_api::reports::i18n::Lang;
-use gridflow_api::routes::operations::{OperationDetailDto, OperationDto};
+use gridflow_api::routes::operations::{OperationDetailDto, OperationDto, ProducedDto};
 use gridflow_api::routes::products::ProductDto;
 use gridflow_api::routes::purchases::PostedOperationResponse;
 use gridflow_api::routes::recipes::{RecipeDto, RecipeLineDto};
@@ -21,7 +21,6 @@ use gridflow_core::{
 };
 use gridflow_store::{OperationKind, ProductionRole};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, StandardListViewItem};
-use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use super::assets::recent_operations;
@@ -38,9 +37,6 @@ use super::production::{
 use super::startup::FormErrors;
 use super::{Controller, Inner, Screen, UiError, resolve_error};
 use crate::{AppWindow, Messages, OrderErrors, OrderLine, Orders};
-
-/// How many orders are asked for at the same time.
-const PARALLEL_DETAILS: usize = 4;
 
 /// An input of the order form, as typed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -538,7 +534,7 @@ pub async fn post_production(
         })
 }
 
-/// The latest production orders, newest first, cancelled ones included.
+/// The latest production orders with what each one made, newest first, cancelled ones included.
 pub async fn latest_orders(client: &ApiClient) -> Result<Vec<OperationDto>, ClientError> {
     recent_operations(client, OperationKind::Production).await
 }
@@ -574,28 +570,22 @@ impl Made {
     }
 }
 
-/// What each of the orders `ids` made. The list of operations does not say, so this is one
-/// request for each, at most [`PARALLEL_DETAILS`] at a time.
-pub async fn made_by(client: &ApiClient, ids: Vec<Uuid>) -> Result<Vec<(Uuid, Made)>, ClientError> {
-    let mut waiting = ids.into_iter();
-    let mut running = JoinSet::new();
-    let mut found = Vec::new();
-    loop {
-        while running.len() < PARALLEL_DETAILS
-            && let Some(id) = waiting.next()
-        {
-            let client = client.clone();
-            running.spawn(async move { client.operation(id).await });
-        }
-        let Some(answer) = running.join_next().await else {
-            return Ok(found);
-        };
-        let order = answer
-            .expect("a request neither panics nor is cancelled")?
-            .operation;
-        if let Some(made) = Made::of(&order) {
-            found.push((order.header.id, made));
-        }
+/// `order`, just recorded, as the list of operations gives it: with what it made, which the answer
+/// to recording it only says in its lines. `products` has the one it made.
+pub fn listed_order(order: &OperationDetailDto, products: &[ProductDto]) -> OperationDto {
+    let produced = Made::of(order).and_then(|made| {
+        let product = find_product(products, made.product_id)?;
+        Some(ProducedDto {
+            product_id: product.id,
+            name: made.name,
+            quantity: made.quantity,
+            unit: product.unit.clone(),
+            cost_base: made.total_cost,
+        })
+    });
+    OperationDto {
+        produced,
+        ..order.header.clone()
     }
 }
 
@@ -611,7 +601,7 @@ pub fn keep_posted(recent: &mut Vec<OperationDto>, posted: OperationDto) {
     recent.truncate(RECENT_LIMIT as usize);
 }
 
-/// An order in the list. What it made and cost is empty until its details are loaded.
+/// An order in the list. What it made and cost is empty when the server does not say.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OrderRow {
     pub id: Uuid,
@@ -627,13 +617,8 @@ pub struct OrderRow {
     pub status_key: &'static str,
 }
 
-/// The orders for the list; `made` is what is known of them and `base` the base currency.
-pub fn order_rows(
-    recent: &[OperationDto],
-    made: &HashMap<Uuid, Made>,
-    products: &[ProductDto],
-    base: Currency,
-) -> Vec<OrderRow> {
+/// The orders for the list, with costs in the `base` currency.
+pub fn order_rows(recent: &[OperationDto], base: Currency) -> Vec<OrderRow> {
     recent
         .iter()
         .map(|order| {
@@ -643,15 +628,14 @@ pub fn order_rows(
                 status_key: order.status.key(),
                 ..OrderRow::default()
             };
-            let Some(made) = made.get(&order.id) else {
+            let Some(made) = &order.produced else {
                 return row;
             };
             OrderRow {
                 product: made.name.clone(),
-                quantity: with_unit(made.quantity, made.product_id, products),
-                total_cost: cost_text(made.total_cost, base),
-                unit_cost: made
-                    .unit_cost()
+                quantity: amount_text(made.quantity, &made.unit),
+                total_cost: cost_text(made.cost_base, base),
+                unit_cost: unit_cost(made.cost_base, made.quantity)
                     .map(|cost| cost_text(cost, base))
                     .unwrap_or_default(),
                 ..row
@@ -672,6 +656,10 @@ pub(super) fn with_unit(
     products: &[ProductDto],
 ) -> String {
     let unit = find_product(products, product_id).map_or("", |product| product.unit.as_str());
+    amount_text(quantity, unit)
+}
+
+fn amount_text(quantity: Quantity, unit: &str) -> String {
     format!("{} {unit}", format_quantity(quantity))
         .trim_end()
         .to_owned()
@@ -692,9 +680,6 @@ pub(super) struct OrderData {
     output_ids: Vec<Uuid>,
     input_ids: Vec<Uuid>,
     recent: Vec<OperationDto>,
-    /// What each order of `recent` made, once asked for. It never changes: cancelling an order
-    /// only changes its status.
-    made: HashMap<Uuid, Made>,
     /// The key of the order on the form.
     key: FormKey,
     /// Counts loads; a load whose number is no longer current is dropped.
@@ -768,8 +753,7 @@ impl Controller {
         orders.on_record_shrinkage(move || this.record_shrinkage());
     }
 
-    /// Loads the latest orders: the list first, then what each order it does not know yet made,
-    /// so neither the form nor the list waits for the details.
+    /// Loads the latest orders, apart from the products and recipes the form waits for.
     pub(super) fn load_orders(&self) {
         let Some((client, mode, shell)) = self.signed_in() else {
             return;
@@ -794,56 +778,11 @@ impl Controller {
                 }
                 match result {
                     Ok(recent) => {
-                        let unknown = this.keep_recent(recent);
+                        this.lock().orders.recent = recent;
                         this.with_window(|app| {
                             app.global::<Orders>().set_loaded(true);
                             this.render_order_rows(app);
                         });
-                        if !unknown.is_empty() {
-                            this.load_made(unknown, generation);
-                        }
-                    }
-                    Err(error) => this.fail(error),
-                }
-            },
-        );
-    }
-
-    /// Keeps the `recent` orders and gives the ones whose details are still to be loaded.
-    fn keep_recent(&self, recent: Vec<OperationDto>) -> Vec<Uuid> {
-        let mut inner = self.lock();
-        let data = &mut inner.orders;
-        let listed: Vec<Uuid> = recent.iter().map(|order| order.id).collect();
-        data.recent = recent;
-        data.made.retain(|id, _| listed.contains(id));
-        listed
-            .into_iter()
-            .filter(|id| !data.made.contains_key(id))
-            .collect()
-    }
-
-    /// Loads what the orders `ids` made, for the list of load `generation`.
-    fn load_made(&self, ids: Vec<Uuid>, generation: u64) {
-        let Some((client, mode, shell)) = self.signed_in() else {
-            return;
-        };
-        let secrets = self.secrets();
-        let used_token = client.token();
-        let this = self.clone();
-        self.bridge.spawn_ui(
-            async move {
-                made_by(&client, ids).await.map_err(|error| {
-                    resolve_error(&error, used_token.as_deref(), secrets.as_ref(), &mode)
-                })
-            },
-            move |result| {
-                if !this.is_current(shell) || this.lock().orders.generation != generation {
-                    return;
-                }
-                match result {
-                    Ok(made) => {
-                        this.lock().orders.made.extend(made);
-                        this.with_window(|app| this.render_order_rows(app));
                     }
                     Err(error) => this.fail(error),
                 }
@@ -985,11 +924,7 @@ impl Controller {
             return;
         };
         let messages = app.global::<Messages>();
-        let rows = {
-            let inner = self.lock();
-            let data = &inner.orders;
-            order_rows(&data.recent, &data.made, &inner.production.products, base)
-        };
+        let rows = order_rows(&self.lock().orders.recent, base);
         let cells = |row: OrderRow| {
             let status = messages.invoke_label_text(row.status_key.into());
             let texts: [SharedString; 6] = [
@@ -1412,9 +1347,12 @@ impl Controller {
             orders.set_posted_total(cost_text(posted.total_cost, base).into());
             orders.set_posted_unit_cost(each.unwrap_or_default().into());
             orders.set_posted_quantity(quantity.into());
-            self.lock().orders.made.insert(posted.operation_id, made);
         }
-        keep_posted(&mut self.lock().orders.recent, posted.operation.header);
+        {
+            let mut inner = self.lock();
+            let listed = listed_order(&posted.operation, &inner.production.products);
+            keep_posted(&mut inner.orders.recent, listed);
+        }
         self.render_order_rows(app);
     }
 }
@@ -1775,11 +1713,20 @@ mod tests {
             orders.invoke_line_edited(0);
 
             proxy.lose_next();
+            proxy.take_gets();
             orders.invoke_post();
             assert!(app.get_busy());
             wait_until(&app, |app| {
-                !app.get_busy() && app.global::<Orders>().get_rows().row_count() == 1
+                let rows = app.global::<Orders>().get_rows();
+                let product = rows.row_data(0).and_then(|cells| cells.row_data(1));
+                !app.get_busy() && product.is_some_and(|cell| cell.text == "Pastel")
             });
+            let row = orders.get_rows().row_data(0).unwrap();
+            let cells: Vec<_> = row.iter().skip(2).take(3).map(|cell| cell.text).collect();
+            assert_eq!(cells, ["1 pza", "$9.00", "$9.00"]);
+            let mut asked = proxy.take_gets();
+            asked.retain(|path| path.starts_with("operations"));
+            assert_eq!(asked, ["operations"], "the list is one request");
             assert_eq!(proxy.take_posts().len(), 1);
             assert_eq!(orders.get_errors().form, "unconfirmed");
             assert_eq!(orders.get_quantity(), "1");

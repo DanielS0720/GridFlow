@@ -9,8 +9,9 @@ use std::collections::BTreeMap;
 use chrono::NaiveDate;
 use gridflow_core::{Currency, ExchangeRate, Quantity, TaxTreatment};
 use gridflow_store::{
-    AdjustmentKind, MoneyMovement, OpenItem, OpenItemKind, Operation, OperationFilter,
-    OperationKind, OperationLine, OperationStatus, ProductionRole, SettlementRow, StoreError,
+    AdjustmentKind, ListedOperation, MoneyMovement, OpenItem, OpenItemKind, Operation,
+    OperationFilter, OperationKind, OperationLine, OperationStatus, Produced, ProductionRole,
+    SettlementRow, StoreError,
 };
 use sqlx::error::ErrorKind;
 use sqlx::{Executor, Sqlite, SqliteConnection};
@@ -68,6 +69,71 @@ impl OperationRow {
             journal_entry_id: self.journal_entry_id.into_uuid(),
             created_by: self.created_by.into_uuid(),
             created_at: decode_timestamp(&self.created_at)?,
+        })
+    }
+}
+
+/// An operation of the list, with the output line of a production order.
+struct ListedRow {
+    id: Hyphenated,
+    kind: String,
+    op_date: String,
+    contact_id: Option<Hyphenated>,
+    currency: String,
+    rate_micro: Option<i64>,
+    memo: String,
+    status: String,
+    related_id: Option<Hyphenated>,
+    cancels_id: Option<Hyphenated>,
+    journal_entry_id: Hyphenated,
+    created_by: Hyphenated,
+    created_at: String,
+    made_id: Option<Hyphenated>,
+    made_name: Option<String>,
+    made_quantity: Option<i64>,
+    made_unit: Option<String>,
+    made_cost: Option<i64>,
+}
+
+impl ListedRow {
+    fn into_listed(self) -> Result<ListedOperation, StoreError> {
+        let produced = match (
+            self.made_id,
+            self.made_name,
+            self.made_quantity,
+            self.made_unit,
+            self.made_cost,
+        ) {
+            (Some(product_id), Some(name), Some(quantity), Some(unit), Some(cost_base)) => {
+                Some(Produced {
+                    product_id: product_id.into_uuid(),
+                    name,
+                    quantity: Quantity::from_milli(quantity),
+                    unit,
+                    cost_base,
+                })
+            }
+            _ => None,
+        };
+        let operation = OperationRow {
+            id: self.id,
+            kind: self.kind,
+            op_date: self.op_date,
+            contact_id: self.contact_id,
+            currency: self.currency,
+            rate_micro: self.rate_micro,
+            memo: self.memo,
+            status: self.status,
+            related_id: self.related_id,
+            cancels_id: self.cancels_id,
+            journal_entry_id: self.journal_entry_id,
+            created_by: self.created_by,
+            created_at: self.created_at,
+        }
+        .into_operation()?;
+        Ok(ListedOperation {
+            operation,
+            produced,
         })
     }
 }
@@ -481,7 +547,7 @@ pub(crate) async fn fetch_money_movements<'e>(
 pub(crate) async fn list_operations<'e>(
     executor: impl Executor<'e, Database = Sqlite>,
     filter: &OperationFilter,
-) -> Result<Vec<Operation>, StoreError> {
+) -> Result<Vec<ListedOperation>, StoreError> {
     let kind = filter.kind.map(|kind| kind.key());
     let from = filter.from.map(encode_date).transpose()?;
     let to = filter.to.map(encode_date).transpose()?;
@@ -495,20 +561,34 @@ pub(crate) async fn list_operations<'e>(
     let limit = i64::from(filter.limit);
     // The ids are lowercase hyphenated text, which sorts like the UUID bytes PostgreSQL sorts by,
     // so both engines walk the same order and the same cursor.
+    // The page is cut first and at most one line joins each of its rows, so what an order made
+    // neither changes the page nor is read for orders outside it.
     sqlx::query_as!(
-        OperationRow,
-        r#"SELECT id AS "id!: Hyphenated", kind AS "kind!", op_date AS "op_date!",
-                  contact_id AS "contact_id?: Hyphenated", currency AS "currency!",
-                  rate_micro AS "rate_micro?: i64", memo AS "memo!", status AS "status!",
-                  related_id AS "related_id?: Hyphenated", cancels_id AS "cancels_id?: Hyphenated",
-                  journal_entry_id AS "journal_entry_id!: Hyphenated",
-                  created_by AS "created_by!: Hyphenated", created_at AS "created_at!"
-           FROM operations
-           WHERE (?1 IS NULL OR kind = ?1) AND (?2 IS NULL OR op_date >= ?2)
-             AND (?3 IS NULL OR op_date <= ?3) AND (?4 IS NULL OR status = ?4)
-             AND (?5 IS NULL OR contact_id = ?5)
-             AND (?6 IS NULL OR (op_date, id) < (?6, ?7))
-           ORDER BY op_date DESC, id DESC LIMIT ?8"#,
+        ListedRow,
+        r#"SELECT o.id AS "id!: Hyphenated", o.kind AS "kind!", o.op_date AS "op_date!",
+                  o.contact_id AS "contact_id?: Hyphenated", o.currency AS "currency!",
+                  o.rate_micro AS "rate_micro?: i64", o.memo AS "memo!", o.status AS "status!",
+                  o.related_id AS "related_id?: Hyphenated",
+                  o.cancels_id AS "cancels_id?: Hyphenated",
+                  o.journal_entry_id AS "journal_entry_id!: Hyphenated",
+                  o.created_by AS "created_by!: Hyphenated", o.created_at AS "created_at!",
+                  p.id AS "made_id?: Hyphenated", l.description AS "made_name?",
+                  l.quantity AS "made_quantity?: i64", p.unit AS "made_unit?",
+                  l.cost_base AS "made_cost?: i64"
+           FROM (
+               SELECT * FROM operations
+               WHERE (?1 IS NULL OR kind = ?1) AND (?2 IS NULL OR op_date >= ?2)
+                 AND (?3 IS NULL OR op_date <= ?3) AND (?4 IS NULL OR status = ?4)
+                 AND (?5 IS NULL OR contact_id = ?5)
+                 AND (?6 IS NULL OR (op_date, id) < (?6, ?7))
+               ORDER BY op_date DESC, id DESC LIMIT ?8
+           ) o
+           LEFT JOIN operation_lines l
+             ON o.kind = 'production' AND l.operation_id = o.id AND l.line_no = (
+                SELECT MIN(line_no) FROM operation_lines
+                WHERE operation_id = o.id AND production_role = 'output')
+           LEFT JOIN products p ON p.id = l.product_id
+           ORDER BY o.op_date DESC, o.id DESC"#,
         kind,
         from,
         to,
@@ -522,7 +602,7 @@ pub(crate) async fn list_operations<'e>(
     .await
     .map_err(backend)?
     .into_iter()
-    .map(OperationRow::into_operation)
+    .map(ListedRow::into_listed)
     .collect()
 }
 

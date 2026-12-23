@@ -1,6 +1,10 @@
 mod common;
 
-use common::{TestApp, assert_error, category_id, created, engines, get, operations};
+use common::bakery::{add, bakery, input};
+use common::{
+    TestApp, assert_error, cancelled, category_id, created, engines, engines_at, get, operations,
+    patch, spawn_app,
+};
 use serde_json::{Value, json};
 
 async fn record_expense(app: &TestApp, token: &str, category: &str, date: &str) {
@@ -197,4 +201,151 @@ async fn limit_501_422() {
             assert_eq!(status, 200, "{}: {page}", app.engine);
         }
     }
+}
+
+async fn page(app: &TestApp, query: &str, token: &str) -> Value {
+    let (status, page) = get(app, &format!("/operations?{query}"), token).await;
+    assert_eq!(status, 200, "{}: {page}", app.engine);
+    page
+}
+
+async fn made_in_detail(app: &TestApp, token: &str, id: &str, unit: &str) -> Value {
+    let (status, body) = get(app, &format!("/operations/{id}"), token).await;
+    assert_eq!(status, 200, "{}: {body}", app.engine);
+    let line = &body["operation"]["lines"][0];
+    assert_eq!(line["production_role"], "output", "{}", app.engine);
+    json!({
+        "product_id": line["product_id"],
+        "name": line["description"],
+        "quantity": line["quantity"],
+        "unit": unit,
+        "cost_base": line["cost_base"],
+    })
+}
+
+#[tokio::test]
+async fn production_rows_say_what_they_made() {
+    for app in engines_at("2027-02-10".parse().unwrap()).await {
+        let token = app.owner_token().await;
+        let flour = add(&app, &token, "Harina", "raw_material", "kg").await;
+        let egg = add(&app, &token, "Huevo", "raw_material", "pza").await;
+        let cake = add(&app, &token, "Pastel", "finished_good", "pza").await;
+        let opening = json!({
+            "date": "2027-01-01",
+            "inventory": [
+                { "product_id": flour, "quantity": "10", "cost_base": 10_000 },
+                { "product_id": egg, "quantity": "30", "cost_base": 9_000 },
+            ],
+        });
+        created(&app, "/opening", &token, "operation", &opening).await;
+        let mut orders = Vec::new();
+        for (date, quantity) in [
+            ("2027-01-05", "10"),
+            ("2027-01-06", "2"),
+            ("2027-01-06", "3"),
+        ] {
+            let body = json!({
+                "date": date, "product_id": cake, "quantity": quantity,
+                "inputs": [input(&flour, "2", "kg"), input(&egg, "3", "pza")],
+            });
+            orders.push(created(&app, "/production-orders", &token, "operation", &body).await);
+        }
+        let correction = json!({
+            "date": "2027-01-20", "lines": [{ "opening_line_no": 0, "cost_base": 20_000 }],
+        });
+        created(
+            &app,
+            "/opening/cost-corrections",
+            &token,
+            "operation",
+            &correction,
+        )
+        .await;
+        cancelled(&app, &token, &orders[1], "2027-02-03").await;
+        let renamed = json!({ "name": "Pastel de vainilla" });
+        let (status, body) = patch(&app, &format!("/products/{cake}"), &token, &renamed).await;
+        assert_eq!(status, 200, "{}: {body}", app.engine);
+
+        let listed = page(&app, "kind=production", &token).await;
+        let rows = listed["operations"].as_array().unwrap();
+        let newest_first: Vec<&str> = orders
+            .iter()
+            .rev()
+            .map(|order| order["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids(&listed), newest_first, "{}", app.engine);
+        for (row, quantity) in rows.iter().zip(["3", "2", "10"]) {
+            let expected = json!({
+                "product_id": cake, "name": "Pastel", "quantity": quantity, "unit": "pza",
+                "cost_base": 2_900,
+            });
+            assert_eq!(row["produced"], expected, "{}: {row}", app.engine);
+            let id = row["id"].as_str().unwrap();
+            let shown = made_in_detail(&app, &token, id, "pza").await;
+            assert_eq!(row["produced"], shown, "{}", app.engine);
+        }
+        assert_eq!(rows[1]["status"], "cancelled", "{}", app.engine);
+
+        let first = page(&app, "kind=production&limit=1", &token).await;
+        assert_eq!(first["operations"], json!([rows[0]]), "{}", app.engine);
+        let cursor = first["next_cursor"].as_str().unwrap();
+        let rest = page(
+            &app,
+            &format!("kind=production&limit=2&cursor={cursor}"),
+            &token,
+        )
+        .await;
+        assert_eq!(
+            rest["operations"],
+            json!([rows[1], rows[2]]),
+            "{}",
+            app.engine
+        );
+        assert!(rest["next_cursor"].is_null(), "{}: {rest}", app.engine);
+    }
+}
+
+#[tokio::test]
+async fn other_kinds_have_no_produced() {
+    for app in engines_at("2027-02-10".parse().unwrap()).await {
+        let token = app.owner_token().await;
+        let b = bakery(&app, &token).await;
+        let body = json!({ "date": "2027-01-05", "product_id": b.cake, "quantity": "10" });
+        let order = created(&app, "/production-orders", &token, "operation", &body).await;
+        cancelled(&app, &token, &order, "2027-02-03").await;
+
+        let all = operations(&app, &token).await;
+        let with: Vec<(&str, bool)> = all
+            .iter()
+            .map(|row| {
+                let has = row.as_object().unwrap().contains_key("produced");
+                (row["kind"].as_str().unwrap(), has)
+            })
+            .collect();
+        let expected = [
+            ("cancellation", false),
+            ("production", true),
+            ("purchase", false),
+        ];
+        assert_eq!(with, expected, "{}", app.engine);
+    }
+}
+
+#[tokio::test]
+async fn the_openapi_document_describes_produced() {
+    let app = spawn_app().await;
+    let token = app.owner_token().await;
+    let (_, document) = get(&app, "/openapi.json", &token).await;
+    let schemas = &document["components"]["schemas"];
+    let produced = schemas["OperationDto"]["properties"]["produced"].to_string();
+    assert!(
+        produced.contains("#/components/schemas/ProducedDto"),
+        "{produced}"
+    );
+    let made = &schemas["ProducedDto"];
+    assert_eq!(
+        made["required"],
+        json!(["product_id", "name", "quantity", "unit", "cost_base"])
+    );
+    assert_eq!(made["properties"]["quantity"]["type"], "string", "{made}");
 }

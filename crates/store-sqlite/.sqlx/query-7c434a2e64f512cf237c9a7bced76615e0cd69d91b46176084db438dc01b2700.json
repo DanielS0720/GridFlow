@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: Hyphenated\", kind AS \"kind!\", op_date AS \"op_date!\",\n                  contact_id AS \"contact_id?: Hyphenated\", currency AS \"currency!\",\n                  rate_micro AS \"rate_micro?: i64\", memo AS \"memo!\", status AS \"status!\",\n                  related_id AS \"related_id?: Hyphenated\", cancels_id AS \"cancels_id?: Hyphenated\",\n                  journal_entry_id AS \"journal_entry_id!: Hyphenated\",\n                  created_by AS \"created_by!: Hyphenated\", created_at AS \"created_at!\"\n           FROM operations\n           WHERE (?1 IS NULL OR kind = ?1) AND (?2 IS NULL OR op_date >= ?2)\n             AND (?3 IS NULL OR op_date <= ?3) AND (?4 IS NULL OR status = ?4)\n             AND (?5 IS NULL OR contact_id = ?5)\n             AND (?6 IS NULL OR (op_date, id) < (?6, ?7))\n           ORDER BY op_date DESC, id DESC LIMIT ?8",
+  "query": "SELECT o.id AS \"id!: Hyphenated\", o.kind AS \"kind!\", o.op_date AS \"op_date!\",\n                  o.contact_id AS \"contact_id?: Hyphenated\", o.currency AS \"currency!\",\n                  o.rate_micro AS \"rate_micro?: i64\", o.memo AS \"memo!\", o.status AS \"status!\",\n                  o.related_id AS \"related_id?: Hyphenated\",\n                  o.cancels_id AS \"cancels_id?: Hyphenated\",\n                  o.journal_entry_id AS \"journal_entry_id!: Hyphenated\",\n                  o.created_by AS \"created_by!: Hyphenated\", o.created_at AS \"created_at!\",\n                  p.id AS \"made_id?: Hyphenated\", l.description AS \"made_name?\",\n                  l.quantity AS \"made_quantity?: i64\", p.unit AS \"made_unit?\",\n                  l.cost_base AS \"made_cost?: i64\"\n           FROM (\n               SELECT * FROM operations\n               WHERE (?1 IS NULL OR kind = ?1) AND (?2 IS NULL OR op_date >= ?2)\n                 AND (?3 IS NULL OR op_date <= ?3) AND (?4 IS NULL OR status = ?4)\n                 AND (?5 IS NULL OR contact_id = ?5)\n                 AND (?6 IS NULL OR (op_date, id) < (?6, ?7))\n               ORDER BY op_date DESC, id DESC LIMIT ?8\n           ) o\n           LEFT JOIN operation_lines l\n             ON o.kind = 'production' AND l.operation_id = o.id AND l.line_no = (\n                SELECT MIN(line_no) FROM operation_lines\n                WHERE operation_id = o.id AND production_role = 'output')\n           LEFT JOIN products p ON p.id = l.product_id\n           ORDER BY o.op_date DESC, o.id DESC",
   "describe": {
     "columns": [
       {
@@ -145,6 +145,61 @@
             "name": "created_at"
           }
         }
+      },
+      {
+        "name": "made_id?: Hyphenated",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "made_name?",
+        "ordinal": 14,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "name": "made_quantity?: i64",
+        "ordinal": 15,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "quantity"
+          }
+        }
+      },
+      {
+        "name": "made_unit?",
+        "ordinal": 16,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "products",
+            "name": "unit"
+          }
+        }
+      },
+      {
+        "name": "made_cost?: i64",
+        "ordinal": 17,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "operation_lines",
+            "name": "cost_base"
+          }
+        }
       }
     ],
     "parameters": {
@@ -163,8 +218,13 @@
       true,
       false,
       false,
+      false,
+      false,
+      false,
+      true,
+      false,
       false
     ]
   },
-  "hash": "5adaa9e0a22d171ca2b4ea8e90bd485c007825943d5a6ec51e1e30fe7c5d1309"
+  "hash": "7c434a2e64f512cf237c9a7bced76615e0cd69d91b46176084db438dc01b2700"
 }
