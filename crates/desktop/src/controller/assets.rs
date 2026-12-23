@@ -44,7 +44,7 @@ use super::documents::{
 use super::operations::{CorrectionDraft, CorrectionForm};
 use super::settlements::{account_field, rate_field};
 use super::startup::FormErrors;
-use super::{Controller, DoubtfulForm, Screen, UiError, parse_money, resolve_error};
+use super::{Controller, DoubtfulForm, FormName, Screen, UiError, parse_money, resolve_error};
 use crate::{
     AdjustmentErrors, AdjustmentLine as AdjustmentRow, Adjustments, AppWindow, AssetErrors,
     DisposalErrors, FixedAssets, Messages, OpeningAssetLine, OpeningErrors, OpeningItemLine,
@@ -1571,19 +1571,24 @@ impl Controller {
         adjustments.set_takes_value(!shrinkage && direction == AdjustmentDirection::In);
     }
 
-    /// Chooses the shrinkage kind on the form. `false` when something is typed there under
-    /// another kind, which stays as it is: shrinkage would give it another meaning.
-    pub(super) fn choose_shrinkage(&self, app: &AppWindow) -> bool {
+    /// Whether something is typed on the form, whatever its date and its kind.
+    pub(super) fn adjustment_typed(app: &AppWindow) -> bool {
         let adjustments = app.global::<Adjustments>();
         let typed = |text: SharedString| !text.trim().is_empty();
-        let started = typed(adjustments.get_memo())
+        typed(adjustments.get_memo())
             || adjustments.get_lines().iter().any(|line| {
                 line.product_index > 0
                     || typed(line.quantity)
                     || typed(line.value)
                     || typed(line.serials)
-            });
-        if started && !adjustments.get_shrinkage() {
+            })
+    }
+
+    /// Chooses the shrinkage kind on the form. `false` when something is typed there under
+    /// another kind, which stays as it is: shrinkage would give it another meaning.
+    pub(super) fn choose_shrinkage(&self, app: &AppWindow) -> bool {
+        let adjustments = app.global::<Adjustments>();
+        if Self::adjustment_typed(app) && !adjustments.get_shrinkage() {
             return false;
         }
         adjustments.set_kind_index(0);
@@ -1896,6 +1901,18 @@ impl Controller {
             || assets.get_outcome_index() > 0
             || typed(assets.get_price())
             || typed(assets.get_disposal_memo())
+    }
+
+    /// The purchase and the disposal, if they are typed and not recorded.
+    pub(super) fn typed_assets(&self, app: &AppWindow) -> Vec<FormName> {
+        [
+            (CorrectionForm::Asset, OperationKind::AssetPurchase),
+            (CorrectionForm::Disposal, OperationKind::AssetDisposal),
+        ]
+        .into_iter()
+        .filter(|(form, _)| !self.asset_form_free(app, *form))
+        .map(|(_, kind)| (Screen::FixedAssets, Some(kind)))
+        .collect()
     }
 
     /// Whether a corrected purchase or disposal can go on `form`: nothing is typed there and
@@ -2882,6 +2899,17 @@ impl Controller {
         wizard.set_errors(OpeningErrors::default());
         wizard.set_exists(false);
         wizard.set_posted(false);
+    }
+
+    /// Whether something is typed on the wizard, whatever its date.
+    pub(super) fn opening_typed(&self, app: &AppWindow) -> bool {
+        self.read_opening(app).is_some_and(|form| {
+            !form.memo.trim().is_empty()
+                || form.money.iter().any(|line| !line.is_blank())
+                || form.stock.iter().any(|line| !line.is_blank())
+                || form.open_items.iter().any(|line| !line.is_blank())
+                || form.assets.iter().any(|line| !line.is_blank())
+        })
     }
 
     fn blank_item_line(&self) -> OpeningItemLine {

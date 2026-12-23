@@ -19,6 +19,9 @@ mod retry_tests;
 pub mod settings;
 pub mod settlements;
 pub mod startup;
+#[cfg(test)]
+mod update_tests;
+mod updates;
 pub mod users;
 
 use std::future::Future;
@@ -40,7 +43,7 @@ use uuid::Uuid;
 use crate::bridge::Bridge;
 use crate::embedded::BanxicoConfig;
 use crate::files::{FilePicker, RfdPicker, open_folder};
-use crate::paths::AppPaths;
+use crate::paths::{AppPaths, InstanceLock};
 use crate::prefs::{Mode, Prefs};
 use crate::secrets::{BANXICO_TOKEN_KEY, SecretStore, open_secret_store};
 use crate::{AppWindow, Forms, Messages, SetupErrors, StartupScreen, Theme};
@@ -352,6 +355,9 @@ struct FormsOwner {
     user_id: Uuid,
 }
 
+/// A form, as the texts name it: its screen and, when that screen has several, what it records.
+type FormName = (Screen, Option<OperationKind>);
+
 /// A form that nobody knows whether it was recorded.
 struct DoubtfulForm {
     screen: Screen,
@@ -457,6 +463,13 @@ struct Inner {
     my_account: my_account::MyAccountData,
     /// What the "Backup and sessions" tab of Settings keeps.
     maintenance: maintenance::MaintenanceData,
+    /// The new version found and how far its installation is.
+    updates: updates::UpdatesData,
+    /// The lock of the data folder, while the app has it ([`Controller::keep_lock`]).
+    data_lock: Option<InstanceLock>,
+    /// An update released the lock and the app went on: it has to be taken again before a local
+    /// server starts.
+    lock_released: bool,
     /// The dialogs that ask where to save a file and which one to open.
     picker: Arc<dyn FilePicker>,
     /// Shows a folder in the file manager.
@@ -581,6 +594,9 @@ impl Controller {
                 users: users::UsersData::default(),
                 my_account: my_account::MyAccountData::default(),
                 maintenance: maintenance::MaintenanceData::default(),
+                updates: updates::UpdatesData::default(),
+                data_lock: None,
+                lock_released: false,
                 picker: Arc::new(RfdPicker),
                 folder_opener: Arc::new(open_folder),
                 banxico_url,
@@ -642,6 +658,7 @@ impl Controller {
         self.wire_users(app);
         self.wire_my_account(app);
         self.wire_maintenance(app);
+        self.wire_updates(app);
         let this = self.clone();
         app.window()
             .on_close_requested(move || this.close_requested());
@@ -767,6 +784,7 @@ impl Controller {
     }
 
     fn show_mode_picker(&self) {
+        self.with_window(|app| self.leave_updates(app));
         let mode = self.lock().mode.clone();
         self.with_window(|app| {
             app.set_mode_error_code("".into());
@@ -852,7 +870,9 @@ impl Controller {
     }
 
     fn retry(&self) {
-        match self.lock().mode.clone() {
+        // Not in the `match`: it would hold the lock that `connect` takes, and freeze the app.
+        let mode = self.lock().mode.clone();
+        match mode {
             Some(mode) => self.connect(mode),
             None => self.show_mode_picker(),
         }
@@ -884,6 +904,7 @@ impl Controller {
         };
         let secrets = secrets.unwrap_or_else(|| Arc::new(crate::secrets::MemoryStore::new()));
         self.with_window(|app| {
+            self.leave_updates(app);
             app.set_busy(true);
             app.set_screen(StartupScreen::Starting);
         });
@@ -893,6 +914,12 @@ impl Controller {
         let handle = self.bridge.spawn_ui(
             async move {
                 stop_backend(old).await;
+                if let Err(error) = worker.take_lock_again() {
+                    tracing::error!(%error, "the data folder cannot be used again");
+                    return StartupState::Unreachable {
+                        message_code: "already_running".to_owned(),
+                    };
+                }
                 let banxico = match &work_mode {
                     Mode::Local { .. } => read_banxico_token(secrets.clone(), banxico_url).await,
                     Mode::Remote { .. } => None,
@@ -1064,6 +1091,7 @@ impl Controller {
                 app.set_server_version(server.into());
                 app.set_app_version(app_version.into());
                 app.set_screen(StartupScreen::Incompatible);
+                self.show_offer(&app);
             }
             StartupState::Setup { needs_code } => {
                 app.set_setup_needs_code(needs_code);
@@ -1179,18 +1207,31 @@ impl Controller {
         if app.get_my_account_open() {
             self.load_my_account_panel();
         }
+        self.show_offer(app);
     }
 
     /// The forms that nobody knows whether they were recorded, of the screens the user may open.
     fn doubtful_forms(&self, app: &AppWindow) -> Vec<DoubtfulForm> {
-        let administers = app.get_can_administer();
-        let disposing = app.global::<crate::FixedAssets>().get_disposing();
-        let correcting_cost = app.global::<crate::OpeningCost>().get_open();
+        let mut forms = self.every_doubtful_form(app);
         let inner = self.lock();
         let Some(session) = inner.session.as_ref() else {
             return Vec::new();
         };
-        let screens = screens_for(session.user.role);
+        let role = session.user.role;
+        let screens = screens_for(role);
+        forms.retain(|form| {
+            screens.contains(&form.screen)
+                && (form.kind != Some(OperationKind::CostCorrection) || can_administer(role))
+        });
+        forms
+    }
+
+    /// The forms that nobody knows whether they were recorded, also the ones that wait for their
+    /// user to sign in again.
+    fn every_doubtful_form(&self, app: &AppWindow) -> Vec<DoubtfulForm> {
+        let disposing = app.global::<crate::FixedAssets>().get_disposing();
+        let correcting_cost = app.global::<crate::OpeningCost>().get_open();
+        let inner = self.lock();
         let mut forms = inner.documents.doubtful_forms();
         forms.extend(inner.settlements.doubtful_forms());
         forms.extend(inner.fixed_assets.doubtful_forms(disposing));
@@ -1207,15 +1248,33 @@ impl Controller {
                 });
             }
         }
-        if administers && inner.opening_cost.in_doubt() {
+        if inner.opening_cost.in_doubt() {
             forms.push(DoubtfulForm {
                 screen: Screen::Operations,
                 kind: Some(OperationKind::CostCorrection),
                 on_view: correcting_cost,
             });
         }
-        forms.retain(|form| screens.contains(&form.screen));
         forms
+    }
+
+    /// The names of `forms`, each one once, in the current language.
+    fn form_names(app: &AppWindow, forms: impl IntoIterator<Item = FormName>) -> String {
+        let messages = app.global::<Messages>();
+        let mut names: Vec<String> = Vec::new();
+        for (screen, kind) in forms {
+            let title = messages.invoke_screen_title(screen.key().into());
+            let name = match kind {
+                Some(kind) => {
+                    format!("{title} ({})", messages.invoke_kind_text(kind.key().into()))
+                }
+                None => title.into(),
+            };
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names.join(", ")
     }
 
     /// Something that is not on view may be recorded: a toast names every form in doubt, so that
@@ -1243,21 +1302,8 @@ impl Controller {
                         on_view: false,
                     });
                 }
-                let messages = app.global::<Messages>();
-                let mut names: Vec<String> = Vec::new();
-                for form in &hidden {
-                    let title = messages.invoke_screen_title(form.screen.key().into());
-                    let name = match form.kind {
-                        Some(kind) => {
-                            format!("{title} ({})", messages.invoke_kind_text(kind.key().into()))
-                        }
-                        None => title.into(),
-                    };
-                    if !names.contains(&name) {
-                        names.push(name);
-                    }
-                }
-                ("unconfirmed_forms", names.join(", "))
+                let names = hidden.iter().map(|form| (form.screen, form.kind));
+                ("unconfirmed_forms", Self::form_names(app, names))
             }
         };
         self.fail(UiError::Message {
@@ -1326,6 +1372,7 @@ impl Controller {
 
     /// Empties everything in the shell but the forms that record operations.
     fn close_shell(&self, app: &AppWindow) {
+        self.leave_updates(app);
         app.set_correcting(false);
         app.set_business_name("".into());
         app.set_user_name("".into());
@@ -1526,6 +1573,7 @@ impl Controller {
             }
             self.render_dashboard(app);
             self.refresh_doubt_toast(app);
+            self.render_updates(app);
         });
         let mut inner = self.lock();
         if inner.prefs.language.as_deref() == Some(code) {
@@ -1681,13 +1729,15 @@ impl Controller {
     }
 
     /// Waits for any connect still running, then stops the embedded API, if any (at most 5 s
-    /// for the stop). Call once the window has closed, from the thread that ran it, and before
-    /// the data folder lock is released: afterwards no server of this app has the database open.
-    /// Logging out does not stop the server; closing the app does.
+    /// for the stop), then releases the data folder ([`Controller::keep_lock`]): no server of this
+    /// app has the database open any more. Call once the window has closed, from the thread that
+    /// ran it. A download of an update is cancelled, and nobody waits for it. Logging out does not
+    /// stop the server; closing the app does.
     pub fn shutdown(&self) {
         let connecting = {
             let mut inner = self.lock();
             inner.closing = true;
+            inner.updates.cancel_download();
             std::mem::take(&mut inner.connecting)
         };
         self.bridge.block_on(wait_for_connects(connecting));
@@ -1698,6 +1748,7 @@ impl Controller {
             inner.backend.take()
         };
         self.bridge.block_on(stop_backend(backend));
+        self.lock().data_lock = None;
     }
 }
 

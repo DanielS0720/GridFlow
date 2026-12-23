@@ -892,6 +892,11 @@ impl Controller {
         orders.set_showing_recipes(false);
     }
 
+    /// Whether an order is typed, whatever its date.
+    pub(super) fn order_typed(&self, app: &AppWindow) -> bool {
+        !self.read_order(app).is_blank()
+    }
+
     /// Whether a corrected order waits for this screen.
     fn corrected_order_staged(&self) -> bool {
         self.staged_correction(|draft| {

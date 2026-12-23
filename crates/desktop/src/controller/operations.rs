@@ -806,6 +806,12 @@ impl OperationsData {
         !self.unanswered.is_empty()
     }
 
+    /// The screens of the corrected forms that wait for them, oldest first.
+    pub(super) fn staged_screens(&self) -> Vec<Screen> {
+        let screens = self.staged.iter().map(|staged| staged.draft.screen());
+        screens.collect()
+    }
+
     /// The operation shown, as it was read.
     pub(super) fn shown_operation(&self) -> Option<Arc<LoadedOperation>> {
         self.loaded.clone()

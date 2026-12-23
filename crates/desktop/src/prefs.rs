@@ -112,6 +112,9 @@ pub struct Prefs {
     pub gpu_renderer: bool,
     /// The user name typed at the last sign-in, to pre-fill the login form. Not a secret.
     pub last_username: Option<String>,
+    /// Look for a new version of GridFlow once, when it opens. On unless the user turned it off,
+    /// also in the files of versions that did not have it.
+    pub check_updates: bool,
 }
 
 fn lenient_mode<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Mode>, D::Error> {
@@ -127,6 +130,7 @@ impl Default for Prefs {
             language: None,
             gpu_renderer: false,
             last_username: None,
+            check_updates: true,
         }
     }
 }
@@ -238,6 +242,7 @@ mod tests {
             language: Some("es".to_owned()),
             gpu_renderer: true,
             last_username: Some("ana".to_owned()),
+            check_updates: false,
         }
     }
 
@@ -275,6 +280,10 @@ mod tests {
         assert_eq!(defaults.language, None);
         assert!(!defaults.gpu_renderer);
         assert_eq!(defaults.last_username, None);
+        assert!(defaults.check_updates);
+        fs::write(paths.prefs_file(), r#"{"version": 1, "language": "es"}"#).unwrap();
+        let older = Prefs::load(&paths);
+        assert!(older.check_updates && older.language.as_deref() == Some("es"));
     }
 
     #[test]

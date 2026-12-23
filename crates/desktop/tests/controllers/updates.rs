@@ -615,7 +615,7 @@ fn cancelled_download_stops_and_can_start_again() {
 #[test]
 fn server_mode_never_offers_an_incompatible_version() {
     let offer = |new, server| offer_of("0.3.0", new, InstallKind::SelfUpdating, Some(server));
-    for server in ["0.3.0", "0.2.9", "1.4.0", "unknown"] {
+    for server in ["0.3.0", "0.2.9"] {
         assert_eq!(
             offer("0.4.0", server),
             UpdateOffer::ServerFirst {
@@ -627,7 +627,14 @@ fn server_mode_never_offers_an_incompatible_version() {
     for (new, server) in [("0.3.1", "0.3.0"), ("0.4.0", "0.4.7")] {
         assert!(matches!(offer(new, server), UpdateOffer::Install { .. }));
     }
-    assert_eq!(offer("0.3.0", "0.4.0"), UpdateOffer::None);
+    for (new, server) in [
+        ("0.3.0", "0.4.0"),
+        ("0.4.0", "0.5.0"),
+        ("0.4.0", "1.4.0"),
+        ("0.4.0", "unknown"),
+    ] {
+        assert_eq!(offer(new, server), UpdateOffer::None, "{new} {server}");
+    }
 }
 
 #[test]

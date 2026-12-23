@@ -735,6 +735,20 @@ impl Controller {
         }
     }
 
+    /// Whether a recipe is open to change it or has something typed.
+    pub(super) fn recipe_typed(&self, app: &AppWindow) -> bool {
+        let recipes = app.global::<Recipes>();
+        if !recipes.get_form_open() {
+            return false;
+        }
+        let form = self.read_recipe(app);
+        recipes.get_editing()
+            || form.product_id.is_some()
+            || !form.yield_quantity.trim().is_empty()
+            || !form.notes.trim().is_empty()
+            || form.lines.iter().any(|line| !line.is_blank())
+    }
+
     /// Goes back to the list, which opens with no row highlighted.
     fn close_recipe_form(&self, app: &AppWindow) {
         self.lock().production.selected = None;

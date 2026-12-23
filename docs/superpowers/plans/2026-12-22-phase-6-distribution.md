@@ -532,9 +532,11 @@ Rules:
 
 **Interfaces — Consumes:** Task 14. **Produces:** one check in the background after the window opens; a discreet notice in the header; a panel with the notes as plain text, a progress bar and "Actualizar"; `Prefs.check_updates: bool` (default true) in Mi cuenta, and "Buscar actualizaciones". "Actualizar" is disabled while something is being recorded; with typed forms it asks first. It stops the embedded API and releases the data folder before Velopack restarts the app. A failure leaves the app open with a message.
 
-- [ ] **Step 1: Write the failing tests:** `notice_appears_and_can_be_dismissed`; `update_waits_for_a_recording`; `update_asks_before_losing_a_form`; `failed_download_leaves_the_app_working`; `turned_off_makes_no_request`; `server_first_shows_no_button`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(desktop): update from the app`.
+- [x] **Step 1: Write the failing tests:** `notice_appears_and_can_be_dismissed`; `update_waits_for_a_recording`; `update_asks_before_losing_a_form`; `failed_download_leaves_the_app_working`; `turned_off_makes_no_request`; `server_first_shows_no_button`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(desktop): update from the app`.
+
+**As built:** the tests drive the window with a fake updater behind `UpdateService`, so they are unit tests in `src/controller/update_tests.rs`. The button also shows on the "Update the app" screen: before 1.0, a server that was updated first no longer lets the app in, so the panel of the signed-in app alone could never offer it. An operation that may be recorded makes the update wait while its user can send it again or clear it. The panel's button says "Actualizar GridFlow", because the header already has "Actualizar" (reload). `decide` answers `ServerFirst` only for a version newer than the server's.
 
 ---
 

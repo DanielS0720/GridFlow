@@ -2855,3 +2855,117 @@ msgstr "Abrir la carpeta de datos"
 
 msgid "The folder could not be opened. Its path is above: open it by hand."
 msgstr "No se pudo abrir la carpeta. Su ruta está arriba: ábrela a mano."
+
+msgid "The update server cannot be reached. Check your internet connection and try again."
+msgstr "No se puede conectar con el servidor de actualizaciones. Revisa tu conexión a internet e inténtalo de nuevo."
+
+msgid "GridFlow could not confirm that the new version is genuine, so it left everything as it was. Try again later."
+msgstr "GridFlow no pudo confirmar que la versión nueva sea auténtica, así que dejó todo como estaba. Inténtalo más tarde."
+
+msgid "The file that arrived is not the genuine one, so GridFlow deleted it. Try again."
+msgstr "El archivo que llegó no es el auténtico, así que GridFlow lo borró. Inténtalo de nuevo."
+
+msgid "This copy of GridFlow cannot update itself on this computer. Download the new version and install it by hand:"
+msgstr "Esta copia de GridFlow no puede actualizarse sola en esta computadora. Descarga la versión nueva e instálala tú:"
+
+msgid "The update could not be saved. Check that there is free space on the disk and try again."
+msgstr "No se pudo guardar la actualización. Revisa que haya espacio libre en el disco e inténtalo de nuevo."
+
+msgid "GridFlow could not close your books to install the update. Nothing was installed. Try again in a moment."
+msgstr "GridFlow no pudo cerrar tus datos para instalar la actualización. No se instaló nada. Inténtalo de nuevo en un momento."
+
+msgid "The update could not be installed. GridFlow goes on with the version you have. Try again."
+msgstr "No se pudo instalar la actualización. GridFlow sigue con la versión que tienes. Inténtalo de nuevo."
+
+msgid "GridFlow {} is available"
+msgstr "Ya hay una versión nueva: GridFlow {}"
+
+msgid "Your server uses GridFlow {}, which does not work with the new version. Ask whoever runs the server to update it first; then this app can be updated."
+msgstr "Tu servidor usa GridFlow {}, que no funciona con la versión nueva. Pide a quien administra el servidor que lo actualice primero; después se podrá actualizar esta app."
+
+msgid "This copy of GridFlow does not update itself. Update it the way you installed it: with the updates of your system, or by downloading the new version from:"
+msgstr "Esta copia de GridFlow no se actualiza sola. Actualízala igual que la instalaste: con las actualizaciones de tu sistema o descargando la versión nueva de:"
+
+msgid "What is new"
+msgstr "Novedades"
+
+msgid "Download size: {} MB"
+msgstr "Tamaño de la descarga: {} MB"
+
+msgid "You can go on working while it downloads. Then GridFlow closes, installs it and opens again by itself."
+msgstr "Puedes seguir trabajando mientras se descarga. Después, GridFlow se cierra, la instala y se vuelve a abrir solo."
+
+msgid "The update is downloaded. GridFlow closes, installs it and opens again by itself."
+msgstr "La actualización ya se descargó. GridFlow se cierra, la instala y se vuelve a abrir solo."
+
+msgid "GridFlow is recording or saving something. Wait until it finishes and press the button again."
+msgstr "GridFlow está registrando o guardando algo. Espera a que termine y vuelve a presionar el botón."
+
+msgid "We do not know if this was recorded: {}. Before updating, post it again from its screen, or clear it. If GridFlow closed now, you could record it twice."
+msgstr "No sabemos si esto se registró: {}. Antes de actualizar, regístralo otra vez desde su pantalla o límpialo. Si GridFlow se cerrara ahora, podrías registrarlo dos veces."
+
+msgid "What you typed here is not recorded and will be lost if you update now: {}."
+msgstr "Lo que escribiste aquí no está registrado y se perderá si actualizas ahora: {}."
+
+msgid "Part of it may already be recorded. After updating, look in Operations before you type it again."
+msgstr "Es posible que una parte ya esté registrada. Después de actualizar, revisa Operaciones antes de escribirla otra vez."
+
+msgid "Go back without updating"
+msgstr "Volver sin actualizar"
+
+msgid "Update and lose it"
+msgstr "Actualizar y perderlo"
+
+msgid "Install and restart"
+msgstr "Instalar y reiniciar"
+
+msgid "Update GridFlow"
+msgstr "Actualizar GridFlow"
+
+msgid "Downloading… {} %"
+msgstr "Descargando… {} %"
+
+msgid "Download of the update"
+msgstr "Descarga de la actualización"
+
+msgid "Cancel the download"
+msgstr "Cancelar la descarga"
+
+msgid "Cancelling the download…"
+msgstr "Cancelando la descarga…"
+
+msgid "Close the updates panel"
+msgstr "Cerrar el panel de actualizaciones"
+
+msgid "Update ready"
+msgstr "Actualización lista"
+
+msgid "New version {}"
+msgstr "Versión nueva {}"
+
+msgid "Hide the notice of the new version"
+msgstr "Ocultar el aviso de la versión nueva"
+
+msgid "Look for new versions at start"
+msgstr "Buscar versiones nuevas al abrir"
+
+msgid "Look for updates"
+msgstr "Buscar actualizaciones"
+
+msgid "Looking for a new version…"
+msgstr "Buscando una versión nueva…"
+
+msgid "There is no new version to install."
+msgstr "No hay ninguna versión nueva que instalar."
+
+msgid "GridFlow asks the page where its versions are published. It sends nothing about your business."
+msgstr "GridFlow consulta la página donde se publican sus versiones. No envía nada sobre tu negocio."
+
+msgid "Installing the update…"
+msgstr "Instalando la actualización…"
+
+msgid "GridFlow closes and opens again by itself."
+msgstr "GridFlow se cierra y se vuelve a abrir solo."
+
+msgid "Updates"
+msgstr "Actualizaciones"

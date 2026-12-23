@@ -26,7 +26,7 @@ use super::documents::{
 };
 use super::operations::{CorrectionDraft, CorrectionForm};
 use super::startup::FormErrors;
-use super::{Controller, DoubtfulForm, Screen, UiError, parse_money, resolve_error};
+use super::{Controller, DoubtfulForm, FormName, Screen, UiError, parse_money, resolve_error};
 use crate::{AppWindow, Messages, OpenItemLine, PostedWarning, SettlementErrors, Settlements};
 
 /// What the screen records.
@@ -887,6 +887,21 @@ impl Controller {
                 .iter()
                 .all(|item| blank(item.amount))
             && !self.lock().settlements.key.unsettled()
+    }
+
+    /// The movements typed and not recorded, on view or parked.
+    pub(super) fn typed_settlements(&self, app: &AppWindow) -> Vec<FormName> {
+        let typed =
+            !self.settlement_free(app) || self.holds_correction(CorrectionForm::Settlements);
+        let inner = self.lock();
+        let data = &inner.settlements;
+        Movement::ALL
+            .into_iter()
+            .filter(|movement| {
+                (typed && *movement == data.movement) || data.parked.contains_key(movement)
+            })
+            .map(|movement| (Screen::Settlements, Some(movement.operation_kind())))
+            .collect()
     }
 
     /// The parked corrected form, if there is one, goes back on view.

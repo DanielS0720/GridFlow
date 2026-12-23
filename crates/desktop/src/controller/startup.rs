@@ -39,6 +39,8 @@ pub struct Session {
     pub profile: BusinessProfileDto,
     /// The server's `/health` capabilities.
     pub capabilities: Vec<String>,
+    /// The server's version, from `/health`.
+    pub server_version: String,
 }
 
 /// A message shown above the login form.
@@ -349,6 +351,7 @@ pub async fn load_session(client: &ApiClient) -> Result<Session, ClientError> {
         settings,
         profile,
         capabilities: health.capabilities,
+        server_version: health.version,
     })
 }
 

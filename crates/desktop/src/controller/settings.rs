@@ -955,6 +955,23 @@ impl Controller {
         }
     }
 
+    /// Whether the settings on view, if they are, have something typed and not saved.
+    pub(super) fn settings_typed(&self, app: &AppWindow) -> bool {
+        let screen = app.global::<Settings>();
+        if app.get_current_screen() != Screen::Settings.key() || !screen.get_loaded() {
+            return false;
+        }
+        let inner = self.lock();
+        let Some(session) = inner.session.as_ref() else {
+            return false;
+        };
+        let found = changes(&read_form(app), &session.settings, &session.profile);
+        !found.is_ok_and(|changes| changes.is_empty())
+            || !screen.get_token().is_empty()
+            || !screen.get_close_confirmation().is_empty()
+            || !app.global::<crate::Maintenance>().get_pg_url().is_empty()
+    }
+
     /// Another screen opened: an answer still running is dropped, and a Banxico token typed
     /// but not saved is forgotten.
     pub(super) fn leave_settings(&self) {

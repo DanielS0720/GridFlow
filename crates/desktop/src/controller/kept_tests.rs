@@ -23,7 +23,7 @@ use crate::{
     Operations, Orders, Reports, Settings, Settlements, StartupScreen, Users,
 };
 
-const PASSWORD: &str = "correct horse battery";
+pub(super) const PASSWORD: &str = "correct horse battery";
 const WAITING: &str = "Your corrected operation is waiting. This is another one you had not recorded, so it was left as it is: record it or clear it, and the corrected one opens here.";
 
 impl Desk {
