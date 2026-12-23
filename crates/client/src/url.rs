@@ -59,9 +59,49 @@ fn is_this_computer(url: &Url) -> bool {
     }
 }
 
+/// Whether requests to `url` stay on this computer: `localhost`, all of `127.0.0.0/8` or `::1`.
+pub(crate) fn is_loopback(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Domain(domain)) => domain
+            .strip_suffix('.')
+            .unwrap_or(domain)
+            .eq_ignore_ascii_case("localhost"),
+        Some(Host::Ipv4(address)) => address.is_loopback(),
+        Some(Host::Ipv6(address)) => address.to_canonical().is_loopback(),
+        None => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loopback_is_this_computer_only() {
+        let check = |text: &str| is_loopback(&Url::parse(text).unwrap());
+        for this_computer in [
+            "http://127.0.0.1:8080/",
+            "http://127.0.0.2/",
+            "http://127.255.255.254/",
+            "http://[::1]:9/",
+            "http://[::ffff:127.0.0.1]/",
+            "https://LOCALHOST:8443/",
+            "http://localhost./",
+        ] {
+            assert!(check(this_computer), "{this_computer}");
+        }
+        for remote in [
+            "https://gridflow.example.com/",
+            "https://localhost.evil.com/",
+            "https://127.0.0.1.nip.io/",
+            "http://128.0.0.1/",
+            "http://192.168.1.10/",
+            "http://0.0.0.0/",
+            "http://[::2]/",
+        ] {
+            assert!(!check(remote), "{remote}");
+        }
+    }
 
     fn ok(text: &str) -> String {
         parse_server_url(text).unwrap().to_string()
