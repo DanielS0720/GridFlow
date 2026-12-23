@@ -5,6 +5,7 @@ mod ui {
     mod about;
     mod assets;
     mod dashboard;
+    mod date_field;
     mod i18n;
     mod opening_cost;
     mod operations;
