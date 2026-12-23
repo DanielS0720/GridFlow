@@ -1,3 +1,4 @@
+import { Palette } from "std-widgets.slint";
 import "../../../assets/fonts/Inter-Regular.ttf";
 import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
@@ -23,6 +24,9 @@ export global Theme {
     // Text on the brand-primary header: dark or light, whichever reads better (set from Rust).
     in-out property <color> brand-on-primary: #FFFFFF;
 
+    // The scheme Slint's own widgets use, for the tests: see `LightWindow`.
+    out property <ColorScheme> widget-scheme: Palette.color-scheme;
+
     out property <length> spacing-xs: 4px;
     out property <length> spacing-s: 8px;
     out property <length> spacing-m: 12px;
@@ -32,4 +36,12 @@ export global Theme {
     out property <length> font-size-small: 12px;
     out property <length> font-size-body: 14px;
     out property <length> font-size-title: 20px;
+}
+
+// What every window of the app inherits instead of `Window`. The colours of `Theme` are for a
+// light background, so the buttons and fields of Slint must not follow a system in dark mode.
+export component LightWindow inherits Window {
+    init => {
+        Palette.color-scheme = ColorScheme.light;
+    }
 }

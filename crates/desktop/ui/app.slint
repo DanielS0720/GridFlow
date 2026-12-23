@@ -1,5 +1,5 @@
 import { Button, VerticalBox } from "std-widgets.slint";
-import { Theme } from "theme.slint";
+import { LightWindow, Theme } from "theme.slint";
 import { Messages } from "messages.slint";
 import { Help } from "help.slint";
 import { AboutWindow } from "screens/about.slint";
@@ -40,7 +40,7 @@ export enum StartupScreen {
     fatal,
 }
 
-export component AppWindow inherits Window {
+export component AppWindow inherits LightWindow {
     title: "GridFlow";
     min-width: 1280px;
     min-height: 720px;

@@ -1,5 +1,5 @@
 import { AboutSlint, VerticalBox } from "std-widgets.slint";
-import { Theme } from "../theme.slint";
+import { LightWindow, Theme } from "../theme.slint";
 
 // The version, the licences, the Slint credit (`AboutSlint`, required by the Slint Royalty-free
 // licence) and where the app keeps its files (agent decision 12).
@@ -58,7 +58,7 @@ export component AboutView inherits VerticalBox {
     AboutSlint { }
 }
 
-export component AboutWindow inherits Window {
+export component AboutWindow inherits LightWindow {
     in property <string> version;
     in property <string> data-folder;
     in property <string> preferences-folder;

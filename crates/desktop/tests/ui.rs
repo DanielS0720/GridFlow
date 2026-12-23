@@ -16,4 +16,5 @@ mod ui {
     mod settlements;
     mod shell;
     mod startup;
+    mod theme;
 }
