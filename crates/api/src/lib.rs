@@ -27,6 +27,7 @@ pub mod openapi;
 pub mod ops;
 pub mod reports;
 pub mod routes;
+pub mod setup_code;
 pub(crate) mod validate;
 
 pub use auth::limiter::LoginLimiter;
@@ -35,6 +36,7 @@ pub use config::{Config, ConfigError, database_url_from_env, open_sqlite_file, o
 pub use error::ApiError;
 pub use reports::limit::RenderLimiter;
 pub use routes::backup::backup_file_name;
+pub use setup_code::{SetupCode, SetupGate};
 
 /// What every handler can reach. Cheap to clone.
 #[derive(Clone)]
@@ -46,10 +48,12 @@ pub struct AppState {
     pub clock: Arc<dyn Clock>,
     /// The limit on concurrent PNG and PDF renders.
     pub render: RenderLimiter,
-    /// The count of failed sign-ins.
+    /// The count of failed sign-ins and wrong setup codes.
     pub login: LoginLimiter,
     /// The reverse proxies whose `X-Forwarded-For` is believed.
     pub trusted_proxies: TrustedProxies,
+    /// What the first-run setup asks for before it creates the business.
+    pub setup: SetupGate,
 }
 
 /// The path prefix of every API route.

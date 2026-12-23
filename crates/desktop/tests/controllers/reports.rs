@@ -12,7 +12,9 @@ use gridflow_api::reports::pdf::{DataTable, RowKind, Template};
 use gridflow_api::reports::query::{Compare, PeriodKind, ReportKind};
 use gridflow_api::routes::reports::pdf_document;
 use gridflow_api::routes::settings::SettingsDto;
-use gridflow_api::{AppState, LoginLimiter, RenderLimiter, TrustedProxies, open_sqlite_file};
+use gridflow_api::{
+    AppState, LoginLimiter, RenderLimiter, SetupGate, TrustedProxies, open_sqlite_file,
+};
 use gridflow_client::{ApiClient, ReportFile, Url};
 use gridflow_core::{CategoryLevel, Currency};
 use gridflow_desktop::controller::UiError;
@@ -70,6 +72,7 @@ async fn books() -> Books {
         display_name: "Daniel Suárez".into(),
         password: "correct horse battery".into(),
         password_again: "correct horse battery".into(),
+        setup_code: None,
     };
     let session = setup(&client, &form).await.unwrap();
     let client = session.client;
@@ -545,6 +548,7 @@ async fn app_tables_are_the_pdf_tables() {
         render: RenderLimiter::default(),
         login: LoginLimiter::default(),
         trusted_proxies: TrustedProxies::default(),
+        setup: SetupGate::Open,
     };
     for form in [PeriodForm::month_of(day("2026-03-01")), march(Lang::En)] {
         for report in Report::ALL {

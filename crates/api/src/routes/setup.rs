@@ -1,6 +1,7 @@
 //! `POST /api/v1/setup`.
 
 use std::fmt;
+use std::net::IpAddr;
 
 use axum::Json;
 use axum::extract::State;
@@ -11,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::AppState;
+use crate::SetupGate;
 use crate::auth::password::{hash_password_blocking, validate_password};
+use crate::client_ip::ClientIp;
 use crate::dto::{REDACTED, UserDto};
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::ApiJson;
@@ -100,9 +103,15 @@ pub struct SetupRequest {
     /// The language of the starting categories: `es` (the default) or `en`.
     #[serde(default)]
     pub locale: Locale,
+    /// The code the server wrote in its log when it started without a business: any case, with or
+    /// without dashes. Needed when `/health` lists `setup_code`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    // The example is a code that the server refuses, so nobody protects a server with it.
+    #[schema(write_only, example = "XXXX-XXXX-XXXX")]
+    pub setup_code: Option<String>,
 }
 
-/// Shows the password as `<redacted>`, so a request can be logged safely.
+/// Shows the password and the setup code as `<redacted>`, so a request can be logged safely.
 impl fmt::Debug for SetupRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SetupRequest")
@@ -112,6 +121,7 @@ impl fmt::Debug for SetupRequest {
             .field("display_name", &self.display_name)
             .field("password", &REDACTED)
             .field("locale", &self.locale)
+            .field("setup_code", &self.setup_code.as_ref().map(|_| REDACTED))
             .finish()
     }
 }
@@ -149,8 +159,33 @@ impl SetupRequest {
     }
 }
 
+/// Checks the setup code typed from `ip`. A wrong one counts against the address; a missing one
+/// is no guess and does not.
+///
+/// It is not `async`: the limiter reserves nothing, so nothing may be awaited between its check
+/// and the count.
+fn check_setup_code(state: &AppState, ip: IpAddr, typed: Option<&str>) -> Result<(), ApiError> {
+    if state.setup == SetupGate::Open {
+        return Ok(());
+    }
+    let typed = typed
+        .filter(|code| !code.trim().is_empty())
+        .ok_or(ApiError::SetupCodeRequired)?;
+    let now = state.login.now();
+    state
+        .login
+        .check_address(ip, now)
+        .map_err(|retry_after| ApiError::TooManyAttempts { retry_after })?;
+    if state.setup.accepts(typed) {
+        return Ok(());
+    }
+    state.login.record_address_failure(ip, now);
+    Err(ApiError::SetupCodeRequired)
+}
+
 /// Creates the business settings, its first user (the owner) and the starting categories. Works
-/// exactly once.
+/// exactly once. A server that lists `setup_code` in `/health` needs the code it wrote in its
+/// log.
 #[utoipa::path(
     post,
     path = "/setup",
@@ -158,15 +193,19 @@ impl SetupRequest {
     request_body = SetupRequest,
     responses(
         (status = 201, description = "The business was set up and the owner created", body = SetupResponse),
+        (status = 403, description = "The setup code is missing or wrong (`setup_code_required`)", body = ErrorBody),
         (status = 409, description = "The business is already set up (`already_initialized`)", body = ErrorBody),
         (status = 422, description = "A field is invalid or the body is not the expected JSON (`validation_error`)", body = ErrorBody),
+        (status = 429, description = "Too many wrong setup codes from this address (`too_many_attempts`); `Retry-After` says how many seconds to wait", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )
 )]
 pub async fn setup(
     State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
     ApiJson(request): ApiJson<SetupRequest>,
 ) -> Result<(StatusCode, Json<SetupResponse>), ApiError> {
+    let setup_code = request.setup_code.clone();
     let ValidSetup {
         settings,
         username,
@@ -177,6 +216,7 @@ pub async fn setup(
     if state.store.is_initialized().await? {
         return Err(ApiError::AlreadyInitialized);
     }
+    check_setup_code(&state, ip, setup_code.as_deref())?;
     let password_hash = hash_password_blocking(password).await?;
     let owner = NewUser {
         username,
@@ -203,6 +243,7 @@ mod tests {
             display_name: " Daniel Suarez ".into(),
             password: "correct horse battery".into(),
             locale: Locale::default(),
+            setup_code: Some("7KQ0-M1XW-93TB".into()),
         }
     }
 
@@ -214,6 +255,13 @@ mod tests {
             shown.contains("Daniel") && shown.contains(REDACTED),
             "{shown}"
         );
+    }
+
+    #[test]
+    fn debug_hides_the_setup_code() {
+        let shown = format!("{:?}", request());
+        assert!(!shown.contains("7KQ0"), "{shown}");
+        assert!(shown.contains("setup_code: Some"), "{shown}");
     }
 
     #[test]

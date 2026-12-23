@@ -288,7 +288,7 @@ pub struct SwitchRefused {
 fn unusable(state: &StartupState) -> Option<UiError> {
     match state {
         StartupState::Login { .. } | StartupState::Ready(_) => None,
-        StartupState::Setup => Some(message("remote_not_initialized", "")),
+        StartupState::Setup { .. } => Some(message("remote_not_initialized", "")),
         StartupState::Unreachable { message_code } => Some(message(message_code, "")),
         StartupState::Incompatible(compatibility) => {
             let server = match compatibility {

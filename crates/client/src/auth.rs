@@ -16,6 +16,10 @@ impl ApiClient {
     }
 
     /// `POST /setup`: creates the business and its owner. It does not log in.
+    ///
+    /// A new server asks for the code in its log (`/health` lists `setup_code`): a missing or wrong
+    /// one is [`ClientError::Api`] with `setup_code_required`, and too many wrong ones are
+    /// [`ClientError::TooManyAttempts`].
     pub async fn setup(&self, request: &SetupRequest) -> Result<SetupResponse, ClientError> {
         let request = self.request(Method::POST, "setup")?.json(request);
         self.json(request, On401::Unauthenticated).await

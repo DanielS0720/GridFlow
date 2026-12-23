@@ -122,7 +122,10 @@ async fn unauthenticated_becomes_session_ended() {
     };
     let store = MemoryStore::new();
     let (backend, client, state) = connect(&mode, &store, None).await;
-    assert!(matches!(state, StartupState::Setup), "{state:?}");
+    assert!(
+        matches!(state, StartupState::Setup { needs_code: false }),
+        "{state:?}"
+    );
     let form = SetupForm {
         business_name: "Ferretería López".into(),
         base_currency: "MXN".into(),
@@ -131,6 +134,7 @@ async fn unauthenticated_becomes_session_ended() {
         display_name: "Daniel Suárez".into(),
         password: "correct horse battery".into(),
         password_again: "correct horse battery".into(),
+        setup_code: None,
     };
     let session = setup(&client, &form).await.unwrap();
     let token = session.client.token().unwrap();

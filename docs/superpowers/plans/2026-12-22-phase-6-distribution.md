@@ -411,9 +411,11 @@ Rules:
 - On start without a business, the binary makes a 12-character code (Crockford base 32, `XXXX-XXXX-XXXX`), or takes `GRIDFLOW_SETUP_CODE`, and logs it once. Each start makes a new one. Once there is a business it does nothing.
 - `SetupRequest.setup_code: Option<String>`; missing or wrong → `403 setup_code_required`. Wrong codes count in the per-address limit of Task 7. `/health` adds the capability `setup_code`, so the app shows the field only when needed, with help on where to find it.
 
-- [ ] **Step 1: Write the failing tests:** `setup_without_the_code_is_refused`; `setup_with_the_code_works_in_any_case_and_without_dashes`; `guessing_is_limited`; `embedded_setup_needs_no_code`; `debug_never_shows_the_code`; desktop `remote_setup_asks_for_the_code`.
-- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
-- [ ] **Step 5:** Commit `feat(api): require a setup code on servers`.
+- [x] **Step 1: Write the failing tests:** `setup_without_the_code_is_refused`; `setup_with_the_code_works_in_any_case_and_without_dashes`; `guessing_is_limited`; `embedded_setup_needs_no_code`; `debug_never_shows_the_code`; desktop `remote_setup_asks_for_the_code`.
+- [x] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass.
+- [x] **Step 5:** Commit `feat(api): require a setup code on servers`.
+
+**As built:** `/health` lists `setup_code` only while there is no business. An empty `GRIDFLOW_SETUP_CODE` counts as unset, so Compose can pass it through; a weak or malformed one (not 12 to 64 characters of Crockford's base 32, or fewer than 5 different ones) stops the start. A missing code answers the same 403 as a wrong one but does not count in the limit. Over a database that has a business the binary keeps a code that nobody knows, so emptying the database under it does not open the setup. The setup screen also got "Change mode": without it, somebody without the code could not go back. The help in the app names the Compose service `api` (Task 10) and the unit `gridflow-api`; keep both names in the guide.
 
 ---
 

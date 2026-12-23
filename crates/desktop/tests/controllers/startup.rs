@@ -5,6 +5,10 @@ use std::time::{Duration, Instant};
 use axum::Router;
 use axum::routing::{any, get};
 use gridflow_api::auth::password::MAX_PASSWORD_CHARS;
+use gridflow_api::clock::SystemClock;
+use gridflow_api::{
+    AppState, LoginLimiter, RenderLimiter, SetupCode, SetupGate, TrustedProxies, open_sqlite_file,
+};
 use gridflow_client::{ApiClient, Compatibility, MIN_SCHEMA_VERSION};
 use gridflow_desktop::controller::startup::{
     Backend, LoginNotice, SetupForm, StartupState, connect, login, logout, setup,
@@ -50,6 +54,7 @@ fn form() -> SetupForm {
         display_name: "Daniel Suárez".into(),
         password: "correct horse battery".into(),
         password_again: "correct horse battery".into(),
+        setup_code: None,
     }
 }
 
@@ -74,7 +79,10 @@ async fn first_local_start_needs_setup() {
     let store = MemoryStore::new();
     let (backend, _client, state) = connect(&local_mode(&dir), &store, None).await;
     assert!(matches!(backend, Some(Backend::Local(_))));
-    assert!(matches!(state, StartupState::Setup), "{state:?}");
+    assert!(
+        matches!(state, StartupState::Setup { needs_code: false }),
+        "{state:?}"
+    );
     stop(backend).await;
 }
 
@@ -84,7 +92,10 @@ async fn setup_then_login_then_ready() {
     let mode = local_mode(&dir);
     let store = KeptStore::default();
     let (backend, client, state) = connect(&mode, &store, None).await;
-    assert!(matches!(state, StartupState::Setup), "{state:?}");
+    assert!(
+        matches!(state, StartupState::Setup { needs_code: false }),
+        "{state:?}"
+    );
 
     let session = setup(&client, &form()).await.unwrap();
     assert_eq!(session.user.username, "daniel");
@@ -195,6 +206,102 @@ async fn first_login_without_secure_store_shows_the_notice() {
         .unwrap();
     assert_eq!(store.get(&mode.secret_key()).unwrap(), None);
     stop(backend).await;
+}
+
+async fn serve_with_code(dir: &TempDir, code: &str) -> String {
+    let state = AppState {
+        store: open_sqlite_file(&dir.path().join("server.db"))
+            .await
+            .unwrap(),
+        fx: None,
+        clock: Arc::new(SystemClock),
+        render: RenderLimiter::default(),
+        login: LoginLimiter::default(),
+        trusted_proxies: TrustedProxies::default(),
+        setup: SetupGate::new(&SetupCode::parse(code).unwrap()),
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        gridflow_api::serve(listener, state, std::future::pending())
+            .await
+            .unwrap();
+    });
+    format!("http://{addr}")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remote_setup_asks_for_the_code() {
+    let dir = TempDir::new().unwrap();
+    let mode = Mode::Remote {
+        url: serve_with_code(&dir, "7KQ0-M1XW-93TB").await,
+    };
+    let store = MemoryStore::new();
+    let (_, client, state) = connect(&mode, &store, None).await;
+    assert!(
+        matches!(state, StartupState::Setup { needs_code: true }),
+        "{state:?}"
+    );
+    for (code, expected) in [
+        (Some("  "), "required"),
+        (Some("7KQ0-M1XW-93TC"), "wrong_code"),
+        (None, "wrong_code"),
+    ] {
+        let errors = setup(&client, &form_with_code(code)).await.unwrap_err();
+        assert_eq!(
+            errors.0.into_iter().collect::<Vec<_>>(),
+            vec![("setup_code".to_owned(), expected.to_owned())]
+        );
+    }
+    let form = form_with_code(Some("7kqo m1xw 93tb"));
+    assert!(!format!("{form:?}").contains("7kqo"));
+    let session = setup(&client, &form).await.unwrap();
+    assert_eq!(session.user.username, "daniel");
+    assert!(session.capabilities.iter().all(|name| name != "setup_code"));
+    let (_, _, state) = connect(&mode, &store, None).await;
+    assert!(matches!(state, StartupState::Login { .. }), "{state:?}");
+}
+
+fn form_with_code(code: Option<&str>) -> SetupForm {
+    SetupForm {
+        setup_code: code.map(str::to_owned),
+        ..form()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn embedded_setup_needs_no_code() {
+    let dir = TempDir::new().unwrap();
+    let api = gridflow_desktop::embedded::EmbeddedApi::start(&dir.path().join("books.db"), None)
+        .await
+        .unwrap();
+    let client = ApiClient::new(api.base_url()).unwrap();
+    assert_eq!(client.health().await.unwrap().capabilities, ["backup"]);
+    let session = setup(&client, &form_with_code(None)).await.unwrap();
+    assert_eq!(session.user.username, "daniel");
+    api.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_that_does_not_know_the_code_is_not_asked_for_it() {
+    let router = Router::new().route(
+        "/api/v1/health",
+        get(|| async {
+            axum::Json(serde_json::json!({
+                "status": "ok",
+                "initialized": false,
+                "version": env!("CARGO_PKG_VERSION"),
+                "schema_version": MIN_SCHEMA_VERSION,
+                "capabilities": ["backup"]
+            }))
+        }),
+    );
+    let url = serve_stub(router).await;
+    let (_, _, state) = connect(&Mode::Remote { url }, &MemoryStore::new(), None).await;
+    assert!(
+        matches!(state, StartupState::Setup { needs_code: false }),
+        "{state:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

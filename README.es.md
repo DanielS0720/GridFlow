@@ -13,7 +13,7 @@ cargo run -p gridflow-desktop --release
 La app está en español y en inglés (en el primer arranque usa el idioma del sistema; se cambia cuando quieras desde el encabezado) y necesita una ventana de al menos 1280 × 720. En el primer arranque pregunta dónde están los libros:
 
 - **En esta computadora (modo local).** La app arranca su propia copia de la API dentro del mismo programa, escuchando solo en `127.0.0.1`, sobre un archivo SQLite; no hay que instalar ni dejar corriendo nada más. Configuras el negocio (nombre, moneda principal como MXN, idioma de las categorías iniciales) y su primer dueño, y desde ahí todo (ventas, compras, gastos, cobros y pagos, ajustes de inventario, recetas y producción, activos fijos, el tablero con su diagrama de Sankey, los reportes y sus PDF) se hace desde la app, sin terminal. "Buscar…" abre otro archivo de base de datos.
-- **En un servidor (modo remoto).** Escribe la dirección de un `gridflow-api` en marcha. Debe usar `https://`, salvo que sea `localhost`, `127.0.0.1` o `::1`. Si el servidor no responde, o tiene una versión de GridFlow que no puede trabajar con esta app, se muestra un mensaje que lo dice y no se cambia nada.
+- **En un servidor (modo remoto).** Escribe la dirección de un `gridflow-api` en marcha. Debe usar `https://`, salvo que sea `localhost`, `127.0.0.1` o `::1`. Si el servidor no responde, o tiene una versión de GridFlow que no puede trabajar con esta app, se muestra un mensaje que lo dice y no se cambia nada. Un servidor nuevo pide su [código de configuración](#ejecutar-la-api-en-local) antes de crear el negocio.
 
 **Dónde se guardan los archivos.** La base local (`gridflow.db`) y las preferencias (`prefs.json`) viven en las carpetas estándar del sistema: `%LOCALAPPDATA%\GridFlow\data\` y `%LOCALAPPDATA%\GridFlow\config\` en Windows, `~/.local/share/gridflow/` y `~/.config/gridflow/` en Linux, y `~/Library/Application Support/GridFlow/` en macOS. Define `GRIDFLOW_DATA_DIR` para guardar ambas en una carpeta que elijas (una memoria USB, por ejemplo). La ventana **Acerca de** muestra las carpetas exactas. Solo una copia de la app puede usar una carpeta de datos a la vez.
 
@@ -50,6 +50,8 @@ cargo run -p gridflow-api
 ```
 
 Después abre <http://127.0.0.1:8080/docs> para ver la documentación interactiva de la API (Swagger UI, incluida en el programa, así que funciona sin internet). Por defecto la API guarda sus datos en `gridflow.db` (SQLite) dentro del directorio actual; define `GRIDFLOW_DATABASE_URL` con una URL `postgres://` para usar PostgreSQL y `GRIDFLOW_BIND` para cambiar la dirección.
+
+**Código de configuración.** Mientras la base de datos no tenga un negocio, el servidor escribe en su registro (aquí, la terminal) un código (`XXXX-XXXX-XXXX`) cada vez que arranca. Quien crea el negocio debe escribirlo: la app lo pide y `POST /api/v1/setup` lo recibe como `setup_code`. Así, un extraño que encuentre el servidor antes que tú no puede quedarse como dueño. Cada arranque genera un código nuevo. Para elegir el tuyo, define `GRIDFLOW_SETUP_CODE` con 12 a 64 dígitos y letras (sin la U), al menos 5 de ellos distintos; con uno más débil el servidor no arranca. El modo local de la app nunca pide código, y tampoco un servidor cuya base de datos ya tiene un negocio.
 
 Tras 5 inicios de sesión fallidos en 15 minutos del mismo usuario desde la misma dirección (20 desde una dirección, 50 de un usuario), el servidor responde `429` durante 15 minutos; reiniciarlo borra la cuenta. Detrás de un proxy inverso, define `GRIDFLOW_TRUSTED_PROXIES` con la dirección o el rango del proxy (por ejemplo `172.28.0.0/16`; varios se separan con comas). Sin eso, todos los clientes parecen venir del proxy y comparten su límite. Pon solo proxies tuyos: el servidor cree el `X-Forwarded-For` que envían.
 
@@ -138,7 +140,7 @@ GRIDFLOW_TARGET_DATABASE_URL=postgres://gridflow:secreto@db.ejemplo/gridflow \
 - Después la copia se vuelve a leer y se compara fila por fila, y se comparan entre las dos bases los nueve reportes JSON de cada ejercicio con asientos. El resumen muestra las filas copiadas por tabla.
 - Las sesiones no se copian: cada usuario vuelve a iniciar sesión, con la misma contraseña.
 
-Luego apunta la `GRIDFLOW_DATABASE_URL` del servidor a la base PostgreSQL. Las contraseñas de las URL nunca se muestran.
+Luego apunta la `GRIDFLOW_DATABASE_URL` del servidor a la base PostgreSQL. Ya tiene un negocio, así que el servidor no pide código de configuración. Las contraseñas de las URL nunca se muestran.
 
 ## Olvidé la contraseña del dueño
 

@@ -8,7 +8,7 @@ use gridflow_api::migrate::BACKUP_INFIX;
 use gridflow_api::reports::i18n::Lang;
 use gridflow_api::routes::operations::OperationsQuery;
 use gridflow_api::routes::users::CreateUserRequest;
-use gridflow_api::{AppState, LoginLimiter, RenderLimiter, TrustedProxies};
+use gridflow_api::{AppState, LoginLimiter, RenderLimiter, SetupGate, TrustedProxies};
 use gridflow_client::{ApiClient, ClientError};
 use gridflow_core::Currency;
 use gridflow_desktop::controller::catalogs::{ProductForm, create_product};
@@ -78,6 +78,7 @@ fn owner_form() -> SetupForm {
         display_name: "Daniel Suárez".into(),
         password: PASSWORD.into(),
         password_again: PASSWORD.into(),
+        setup_code: None,
     }
 }
 
@@ -209,6 +210,7 @@ async fn serve_postgres(url: &str) -> String {
         render: RenderLimiter::default(),
         login: LoginLimiter::default(),
         trusted_proxies: TrustedProxies::default(),
+        setup: SetupGate::Open,
     };
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
@@ -435,7 +437,7 @@ async fn remote_postgres_backup_shows_pg_dump_message() {
     let url = serve_postgres(&database.url).await;
     let mode = Mode::Remote { url };
     let (_backend, client, state) = connect(&mode, &MemoryStore::new(), None).await;
-    assert!(matches!(state, StartupState::Setup));
+    assert!(matches!(state, StartupState::Setup { needs_code: false }));
     let owner = setup(&client, &owner_form()).await.unwrap();
     let out = TempDir::new().unwrap();
     let picker = FakePicker::new(Some(out.path().join("copia.db")), None);

@@ -12,6 +12,7 @@ use thiserror::Error;
 
 use crate::client_ip::TrustedProxies;
 use crate::fx::DEFAULT_BANXICO_URL;
+use crate::setup_code::SetupCode;
 
 const DEFAULT_DATABASE_URL: &str = "sqlite://gridflow.db";
 const DEFAULT_BIND: &str = "127.0.0.1:8080";
@@ -28,12 +29,18 @@ pub enum ConfigError {
          commas, got {value:?}"
     )]
     InvalidTrustedProxies { value: String },
+    /// It does not repeat the value, which is a secret.
+    #[error(
+        "GRIDFLOW_SETUP_CODE is too easy to guess or not a valid code: use 12 to 64 digits and \
+         letters (no U), at least 5 of them different, or leave it empty and the server makes one"
+    )]
+    InvalidSetupCode,
 }
 
 /// What the server needs to start.
 ///
 /// `Debug` hides the password inside `database_url` and the Banxico token, so a configuration
-/// can be logged safely.
+/// can be logged safely. The setup code hides itself.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Config {
     pub database_url: String,
@@ -44,6 +51,8 @@ pub struct Config {
     pub banxico_url: String,
     /// The reverse proxies whose `X-Forwarded-For` is believed.
     pub trusted_proxies: TrustedProxies,
+    /// The setup code chosen by the administrator. `None` lets the server make one.
+    pub setup_code: Option<SetupCode>,
 }
 
 impl fmt::Debug for Config {
@@ -57,6 +66,7 @@ impl fmt::Debug for Config {
             )
             .field("banxico_url", &redact_url_password(&self.banxico_url))
             .field("trusted_proxies", &self.trusted_proxies)
+            .field("setup_code", &self.setup_code)
             .finish()
     }
 }
@@ -130,8 +140,9 @@ impl Config {
     /// Reads `GRIDFLOW_DATABASE_URL` (default `sqlite://gridflow.db`), `GRIDFLOW_BIND`
     /// (default `127.0.0.1:8080`), `GRIDFLOW_BANXICO_TOKEN` (default none: exchange-rate
     /// suggestions are off; surrounding whitespace is dropped and an empty value counts as
-    /// none), `GRIDFLOW_BANXICO_URL` (default Banxico's SIE API) and `GRIDFLOW_TRUSTED_PROXIES`
-    /// (addresses or CIDR ranges separated by commas; default none).
+    /// none), `GRIDFLOW_BANXICO_URL` (default Banxico's SIE API), `GRIDFLOW_TRUSTED_PROXIES`
+    /// (addresses or CIDR ranges separated by commas; default none) and `GRIDFLOW_SETUP_CODE`
+    /// (default none, also when empty; one that [`SetupCode::parse`] refuses is an error).
     pub fn from_env() -> Result<Config, ConfigError> {
         Config::from_lookup(|name| std::env::var(name).ok())
     }
@@ -155,12 +166,17 @@ impl Config {
         let trusted_proxies =
             TrustedProxies::parse(&lookup("GRIDFLOW_TRUSTED_PROXIES").unwrap_or_default())
                 .map_err(|value| ConfigError::InvalidTrustedProxies { value })?;
+        let setup_code = lookup("GRIDFLOW_SETUP_CODE")
+            .filter(|code| !code.trim().is_empty())
+            .map(|code| SetupCode::parse(&code).ok_or(ConfigError::InvalidSetupCode))
+            .transpose()?;
         Ok(Config {
             database_url,
             bind,
             banxico_token,
             banxico_url,
             trusted_proxies,
+            setup_code,
         })
     }
 }
@@ -279,6 +295,36 @@ mod tests {
         let error =
             Config::from_lookup(lookup(&[("GRIDFLOW_TRUSTED_PROXIES", "::1,caddy")])).unwrap_err();
         assert!(error.to_string().contains("\"caddy\""), "{error}");
+    }
+
+    #[test]
+    fn a_setup_code_is_read_and_an_empty_one_counts_as_unset() {
+        let read = |value| Config::from_lookup(lookup(&[("GRIDFLOW_SETUP_CODE", value)]));
+        let code = read(" 7kq0-m1xw-93tb ").unwrap().setup_code.unwrap();
+        assert_eq!(code.reveal(), "7KQ0-M1XW-93TB");
+        for empty in ["", "  "] {
+            assert_eq!(read(empty).unwrap().setup_code, None);
+        }
+        assert_eq!(Config::from_lookup(lookup(&[])).unwrap().setup_code, None);
+    }
+
+    #[test]
+    fn a_weak_setup_code_stops_the_start_without_being_shown() {
+        for weak in ["hunter2", "XXXX-XXXX-XXXX", "a quick brown fox", "---"] {
+            let error = Config::from_lookup(lookup(&[("GRIDFLOW_SETUP_CODE", weak)])).unwrap_err();
+            assert!(matches!(error, ConfigError::InvalidSetupCode), "{error:?}");
+            assert!(error.to_string().contains("GRIDFLOW_SETUP_CODE"));
+            assert!(!format!("{error} {error:?}").contains(weak));
+        }
+    }
+
+    #[test]
+    fn config_debug_never_shows_the_setup_code() {
+        let config =
+            Config::from_lookup(lookup(&[("GRIDFLOW_SETUP_CODE", "7KQ0-M1XW-93TB")])).unwrap();
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("7KQ0"), "{debug}");
+        assert!(debug.contains("setup_code: Some(<redacted>)"), "{debug}");
     }
 
     #[test]

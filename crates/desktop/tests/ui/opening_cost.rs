@@ -45,6 +45,7 @@ async fn books(mode: &Mode) -> [Uuid; 3] {
         display_name: "Daniel Suárez".into(),
         password: "correct horse battery".into(),
         password_again: "correct horse battery".into(),
+        setup_code: None,
     };
     let client = setup(&client, &form).await.unwrap().client;
     let mut ids = Vec::new();

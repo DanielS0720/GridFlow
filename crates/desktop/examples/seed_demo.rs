@@ -125,6 +125,7 @@ async fn seed(dir: PathBuf) -> Result<(), String> {
         display_name: "Demo".into(),
         password: password.clone(),
         password_again: password.clone(),
+        setup_code: None,
     };
     let client = setup(&client, &form)
         .await

@@ -84,6 +84,9 @@ export component AppWindow inherits LightWindow {
     in-out property <string> setup-display-name;
     in-out property <string> setup-password;
     in-out property <string> setup-password-again;
+    // The server asks for the code in its log.
+    in-out property <bool> setup-needs-code;
+    in-out property <string> setup-code;
     callback submit-setup();
 
     // Login.
@@ -190,8 +193,13 @@ export component AppWindow inherits LightWindow {
         display-name <=> root.setup-display-name;
         password <=> root.setup-password;
         password-again <=> root.setup-password-again;
+        needs-code: root.setup-needs-code;
+        setup-code <=> root.setup-code;
         submit => {
             root.submit-setup();
+        }
+        change-mode => {
+            root.change-mode();
         }
     }
 
