@@ -69,10 +69,10 @@ jobs:
           echo "version=$version" >>"$GITHUB_OUTPUT"
           time bash packaging/build-windows.sh "$version" "$RUNNER_TEMP/packages"
       - name: Install, run and remove
-        shell: pwsh
         timeout-minutes: 6
         env:
           VERSION: ${{ steps.build.outputs.version }}
-        run: |
-          ./packaging/test-windows.ps1 -Version $env:VERSION `
-            -Msi "$env:RUNNER_TEMP/packages/GridFlow-$env:VERSION-win-x64.msi"
+        # Windows PowerShell 5.1, the one that every Windows has.
+        run: >-
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging/test-windows.ps1
+          -Version "$VERSION" -Msi "$RUNNER_TEMP/packages/GridFlow-$VERSION-win-x64.msi"

@@ -48,6 +48,9 @@ if [[ ${built##*[@#]} != "$version" ]]; then
   exit 1
 fi
 
+# Before the long build, so that a tool that is missing or does not start fails in seconds.
+vpk --help >/dev/null
+
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/app" "$work/packages"
@@ -70,10 +73,10 @@ cp "$program" "$work/app/"
 # No deltas: the app always downloads the full package (spec section 18, item 61).
 vpk --yes --skip-updates pack \
   --packId "$PACK_ID" --packTitle "$PACK_TITLE" --packAuthors 'GridFlow contributors' \
-  --packVersion "$version" --packDir "$(cygpath -w "$work/app")" --mainExe gridflow.exe \
+  --packVersion "$version" --packDir "$(cygpath -wl "$work/app")" --mainExe gridflow.exe \
   --icon packaging/icon/gridflow.ico --channel "$CHANNEL" --runtime win-x64 \
   --msi --instLocation PerUser --noPortable --delta None \
-  --outputDir "$(cygpath -w "$work/packages")"
+  --outputDir "$(cygpath -wl "$work/packages")"
 
 mv "$work/packages/$PACK_ID-$CHANNEL.msi" "$out/GridFlow-$version-$CHANNEL.msi"
 mv "$work/packages/$PACK_ID-$version-$CHANNEL-full.nupkg" "$work/packages/releases.$CHANNEL.json" \

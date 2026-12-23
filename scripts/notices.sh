@@ -61,11 +61,14 @@ while IFS= read -r line; do
       ;;
     '<!--crate '*)
       read -r name version manifest <<<"${line#'<!--crate '}"
+      # Not inside the loop below, where a failure would be lost.
+      files=$(crate_notices "${manifest%'-->'}")
       while IFS= read -r file; do
+        [[ -n $file ]] || continue
         printf '<h3>%s %s: %s</h3>\n<pre>\n' "$name" "$version" "${file##*/}"
         escaped "$file"
         printf '</pre>\n'
-      done < <(crate_notices "${manifest%'-->'}")
+      done <<<"$files"
       ;;
     *) printf '%s\n' "$line" ;;
   esac

@@ -26,6 +26,17 @@ fetch_tool() {
   fi
 }
 
+# unpack_zip <file> <folder>. The Git Bash of the Windows runners has no `unzip`, and its `tar` is
+# GNU's, which does not read zip files. The `tar` of Windows and the one of macOS do.
+unpack_zip() {
+  case $(uname -s) in
+    MINGW* | MSYS*)
+      "$(cygpath "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$1")" -C "$(cygpath -w "$2")" ;;
+    Darwin) /usr/bin/tar -xf "$1" -C "$2" ;;
+    *) unzip -q "$1" -d "$2" ;;
+  esac
+}
+
 # Prints the path of `cargo-about`.
 cargo_about() {
   local folder=$packaging_tools/cargo-about-$CARGO_ABOUT_VERSION target sha256 partial
@@ -73,7 +84,7 @@ vpk() {
     mkdir -p "$partial"
     fetch_tool "https://api.nuget.org/v3-flatcontainer/vpk/$VPK_VERSION/vpk.$VPK_VERSION.nupkg" \
       "$VPK_SHA256" "$partial/vpk.zip" || return
-    unzip -q "$partial/vpk.zip" -d "$partial" || return
+    unpack_zip "$partial/vpk.zip" "$partial" || return
     rm "$partial/vpk.zip"
     mv "$partial" "$folder"
   fi

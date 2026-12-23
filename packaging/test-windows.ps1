@@ -79,6 +79,12 @@ function Read-Shared([string] $Path) {
     try { return (New-Object IO.StreamReader $stream).ReadToEnd() } finally { $stream.Dispose() }
 }
 
+# What Windows shows in the list of installed apps. The name of the key has a colon, so no path of
+# PowerShell is made with it.
+function Get-Entry {
+    return [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($entry)
+}
+
 function Get-Running {
     Get-Process -Name gridflow -ErrorAction Ignore | Where-Object { $_.Path -eq $program }
 }
@@ -104,7 +110,7 @@ function Get-Books {
 
 $program = Join-Path $install 'current\gridflow.exe'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'GridFlow App.lnk'
-$entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MSI:GridFlowApp'
+$entry = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\MSI:GridFlowApp'
 $work = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid())
 $null = New-Item -ItemType Directory -Path $work
 
@@ -136,9 +142,11 @@ try {
     foreach ($text in '<id>GridFlowApp</id>', '<channel>win-x64</channel>', "<version>$Version</version>") {
         Assert $manifest.Contains($text) "the manifest does not have $text"
     }
-    $registered = Get-ItemProperty -LiteralPath $entry
-    Assert ($registered.InstallLocation.TrimEnd('\') -eq $install) "Windows has it in $($registered.InstallLocation)"
-    Assert ($registered.DisplayVersion -eq $Version) "Windows has version $($registered.DisplayVersion)"
+    $registered = Get-Entry
+    Assert ($null -ne $registered) 'Windows does not list the app'
+    Assert ($registered.GetValue('InstallLocation').TrimEnd('\') -eq $install) "Windows has it in $($registered.GetValue('InstallLocation'))"
+    Assert ($registered.GetValue('DisplayVersion') -eq $Version) "Windows has version $($registered.GetValue('DisplayVersion'))"
+    $registered.Dispose()
     $notices = Join-Path $install 'current\THIRD_PARTY_NOTICES.html'
     Assert (Test-Path -LiteralPath $notices) 'the third-party notices are not installed'
     Assert ([IO.File]::ReadAllText($notices).Contains('Slint Royalty-free')) 'the notices are not complete'
@@ -186,9 +194,10 @@ try {
     # --- the removal --------------------------------------------------------------------------------
     $before = Get-Books
     Invoke-Msi '/x' (Join-Path $work 'uninstall.log')
-    foreach ($gone in $install, $shortcut, $entry) {
+    foreach ($gone in $install, $shortcut) {
         Assert (-not (Test-Path -LiteralPath $gone)) "$gone is still there"
     }
+    Assert ($null -eq (Get-Entry)) 'Windows still lists the app'
     Assert (Test-Path -LiteralPath $database) 'UNINSTALLING DELETED THE DATABASE'
     $after = Get-Books
     Assert ($after.Count -eq $before.Count) "the books had $($before.Count) files and now have $($after.Count)"
