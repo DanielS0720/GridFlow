@@ -114,9 +114,11 @@ first_id() {
   echo "${BASH_REMATCH[1]}"
 }
 
+# Whether the log of the API has a text. A log that cannot be read is a failure, not a "no".
 api_log_has() {
   local log
-  log=$(compose logs api)
+  log=$(compose logs api) || fail "docker compose logs api does not work"
+  [[ $log == *'GridFlow API listening'* ]] || fail "the log of the API does not have its start"
   [[ $log == *"$1"* ]]
 }
 

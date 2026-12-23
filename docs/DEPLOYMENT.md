@@ -51,12 +51,13 @@ chmod 600 .env
 
 Every `docker compose` command of this guide runs in that folder: when you come back another day, start with `sudo -i` and `cd /opt/gridflow`.
 
-**5. Write the settings** in `.env`: your domain, the version, and a random password for the database. You do not need to remember that password; it stays in the file.
+**5. Write the settings** in `.env`: your domain, the version, and a random password for the database. You do not need to remember that password; it stays in the file, and running this again does not change it.
 
 ```sh
 sed -i "s/^GRIDFLOW_DOMAIN=.*/GRIDFLOW_DOMAIN=gridflow.example.com/" .env
 sed -i "s/^GRIDFLOW_VERSION=.*/GRIDFLOW_VERSION=$VERSION/" .env
-sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" .env
+sed -i '/^POSTGRES_PASSWORD=$/d' .env
+grep -q '^POSTGRES_PASSWORD=' .env || printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" >> .env
 ```
 
 `GRIDFLOW_BANXICO_TOKEN` is optional: with a [free Banxico token](../README.md#exchange-rate-suggestions-banxico), GridFlow suggests the exchange rate of the dollar.
@@ -91,32 +92,35 @@ The **Make a backup…** button of the app works only when the data is in a SQLi
 
 ```sh
 umask 077
-docker compose exec -T postgres pg_dump -U gridflow -Fc gridflow > gridflow-$(date +%F-%H%M).dump
-ls -lh *.dump
+BACKUP=gridflow-$(date +%F-%H%M%S).dump
+docker compose exec -T postgres pg_dump -U gridflow -Fc gridflow < /dev/null > "$BACKUP" &&
+docker compose exec -T postgres pg_restore -f /dev/null < "$BACKUP" &&
+echo "Good backup: $BACKUP"
 ```
 
-Check that the file is not empty, and that it can be read: this lists what it holds.
+The second command reads the whole file, from beginning to end. **The backup is good only if the last line says `Good backup`.** Without that line, for example because the disk is full, do not count on that file. To check a file again later:
 
 ```sh
-docker compose exec -T postgres pg_restore --list < gridflow-2027-01-31-1830.dump
+docker compose exec -T postgres pg_restore -f /dev/null < gridflow-2027-01-31-183000.dump && echo "Good backup"
 ```
 
 The file holds every record, with user names and password hashes. **Keep a copy outside the server**; for example, run this on your computer:
 
 ```sh
-scp root@gridflow.example.com:/opt/gridflow/gridflow-2027-01-31-1830.dump .
+scp root@gridflow.example.com:/opt/gridflow/gridflow-2027-01-31-183000.dump .
 ```
 
-To make one every night at 3:00 and delete those older than 30 days, create the file `/etc/cron.d/gridflow` with these two lines:
+To make one every night at 3:00, create the file `/etc/cron.d/gridflow` with this line. It gives the file its final name, `nightly-…dump`, only if it is good, and only then deletes the nightly ones older than 30 days. The ones you make by hand are not deleted.
 
 ```
-0 3 * * * root cd /opt/gridflow && umask 077 && docker compose exec -T postgres pg_dump -U gridflow -Fc gridflow > gridflow-$(date +\%F-\%H\%M).dump
-30 3 * * * root find /opt/gridflow -maxdepth 1 -name 'gridflow-*.dump' -mtime +30 -delete
+0 3 * * * root cd /opt/gridflow && umask 077 && docker compose exec -T postgres pg_dump -U gridflow -Fc gridflow > nightly.tmp && docker compose exec -T postgres pg_restore -f /dev/null < nightly.tmp && mv nightly.tmp nightly-$(date +\%F-\%H\%M\%S).dump && find /opt/gridflow -maxdepth 1 -name 'nightly-*.dump' -mtime +30 -delete
 ```
+
+Look from time to time at the date of the last one, with `ls -l /opt/gridflow/nightly-*.dump`: if the backup fails, nobody tells you.
 
 ## Update
 
-**1. Make a backup first**, always, as in [Back up](#back-up), and check that it can be read. A new version can change the database, and the old version cannot open it afterwards: the backup is the only way back.
+**1. Make a backup first**, always, as in [Back up](#back-up), and go on only if it says `Good backup`. A new version can change the database, and the old version cannot open it afterwards: the backup is the only way back.
 
 **2. Write the new version** in `.env`, download it and start it:
 
@@ -127,37 +131,73 @@ docker compose pull
 docker compose up -d --wait
 ```
 
-If the notes of the release say that `docker-compose.yml` or `Caddyfile` changed, download those two again, as in step 4 of [Install](#install), before `docker compose pull`. Never download `.env` again: it has your password.
+If the notes of the release say that `docker-compose.yml` or `Caddyfile` changed, download those two again, as in step 4 of [Install](#install), before `docker compose pull`, and at the end run `docker compose restart caddy`: `up` does not notice a new `Caddyfile`. Never download `.env` again: it has your password.
 
 `docker compose pull` also brings the fixes of Caddy and PostgreSQL, so it is worth running these last two commands every month, even without a new GridFlow. Update the app on the computers too: before version 1.0, the first two numbers of the app and the server must be the same (0.3 with 0.3).
 
-**To go back to the version before**, write its number in `.env` with the `sed` above and [restore the backup](#restore-a-backup) you made before updating. What was recorded after that backup is lost.
+**To go back to the version before**, write its number in `.env` with the `sed` above and [restore the backup](#restore-a-backup) you made before updating. What was recorded after that backup is not in it. If the restore fails and you stay with the books of now, write the new version in `.env` again before you start the server.
 
 ## Restore a backup
 
-This replaces what the server has now with what the backup has. It also works on a new server: do steps 1 to 6 of [Install](#install) first, with the version that made the backup or a newer one, and copy the file to `/opt/gridflow`.
+This puts the books of a backup in the place of the ones the server has now. The ones of now are not deleted: they are set aside under another name, and you can go back to them. It also works on a new server: do steps 1 to 6 of [Install](#install) first, with the version that made the backup or a newer one, and copy the file to `/opt/gridflow`. The disk needs room for both copies.
+
+**1. Write the name of your backup:**
 
 ```sh
-docker compose stop api
-docker compose exec -T postgres psql -U gridflow -d postgres -c 'ALTER DATABASE gridflow RENAME TO gridflow_before' < /dev/null
-docker compose exec -T postgres createdb -U gridflow gridflow < /dev/null
-docker compose exec -T postgres pg_restore -U gridflow -d gridflow --single-transaction < gridflow-2027-01-31-1830.dump
+BACKUP=gridflow-2027-01-31-183000.dump
+```
+
+**2. Restore it.** Each command runs only if the one before went well. The backup is read into a new database first, and the two change places in one step, at the end:
+
+```sh
+STAMP=$(date +%Y%m%d_%H%M%S)
+test -s "$BACKUP" &&
+docker compose exec -T postgres createdb -U gridflow "restored_$STAMP" < /dev/null &&
+docker compose exec -T postgres pg_restore -U gridflow -d "restored_$STAMP" --single-transaction < "$BACKUP" &&
+docker compose stop api &&
+docker compose exec -T postgres psql -U gridflow -d postgres -c "ALTER DATABASE gridflow RENAME TO before_$STAMP; ALTER DATABASE restored_$STAMP RENAME TO gridflow" < /dev/null &&
+echo "Restored. The books from before are in before_$STAMP" &&
 docker compose up -d --wait
 ```
 
-(`< /dev/null` keeps those commands from swallowing the lines pasted after them.) The current data is not deleted: it stays aside, in the database `gridflow_before`. Sign in with the app, with the password of the day of the backup, and check that everything is there. Then delete it; until you do, the second command of another restore fails.
+**If you do not see the line `Restored`, nothing changed:** the server still has the books of now. Read the error, make sure that the server is running with the command below, and start again from step 1.
 
 ```sh
-docker compose exec -T postgres dropdb -U gridflow gridflow_before < /dev/null
+docker compose up -d --wait
 ```
 
-If `pg_restore` shows an error, nothing was restored. To go back to what there was:
+**3. Check the books.** Sign in with the app, with the password of the day of the backup. If something is wrong, or the server does not start, go back.
+
+### Go back to the books from before
+
+Use the name that the line `Restored` showed. This lists the books set aside; the number is the date and time of the restore, by the server's clock:
 
 ```sh
-docker compose stop api
-docker compose exec -T postgres dropdb -U gridflow gridflow < /dev/null
-docker compose exec -T postgres psql -U gridflow -d postgres -c 'ALTER DATABASE gridflow_before RENAME TO gridflow' < /dev/null
+docker compose exec -T postgres psql -U gridflow -d postgres -Atc "SELECT datname FROM pg_database WHERE datname ~ '^(before|restored|undone)_' ORDER BY datname" < /dev/null
+```
+
+Write the one you want, and then change it for the current one, which is set aside too:
+
+```sh
+BEFORE=before_20270131_183000
+```
+
+```sh
+STAMP=$(date +%Y%m%d_%H%M%S)
+docker compose stop api &&
+docker compose exec -T postgres psql -U gridflow -d postgres -c "ALTER DATABASE gridflow RENAME TO undone_$STAMP; ALTER DATABASE $BEFORE RENAME TO gridflow" < /dev/null &&
+echo "Back to $BEFORE. What was restored is in undone_$STAMP" &&
 docker compose up -d --wait
+```
+
+If you do not see the line `Back to`, nothing changed: check the name, run `docker compose up -d --wait` and try again.
+
+### Free the space (optional)
+
+The books set aside take up disk space and do no harm. Delete them only after checking the books in the app, and with a [good backup](#back-up) of the current ones. **This cannot be undone.** Delete one by one, by its full name from the list above, and never `gridflow`, which is the one in use. A `restored_…` is what a restore that did not finish left behind:
+
+```sh
+docker compose exec -T postgres dropdb -U gridflow before_20270131_183000 < /dev/null
 ```
 
 ## Move a local business to the server
@@ -292,7 +332,7 @@ systemctl daemon-reload
 systemctl enable --now gridflow-api
 ```
 
-**4. HTTPS.** The app only accepts `https://` for another computer. Install Caddy and give it your domain, which must point to the server as in steps 1 and 2 of [Install](#install):
+**4. HTTPS.** The app only accepts `https://` for another computer. Install Caddy and give it your domain, which must point to the server as in steps 1 and 2 of [Install](#install). The `caddy` package exists from Ubuntu 24.04 and Debian 12 on; on Ubuntu 22.04, first add [Caddy's own repository](https://caddyserver.com/docs/install#debian-ubuntu-raspbian):
 
 ```sh
 apt-get update
@@ -313,15 +353,48 @@ journalctl -u gridflow-api
 
 **Back up.** With a SQLite file, an owner makes the backup from the app, in **Settings → Backup and sessions → Make a backup…**. With PostgreSQL, use `pg_dump`.
 
-**Restore** a backup of the SQLite file, here `gridflow-backup.db`. The files of the old database are kept aside, in `/var/lib/gridflow/before`:
+**Restore** a backup of the SQLite file. The files of now are not deleted: they go to a new folder. Write the name of your backup, and then restore it; each command runs only if the one before went well:
 
 ```sh
-systemctl stop gridflow-api
-mkdir /var/lib/gridflow/before
-mv /var/lib/gridflow/gridflow.db* /var/lib/gridflow/before/
-install -o gridflow -g gridflow -m 600 gridflow-backup.db /var/lib/gridflow/gridflow.db
-systemctl start gridflow-api
+BACKUP=gridflow-backup-2027-01-31.db
 ```
+
+```sh
+BEFORE=/var/lib/gridflow/before-$(date +%Y%m%d-%H%M%S)
+head -c 15 "$BACKUP" | grep -q 'SQLite format 3' &&
+systemctl stop gridflow-api &&
+install -o gridflow -g gridflow -m 600 "$BACKUP" /var/lib/gridflow/restored.db &&
+mkdir "$BEFORE" &&
+echo "The books from before go to $BEFORE" &&
+find /var/lib/gridflow -maxdepth 1 -name 'gridflow.db*' -exec mv -t "$BEFORE" {} + &&
+mv /var/lib/gridflow/restored.db /var/lib/gridflow/gridflow.db &&
+systemctl start gridflow-api &&
+echo "Restored"
+```
+
+Sign in with the app and check the books. If it does not end with `Restored`:
+
+- Without the line `The books from before go to`, nothing changed. Check the name of the backup, run `systemctl start gridflow-api` and try again.
+- With that line, go back, as follows. Do the same if the books are not the ones you expected, or the server does not answer.
+
+**Go back to the books from before,** with the folder that the restore showed (`ls -d /var/lib/gridflow/before-*` lists them all). What was restored is set aside too:
+
+```sh
+BEFORE=/var/lib/gridflow/before-20270131-183000
+```
+
+```sh
+UNDONE=/var/lib/gridflow/undone-$(date +%Y%m%d-%H%M%S)
+test -s "$BEFORE/gridflow.db" &&
+systemctl stop gridflow-api &&
+mkdir "$UNDONE" &&
+find /var/lib/gridflow -maxdepth 1 -name 'gridflow.db*' -exec mv -t "$UNDONE" {} + &&
+mv "$BEFORE"/gridflow.db* /var/lib/gridflow/ &&
+systemctl start gridflow-api &&
+echo "Back to $BEFORE. What was restored is in $UNDONE"
+```
+
+If it does nothing, that folder has no books, and the current ones are still in place: run `systemctl start gridflow-api`. The folders `before-…` and `undone-…` are only copies set aside. You can delete them to free space, but only after checking the books in the app and making a backup.
 
 **Update:** make a backup, download and unpack the new version and install the program as in step 1 (without `useradd`), and run `systemctl restart gridflow-api`.
 
