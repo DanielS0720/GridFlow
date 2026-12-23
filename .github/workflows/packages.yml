@@ -1,7 +1,7 @@
 # Builds the packages and tests them where they will be installed. It publishes nothing and has no
 # secrets. Temporary: the release workflow takes these jobs over (Phase 6, Task 19).
 #
-# Each job is a release build, so it runs only when what is particular to a package changes: how it
+# Each package is a release build, so it is made only when what is particular to it changes: how it
 # is made, what it contains besides the code, and the parts of the app that a package runs
 # differently (its start, its folders, its log, its updates). The rest of the code is tested by
 # ci.yml and desktop-os.yml. Cargo.lock is not in the list, because many ordinary changes touch it:
@@ -11,26 +11,6 @@ name: Packages
 on:
   pull_request:
     branches: [develop, main]
-    paths:
-      - "packaging/**"
-      - "scripts/notices.sh"
-      - "scripts/packaging-tools.sh"
-      - "assets/**"
-      - "LICENSE-MIT"
-      - "LICENSE-APACHE"
-      - "Cargo.toml"
-      - "rust-toolchain.toml"
-      - ".cargo/config.toml"
-      - "crates/desktop/Cargo.toml"
-      - "crates/desktop/build.rs"
-      - "crates/desktop/build/**"
-      - "crates/desktop/src/main.rs"
-      - "crates/desktop/src/files.rs"
-      - "crates/desktop/src/log_file.rs"
-      - "crates/desktop/src/paths.rs"
-      - "crates/desktop/src/self_check.rs"
-      - "crates/desktop/src/update/**"
-      - ".github/workflows/packages.yml"
 
 permissions:
   contents: read
@@ -45,7 +25,44 @@ env:
   SQLX_OFFLINE: "true"
 
 jobs:
+  # Here and not in `paths`, which is for the whole workflow: a change to the files of one system
+  # does not build the packages of the other.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      windows: ${{ steps.changes.outputs.windows }}
+      macos: ${{ steps.changes.outputs.macos }}
+    steps:
+      # GitHub's merge of the pull request, and its two parents: the first one is the base branch.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: changes
+        run: |
+          windows=false macos=false
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          while IFS= read -r file; do
+            case $file in
+              packaging/build-windows.sh | packaging/test-windows.ps1 | packaging/icon/gridflow.ico)
+                windows=true ;;
+              packaging/build-macos.sh | packaging/test-macos.sh | packaging/icon/gridflow.icns)
+                macos=true ;;
+              packaging/* | scripts/notices.sh | scripts/packaging-tools.sh | assets/* | \
+                LICENSE-MIT | LICENSE-APACHE | Cargo.toml | rust-toolchain.toml | .cargo/config.toml | \
+                crates/desktop/Cargo.toml | crates/desktop/build.rs | crates/desktop/build/* | \
+                crates/desktop/src/main.rs | crates/desktop/src/files.rs | \
+                crates/desktop/src/log_file.rs | crates/desktop/src/paths.rs | \
+                crates/desktop/src/self_check.rs | crates/desktop/src/update/* | \
+                .github/workflows/packages.yml)
+                windows=true macos=true ;;
+            esac
+          done <<<"$files"
+          printf 'windows=%s\nmacos=%s\n' "$windows" "$macos" | tee -a "$GITHUB_OUTPUT"
+
   windows:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
     # The limit of the release builds (spec section 18, item 57).
     timeout-minutes: 30
@@ -76,3 +93,79 @@ jobs:
         run: >-
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging/test-windows.ps1
           -Version "$VERSION" -Msi "$RUNNER_TEMP/packages/GridFlow-$VERSION-win-x64.msi"
+
+  # Both on Apple Silicon: the Intel runners are slower, and cargo-about has no download for them.
+  macos-build:
+    name: macos-build (${{ matrix.arch }})
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
+    runs-on: macos-15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+          - arch: x64
+            target: x86_64-apple-darwin
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Make a throwaway update key
+        run: bash packaging/throwaway-key.sh "$RUNNER_TEMP/update-key.pub"
+      - name: Build
+        id: build
+        env:
+          GRIDFLOW_UPDATE_KEY_FILE: ${{ runner.temp }}/update-key.pub
+          ARCH: ${{ matrix.arch }}
+        run: |
+          version=$(cargo pkgid --package gridflow-desktop)
+          version=${version##*[@#]}
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          bash packaging/build-macos.sh "$ARCH" "$version" "$RUNNER_TEMP/packages"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: ${{ runner.temp }}/packages/*.dmg
+          if-no-files-found: error
+          retention-days: 1
+      # Where the time of the release build goes.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}-timings
+          path: target/cargo-timings/cargo-timing.html
+          retention-days: 7
+
+  # On a Mac of each kind that did not build the app. If only one image was made, that one is tested.
+  macos-test:
+    name: macos-test (${{ matrix.arch }})
+    needs: macos-build
+    if: ${{ !cancelled() && needs.macos-build.result != 'skipped' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            os: macos-15
+          - arch: x64
+            os: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packaging
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: image
+      - name: Install and run
+        env:
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ needs.macos-build.outputs.version }}
+        run: bash packaging/test-macos.sh "$ARCH" "$VERSION" "image/GridFlow-$VERSION-macos-$ARCH.dmg"

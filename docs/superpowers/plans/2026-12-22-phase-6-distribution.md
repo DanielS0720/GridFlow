@@ -554,7 +554,7 @@ Rules:
 - [x] **Step 2:** Run it in a temporary pull-request job: fails. **Step 3:** implement. **Step 4:** passes; note the size and build time.
 - [x] **Step 5:** Commit `feat: windows installer and third-party notices`.
 
-**As built:** the installer's title is `GridFlow App`, never `GridFlow`: Velopack's MSI also deletes `%LocalAppData%\<title>` when it uninstalls, which would be the user's books. `test-windows.ps1` reads both names in the `.msi` before it installs it. The C library is linked into `gridflow.exe`, because a new Windows does not have Visual C++'s. The notices are made for each package and are not in the repository, since they change with `Cargo.lock`; the lint job makes them too. `vpk` and `cargo-about` are downloaded at a fixed version and SHA-256 (`scripts/packaging-tools.sh`), without the .NET SDK. The temporary job is `.github/workflows/packages.yml`; Tasks 17 and 18 add theirs and Task 19 takes them over. The archives of the server (Task 19) need the notices too. Measured on the GitHub runner: `.msi` 41.4 MB; the build takes 16 to 24 minutes with nothing cached, and installing, running and removing takes 11 seconds. The job found a bug of the app: on Windows, an answer that came after the window closed made the program abort while it ended (`Bridge::end`).
+**As built:** the installer's title is `GridFlow App`, never `GridFlow`: Velopack's MSI also deletes `%LocalAppData%\<title>` when it uninstalls, which would be the user's books. `test-windows.ps1` reads both names in the `.msi` before it installs it. The C library is linked into `gridflow.exe`, because a new Windows does not have Visual C++'s. The notices are made for each package and are not in the repository, since they change with `Cargo.lock`; the lint job makes them too. `vpk` and `cargo-about` are downloaded at a fixed version and SHA-256 (`scripts/packaging-tools.sh`), without the .NET SDK. The temporary job is `.github/workflows/packages.yml`; Tasks 17 and 18 add theirs and Task 19 takes them over. The archives of the server (Task 19) need the notices too. Measured on the GitHub runner: `.msi` 41.4 MB; the build takes 20 to 28 minutes with nothing cached, and installing, running and removing takes 11 seconds. The job found a bug of the app: on Windows, an answer that came after the window closed made the program abort while it ended (`Bridge::end`).
 
 ---
 
@@ -564,9 +564,11 @@ Rules:
 
 **Interfaces — Produces:** `build-macos.sh <arm64|x64> <version> <out>` on `macos-15` / `macos-15-intel`: a `.app` (bundle id `io.github.daniels0720.gridflow`, icon, version), an ad-hoc signature over the whole bundle, Velopack's updater included (`codesign --sign -`), `vpk pack` for channel `osx-arm64` / `osx-x64`, and `GridFlow-<version>-macos-<arch>.dmg` made with `hdiutil` from the packed `.app`, with a link to Applications.
 
-- [ ] **Step 1:** Write `test-macos.sh`: it mounts the image, copies the app, and checks that `codesign --verify --deep --strict` passes, `--self-check` passes and the architecture is right.
+- [x] **Step 1:** Write `test-macos.sh`: it mounts the image, copies the app, and checks that `codesign --verify --deep --strict` passes, `--self-check` passes and the architecture is right.
 - [ ] **Step 2:** fails. **Step 3:** implement. **Step 4:** passes on both architectures. If `vpk` cannot pack without an Apple identity, build the `.dmg` directly and apply the fallback of D7 (notice only on macOS); record it in the PR and the roadmap.
-- [ ] **Step 5:** Commit `feat: macos disk image`.
+- [x] **Step 5:** Commit `feat: macos disk image`.
+
+**As built:** both images are built on `macos-15` (Apple Silicon), the Intel one by cross-compiling, and each one is tested on a Mac of its own kind (`macos-15`, `macos-15-intel`) that did not build it. The Intel runners are slower, and `cargo-about` has no download for them. `build-macos.sh` first packs a program that does nothing, so a problem with `vpk`, the signature or `hdiutil` shows before the long build. The title is `GridFlow`: on macOS Velopack only writes and deletes the bundle, `~/Library/Caches/velopack/GridFlowApp` and its log, never a folder named after the title. The image is made with `hdiutil makehybrid` and `convert`, because `hdiutil create` sometimes fails on the runners with "Resource busy". The oldest macOS is 11. In `packages.yml` a small job decides which system's packages a change needs.
 
 ---
 
