@@ -5,6 +5,8 @@ pub mod assets;
 pub mod catalogs;
 pub mod dashboard;
 pub mod documents;
+#[cfg(test)]
+mod kept_tests;
 pub mod maintenance;
 pub mod my_account;
 pub mod opening_cost;
@@ -33,6 +35,7 @@ use slint::{
     Color, ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
 };
 use tokio::task::JoinHandle;
+use uuid::Uuid;
 
 use crate::bridge::Bridge;
 use crate::embedded::BanxicoConfig;
@@ -341,6 +344,14 @@ fn decode_logo(file: LogoFile) -> Option<LogoData> {
     )))
 }
 
+/// Who typed the forms in memory: a user of one server or local file. The name is not enough, as
+/// another server can have a user with the same one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FormsOwner {
+    mode: Mode,
+    user_id: Uuid,
+}
+
 /// What the startup flow keeps between screens.
 struct Inner {
     prefs: Prefs,
@@ -349,6 +360,9 @@ struct Inner {
     backend: Option<Backend>,
     client: Option<ApiClient>,
     session: Option<Session>,
+    /// Whose forms the data below and the window hold. They outlive a session that ends by itself,
+    /// in memory only, and are emptied before anybody else sees the shell.
+    forms_owner: Option<FormsOwner>,
     /// The "no secure store" notice is shown once per start (D3-B).
     store_notice_shown: bool,
     /// Counts connects; a connect whose number is no longer current is stale.
@@ -496,6 +510,7 @@ impl Controller {
                 backend: None,
                 client: None,
                 session: None,
+                forms_owner: None,
                 store_notice_shown: false,
                 generation: 0,
                 connecting: Vec::new(),
@@ -1033,9 +1048,26 @@ impl Controller {
     }
 
     /// Shows the shell for `session`: after a sign-in, or again after a refresh (the current
-    /// screen is kept when the role still allows it).
+    /// screen is kept when the role still allows it). The forms left by a session that ended are
+    /// still there for the user who typed them; for anybody else they are emptied first.
     fn show_ready(&self, app: &AppWindow, session: Session) {
         let role = session.user.role;
+        let (kept, same, returning) = {
+            let inner = self.lock();
+            let owner = inner.mode.clone().map(|mode| FormsOwner {
+                mode,
+                user_id: session.user.id,
+            });
+            let same = owner.is_some() && inner.forms_owner == owner;
+            (
+                inner.forms_owner.is_some(),
+                same,
+                same && inner.session.is_none(),
+            )
+        };
+        if kept && !same {
+            self.clear_shell(app);
+        }
         app.set_business_name(session.profile.business_name.as_str().into());
         app.set_user_name(session.user.display_name.as_str().into());
         app.set_user_role(role.as_str().into());
@@ -1058,6 +1090,10 @@ impl Controller {
         let generation = {
             let mut inner = self.lock();
             inner.shell_generation += 1;
+            inner.forms_owner = inner.mode.clone().map(|mode| FormsOwner {
+                mode,
+                user_id: session.user.id,
+            });
             inner.session = Some(session);
             inner.shell_generation
         };
@@ -1067,8 +1103,19 @@ impl Controller {
             app.set_has_logo(false);
             app.set_business_logo(slint::Image::default());
         }
+        if returning {
+            // The language, the VAT rates or the role may be others now.
+            self.render_forms(app);
+            if !can_administer(role) {
+                self.hide_opening_cost();
+            }
+        }
         app.set_screen(StartupScreen::Ready);
         let current = app.get_current_screen();
+        if returning {
+            self.release_corrections();
+            self.remind_of_doubt(app, &screens);
+        }
         self.open_catalog(&current);
         self.open_documents(&current);
         self.open_settlements(&current);
@@ -1086,24 +1133,87 @@ impl Controller {
         }
     }
 
-    /// Puts the shell back as it is before anyone signs in.
+    /// A form off screen may be recorded: the toast sends the user back to it, as when its answer
+    /// was lost ([`documents::left_behind`]). `screens` are the ones the user may open.
+    fn remind_of_doubt(&self, app: &AppWindow, screens: &[Screen]) {
+        if !app.get_can_write() {
+            return;
+        }
+        let administers = app.get_can_administer();
+        let current = Screen::from_key(&app.get_current_screen());
+        let (doubtful, cancelling) = {
+            let inner = self.lock();
+            let mut doubtful = inner.documents.doubtful_screens();
+            for (doubt, screen) in [
+                (inner.settlements.in_doubt(), Screen::Settlements),
+                (inner.adjustments.in_doubt(), Screen::Adjustments),
+                (inner.orders.in_doubt(), Screen::Production),
+                (inner.fixed_assets.in_doubt(), Screen::FixedAssets),
+                (inner.opening.in_doubt(), Screen::Opening),
+                (
+                    administers && inner.opening_cost.in_doubt(),
+                    Screen::Operations,
+                ),
+            ] {
+                if doubt {
+                    doubtful.push(screen);
+                }
+            }
+            (doubtful, inner.operations.in_doubt())
+        };
+        let other = doubtful
+            .into_iter()
+            .find(|screen| Some(*screen) != current && screens.contains(screen));
+        if let Some(screen) = other {
+            self.fail(UiError::Message {
+                code: "unconfirmed_kept".to_owned(),
+                fallback: screen.key().to_owned(),
+            });
+        } else if cancelling && current != Some(Screen::Operations) {
+            self.fail(UiError::Message {
+                code: "cancel_unconfirmed".to_owned(),
+                fallback: String::new(),
+            });
+        }
+    }
+
+    /// Draws the forms that outlive a session again, translated into the current language.
+    fn render_forms(&self, app: &AppWindow) {
+        self.render_documents(app);
+        self.render_settlements(app);
+        self.render_adjustments(app);
+        self.render_production(app);
+        self.render_fixed_assets(app);
+        self.render_opening(app);
+        self.render_operations(app);
+    }
+
+    /// The session ended without the user asking for it: the shell closes, but what was typed on
+    /// the forms stays in memory, with the keys of the operations that may be recorded, for the
+    /// same user ([`Controller::show_ready`]). Nothing goes to disk. The screens that take
+    /// passwords or tokens are emptied, and so is everything when nobody knows whose forms they
+    /// are.
+    fn suspend_shell(&self, app: &AppWindow) {
+        if self.lock().forms_owner.is_none() {
+            self.clear_shell(app);
+            return;
+        }
+        self.close_shell(app);
+        self.suspend_documents(app);
+        self.suspend_settlements(app);
+        self.suspend_adjustments(app);
+        self.suspend_orders(app);
+        self.suspend_fixed_assets(app);
+        self.suspend_opening(app);
+        self.suspend_operations();
+        self.suspend_opening_cost(app);
+    }
+
+    /// Puts the shell back as it is before anyone signs in, forms included.
     fn clear_shell(&self, app: &AppWindow) {
-        app.set_correcting(false);
-        app.set_business_name("".into());
-        app.set_user_name("".into());
-        app.set_user_role("".into());
-        app.set_can_write(false);
-        app.set_can_administer(false);
-        app.set_screens(ModelRc::default());
+        self.lock().forms_owner = None;
+        self.close_shell(app);
         app.set_current_screen(Screen::Dashboard.key().into());
-        app.set_has_logo(false);
-        app.set_business_logo(slint::Image::default());
-        app.set_my_account_open(false);
-        app.set_about_open(false);
-        app.global::<crate::Help>().set_open_topic("".into());
-        app.set_toast_code("".into());
-        app.set_toast_detail("".into());
-        self.reset_catalogs(app);
         self.reset_documents(app);
         self.reset_settlements(app);
         self.reset_adjustments(app);
@@ -1113,6 +1223,26 @@ impl Controller {
         self.reset_operations(app);
         self.reset_opening_cost(app);
         app.global::<crate::OpeningCost>().set_recorded("".into());
+    }
+
+    /// Empties everything in the shell but the forms that record operations.
+    fn close_shell(&self, app: &AppWindow) {
+        app.set_correcting(false);
+        app.set_business_name("".into());
+        app.set_user_name("".into());
+        app.set_user_role("".into());
+        app.set_can_write(false);
+        app.set_can_administer(false);
+        app.set_screens(ModelRc::default());
+        app.set_has_logo(false);
+        app.set_business_logo(slint::Image::default());
+        app.set_my_account_open(false);
+        app.set_about_open(false);
+        app.global::<crate::Help>().set_open_topic("".into());
+        app.set_toast_code("".into());
+        app.set_toast_detail("".into());
+        app.set_warnings(ModelRc::default());
+        self.reset_catalogs(app);
         self.reset_dashboard(app);
         self.reset_reports(app);
         self.reset_settings(app);
@@ -1228,8 +1358,14 @@ impl Controller {
     }
 
     /// The session ended on the server: forget it here and ask for a new sign-in. The mode is
-    /// kept; the stored token was already deleted by [`resolve_error`].
+    /// kept, and so are the forms ([`Controller::suspend_shell`]); the stored token was already
+    /// deleted by [`resolve_error`].
     fn end_session(&self) {
+        self.session_ended(LoginNotice::SessionEnded);
+    }
+
+    /// [`Controller::end_session`], with the `notice` that says why.
+    fn session_ended(&self, notice: LoginNotice) {
         let session = {
             let mut inner = self.lock();
             inner.shell_generation += 1;
@@ -1240,13 +1376,13 @@ impl Controller {
         }
         self.with_window(|app| {
             app.set_busy(false);
-            self.clear_shell(app);
-            self.show_login(app, Some(LoginNotice::SessionEnded));
+            self.suspend_shell(app);
+            self.show_login(app, Some(notice));
         });
     }
 
-    /// The session ended here (one's own password set, the session in use closed, a change of
-    /// mode): the shell closes and `state` is shown. The stored token was already dealt with.
+    /// The user closed the session in use: the shell closes, the forms are emptied and `state` is
+    /// shown. The stored token was already dealt with.
     fn signed_out(&self, state: StartupState) {
         let session = {
             let mut inner = self.lock();
@@ -1274,13 +1410,11 @@ impl Controller {
         self.with_window(|app| {
             app.set_language(code.into());
             self.render_catalog(app);
-            self.render_documents(app);
-            self.render_settlements(app);
-            self.render_adjustments(app);
-            self.render_production(app);
-            self.render_fixed_assets(app);
-            self.render_opening(app);
-            self.render_operations(app);
+            // Without a session there are no VAT rates to draw the kept forms with: they are
+            // drawn again when their user is back.
+            if self.client().is_some() {
+                self.render_forms(app);
+            }
             self.render_dashboard(app);
         });
         let mut inner = self.lock();

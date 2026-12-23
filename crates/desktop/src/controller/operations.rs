@@ -783,6 +783,8 @@ pub(super) struct OperationsData {
     /// The cancellations the server did not answer, by the operation they cancel, until a retry
     /// gets an answer. Signing out drops them.
     unanswered: HashMap<Uuid, Unanswered>,
+    /// The cancellation being sent, by the operation it cancels.
+    sending: Option<(Uuid, Unanswered)>,
     view: Option<OperationDetailView>,
     /// Counts first pages: a page of an older filter or reload is dropped.
     list_generation: u64,
@@ -799,6 +801,11 @@ pub(super) struct OperationsData {
 }
 
 impl OperationsData {
+    /// Whether nobody knows if a cancellation was recorded.
+    pub(super) fn in_doubt(&self) -> bool {
+        !self.unanswered.is_empty()
+    }
+
     /// The operation shown, as it was read.
     pub(super) fn shown_operation(&self) -> Option<Arc<LoadedOperation>> {
         self.loaded.clone()
@@ -891,8 +898,8 @@ impl Controller {
         if first {
             self.with_window(|app| self.render_operations(app));
         }
-        let pending = self.pending_correction();
         self.with_window(|app| {
+            let pending = self.pending_correction().filter(|_| app.get_can_write());
             app.global::<Operations>()
                 .set_pending_correction(pending.map(Screen::key).unwrap_or_default().into());
         });
@@ -906,6 +913,16 @@ impl Controller {
         inner.operations.detail_generation += 1;
         drop(inner);
         self.with_window(|app| app.global::<Operations>().set_confirming("".into()));
+    }
+
+    /// The session ended by itself: the corrected forms and the cancellations that may be recorded
+    /// stay. No answer will come for the one being sent.
+    pub(super) fn suspend_operations(&self) {
+        self.leave_operations();
+        let data = &mut self.lock().operations;
+        if let Some((id, sent)) = data.sending.take() {
+            data.unanswered.insert(id, sent);
+        }
     }
 
     /// Empties the screen: after a sign-out.
@@ -1550,6 +1567,7 @@ impl Controller {
             date: date.clone(),
             loaded: loaded.clone(),
         };
+        self.lock().operations.sending = Some((id, sent.clone()));
         self.bridge.spawn_ui(
             async move {
                 let done = match action {
@@ -1583,6 +1601,7 @@ impl Controller {
                 };
                 app.set_busy(false);
                 app.set_correcting(false);
+                this.lock().operations.sending = None;
                 let on_screen = this.lock().operations.shown
                     && Screen::from_key(&app.get_current_screen()) == Some(Screen::Operations);
                 match &result {
@@ -1688,8 +1707,8 @@ impl Controller {
     }
 
     /// The screen of a corrected form that is not recorded yet: one waiting for its screen, one
-    /// on its form, or one parked while another document kind is on that form. `None` when there
-    /// is none.
+    /// on its form, or one parked while another document kind or movement is on that form. `None`
+    /// when there is none.
     pub(super) fn pending_correction(&self) -> Option<Screen> {
         let inner = self.lock();
         let data = &inner.operations;
@@ -1697,7 +1716,8 @@ impl Controller {
             .first()
             .map(|staged| staged.draft.screen())
             .or(data.on_form.map(|(_, screen)| screen))
-            .or_else(|| inner.documents.parked_screen())
+            .or_else(|| inner.documents.parked_correction())
+            .or_else(|| inner.settlements.parked_correction())
     }
 
     /// A corrected form was put on `form`, of `screen`.
@@ -1726,7 +1746,7 @@ impl Controller {
         let Some(app) = self.window.upgrade() else {
             return;
         };
-        if app.get_busy() {
+        if app.get_busy() || !app.get_can_write() {
             return;
         }
         let Some(screen) = self.pending_correction() else {
@@ -1736,6 +1756,7 @@ impl Controller {
         if screen == Screen::Production {
             app.global::<Orders>().set_showing_recipes(false);
         }
+        self.show_parked_correction(&app);
         app.set_current_screen(screen.key().into());
         self.navigate(screen.key());
     }
@@ -1773,9 +1794,18 @@ impl Controller {
         Some(staged.remove(index).draft)
     }
 
+    /// Says which parts of a form that outlived a reload (`changed`) are no longer offered.
+    pub(super) fn warn_form_changed(&self, app: &AppWindow, changed: &[&str]) {
+        self.warn_changed(app, "form_changed", changed);
+    }
+
     /// Says which parts of a corrected form (`changed`, `Messages.label-text` keys after
     /// `changed_`) are no longer offered, so its drop-downs show their first entry instead.
     pub(super) fn warn_correction_changed(&self, app: &AppWindow, changed: &[&str]) {
+        self.warn_changed(app, "correction_changed", changed);
+    }
+
+    fn warn_changed(&self, app: &AppWindow, code: &str, changed: &[&str]) {
         if changed.is_empty() {
             return;
         }
@@ -1789,13 +1819,19 @@ impl Controller {
                 names.push(name);
             }
         }
-        push_warning(app, "correction_changed", names.join(", "));
+        push_warning(app, code, names.join(", "));
     }
 }
 
-/// Adds a warning to the ones on screen.
+/// Adds a warning to the ones on screen, unless it is there.
 fn push_warning(app: &AppWindow, code: &str, detail: String) {
     let mut warnings: Vec<PostedWarning> = app.get_warnings().iter().collect();
+    if warnings
+        .iter()
+        .any(|warning| warning.code == code && warning.detail == detail.as_str())
+    {
+        return;
+    }
     warnings.push(PostedWarning {
         code: code.into(),
         detail: detail.into(),

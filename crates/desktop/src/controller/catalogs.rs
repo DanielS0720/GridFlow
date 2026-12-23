@@ -942,7 +942,7 @@ impl Controller {
     pub(super) fn navigate(&self, key: &str) {
         self.release_corrections();
         self.with_window(|app| {
-            if doubt_toast_of(app, key) {
+            if key != Screen::Settlements.key() && doubt_toast_of(app, key) {
                 app.set_toast_code("".into());
             }
             let catalogs = app.global::<Catalogs>();

@@ -21,8 +21,8 @@ use uuid::Uuid;
 use super::catalogs::copy;
 use super::documents::{
     DraftKey, FormKey, PostError, PostedDocument, RECENT_LIMIT, RateGuard, amount_text,
-    contact_name, date_field, id_at, index_of, left_behind, memo_field, model, not_recorded,
-    operation_rows, rate_text, refusal, suggest_rate, today, warning_notes,
+    contact_name, date_field, doubt_toast_of, id_at, index_of, left_behind, memo_field, model,
+    not_recorded, operation_rows, rate_text, refusal, suggest_rate, today, warning_notes,
 };
 use super::operations::{CorrectionDraft, CorrectionForm};
 use super::startup::FormErrors;
@@ -679,6 +679,56 @@ pub(super) struct SettlementData {
     /// Counts loads; a load whose number is no longer current is dropped.
     generation: u64,
     pub(super) rate: RateGuard,
+    /// What was typed for the other movements: it goes back, with its key, when its movement is
+    /// chosen again. Signing out drops it.
+    parked: HashMap<Movement, Parked>,
+}
+
+/// The form of a movement that is not on view.
+#[derive(Debug)]
+struct Parked {
+    form: CorrectionDraft,
+    /// The items it was typed on, which a retry has to send as they were.
+    rows: Vec<OpenItemRow>,
+    key: FormKey,
+    /// Whether it is a corrected form (§7.7).
+    corrected: bool,
+}
+
+impl SettlementData {
+    /// Whether nobody knows if a form of this screen was recorded.
+    pub(super) fn in_doubt(&self) -> bool {
+        self.key.unanswered() || self.parked_in_doubt().is_some()
+    }
+
+    /// A movement off view that nobody knows whether it was recorded, if there is one.
+    fn parked_in_doubt(&self) -> Option<Movement> {
+        Movement::ALL.into_iter().find(|movement| {
+            self.parked
+                .get(movement)
+                .is_some_and(|parked| parked.key.unanswered())
+        })
+    }
+
+    /// The movement of the parked corrected form, if there is one.
+    fn corrected_movement(&self) -> Option<Movement> {
+        self.parked
+            .iter()
+            .find(|(_, parked)| parked.corrected)
+            .map(|(movement, _)| *movement)
+    }
+
+    /// The screen, if a corrected form is parked on it.
+    pub(super) fn parked_correction(&self) -> Option<Screen> {
+        self.corrected_movement().map(|_| Screen::Settlements)
+    }
+
+    /// The key of the form sent with `sent`, on view or parked.
+    fn sent_key(&mut self, sent: DraftKey) -> Option<&mut FormKey> {
+        std::iter::once(&mut self.key)
+            .chain(self.parked.values_mut().map(|parked| &mut parked.key))
+            .find(|key| key.is(sent))
+    }
 }
 
 /// A form read from the screen.
@@ -686,6 +736,17 @@ enum Draft {
     Settlement(SettlementForm, Vec<OpenItemRow>),
     Transfer(TransferForm),
     Owner(OwnerMovementForm),
+}
+
+impl Draft {
+    /// The form, as [`Controller::put_settlement`] takes it, and the items it was read with.
+    fn into_parts(self) -> (CorrectionDraft, Vec<OpenItemRow>) {
+        match self {
+            Draft::Settlement(form, rows) => (CorrectionDraft::Settlement(form), rows),
+            Draft::Transfer(form) => (CorrectionDraft::Transfer(form), Vec::new()),
+            Draft::Owner(form) => (CorrectionDraft::Owner(form), Vec::new()),
+        }
+    }
 }
 
 /// What the screen asks for besides the date and the memo, from the chosen accounts.
@@ -755,33 +816,84 @@ impl Controller {
                 this.new_settlement(app);
                 this.render_settlements(app);
             });
-            if stale {
-                this.load_settlements();
+            if stale || this.staged_correction(draft_movement).is_some() {
+                this.reload_settlements();
             }
         });
     }
 
     /// The shell opened the screen `key`: the settlements screen loads its accounts, its open
-    /// items and its latest operations. Coming back keeps what was being typed.
+    /// items and its latest operations. Coming back keeps what was being typed; an empty form
+    /// gives way to one that may be recorded, as that is what a toast sends the user back to.
     pub(super) fn open_settlements(&self, key: &str) {
         if Screen::from_key(key) != Some(Screen::Settlements) {
             return;
         }
-        if let Some(movement) = self.staged_correction(draft_movement) {
-            self.switch_movement(movement);
-        }
-        let first = {
-            let mut inner = self.lock();
-            let data = &mut inner.settlements;
-            !std::mem::replace(&mut data.shown, true)
-        };
-        if first {
-            self.with_window(|app| {
+        let first = !std::mem::replace(&mut self.lock().settlements.shown, true);
+        self.with_window(|app| {
+            if first {
                 self.new_settlement(app);
                 self.render_settlements(app);
+            }
+            let doubtful = self.lock().settlements.parked_in_doubt();
+            if let Some(movement) = doubtful.filter(|_| self.settlement_free(app)) {
+                self.switch_movement(app, movement);
+            }
+            self.drop_settlement_toast(app);
+        });
+        self.reload_settlements();
+    }
+
+    /// Loads the screen again. A corrected form (§7.7) waiting for it shows its movement first,
+    /// if the form on view is free.
+    fn reload_settlements(&self) {
+        if let Some(movement) = self.staged_correction(draft_movement) {
+            self.with_window(|app| {
+                if self.settlement_free(app) {
+                    self.switch_movement(app, movement);
+                }
             });
         }
         self.load_settlements();
+    }
+
+    /// Whether nothing is typed on the form, whatever its date, its accounts and its rate, and
+    /// nothing sent with it may be recorded.
+    fn settlement_free(&self, app: &AppWindow) -> bool {
+        let settlements = app.global::<Settlements>();
+        let blank = |text: SharedString| text.trim().is_empty();
+        blank(settlements.get_memo())
+            && blank(settlements.get_amount())
+            && blank(settlements.get_received())
+            && settlements
+                .get_items()
+                .iter()
+                .all(|item| blank(item.amount))
+            && !self.lock().settlements.key.unsettled()
+    }
+
+    /// The parked corrected form, if there is one, goes back on view.
+    pub(super) fn show_parked_correction(&self, app: &AppWindow) {
+        let corrected = self.lock().settlements.corrected_movement();
+        if let Some(movement) = corrected {
+            self.switch_movement(app, movement);
+        }
+    }
+
+    /// The session ended by itself: what is typed stays, with its keys. No answer will come for
+    /// what was being sent.
+    pub(super) fn suspend_settlements(&self, app: &AppWindow) {
+        self.leave_settlements();
+        let errors = {
+            let data = &mut self.lock().settlements;
+            for parked in data.parked.values_mut() {
+                parked.key.interrupted();
+            }
+            data.key.interrupted()
+        };
+        if let Some(errors) = errors {
+            self.show_settlement_errors(app, &errors);
+        }
     }
 
     /// Loads what the movement on screen needs; a load that ends after another one started, the
@@ -823,24 +935,29 @@ impl Controller {
                 }
                 match result {
                     Ok((accounts, contacts, rows, recent)) => {
-                        let draft =
-                            this.take_correction(|draft| draft_movement(draft) == Some(movement));
-                        let unsettled = {
-                            let mut inner = this.lock();
-                            let data = &mut inner.settlements;
-                            if draft.is_some() {
-                                data.key.renew();
-                            }
-                            data.accounts = accounts.money_accounts;
-                            data.contacts = contacts.contacts;
-                            data.recent = recent;
-                            let unsettled = data.key.unsettled();
-                            if !unsettled {
-                                data.rows = rows;
-                            }
-                            unsettled
-                        };
                         this.with_window(|app| {
+                            let free = this.settlement_free(app);
+                            let draft = free
+                                .then(|| {
+                                    this.take_correction(|draft| {
+                                        draft_movement(draft) == Some(movement)
+                                    })
+                                })
+                                .flatten();
+                            let unsettled = {
+                                let data = &mut this.lock().settlements;
+                                if draft.is_some() {
+                                    data.key.renew();
+                                }
+                                data.accounts = accounts.money_accounts;
+                                data.contacts = contacts.contacts;
+                                data.recent = recent;
+                                let unsettled = data.key.unsettled();
+                                if !unsettled {
+                                    data.rows = rows;
+                                }
+                                unsettled
+                            };
                             this.render_settlements(app);
                             if let Some(draft) = draft {
                                 this.put_settlement(app, &draft);
@@ -849,6 +966,10 @@ impl Controller {
                                     Screen::Settlements,
                                 );
                             }
+                            // It never takes the place of what is being typed or may be recorded.
+                            app.global::<Settlements>().set_correction_waiting(
+                                this.staged_correction(draft_movement).is_some(),
+                            );
                             // Another rate would make it another operation.
                             if !unsettled {
                                 this.ask_for_settlement_rate(app);
@@ -861,28 +982,62 @@ impl Controller {
         );
     }
 
-    /// Shows `movement`, the movement of a corrected form (§7.7) about to be opened, instead of
-    /// the one on screen.
-    fn switch_movement(&self, movement: Movement) {
-        let (changed, shown) = {
-            let mut inner = self.lock();
-            let data = &mut inner.settlements;
-            let changed = data.movement != movement;
-            if changed {
-                data.movement = movement;
-                data.rows.clear();
-                data.recent.clear();
+    /// Shows the form of `movement`: what is on the form of the one on view is parked, and what was
+    /// parked of `movement` comes back.
+    fn switch_movement(&self, app: &AppWindow, movement: Movement) {
+        let shown = self.lock().settlements.movement;
+        if shown == movement {
+            return;
+        }
+        let free = self.settlement_free(app);
+        let corrected = self.holds_correction(CorrectionForm::Settlements);
+        let draft = self
+            .read_settlement(app)
+            .filter(|_| !free || corrected)
+            .map(Draft::into_parts);
+        let back = {
+            let data = &mut self.lock().settlements;
+            if let Some((form, rows)) = draft {
+                let parked = Parked {
+                    form,
+                    rows,
+                    key: data.key,
+                    corrected,
+                };
+                data.parked.insert(shown, parked);
             }
-            (changed, data.shown)
+            data.movement = movement;
+            data.rows.clear();
+            data.recent.clear();
+            data.parked.remove(&movement)
         };
-        if changed && shown {
-            self.with_window(|app| {
-                let settlements = app.global::<Settlements>();
-                settlements.set_mode(movement.key().into());
-                settlements.set_items(ModelRc::default());
-                self.new_settlement(app);
-                self.render_settlements(app);
-            });
+        let settlements = app.global::<Settlements>();
+        settlements.set_mode(movement.key().into());
+        settlements.set_items(ModelRc::default());
+        self.new_settlement(app);
+        if let Some(back) = &back {
+            self.lock().settlements.rows.clone_from(&back.rows);
+        }
+        self.render_settlements(app);
+        let Some(back) = back else {
+            return;
+        };
+        self.put_settlement(app, &back.form);
+        self.lock().settlements.key = back.key;
+        settlements.set_errors(settlement_errors(&back.key.mark(FormErrors::default())));
+        if back.corrected {
+            self.correction_on_form(CorrectionForm::Settlements, Screen::Settlements);
+        }
+        self.drop_settlement_toast(app);
+    }
+
+    /// Drops the toast that sends the user back to a form of this screen that may be recorded,
+    /// once that form is on view, unless it is about one of another movement.
+    fn drop_settlement_toast(&self, app: &AppWindow) {
+        if doubt_toast_of(app, Screen::Settlements.key())
+            && self.lock().settlements.parked_in_doubt().is_none()
+        {
+            app.set_toast_code("".into());
         }
     }
 
@@ -1001,6 +1156,7 @@ impl Controller {
         settlements.set_items(ModelRc::default());
         settlements.set_recent_rows(ModelRc::default());
         settlements.set_errors(SettlementErrors::default());
+        settlements.set_correction_waiting(false);
     }
 
     /// Puts a new, empty form for the movement on screen: today, nothing applied.
@@ -1028,15 +1184,18 @@ impl Controller {
             }
         }
         settlements.set_errors(SettlementErrors::default());
+        settlements.set_correction_waiting(false);
     }
 
     /// Puts the loaded accounts, items and operations on screen, translated into the current
-    /// language, keeping the chosen accounts and the typed amounts by id.
+    /// language, keeping the chosen accounts and the typed amounts by id. A warning names what a
+    /// typed form could not keep.
     pub(super) fn render_settlements(&self, app: &AppWindow) {
         let messages = app.global::<Messages>();
         let label = |key: &str| messages.invoke_label_text(key.into());
         let settlements = app.global::<Settlements>();
         let typed: Vec<OpenItemLine> = settlements.get_items().iter().collect();
+        let free = self.settlement_free(app);
         let mut inner = self.lock();
         let data = &mut inner.settlements;
         if !data.shown {
@@ -1096,6 +1255,17 @@ impl Controller {
         let from_index = index_of(&data.account_ids, from, 0);
         let to_index = index_of(&data.account_ids, to, 0);
         let movement = data.movement;
+        let gone = |id: Option<Uuid>| id.is_some_and(|id| !data.account_ids.contains(&id));
+        let mut changed = Vec::new();
+        if !free && (gone(from) || (movement == Movement::Transfer && gone(to))) {
+            changed.push("account");
+        }
+        if typed
+            .iter()
+            .any(|(id, (amount, _))| !amount.trim().is_empty() && !data.item_ids.contains(id))
+        {
+            changed.push("item");
+        }
         drop(inner);
 
         settlements.set_mode_names(model(
@@ -1112,6 +1282,7 @@ impl Controller {
         settlements.set_items(model(items));
         settlements.set_recent_rows(model(recent));
         self.refresh_settlement(app);
+        self.warn_form_changed(app, &changed);
     }
 
     /// The account chosen in the drop-down at `index`, if any.
@@ -1242,7 +1413,7 @@ impl Controller {
         }
     }
 
-    /// A field changed: another movement starts a new form and loads what it needs; the fields
+    /// A field changed: another movement shows its own form and loads what it needs; the fields
     /// asked for follow the accounts; a new date or account asks for a suggested rate.
     fn settlement_edited(&self, field: &str) {
         let Some(app) = self.window.upgrade() else {
@@ -1252,22 +1423,8 @@ impl Controller {
         match field {
             "mode" => {
                 let movement = Movement::at(settlements.get_mode_index());
-                let changed = {
-                    let mut inner = self.lock();
-                    let data = &mut inner.settlements;
-                    let changed = data.movement != movement;
-                    if changed {
-                        data.movement = movement;
-                        data.rows.clear();
-                        data.recent.clear();
-                    }
-                    changed
-                };
-                if changed {
-                    settlements.set_mode(movement.key().into());
-                    settlements.set_items(ModelRc::default());
-                    self.new_settlement(&app);
-                    self.render_settlements(&app);
+                if self.lock().settlements.movement != movement {
+                    self.switch_movement(&app, movement);
                     self.load_settlements();
                 }
             }
@@ -1521,12 +1678,11 @@ impl Controller {
         let Some(draft) = self.read_settlement(&app) else {
             return;
         };
-        let (key, movement, accounts) = {
+        let (key, accounts) = {
             let mut inner = self.lock();
             let data = &mut inner.settlements;
             (
                 data.key.send(),
-                data.movement,
                 data.accounts.iter().filter_map(copy).collect::<Vec<_>>(),
             )
         };
@@ -1566,16 +1722,19 @@ impl Controller {
                     return;
                 };
                 app.set_busy(false);
-                let still_shown = {
-                    let inner = this.lock();
-                    let data = &inner.settlements;
-                    data.shown && data.movement == movement && data.key.is(key)
+                let (still_shown, kept) = {
+                    let data = &mut this.lock().settlements;
+                    (data.key.is(key), data.sent_key(key).is_some())
                 };
                 let on_screen = still_shown
                     && Screen::from_key(&app.get_current_screen()) == Some(Screen::Settlements);
                 match result {
                     Ok(posted) => {
                         this.show_settlement_warnings(&app, &posted.warnings);
+                        this.lock()
+                            .settlements
+                            .parked
+                            .retain(|_, parked| !parked.key.is(key));
                         if still_shown {
                             // The settled rows are gone until the reload lands, so they cannot
                             // be posted twice.
@@ -1583,13 +1742,13 @@ impl Controller {
                             this.new_settlement(&app);
                             this.render_settlements(&app);
                             if on_screen {
-                                this.load_settlements();
+                                this.reload_settlements();
                             }
                         }
                     }
-                    Err(Err(mut errors)) => {
+                    Err(Err(errors)) => {
+                        let errors = this.settlement_answered(key, |key| key.refused(errors));
                         if still_shown {
-                            errors = this.lock().settlements.key.refused(errors);
                             this.show_settlement_errors(&app, &errors);
                         }
                         if on_screen {
@@ -1597,13 +1756,13 @@ impl Controller {
                             // reload keeps the typed amounts and their errors by id.
                             this.load_settlements();
                         } else {
-                            let kept = still_shown.then_some(Screen::Settlements);
+                            let kept = kept.then_some(Screen::Settlements);
                             this.fail(left_behind(&errors, kept));
                         }
                     }
                     Err(Ok(error)) => {
+                        let errors = this.settlement_answered(key, FormKey::failed);
                         if still_shown {
-                            let errors = this.lock().settlements.key.failed();
                             this.show_settlement_errors(&app, &errors);
                         }
                         this.fail(error);
@@ -1611,6 +1770,19 @@ impl Controller {
                 }
             },
         );
+    }
+
+    /// Tells the form sent with `sent`, on view or parked, how it went; one that is gone has
+    /// nothing left to keep.
+    fn settlement_answered(
+        &self,
+        sent: DraftKey,
+        answer: impl FnOnce(&mut FormKey) -> FormErrors,
+    ) -> FormErrors {
+        match self.lock().settlements.sent_key(sent) {
+            Some(key) => answer(key),
+            None => answer(&mut FormKey::default()),
+        }
     }
 }
 

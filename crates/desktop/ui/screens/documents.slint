@@ -97,6 +97,9 @@ export global Documents {
     callback choose-line(int, string, int);
     callback post();
     callback clear();
+    // A corrected document waits for this form, which holds something not recorded.
+    in-out property <bool> correction-waiting;
+
     // Row `row` of the latest documents was highlighted (-1: none).
     callback select-recent(int);
     // Starts a `return` or a `discount` against the highlighted document.
@@ -650,6 +653,12 @@ export component DocumentScreen inherits VerticalLayout {
                 }
             }
         }
+    }
+
+    if Documents.correction-waiting: Text {
+        text: Credits.mode == "" ? Messages.correction-waiting() : @tr("Your corrected operation is waiting. This return or discount was not recorded, so it was left as it is: record it or go back to the form, and the corrected one opens there.");
+        font-weight: 700;
+        wrap: word-wrap;
     }
 
     // The totals and the actions stay in view below the form, however long it is.

@@ -316,6 +316,7 @@ impl Controller {
         app.global::<MyAccount>().set_status("".into());
         app.set_busy(true);
         let generation = self.my_account_generation();
+        let own = target.current;
         let secrets = self.secrets();
         let used_token = client.token();
         let this = self.clone();
@@ -349,9 +350,10 @@ impl Controller {
                             this.load_my_account_panel();
                         }
                     }
-                    Err(Closed::SignedOut) => this.signed_out(StartupState::Login {
+                    Err(Closed::SignedOut) if own => this.signed_out(StartupState::Login {
                         notice: Some(LoginNotice::SessionEnded),
                     }),
+                    Err(Closed::SignedOut) => this.end_session(),
                     Err(Closed::Failed(error)) => this.fail(error),
                 }
             },

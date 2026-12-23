@@ -106,6 +106,8 @@ export global FixedAssets {
     in-out property <int> mode-index;
     in-out property <bool> disposing;
     in-out property <string> base-currency;
+    // A corrected purchase or disposal waits for its form, which holds something not recorded.
+    in-out property <bool> correction-waiting;
 
     // The purchase.
     in-out property <string> date;
@@ -876,6 +878,11 @@ export component FixedAssetScreen inherits VerticalLayout {
         if FixedAssets.has-result && FixedAssets.result-months > 0: Text {
             text: @tr("{} months of depreciation were recorded first.", FixedAssets.result-months);
             color: Theme.text-muted;
+            wrap: word-wrap;
+        }
+        if FixedAssets.correction-waiting: Text {
+            text: Messages.correction-waiting();
+            font-weight: 700;
             wrap: word-wrap;
         }
         if !FixedAssets.disposing && FixedAssets.errors.form != "": FormMessage {

@@ -557,6 +557,11 @@ export global Messages {
         return "";
     }
 
+    // A corrected operation waits for a form that holds something not recorded.
+    pure public function correction-waiting() -> string {
+        return @tr("Your corrected operation is waiting. This is another one you had not recorded, so it was left as it is: record it or clear it, and the corrected one opens here.");
+    }
+
     // The name of a screen, by `Screen::key`.
     pure public function screen-title(key: string) -> string {
         if key == "dashboard" {
@@ -988,6 +993,9 @@ export global Messages {
         }
         if code == "correction_changed" {
             return @tr("The corrected form could not keep {}: no longer offered, so the first choice is shown instead. Check it before you record the form.", fallback);
+        }
+        if code == "form_changed" {
+            return @tr("The form could not keep {}: no longer offered, so the first choice is shown instead. Check it before you record the form.", fallback);
         }
         if code == "correction_rate_kept" {
             return @tr("The corrected form keeps the original exchange rate, {}, although it is dated in the open period. Change it if the new date needs another rate.", fallback);

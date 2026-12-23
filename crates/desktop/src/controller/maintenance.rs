@@ -560,6 +560,7 @@ impl Controller {
         app.global::<Maintenance>().set_sessions_status("".into());
         app.set_busy(true);
         let generation = self.maintenance_generation();
+        let own = target.current;
         let secrets = self.secrets();
         let used_token = client.token();
         let this = self.clone();
@@ -594,9 +595,10 @@ impl Controller {
                             this.load_all_sessions_tab();
                         }
                     }
-                    Err(Closed::SignedOut) => this.signed_out(StartupState::Login {
+                    Err(Closed::SignedOut) if own => this.signed_out(StartupState::Login {
                         notice: Some(LoginNotice::SessionEnded),
                     }),
+                    Err(Closed::SignedOut) => this.end_session(),
                     Err(Closed::Failed(error)) => this.fail(error),
                 }
             },
@@ -629,14 +631,17 @@ impl Controller {
         let secrets = self.secrets();
         let used_token = client.token();
         let window = self.window.clone();
+        let shown = self.clone();
         let this = self.clone();
         self.bridge.spawn_ui(
             async move {
                 // "Saving" shows once a path is picked, not while the dialog is open.
                 let picked = move || {
-                    let _ = window.upgrade_in_event_loop(|app| {
-                        app.global::<Maintenance>()
-                            .set_backup_status("saving".into());
+                    let _ = window.upgrade_in_event_loop(move |app| {
+                        if shown.is_current(shell) {
+                            app.global::<Maintenance>()
+                                .set_backup_status("saving".into());
+                        }
                     });
                 };
                 let saved = save_backup(&client, picker.as_ref(), lang, today, picked).await;
@@ -709,9 +714,14 @@ impl Controller {
         tab.set_move_step("preparing".into());
         tab.set_moved_tables(ModelRc::default());
         let window = self.window.clone();
+        let shown = self.clone();
         let progress = move |progress: MigrateProgress| {
             let (code, table, share) = step(progress);
+            let shown = shown.clone();
             let _ = window.upgrade_in_event_loop(move |app| {
+                if !shown.is_current(shell) {
+                    return;
+                }
                 let tab = app.global::<Maintenance>();
                 tab.set_move_step(code.into());
                 tab.set_move_table(table.into());

@@ -2713,6 +2713,15 @@ msgstr "Usado"
 msgid "Your corrected order is waiting. This is another order you had not recorded, so it was left as it is: record it or clear it, and the corrected one opens here."
 msgstr "Tu orden corregida está en espera. Esta es otra orden que no habías registrado, así que se dejó como está: regístrala o límpiala, y la corregida se abre aquí."
 
+msgid "Your corrected operation is waiting. This is another one you had not recorded, so it was left as it is: record it or clear it, and the corrected one opens here."
+msgstr "Tu operación corregida está en espera. Esta es otra que no habías registrado, así que se dejó como está: regístrala o límpiala, y la corregida se abre aquí."
+
+msgid "Your corrected operation is waiting. This return or discount was not recorded, so it was left as it is: record it or go back to the form, and the corrected one opens there."
+msgstr "Tu operación corregida está en espera. Esta devolución o descuento no se ha registrado, así que se dejó como está: regístralo o vuelve al formulario, y la corregida se abre ahí."
+
+msgid "The form could not keep {}: no longer offered, so the first choice is shown instead. Check it before you record the form."
+msgstr "El formulario no pudo conservar {}: ya no se ofrece, así que se muestra la primera opción. Revísalo antes de registrar el formulario."
+
 msgid "Correcting the opening cost"
 msgstr "Corregir el costo inicial"
 

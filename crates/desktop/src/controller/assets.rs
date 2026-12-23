@@ -1190,6 +1190,13 @@ pub(super) struct AdjustmentData {
     generation: u64,
 }
 
+impl AdjustmentData {
+    /// Whether nobody knows if the adjustment was recorded.
+    pub(super) fn in_doubt(&self) -> bool {
+        self.key.unanswered()
+    }
+}
+
 /// What the fixed assets screen loaded.
 #[derive(Debug, Default)]
 pub(super) struct AssetData {
@@ -1216,6 +1223,13 @@ pub(super) struct AssetData {
     generation: u64,
 }
 
+impl AssetData {
+    /// Whether nobody knows if the purchase or the disposal was recorded.
+    pub(super) fn in_doubt(&self) -> bool {
+        self.purchase_key.unanswered() || self.disposal_key.unanswered()
+    }
+}
+
 /// What the opening wizard loaded.
 #[derive(Debug, Default)]
 pub(super) struct OpeningData {
@@ -1232,6 +1246,13 @@ pub(super) struct OpeningData {
     /// Counts the opening dates: a rate suggested for an older date is dropped.
     rate_epoch: u64,
     generation: u64,
+}
+
+impl OpeningData {
+    /// Whether nobody knows if the opening was recorded.
+    pub(super) fn in_doubt(&self) -> bool {
+        self.key.unanswered()
+    }
 }
 
 /// The currencies of the open items' drop-down: the base currency first, then the others.
@@ -1418,6 +1439,15 @@ impl Controller {
     /// Another screen opened: loads still running are dropped.
     pub(super) fn leave_adjustments(&self) {
         self.lock().adjustments.generation += 1;
+    }
+
+    /// The session ended by itself: what is typed stays, and no answer will come for it.
+    pub(super) fn suspend_adjustments(&self, app: &AppWindow) {
+        self.leave_adjustments();
+        let errors = self.lock().adjustments.key.interrupted();
+        if let Some(errors) = errors {
+            self.show_adjustment_errors(app, &errors);
+        }
     }
 
     /// Empties the screen: after a sign-out.
@@ -1817,10 +1847,67 @@ impl Controller {
                 }
                 this.render_fixed_assets(app);
             });
-            if stale {
+            if stale || this.staged_asset().is_some() {
                 this.load_fixed_assets();
             }
         });
+    }
+
+    /// The form a corrected purchase or disposal (§7.7) waits for, if one does.
+    fn staged_asset(&self) -> Option<CorrectionForm> {
+        self.staged_correction(|draft| match draft {
+            CorrectionDraft::Asset(_) => Some(CorrectionForm::Asset),
+            CorrectionDraft::Disposal(_) => Some(CorrectionForm::Disposal),
+            _ => None,
+        })
+    }
+
+    /// Whether something is typed on the purchase form, whatever its dates, its rates and its way
+    /// to pay.
+    fn asset_typed(app: &AppWindow) -> bool {
+        let assets = app.global::<FixedAssets>();
+        let typed = |text: SharedString| !text.trim().is_empty();
+        assets.get_contact_index() > 0
+            || assets.get_category_index() > 0
+            || assets.get_currency() != assets.get_base_currency()
+            || typed(assets.get_name())
+            || typed(assets.get_subtotal())
+            || typed(assets.get_memo())
+            || typed(assets.get_amount())
+            || typed(assets.get_due_date())
+    }
+
+    /// Whether something is typed on the disposal form, whatever its date.
+    fn disposal_typed(app: &AppWindow) -> bool {
+        let assets = app.global::<FixedAssets>();
+        let typed = |text: SharedString| !text.trim().is_empty();
+        assets.get_asset_index() > 0
+            || assets.get_outcome_index() > 0
+            || typed(assets.get_price())
+            || typed(assets.get_disposal_memo())
+    }
+
+    /// Whether a corrected purchase or disposal can go on `form`: nothing is typed there and
+    /// nothing sent from there may be recorded.
+    fn asset_form_free(&self, app: &AppWindow, form: CorrectionForm) -> bool {
+        let inner = self.lock();
+        let data = &inner.fixed_assets;
+        if form == CorrectionForm::Disposal {
+            !data.disposal_key.unsettled() && !Self::disposal_typed(app)
+        } else {
+            !data.purchase_key.unsettled() && !Self::asset_typed(app)
+        }
+    }
+
+    /// A corrected purchase or disposal waits for `form`, which holds another one: the screen
+    /// shows that one, with a message that asks to record or clear it first.
+    fn asset_correction_waits(&self, app: &AppWindow, form: CorrectionForm) {
+        let assets = app.global::<FixedAssets>();
+        if !assets.get_correction_waiting() {
+            assets.set_correction_waiting(true);
+            assets.set_mode_index(i32::from(form == CorrectionForm::Disposal));
+            self.refresh_asset(app);
+        }
     }
 
     /// The shell opened the screen `key`: the fixed assets screen loads the assets, the
@@ -1873,12 +1960,21 @@ impl Controller {
                 }
                 match result {
                     Ok((assets, contacts, accounts)) => {
-                        let draft = this.take_correction(|draft| {
-                            matches!(
-                                draft,
-                                CorrectionDraft::Asset(_) | CorrectionDraft::Disposal(_)
-                            )
+                        let staged = this.staged_asset();
+                        let free = staged.is_some_and(|form| {
+                            let app = this.window.upgrade();
+                            app.is_some_and(|app| this.asset_form_free(&app, form))
                         });
+                        let draft = free
+                            .then(|| {
+                                this.take_correction(|draft| {
+                                    matches!(
+                                        draft,
+                                        CorrectionDraft::Asset(_) | CorrectionDraft::Disposal(_)
+                                    )
+                                })
+                            })
+                            .flatten();
                         {
                             let mut inner = this.lock();
                             let data = &mut inner.fixed_assets;
@@ -1895,6 +1991,10 @@ impl Controller {
                         }
                         this.with_window(|app| {
                             this.render_fixed_assets(app);
+                            match staged {
+                                Some(form) if !free => this.asset_correction_waits(app, form),
+                                _ => app.global::<FixedAssets>().set_correction_waiting(false),
+                            }
                             match draft {
                                 Some(CorrectionDraft::Asset(form)) => {
                                     this.put_asset(app, &form);
@@ -2036,6 +2136,25 @@ impl Controller {
         inner.fixed_assets.rate.invalidate();
     }
 
+    /// The session ended by itself: what is typed stays, and no answer will come for it.
+    pub(super) fn suspend_fixed_assets(&self, app: &AppWindow) {
+        self.leave_fixed_assets();
+        let (purchase, disposal) = {
+            let data = &mut self.lock().fixed_assets;
+            (
+                data.purchase_key.interrupted(),
+                data.disposal_key.interrupted(),
+            )
+        };
+        let assets = app.global::<FixedAssets>();
+        if let Some(errors) = purchase {
+            assets.set_errors(asset_errors(&errors));
+        }
+        if let Some(errors) = disposal {
+            assets.set_disposal_errors(disposal_errors(&errors));
+        }
+    }
+
     pub(super) fn reset_fixed_assets(&self, app: &AppWindow) {
         {
             let mut inner = self.lock();
@@ -2065,6 +2184,7 @@ impl Controller {
         assets.set_errors(AssetErrors::default());
         assets.set_disposal_errors(DisposalErrors::default());
         assets.set_has_result(false);
+        assets.set_correction_waiting(false);
     }
 
     /// Puts a new asset purchase on the form: today, in the base currency, on credit, a
@@ -2098,6 +2218,7 @@ impl Controller {
         assets.set_annual_rate(suggested_rate(AssetCategory::ALL[0]).into());
         assets.set_in_service_date(today().into());
         assets.set_errors(AssetErrors::default());
+        assets.set_correction_waiting(false);
     }
 
     /// Puts a new disposal on the form: today, sold, no asset chosen yet ("Choose an asset").
@@ -2114,10 +2235,12 @@ impl Controller {
         assets.set_disposal_tax_index(0);
         assets.set_disposal_memo("".into());
         assets.set_disposal_errors(DisposalErrors::default());
+        assets.set_correction_waiting(false);
     }
 
     /// Puts the loaded assets, suppliers and accounts on screen, translated into the current
-    /// language, keeping what the drop-downs point at by id.
+    /// language, keeping what the drop-downs point at by id. A warning names what a typed form
+    /// could not keep.
     pub(super) fn render_fixed_assets(&self, app: &AppWindow) {
         let messages = app.global::<Messages>();
         let label = |key: &str| messages.invoke_label_text(key.into());
@@ -2220,6 +2343,24 @@ impl Controller {
             tax.map_or(0, |tax| position(&data.taxes, &tax)),
             disposal_tax.map_or(0, |tax| position(&data.taxes, &tax)),
         );
+        let gone = |ids: &[Uuid], id: Option<Uuid>| id.is_some_and(|id| !ids.contains(&id));
+        let no_tax = |tax: Option<TaxChoice>| tax.is_some_and(|tax| !data.taxes.contains(&tax));
+        let (buying, disposing) = (Self::asset_typed(app), Self::disposal_typed(app));
+        let selling = disposing && assets.get_sold();
+        let account = (buying && assets.get_cash() && gone(&data.account_ids, account))
+            || (selling && gone(&data.proceeds_ids, proceeds));
+        let changed: Vec<&str> = [
+            ("contact", buying && gone(&data.contact_ids, contact)),
+            ("account", account),
+            (
+                "tax",
+                buying && no_tax(tax) || selling && no_tax(disposal_tax),
+            ),
+            ("asset", gone(&data.asset_ids, asset)),
+        ]
+        .into_iter()
+        .filter_map(|(part, gone)| gone.then_some(part))
+        .collect();
         drop(inner);
 
         assets.set_mode_names(model(vec![label("buy_asset"), label("dispose_asset")]));
@@ -2244,6 +2385,7 @@ impl Controller {
         assets.set_asset_index(indices.3);
         assets.set_asset_rows(rows);
         self.refresh_asset(app);
+        self.warn_form_changed(app, &changed);
     }
 
     /// The document currency typed on the purchase form, if it is one.
@@ -2690,6 +2832,15 @@ impl Controller {
         inner.opening.rate_epoch += 1;
     }
 
+    /// The session ended by itself: what is typed stays, and no answer will come for it.
+    pub(super) fn suspend_opening(&self, app: &AppWindow) {
+        self.leave_opening();
+        let errors = self.lock().opening.key.interrupted();
+        if let Some(errors) = errors {
+            self.show_opening_errors(app, &errors);
+        }
+    }
+
     pub(super) fn reset_opening(&self, app: &AppWindow) {
         {
             let mut inner = self.lock();
@@ -2771,7 +2922,8 @@ impl Controller {
     }
 
     /// Puts the loaded accounts, products and contacts on the wizard, translated into the
-    /// current language, keeping what each line's drop-downs point at by id.
+    /// current language, keeping what each line's drop-downs point at by id. A warning names what
+    /// the lines could not keep.
     pub(super) fn render_opening(&self, app: &AppWindow) {
         let messages = app.global::<Messages>();
         let label = |key: &str| messages.invoke_label_text(key.into());
@@ -2813,6 +2965,17 @@ impl Controller {
         let mut contact_names = vec![label("choose_contact")];
         contact_names.extend(contacts.iter().map(|contact| contact.name.as_str().into()));
 
+        let gone = |chosen: &[Option<Uuid>], ids: &[Uuid]| {
+            chosen.iter().flatten().any(|id| !ids.contains(id))
+        };
+        let changed: Vec<&str> = [
+            ("account", gone(&accounts_chosen, &data.account_ids)),
+            ("product", gone(&products_chosen, &data.product_ids)),
+            ("contact", gone(&contacts_chosen, &data.contact_ids)),
+        ]
+        .into_iter()
+        .filter_map(|(part, gone)| gone.then_some(part))
+        .collect();
         let money: Vec<OpeningMoneyLine> = money
             .into_iter()
             .zip(accounts_chosen)
@@ -2874,6 +3037,7 @@ impl Controller {
         wizard.set_money(model(money));
         wizard.set_stock(model(stock));
         wizard.set_items(model(items));
+        self.warn_form_changed(app, &changed);
     }
 
     /// The opening on the wizard, all four steps.
