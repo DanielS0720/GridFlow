@@ -68,6 +68,10 @@ make_keys() {
       openssl base64 -A
     echo
   } >update-key.pub
+  # The secret half, the last 32 bytes too. update-server.py signs with it: not every openssl of the
+  # machines that run the update can.
+  openssl pkey -in update.key -outform DER | tail -c 32 >update.seed
+  rm update.key
 
   # The root certificate that the packages trust, and the one of the server. The key of the root goes
   # away: nobody can make another one.
@@ -95,31 +99,6 @@ CNF
   rm root.key server.csr openssl.cnf
 }
 
-# sign <file>: what `minisign -S` does with an Ed25519 key. There is no minisign to download for every
-# system here; packaging/test-sign-feeds.sh tests the one that signs the releases.
-sign() {
-  local comment="file:${1##*/}"
-  mkdir "$work/signing"
-  (
-    # Only names in this folder: the openssl of Git Bash may not know its paths.
-    cd "$work/signing"
-    cp "$folder/keys/update.key" "$folder/keys/update.id" .
-    cp "$1" list
-    openssl dgst -blake2b512 -binary -out hash list
-    openssl pkeyutl -sign -rawin -inkey update.key -in hash -out signature
-    { cat signature && printf %s "$comment"; } >all
-    openssl pkeyutl -sign -rawin -inkey update.key -in all -out all.signature
-    {
-      echo 'untrusted comment: signature of a test'
-      { printf ED && cat update.id signature; } | openssl base64 -A
-      printf '\ntrusted comment: %s\n' "$comment"
-      openssl base64 -A -in all.signature
-      echo
-    } >"$1.minisig"
-  )
-  rm -r "$work/signing"
-}
-
 # --- build ----------------------------------------------------------------------------------------
 # In a copy of the code, because the version changes. Both versions use the same copy, so the second
 # one only builds again the crates of GridFlow.
@@ -133,6 +112,14 @@ build() {
   mkdir -p "$source"
   tar -C "$root" --exclude=./target --exclude=./.git --exclude=./.superpowers \
     --exclude=./graphify-out -cf - . | tar -C "$source" -xf -
+
+  # The notices take a minute and a half on a Mac, and those of the first version do for both.
+  mv "$source/scripts/notices.sh" "$source/scripts/make-notices.sh"
+  cat >"$source/scripts/notices.sh" <<'NOTICES'
+made=${BASH_SOURCE[0]%/*}/../../notices.html
+[[ -s $made ]] || bash "${BASH_SOURCE[0]%/*}/make-notices.sh" "$made"
+cp "$made" "$1"
+NOTICES
 
   # The version of the workspace, and the ones of its crates in Cargo.lock.
   awk -v version="$version" '
@@ -369,7 +356,8 @@ refused() {
   fi
   no_app_is_running || fail 'the app started'
   [[ $(fingerprint) == "$before" ]] || fail 'the installed program changed'
-  left=$(here 'find "$1" -name "*.partial" -o -name "*$2*"' "$updates" "$NEW")
+  left=$(here 'find "$1" -name "*.partial" -o -name "*$2*"' "$updates" "$NEW") ||
+    fail 'the folder of the packages cannot be read'
   [[ -z $left ]] || fail "it left $left"
   # The books too: the first version opens them.
   check old
@@ -467,7 +455,7 @@ start_linux_box() {
   done
 }
 
-# The two lists, signed, and the new package, in the folder of the server.
+# The two lists, the new package and the keys, in the folder of the server, which signs the lists.
 start_server() {
   local files=$work/server version name
   mkdir "$files"
@@ -475,11 +463,11 @@ start_server() {
     name=old
     [[ $version == "$OLD" ]] || name=new
     cp "$folder/packages/$version/releases.$channel.json" "$files/$name.json"
-    sign "$files/$name.json"
   done
   # A debug build has another name on disk.
   cp "$folder/packages/$NEW/GridFlowApp-$NEW"*-full.nupkg "$files/new.nupkg"
-  cp "$folder/keys/server.crt" "$folder/keys/server.key" "$files/"
+  cp "$folder/keys/server.crt" "$folder/keys/server.key" "$folder/keys/update.id" \
+    "$folder/keys/update.seed" "$files/"
   echo old >"$files/state"
   if [[ $system == linux ]]; then
     docker cp "$(native "$files")" "$box:/server"
@@ -580,7 +568,8 @@ run() {
   local starts updater
   starts=$(updater_starts)
   updater=${starts##*$'\n'}
-  [[ $updater =~ ^[0-9]+$ && $starts == "${earlier_starts:+$earlier_starts$'\n'}$updater" ]] ||
+  if [[ -n $earlier_starts ]]; then earlier_starts+=$'\n'; fi
+  [[ $updater =~ ^[0-9]+$ && $starts == "$earlier_starts$updater" ]] ||
     fail "the updater did not start once: $starts"
   here 'grep -F "[update:$1]" "$3" | grep -F "Package version $2 applied successfully." >/dev/null' \
     "$updater" "$NEW" "$updater_log" || fail 'the updater does not say that it applied the package'
@@ -647,6 +636,7 @@ case $step in
       run
     else
       [[ $# -gt 0 ]] || set -- old new
+      rm -f "${CARGO_TARGET_DIR:-$root/target}/update-test/notices.html"
       for word in "$@"; do
         case $word in old) build "$OLD" ;; new) build "$NEW" ;; *) usage ;; esac
       done

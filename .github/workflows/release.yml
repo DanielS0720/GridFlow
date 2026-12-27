@@ -665,8 +665,8 @@ jobs:
       - name: Install and update
         run: bash packaging/test-update.sh run linux "$RUNNER_TEMP/update"
 
-  # Few Macs, because GitHub often has none free: each one builds both versions, and the one of Apple
-  # Silicon updates its own too.
+  # Few Macs, because GitHub often has none free: each one builds both versions, in about
+  # 12 of its 15 minutes, so the update has a job of its own.
   update-macos:
     name: update-macos (${{ matrix.arch }})
     needs: [plan, update-keys]
@@ -696,24 +696,30 @@ jobs:
         env:
           SYSTEM: macos-${{ matrix.arch }}
         run: bash packaging/test-update.sh build "$SYSTEM" "$RUNNER_TEMP/update"
-      - name: Install and update
-        if: matrix.arch == 'arm64'
-        run: bash packaging/test-update.sh run macos-arm64 "$RUNNER_TEMP/update"
-      - if: matrix.arch == 'x64'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: update-macos-x64
+          name: update-macos-${{ matrix.arch }}
           path: ${{ runner.temp }}/update/packages
           compression-level: 0
           if-no-files-found: error
           retention-days: 1
           overwrite: true
 
-  update-macos-intel:
+  # As macos-test: also when only one of the two was built, and then the other one fails at its download.
+  update-macos-test:
+    name: update-macos-test (${{ matrix.arch }})
     needs: update-macos
     if: ${{ !cancelled() && needs.update-macos.result != 'skipped' }}
-    runs-on: macos-15-intel
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            os: macos-15
+          - arch: x64
+            os: macos-15-intel
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -725,11 +731,13 @@ jobs:
           path: ${{ runner.temp }}/update/keys
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: update-macos-x64
-          merge-multiple: true
+          # By its name: a pattern that finds nothing is not an error.
+          name: update-macos-${{ matrix.arch }}
           path: ${{ runner.temp }}/update/packages
       - name: Install and update
-        run: bash packaging/test-update.sh run macos-x64 "$RUNNER_TEMP/update"
+        env:
+          SYSTEM: macos-${{ matrix.arch }}
+        run: bash packaging/test-update.sh run "$SYSTEM" "$RUNNER_TEMP/update"
 
   # The last job of a pull request: what `draft` does, with a key and a registry that are thrown away
   # and without a draft (scripts/test-release.sh tests that part). It has no secrets and can write
