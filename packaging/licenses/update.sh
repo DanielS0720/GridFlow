@@ -16,7 +16,6 @@ source scripts/packaging-tools.sh
 readonly HYPHER=d81cc506416bffef2a75ee2dc969d4b41bc36613 # v0.1.8
 readonly TWO_FACE=4f766bcb4499f6340e8d6dd715ab64f52c6e8ca4 # v0.4.5
 readonly VELOPACK=92d6a1c91716729d449034df5c50307dcce39493 # 1.2.161, VPK_VERSION
-readonly SPDX=v3.29.0
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -33,14 +32,14 @@ unpack() {
 
 # --- the hyphenation patterns of hypher: the comment at the top of each file, which has its licence
 unpack typst/hypher "$HYPHER" hypher
+# Slovak is not in vendor/hypher: it is only under the GPL.
+rm "$work/hypher/patterns/hyph-sk.tex"
 for file in "$work"/hypher/patterns/*.tex; do
   printf '================ %s\n\n' "${file##*/}"
   # The one of Bulgarian goes on with an essay on hyphenation.
   tr -d '\r' <"$file" | sed -e '/^[[:space:]]*[^%[:space:]]/,$d' -e '/^% Bulgarian hyphenation patterns$/,$d'
   echo
 done >packaging/licenses/hypher.txt
-get "raw.githubusercontent.com/spdx/license-list-data/$SPDX/text/GPL-2.0-or-later.txt" gpl.txt
-tr -d '\r' <"$work/gpl.txt" >packaging/licenses/gpl-2.0.txt
 
 # --- the syntaxes of two-face; its themes are not in the program
 get "raw.githubusercontent.com/CosmicHorrorDev/two-face/$TWO_FACE/generated/acknowledgements_full.md" two-face.md
