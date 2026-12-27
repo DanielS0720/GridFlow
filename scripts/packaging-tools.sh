@@ -149,6 +149,10 @@ minisign() {
 crate_notices() {
   local LC_ALL=C folder=${1//\\//} file
   notice_files=()
+  if [[ ! -f $folder ]]; then
+    echo "FAILED: there is no $folder, so the notices of its crate would be missing" >&2
+    return 1
+  fi
   shopt -s nocasematch
   for file in "${folder%/*}"/*; do
     case ${file##*/} in

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests check-version.sh, assemble-release.sh and draft-release.sh with a repository, packages and a
-# GitHub that are not real. Needs only Git and jq, no network. The signature and the image have their
+# Tests check-version.sh, assemble-release.sh, draft-release.sh and the search for the notices of a
+# crate with a repository, packages, a GitHub and a crate that are not real. Needs only Git and jq, no network. The signature and the image have their
 # own test in release.yml. Usage: test-release.sh
 #
 # The dollars and backquotes in single quotes are the test: nothing may run them.
@@ -80,6 +80,19 @@ expect 1 'no section [0.5.0]' bash scripts/check-version.sh v0.5.0
 release '1.0.0"$(ls)' 1.0.0
 expect 1 'which is not 1.2.3' bash scripts/check-version.sh
 echo 'ok: check-version.sh'
+
+# --- crate_notices ---------------------------------------------------------------------------------
+# notices_of <Cargo.toml>: as notices.sh does, where a failure has to stop the script.
+notices_of() {
+  bash -euo pipefail -c 'source "$1/scripts/packaging-tools.sh"
+    crate_notices "$2"
+    echo "found:${notice_files[*]##*/}."' bash "$root" "$1"
+}
+mkdir "$work/crate"
+touch "$work/crate/"{Cargo.toml,NOTICE,authors.txt,README.md}
+expect 0 'found:NOTICE authors.txt.' notices_of "$work/crate/Cargo.toml"
+expect 1 "there is no $work/gone/Cargo.toml" notices_of "$work/gone/Cargo.toml"
+echo 'ok: crate_notices'
 
 # --- assemble-release.sh --------------------------------------------------------------------------
 cd "$work"

@@ -79,8 +79,14 @@ jobs:
             exit 1
           fi
           # Without it GitHub would make one with no secrets and no rules when the last job starts.
-          if ! gh api "repos/$GITHUB_REPOSITORY/environments/release" --jq .name; then
+          if ! limited=$(gh api "repos/$GITHUB_REPOSITORY/environments/release" \
+            --jq '.deployment_branch_policy != null'); then
             echo '::error::the repository has no environment "release" with the secrets MINISIGN_SECRET_KEY and MINISIGN_PASSWORD. See docs/RELEASING.md'
+            exit 1
+          fi
+          # Then a workflow of any branch could read the key.
+          if [[ $limited != true ]]; then
+            echo '::error::any branch may use the environment "release": limit it to the tags v*. See docs/RELEASING.md'
             exit 1
           fi
       - name: Read the version
@@ -541,11 +547,13 @@ jobs:
       - name: Write SHA256SUMS
         working-directory: release
         run: sha256sum -- * >"$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" . && cat SHA256SUMS
+      # The check again: the owner may have published the draft of an earlier run in the meantime.
       - name: Push the image
         env:
           GH_TOKEN: ${{ github.token }}
           REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry.json
         run: |
+          bash scripts/draft-release.sh check "$TAG"
           skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
           bash scripts/push-image.sh "$IMAGE" "$VERSION" \
             artifacts/image-amd64/image.tar artifacts/image-arm64/image.tar
