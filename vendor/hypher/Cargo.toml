@@ -111,9 +111,5 @@ telugu = []
 turkish = []
 turkmen = []
 ukrainian = []
-
-[workspace]
-members = ["bench"]
-
 [profile.dev.build-override]
 opt-level = 1

@@ -1,9 +1,11 @@
 > **This is a changed copy of [hypher 0.1.8](https://crates.io/crates/hypher/0.1.8), for GridFlow.**
-> The only change is that Slovak is not in it: `tries/sk.bin`, the feature `slovak` and its lines in
+> Slovak is not in it: `tries/sk.bin`, the feature `slovak` and its lines in
 > `src/lang.rs`. Its patterns are only under the GNU GPL, version 2 or later. `[patch.crates-io]` in
-> GridFlow's `Cargo.toml` puts this copy in the place of the original. The program that makes the
-> tries (`tests/generate.rs`) was not copied. To update it, copy the new version, remove Slovak again,
-> read the licences of its patterns, and run `packaging/licenses/update.sh`.
+> GridFlow's `Cargo.toml` puts this copy in the place of the original. Nothing else
+> in the code or the tries was changed. `Cargo.toml` is the original's `Cargo.toml.orig` without its
+> `[workspace]`, and only `src`, `tries`, the licences and this file were copied. To update it, copy the
+> new version, remove Slovak again, read the licences of its patterns, and run
+> `packaging/licenses/update.sh`.
 
 # hypher
 [![Crates.io](https://img.shields.io/crates/v/hypher.svg)](https://crates.io/crates/hypher)
@@ -37,7 +39,7 @@ assert_eq!(syllables.join("-"), "ex-ten-sive");
 ```
 
 ## Languages
-By default, this crate supports hyphenating 48 languages. Embedding
+By default, this crate supports hyphenating 47 languages. Embedding
 automata for all these languages will add ~1.1 MiB to your binary.
 Alternatively, you can disable support for all languages and manually choose
 which ones get added:
