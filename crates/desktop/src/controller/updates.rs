@@ -694,7 +694,7 @@ impl Controller {
 
     /// The updater waits for this process: the window closes once this work ends. The connection
     /// ends on purpose, so having no server is not a failure.
-    fn close_for_update(&self) {
+    pub(super) fn close_for_update(&self) {
         let mut inner = self.lock();
         inner.generation += 1;
         inner.close_pending = true;
