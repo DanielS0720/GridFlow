@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=GridFlow
+GenericName=Business Accounting
+GenericName[es]=Contabilidad para negocios
+Comment=Sales, purchases, expenses, inventory and reports of your business
+Comment[es]=Ventas, compras, gastos, inventario y reportes de tu negocio
+Exec=gridflow
+Icon=gridflow
+Terminal=false
+Categories=Office;Finance;
+Keywords=accounting;invoices;inventory;sales;
+Keywords[es]=contabilidad;facturas;inventario;ventas;
+StartupWMClass=gridflow
+StartupNotify=false

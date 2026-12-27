@@ -17,6 +17,39 @@ unsafe_code = "deny"
 name = "gridflow"
 path = "src/main.rs"
 
+# The `.deb`, made by packaging/build-linux.sh, never by `cargo deb` alone. `target/release` stands
+# for the folder where that script puts what the package contains.
+[package.metadata.deb]
+name = "gridflow"
+maintainer = "GridFlow contributors <DanielS0720@users.noreply.github.com>"
+copyright = "GridFlow contributors"
+section = "misc"
+priority = "optional"
+extended-description = """\
+Sales, purchases, expenses, inventory, production and fixed assets of a small business, with \
+reports in PDF. The books are in a file on this computer or in a GridFlow server."""
+# `$auto` is what the program links: the C library and fontconfig. It opens the others by itself, so
+# no tool finds them. Measured in clean containers: without the certificates the app does not reach
+# its own server, without any of the X11 ones there is no window under X11, nor without
+# libwayland-client0 under Wayland, and without libwayland-egl1 the app ends in a panic under Wayland
+# when it draws with the graphics card.
+depends = "$auto, ca-certificates, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-egl1"
+# The graphics card under X11 and under Wayland; to remember the session; the dialogs for files; to
+# open the files that the app makes.
+recommends = "libgl1, libegl1, gnome-keyring | kwalletmanager, xdg-desktop-portal, xdg-utils"
+assets = [
+    ["target/release/gridflow", "usr/bin/", "755"],
+    # `update::PACKAGED_MARKER`: beside the program.
+    ["target/release/gridflow.packaged", "usr/bin/", "644"],
+    # Where `files::notices_beside` looks.
+    ["target/release/THIRD_PARTY_NOTICES.html", "usr/share/doc/gridflow/", "644"],
+    ["../../LICENSE-MIT", "usr/share/doc/gridflow/", "644"],
+    ["../../LICENSE-APACHE", "usr/share/doc/gridflow/", "644"],
+    ["../../packaging/linux/gridflow.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/icon/gridflow-256.png", "usr/share/icons/hicolor/256x256/apps/gridflow.png", "644"],
+    ["../../packaging/icon/gridflow.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+]
+
 [dependencies]
 chrono = { workspace = true, features = ["clock"] }
 directories = "6.0"

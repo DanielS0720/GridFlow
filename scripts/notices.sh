@@ -41,7 +41,8 @@ if grep 'has no license file' "$work/log" >&2; then
   exit 1
 fi
 
-# about.hbs writes about these by hand, for these versions. Swagger UI 5.32.6 is what comes in
+# about.hbs writes about these by hand, for these versions. The one of `velopack` also stands for the
+# AppImage runtime, which comes with `vpk`. Swagger UI 5.32.6 is what comes in
 # utoipa-swagger-ui-vendored 0.2.0.
 lock=$(tr -d '\r' <Cargo.lock)
 for crate in 'hypher 0.1.8' 'two-face 0.4.5' 'utoipa-swagger-ui-vendored 0.2.0' 'velopack 1.2.161'; do
@@ -88,7 +89,8 @@ done < <(tr -d '\r' <"$work/raw.html") >"$work/notices.html"
 # What the packages must name, whatever happens to the template or the tool.
 for needed in 'id="LicenseRef-Slint-Royalty-free-2.0"' 'The Inter Project Authors' \
   'SmartBear Software' 'option-ext-' 'hyph-hu.tex' 'syntaxes/02_Extra/' '^zstd-sys ' \
-  '>typst-assets [0-9.]*: NOTICE<' 'id="Apache-2.0"'; do
+  '>typst-assets [0-9.]*: NOTICE<' 'id="Apache-2.0"' 'Understanding Limited' \
+  'UBUNTU FONT LICENCE' 'GNU LESSER GENERAL PUBLIC LICENSE' 'fuse-3.15.0.tar.xz'; do
   grep -q -- "$needed" "$work/notices.html" || {
     echo "FAILED: the notices do not have: $needed" >&2
     exit 1

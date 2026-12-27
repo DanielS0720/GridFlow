@@ -33,6 +33,7 @@ jobs:
     outputs:
       windows: ${{ steps.changes.outputs.windows }}
       macos: ${{ steps.changes.outputs.macos }}
+      linux: ${{ steps.changes.outputs.linux }}
     steps:
       # GitHub's merge of the pull request, and its two parents: the first one is the base branch.
       - uses: actions/checkout@v4
@@ -40,7 +41,7 @@ jobs:
           fetch-depth: 2
       - id: changes
         run: |
-          windows=false macos=false
+          windows=false macos=false linux=false
           files=$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD)
           while IFS= read -r file; do
             case $file in
@@ -48,6 +49,11 @@ jobs:
                 windows=true ;;
               packaging/build-macos.sh | packaging/test-macos.sh | packaging/icon/gridflow.icns)
                 macos=true ;;
+              packaging/build-linux.sh | packaging/test-linux.sh | packaging/linux/* | \
+                packaging/icon/gridflow-256.png | packaging/icon/gridflow.svg | \
+                docker/release-linux.Dockerfile | docker/release-linux.Dockerfile.dockerignore | \
+                scripts/linux-deps.sh | crates/api/Cargo.toml | crates/api/src/main.rs)
+                linux=true ;;
               packaging/* | scripts/notices.sh | scripts/packaging-tools.sh | assets/* | \
                 LICENSE-MIT | LICENSE-APACHE | Cargo.toml | rust-toolchain.toml | .cargo/config.toml | \
                 crates/desktop/Cargo.toml | crates/desktop/build.rs | crates/desktop/build/* | \
@@ -55,10 +61,10 @@ jobs:
                 crates/desktop/src/log_file.rs | crates/desktop/src/paths.rs | \
                 crates/desktop/src/self_check.rs | crates/desktop/src/update/* | \
                 .github/workflows/packages.yml)
-                windows=true macos=true ;;
+                windows=true macos=true linux=true ;;
             esac
           done <<<"$files"
-          printf 'windows=%s\nmacos=%s\n' "$windows" "$macos" | tee -a "$GITHUB_OUTPUT"
+          printf 'windows=%s\nmacos=%s\nlinux=%s\n' "$windows" "$macos" "$linux" | tee -a "$GITHUB_OUTPUT"
 
   windows:
     needs: changes
@@ -169,3 +175,64 @@ jobs:
           ARCH: ${{ matrix.arch }}
           VERSION: ${{ needs.macos-build.outputs.version }}
         run: bash packaging/test-macos.sh "$ARCH" "$VERSION" "image/GridFlow-$VERSION-macos-$ARCH.dmg"
+
+  linux-build:
+    needs: changes
+    if: needs.changes.outputs.linux == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make a throwaway update key
+        run: bash packaging/throwaway-key.sh "$RUNNER_TEMP/update-key.pub"
+      - name: Make the image with the tools
+        run: docker build -f docker/release-linux.Dockerfile -t gridflow-release-linux .
+      - name: Read the version
+        id: version
+        run: |
+          version=$(docker run --rm --volume "$PWD:/src" gridflow-release-linux \
+            -c 'cargo pkgid --package gridflow-desktop')
+          echo "version=${version##*[@#]}" >>"$GITHUB_OUTPUT"
+      - name: Build
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir "$RUNNER_TEMP/packages"
+          docker run --rm --env CI --env CARGO_TERM_COLOR --env CARGO_INCREMENTAL --env SQLX_OFFLINE \
+            --env GRIDFLOW_UPDATE_KEY_FILE=/update-key.pub \
+            --volume "$RUNNER_TEMP/update-key.pub:/update-key.pub:ro" \
+            --volume "$PWD:/src" --volume "$RUNNER_TEMP/packages:/out" \
+            gridflow-release-linux packaging/build-linux.sh "$VERSION" /out
+      # .SRCINFO is a hidden file. They are compressed already.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: ${{ runner.temp }}/packages
+          include-hidden-files: true
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64-timings
+          path: target/cargo-timings/cargo-timing.html
+          retention-days: 7
+
+  linux-test:
+    needs: linux-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packaging
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-x64
+          path: packages
+      - name: Install, run and remove
+        env:
+          VERSION: ${{ needs.linux-build.outputs.version }}
+        run: bash packaging/test-linux.sh "$VERSION" packages
