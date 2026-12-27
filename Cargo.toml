@@ -9,6 +9,7 @@ members = [
     "crates/client",
     "crates/desktop",
 ]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.2.0"
@@ -62,6 +63,11 @@ uuid = { version = "1.29", features = ["v7", "serde"] }
 # `public-utils` only makes public the types that an update source needs. Keep `ureq` below 3.6 in
 # Cargo.lock: from there on it brings a second cryptography library (aws-lc-rs).
 velopack = { version = "=1.2.161", features = ["public-utils"] }
+
+# Without the Slovak patterns, which are only under the GPL: see its README. A newer `typst` may ask
+# for another version, and then Cargo only warns and takes the original: scripts/notices.sh fails.
+[patch.crates-io]
+hypher = { path = "vendor/hypher" }
 
 # What people download: smaller, for a slower build. Without symbols the backtrace of a crash has no
 # names; build with `--config profile.release.strip=false` to get them.

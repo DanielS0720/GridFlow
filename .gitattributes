@@ -4,3 +4,4 @@
 *.ico binary
 *.icns binary
 *.ttf binary
+vendor/hypher/tries/*.bin binary

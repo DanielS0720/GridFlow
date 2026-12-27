@@ -52,6 +52,7 @@ utoipa-swagger-ui = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+hypher = "0.1"
 sqlx = { workspace = true, features = ["postgres", "sqlite"] }
 tokio = { workspace = true, features = ["time"] }
 url = "2"

@@ -16,6 +16,7 @@
 !scripts/notices.sh
 !scripts/packaging-tools.sh
 !templates
+!vendor
 **/.env
 **/*.db
 **/*.db-shm

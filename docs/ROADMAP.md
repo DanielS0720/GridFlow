@@ -215,6 +215,7 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 | T15 | Actualizar desde la app | [#148](https://github.com/DanielS0720/GridFlow/pull/148) | ✅ |
 | T16 | Avisos de terceros e instalador de Windows (`.msi`) | [#149](https://github.com/DanielS0720/GridFlow/pull/149) | ✅ |
 | T17 | Imagen de disco para macOS (`.dmg`) (D7) | [#150](https://github.com/DanielS0720/GridFlow/pull/150) | ✅ |
+| — | Motor de PDF sin los patrones de eslovaco, que son GPL (§18 punto 63) | [#152](https://github.com/DanielS0720/GridFlow/pull/152) | ✅ |
 | T18 | Paquetes de Linux: AppImage, `.deb` y AUR (D5, D6) | — | ⬜ |
 | T19 | Flujo de versiones: compila, firma y deja un borrador (D4, D8) | — | ⬜ |
 | T20 | Actualización de punta a punta en cada sistema | — | ⬜ |

@@ -51,6 +51,13 @@ for crate in 'hypher 0.1.8' 'two-face 0.4.5' 'utoipa-swagger-ui-vendored 0.2.0' 
   fi
 done
 
+# Every hypher has to be the copy without Slovak: one from crates.io has a `source` line.
+original=$'name = "hypher"\nversion = "[^"]*"\nsource'
+if [[ $lock =~ $original ]]; then
+  echo "FAILED: Cargo.lock has the hypher of crates.io, with GPL patterns; see vendor/hypher/README.md" >&2
+  exit 1
+fi
+
 escaped() {
   tr -d '\r' <"$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
 }
