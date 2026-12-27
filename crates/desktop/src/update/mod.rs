@@ -18,6 +18,7 @@
 
 mod feed;
 mod folder;
+mod install;
 mod source;
 #[cfg(test)]
 #[path = "../../tests/controllers/updates.rs"]
@@ -36,6 +37,7 @@ use velopack::{UpdateInfo, UpdateManager, VelopackApp, VelopackAsset};
 
 pub use feed::verify_feed;
 use folder::{can_replace, existing_private_folder, private_folder};
+pub use install::{InstallError, install};
 pub use source::SignedSource;
 
 // `PUBLIC_KEY` and, only in a test build, `EXTRA_ROOT`: written by `build.rs`.

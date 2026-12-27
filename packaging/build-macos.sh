@@ -111,12 +111,15 @@ package() {
 PLIST
   plutil -lint "$contents/Info.plist"
 
-  # `vpk` adds its updater and then signs the whole bundle with the identity `-`: no identity.
+  # `vpk` adds its updater and then signs the whole bundle with the identity `-`: no identity. It also
+  # turns on macOS's hardened runtime, and its own entitlements would take most of it away again:
+  # generated code, libraries of others and DYLD variables. GridFlow and the updater need none.
   # No deltas: the app always downloads the full package (spec section 18, item 61).
   vpk --yes --skip-updates pack \
     --packId "$PACK_ID" --packTitle "$PACK_TITLE" --packAuthors 'GridFlow contributors' \
     --packVersion "$version" --packDir "$folder/bundle/GridFlow.app" --mainExe gridflow \
-    --channel "$channel" --runtime "$channel" --signAppIdentity=- --noInst --delta None \
+    --channel "$channel" --runtime "$channel" --signAppIdentity=- \
+    --signEntitlements packaging/gridflow.entitlements --noInst --delta None \
     --outputDir "$folder/packages"
 
   # The app exactly as `vpk` packed it.

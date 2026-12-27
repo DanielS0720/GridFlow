@@ -143,6 +143,11 @@ signature=$(codesign --display --verbose=2 "$app" 2>&1)
 for line in Identifier=io.github.daniels0720.gridflow Signature=adhoc; do
   [[ $signature == *"$line"* ]] || fail "the signature does not say $line: $signature"
 done
+[[ $signature == *'(adhoc,runtime)'* ]] || fail "the hardened runtime is off: $signature"
+for signed in "$program" "$app/Contents/MacOS/UpdateMac"; do
+  entitlements=$(codesign --display --entitlements - --xml "$signed" 2>/dev/null)
+  [[ $entitlements != *com.apple.* ]] || fail "$signed has entitlements: $entitlements"
+done
 [[ $(lipo -archs "$program") == "$machine" ]] || fail "the program is for $(lipo -archs "$program")"
 # This Mac is newer than the oldest one that GridFlow supports, and it has Homebrew, so a program that
 # needs either would still start here. 11.0 is MACOSX_DEPLOYMENT_TARGET in build-macos.sh.

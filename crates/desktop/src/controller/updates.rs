@@ -28,7 +28,10 @@ use super::{Controller, FormName, Screen};
 use crate::embedded::{BanxicoConfig, EmbeddedApi};
 use crate::paths::{InstanceLock, PathsError};
 use crate::prefs::Mode;
-use crate::update::{Downloaded, InstallKind, Release, UpdateError, UpdateOffer, UpdateService};
+use crate::update::{
+    Downloaded, InstallError, InstallKind, Release, UpdateError, UpdateOffer, UpdateService,
+    install,
+};
 use crate::{AppWindow, Catalogs, Help, StartupScreen, Updates};
 
 /// What is running.
@@ -84,19 +87,11 @@ impl UpdatesData {
     }
 }
 
-/// Why an installation did not start.
-enum InstallError {
-    /// The local server did not stop in time.
-    Stop,
-    Update(UpdateError),
-}
-
-impl InstallError {
-    fn code(&self) -> &'static str {
-        match self {
-            InstallError::Stop => "stop",
-            InstallError::Update(error) => error_code(error),
-        }
+/// [`error_code`] for an installation that did not start.
+fn install_error_code(error: &InstallError) -> &'static str {
+    match error {
+        InstallError::Stop => "stop",
+        InstallError::Update(error) => error_code(error),
     }
 }
 
@@ -637,7 +632,12 @@ impl Controller {
                         (Backend::Local(_), Some(Mode::Local { database })) => Some(database),
                         _ => None,
                     };
-                    let failed = worker.start_updater(backend, service, downloaded).await;
+                    let api = match backend {
+                        Backend::Local(api) => Some(api),
+                        Backend::Remote => None,
+                    };
+                    let release_lock = || worker.release_lock();
+                    let failed = install(api, release_lock, service, downloaded).await;
                     let Err(error) = failed else {
                         worker.close_for_update();
                         return (None, None);
@@ -656,7 +656,7 @@ impl Controller {
                             start_server(&database, banxico, &client).await
                         }
                     };
-                    (backend, Some(error.code()))
+                    (backend, Some(install_error_code(&error)))
                 }
             },
             |this, error| {
@@ -666,30 +666,6 @@ impl Controller {
                 }
             },
         );
-    }
-
-    /// The steps that need GridFlow out of the way, in order.
-    async fn start_updater(
-        &self,
-        backend: Backend,
-        service: Arc<dyn UpdateService>,
-        downloaded: Arc<Downloaded>,
-    ) -> Result<(), InstallError> {
-        if let Backend::Local(api) = backend
-            && let Err(error) = api.stop().await
-        {
-            tracing::warn!(%error, "the update waits: the local server did not stop");
-            return Err(InstallError::Stop);
-        }
-        self.release_lock();
-        let applied = tokio::task::spawn_blocking(move || service.apply(&downloaded)).await;
-        let error = match applied {
-            Ok(Ok(())) => return Ok(()),
-            Ok(Err(error)) => error,
-            Err(_) => UpdateError::Updater("it ended abnormally".to_owned()),
-        };
-        tracing::warn!(%error, "the update could not be installed");
-        Err(InstallError::Update(error))
     }
 
     /// The updater waits for this process: the window closes once this work ends. The connection

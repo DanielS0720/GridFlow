@@ -68,7 +68,9 @@ run=gridflow-linux-test-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
 readonly run
 work=$(mktemp -d)
 work_native=$work
+window_script=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/linux/window.py
 if command -v cygpath >/dev/null; then
+  window_script=$(cygpath -m "$window_script")
   work_native=$(cygpath -m "$work")
   packages=$(cygpath -m "$packages")
 fi
@@ -135,37 +137,6 @@ get_images() {
 }
 
 # --- the X server ---------------------------------------------------------------------------------
-# window.py <display> <look|close>: `look` succeeds once the window is there and something is drawn
-# in it, and prints its class; `close` asks it to close, as its button does.
-cat >"$work/window.py" <<'PYTHON'
-import sys
-from Xlib import X, display, error
-from Xlib.protocol import event
-
-screen = display.Display(sys.argv[1])
-found = None
-for window in screen.screen().root.query_tree().children:
-    try:
-        if window.get_wm_name() == "GridFlow" and window.get_attributes().map_state == X.IsViewable:
-            found = window
-    except error.XError:
-        pass
-if found is None:
-    sys.exit("there is no window")
-if sys.argv[2] == "close":
-    protocols = screen.intern_atom("WM_PROTOCOLS")
-    data = (32, [screen.intern_atom("WM_DELETE_WINDOW"), X.CurrentTime, 0, 0, 0])
-    found.send_event(event.ClientMessage(window=found, client_type=protocols, data=data))
-    screen.sync()
-else:
-    size = found.get_geometry()
-    image = found.get_image(0, 0, size.width, size.height, X.ZPixmap, 0xFFFFFFFF).data
-    colours = {image[at:at + 4] for at in range(0, len(image), 4)}
-    if len(colours) < 20:
-        sys.exit(f"the window has only {len(colours)} colours")
-    print(found.get_wm_class()[1])
-PYTHON
-
 # The other containers share its memory, as programs on one computer do, so it has to be there first.
 create_x() {
   touch "$work/volume"
@@ -178,7 +149,7 @@ create_x() {
 start_x() {
   trap '[[ -e $work/x.ready ]] || touch "$work/x.failed"' EXIT
   trap 'exit 143' TERM
-  docker cp "$work_native/window.py" "$run-x:/window.py"
+  docker cp "$window_script" "$run-x:/window.py"
   docker exec "$run-x" timeout 240 sh -ec '
     apt-get update -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends xvfb python3-xlib'

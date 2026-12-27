@@ -126,6 +126,35 @@ fn self_check_needs_a_file_it_can_write() {
 }
 
 #[test]
+fn only_a_test_build_updates_from_the_command_line() {
+    let program = std::fs::read(env!("CARGO_BIN_EXE_gridflow")).unwrap();
+    let has = |text: &[u8]| program.windows(text.len()).any(|part| part == text);
+    assert!(has(b"GRIDFLOW_UPDATE_URL"));
+    assert_eq!(
+        has(b"gridflow-update-test-user"),
+        cfg!(gridflow_update_test_build)
+    );
+    if cfg!(gridflow_update_test_build) {
+        return;
+    }
+
+    let pc = Pc::new();
+    let file = pc.root.path().join("report.json");
+    std::fs::write(&file, r#"{"ok":true}"#).unwrap();
+    let output = pc
+        .command()
+        .arg("--self-check")
+        .arg(&file)
+        .arg("--update")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("--update"), "{}", stderr(&output));
+    assert!(!file.exists());
+    pc.assert_untouched();
+}
+
+#[test]
 fn updater_arguments_end_the_app_before_anything_else() {
     let pc = Pc::new();
     for argument in ["install", "updated", "obsolete", "uninstall"] {

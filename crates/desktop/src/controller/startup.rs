@@ -247,6 +247,12 @@ async fn check_server(
             return unreachable_state(error.code());
         }
     };
+    // Which version runs, for whoever reads the log, and packaging/test-update.sh.
+    tracing::info!(
+        app = APP_VERSION,
+        has_business = health.initialized,
+        "the server answers"
+    );
     if !local {
         let compatibility = check_compatibility(APP_VERSION, &health);
         if compatibility != Compatibility::Compatible {
