@@ -13,8 +13,8 @@ h3 { margin-top: 2.5rem; }
 <h1>Third-party notices</h1>
 <p>GridFlow is licensed under <a href="https://github.com/DanielS0720/GridFlow/blob/main/LICENSE-MIT">MIT</a> or <a href="https://github.com/DanielS0720/GridFlow/blob/main/LICENSE-APACHE">Apache-2.0</a>, at your option. The desktop app and the server also contain the work of others, under the licences below. This file is the same in every package, so it also names what only one of them, or only one system, uses.</p>
 <ul>
-<li><a href="#components">Slint, Inter, Swagger UI, Velopack, SQLite, Rust and the data inside the crates</a></li>
-<li><a href="#source">Source code</a> of the parts under the Mozilla Public License</li>
+<li><a href="#components">Slint, Inter, Swagger UI, Velopack, the AppImage runtime, SQLite, Rust and the data inside the crates</a></li>
+<li><a href="#source">Source code</a> of the parts under the Mozilla Public License and the GNU Lesser General Public License</li>
 <li><a href="#crates">Rust crates</a>, by licence</li>
 <li><a href="#notices">Further notices</a> of the crates</li>
 </ul>
@@ -30,6 +30,9 @@ h3 { margin-top: 2.5rem; }
 <!--file assets/fonts/OFL.txt-->
 </pre>
 
+<h3>Cantarell</h3>
+<p>The font of the title bar that the app and Velopack's updater draw on some Linux desktops, Cantarell Regular 0.05, inside the crate sctk-adwaita. Copyright (c) 2009-2011, Understanding Limited (dave@understandinglimited.com). Copyright (c) 2010-2011, Jakub Steiner (jimmac@gmail.com). SIL Open Font License 1.1, whose text is above, under Inter.</p>
+
 <h3>Swagger UI</h3>
 <p>The page at <code>/docs</code> of the server, version 5.32.6. Copyright 2020-2021 SmartBear Software Inc., <a href="https://github.com/swagger-api/swagger-ui">https://github.com/swagger-api/swagger-ui</a>. Apache License 2.0, whose text is <a href="#Apache-2.0">below</a>. It contains the work of others:</p>
 <pre>
@@ -38,13 +41,24 @@ h3 { margin-top: 2.5rem; }
 <p>The source of DOMPurify 3.4.0: <a href="https://github.com/cure53/DOMPurify/tree/3.4.0">https://github.com/cure53/DOMPurify/tree/3.4.0</a>.</p>
 
 <h3>Velopack</h3>
-<p>The updater that comes with the packages that update themselves (<code>Update.exe</code> on Windows), version 1.2.161, <a href="https://github.com/velopack/velopack/tree/1.2.161">https://github.com/velopack/velopack</a>. MIT License:</p>
+<p>The updater that comes with the packages that update themselves (<code>Update.exe</code> on Windows, <code>UpdateNix</code> in the AppImage), version 1.2.161, <a href="https://github.com/velopack/velopack/tree/1.2.161">https://github.com/velopack/velopack</a>. MIT License:</p>
 <pre>
 <!--file packaging/licenses/velopack.txt-->
 </pre>
 <p>The Rust crates inside its programs, on any system:</p>
 <pre>
 <!--file packaging/licenses/velopack-crates.txt-->
+</pre>
+<p><code>UpdateNix</code> also contains the C library <a href="https://musl.libc.org">musl</a>, MIT License, whose text is below, under AppImage runtime.</p>
+<p>On Linux and macOS its windows use the fonts Ubuntu Regular and Ubuntu Bold 0.83. Copyright 2011 Canonical Ltd. Licensed under the Ubuntu Font Licence 1.0. Ubuntu and Canonical are registered trademarks of Canonical Ltd.</p>
+<pre>
+<!--file packaging/licenses/ubuntu-font.txt-->
+</pre>
+
+<h3>AppImage runtime</h3>
+<p>The program at the start of the AppImage, which opens the rest of the file: <a href="https://github.com/AppImage/type2-runtime/tree/3d17002ee2a519a288e28aeb7bc41af5f5adaf4e">type2-runtime 3d17002</a>. It contains <a href="https://github.com/libfuse/libfuse/tree/fuse-3.15.0">libfuse 3.15.0</a>, with one change by the AppImage project, <a href="https://github.com/vasi/squashfuse/tree/0.5.2">squashfuse 0.5.2</a>, <a href="https://musl.libc.org">musl 1.2.5</a>, <a href="https://github.com/microsoft/mimalloc/tree/v2.1.7">mimalloc 2.1.7</a>, <a href="https://zlib.net">zlib 1.3.1</a> and <a href="https://github.com/facebook/zstd">Zstandard</a>. <strong>libfuse is covered by the GNU Lesser General Public License 2.1</strong>, whose text is here with the other licences: you may change it and use the changed one in the AppImage. Its <a href="#source">source code</a> is below. Nothing else in GridFlow is under that licence.</p>
+<pre>
+<!--file packaging/licenses/appimage-runtime.txt-->
 </pre>
 
 <h3>SQLite</h3>
@@ -79,6 +93,11 @@ h3 { margin-top: 2.5rem; }
 {{/if}}
 {{/each}}
 <li>Hungarian hyphenation patterns, Mozilla Public License 1.1: <a href="https://github.com/typst/hypher/blob/v0.1.8/patterns/hyph-hu.tex">https://github.com/typst/hypher/blob/v0.1.8/patterns/hyph-hu.tex</a></li>
+</ul>
+<p>The AppImage contains libfuse, GNU Lesser General Public License 2.1, inside its runtime:</p>
+<ul>
+<li>libfuse 3.15.0: <a href="https://github.com/libfuse/libfuse/releases/download/fuse-3.15.0/fuse-3.15.0.tar.xz">https://github.com/libfuse/libfuse/releases/download/fuse-3.15.0/fuse-3.15.0.tar.xz</a></li>
+<li>The change to it, the source of the rest of the runtime, and the scripts that build it: <a href="https://github.com/AppImage/type2-runtime/archive/3d17002ee2a519a288e28aeb7bc41af5f5adaf4e.tar.gz">https://github.com/AppImage/type2-runtime/archive/3d17002ee2a519a288e28aeb7bc41af5f5adaf4e.tar.gz</a>. <code>patches/libfuse/mount.c.diff</code> is the change; <code>BUILD.md</code> tells how to build it.</li>
 </ul>
 
 <h2 id="crates">Rust crates</h2>

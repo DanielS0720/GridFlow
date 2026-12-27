@@ -9,6 +9,8 @@ readonly CARGO_ABOUT_VERSION=0.9.3
 # is noted in crates/desktop/src/update/mod.rs and packaging/build-windows.sh.
 readonly VPK_VERSION=1.2.161
 readonly VPK_SHA256=ac9be73846d9a7a76483f8684abd1503cd50703b992727429dcdc045589c5e08
+readonly CARGO_DEB_VERSION=3.8.0
+readonly CARGO_DEB_SHA256=c6bd0a4affaa232814cc615b2597457f1d44fdfe1c8ebd643f3a491a1f244040
 
 packaging_tools=${CARGO_TARGET_DIR:-$PWD/target}/packaging-tools
 
@@ -100,6 +102,23 @@ vpk() {
   done
   echo "vpk needs .NET 8, 9 or 10" >&2
   return 1
+}
+
+# cargo_deb <arguments>: makes the `.deb`. Only on Linux with an Intel or AMD processor.
+cargo_deb() {
+  local folder=$packaging_tools/cargo-deb-$CARGO_DEB_VERSION partial
+  if [[ ! -f $folder/usr/bin/cargo-deb ]]; then
+    partial=$folder.partial
+    rm -rf "$partial"
+    mkdir -p "$partial"
+    fetch_tool "https://github.com/kornelski/cargo-deb/releases/download/v$CARGO_DEB_VERSION/cargo-deb_$CARGO_DEB_VERSION-1_amd64.deb" \
+      "$CARGO_DEB_SHA256" "$partial/cargo-deb.deb" || return
+    dpkg-deb --extract "$partial/cargo-deb.deb" "$partial" || return
+    rm "$partial/cargo-deb.deb"
+    rm -rf "$folder"
+    mv "$partial" "$folder"
+  fi
+  "$folder/usr/bin/cargo-deb" "$@"
 }
 
 # crate_notices <Cargo.toml>: prints the path of each file with notices that comes with a crate.

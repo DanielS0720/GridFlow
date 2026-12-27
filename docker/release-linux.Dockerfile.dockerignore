@@ -1,0 +1,4 @@
+# Build context of docker/release-linux.Dockerfile (the repo root): only the script it copies.
+# BuildKit reads this file because it sits next to that Dockerfile.
+*
+!scripts/linux-deps.sh

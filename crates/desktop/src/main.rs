@@ -36,6 +36,8 @@ fn main() -> ExitCode {
         eprintln!("gridflow: no window system is available: {err}");
         return ExitCode::FAILURE;
     }
+    // Linux finds the name and the icon of a window in the `gridflow.desktop` of the packages.
+    let _ = slint::set_xdg_app_id("gridflow");
     match open_and_run(paths, prefs, has_log_file) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
