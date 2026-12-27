@@ -11,6 +11,9 @@ readonly VPK_VERSION=1.2.161
 readonly VPK_SHA256=ac9be73846d9a7a76483f8684abd1503cd50703b992727429dcdc045589c5e08
 readonly CARGO_DEB_VERSION=3.8.0
 readonly CARGO_DEB_SHA256=c6bd0a4affaa232814cc615b2597457f1d44fdfe1c8ebd643f3a491a1f244040
+# Signs the lists of updates. The release has a program for each kind of processor.
+readonly MINISIGN_VERSION=2.0.1
+readonly MINISIGN_SHA256=a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d
 
 packaging_tools=${CARGO_TARGET_DIR:-$PWD/target}/packaging-tools
 
@@ -121,12 +124,41 @@ cargo_deb() {
   "$folder/usr/bin/cargo-deb" "$@"
 }
 
-# crate_notices <Cargo.toml>: prints the path of each file with notices that comes with a crate.
-# `cargo about` only knows licences, but the Apache License also asks for the NOTICE file, and some
-# crates keep the notices of what they contain in others.
+# minisign <arguments>: signs, checks a signature or makes a key. Only on Linux.
+minisign() {
+  local folder=$packaging_tools/minisign-$MINISIGN_VERSION program partial
+  program=$folder/minisign-linux/$(uname -m)/minisign
+  if [[ ! -f $program ]]; then
+    partial=$folder.partial
+    rm -rf "$partial"
+    mkdir -p "$partial"
+    fetch_tool "https://github.com/jedisct1/minisign/releases/download/$MINISIGN_VERSION/minisign-$MINISIGN_VERSION-linux.tar.gz" \
+      "$MINISIGN_SHA256" "$partial/archive.tar.gz" || return
+    tar -xzf "$partial/archive.tar.gz" -C "$partial" --warning=no-unknown-keyword || return
+    rm "$partial/archive.tar.gz"
+    rm -rf "$folder"
+    mv "$partial" "$folder"
+  fi
+  "$program" "$@"
+}
+
+# crate_notices <Cargo.toml>: puts in `notice_files` the path of each file with notices that comes with
+# a crate. `cargo about` only knows licences, but the Apache License also asks for the NOTICE file, and
+# some crates keep the notices of what they contain in others.
+# It starts no program: there are about a thousand crates, and starting one takes long on Windows.
 crate_notices() {
-  local folder=${1//\\//}
-  find "${folder%/*}" -maxdepth 1 -type f \( -iname 'NOTICE*' -o -iname 'COPYRIGHT*' \
-    -o -iname 'AUTHORS*' -o -iname '*THIRD*PARTY*' -o -name LICENSE-BoringSSL \
-    -o -name LICENSE-other-bits \) | LC_ALL=C sort
+  local LC_ALL=C folder=${1//\\//} file
+  notice_files=()
+  if [[ ! -f $folder ]]; then
+    echo "FAILED: there is no $folder, so the notices of its crate would be missing" >&2
+    return 1
+  fi
+  shopt -s nocasematch
+  for file in "${folder%/*}"/*; do
+    case ${file##*/} in
+      NOTICE* | COPYRIGHT* | AUTHORS* | *THIRD*PARTY* | LICENSE-BoringSSL | LICENSE-other-bits)
+        [[ ! -f $file ]] || notice_files+=("$file") ;;
+    esac
+  done
+  shopt -u nocasematch
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs the Linux packages in containers, runs them and removes them. Needs only Docker, and also
-# runs in Git Bash. Usage: test-linux.sh <version> <folder>, the folder that build-linux.sh filled.
+# runs in Git Bash. Usage: test-linux.sh <version> <folder> [server], the folder that build-linux.sh
+# filled. With `server` it only tests the archive of the server, as after `build-linux.sh --server`.
 #
 # It is safe on any computer: nothing of it is mounted in the containers, which get copies of the
 # packages, and only the containers and the volume that this run creates are removed.
@@ -16,15 +17,23 @@
 # shellcheck disable=SC2016
 set -euo pipefail
 
-if [[ $# -ne 2 || -z $1 || ! -d $2 ]]; then
-  echo "usage: $0 <version> <folder>" >&2
+if [[ $# -lt 2 || $# -gt 3 || -z $1 || ! -d $2 || ${3:-server} != server ]]; then
+  echo "usage: $0 <version> <folder> [server]" >&2
   exit 2
 fi
 readonly version=$1
 packages=$(cd "$2" && pwd)
+case $(docker version --format '{{.Server.Arch}}') in
+  amd64) readonly arch=x64 ;;
+  arm64) readonly arch=arm64 ;;
+  *)
+    echo 'Docker is not for Intel, AMD or ARM of 64 bits, or it does not answer' >&2
+    exit 2
+    ;;
+esac
 # What `build-linux.sh --debug` makes has other names.
 label=$version
-if [[ -f $packages/gridflow_$version-debug_amd64.deb ]]; then
+if [[ -f $packages/gridflow-api-$version-debug-linux-$arch.tar.gz ]]; then
   if [[ -n ${CI:-}${GITHUB_ACTIONS:-} ]]; then
     echo 'refused: these packages have a debug build, and CI only tests real ones' >&2
     exit 2
@@ -34,9 +43,18 @@ fi
 readonly label
 readonly deb=gridflow_${label}_amd64.deb
 readonly appimage=GridFlow-$label-linux-x64.AppImage
-readonly archive=gridflow-api-$label-linux-x64.tar.gz
-for file in "$deb" "$appimage" "$archive" "GridFlowApp-$label-linux-x64-full.nupkg" \
-  releases.linux-x64.json aur/PKGBUILD aur/.SRCINFO; do
+readonly archive=gridflow-api-$label-linux-$arch.tar.gz
+wanted=("$archive")
+jobs=(server)
+images=(ubuntu:22.04 debian:12)
+if [[ -z ${3:-} ]]; then
+  wanted+=("$deb" "$appimage" "GridFlowApp-$label-linux-x64-full.nupkg" releases.linux-x64.json
+    aur/PKGBUILD aur/.SRCINFO)
+  jobs+=(ubuntu-22.04 ubuntu-24.04 debian-12 fedora fedora-no-fuse arch)
+  images+=(ubuntu:24.04 fedora:latest archlinux:base-devel archlinux:base)
+fi
+readonly wanted jobs images
+for file in "${wanted[@]}"; do
   if [[ ! -f $packages/$file ]]; then
     echo "FAILED: $packages has no $file" >&2
     exit 1
@@ -54,7 +72,6 @@ if command -v cygpath >/dev/null; then
   work_native=$(cygpath -m "$work")
   packages=$(cygpath -m "$packages")
 fi
-readonly jobs=(ubuntu-22.04 ubuntu-24.04 debian-12 fedora fedora-no-fuse arch server)
 
 # Only what this run created: Docker writes the id of each container in a file.
 remove_containers() {
@@ -107,8 +124,7 @@ wait_until() {
 # otherwise wait for its download.
 get_images() {
   local image pulling=()
-  for image in ubuntu:22.04 ubuntu:24.04 debian:12 fedora:latest archlinux:base-devel \
-    archlinux:base; do
+  for image in "${images[@]}"; do
     docker image inspect "$image" >/dev/null 2>&1 && continue
     docker pull --quiet "$image" &
     pulling+=($!)
@@ -420,7 +436,10 @@ readonly APPIMAGE_NEEDS='fontconfig libX11 libX11-xcb libXcursor libXi libwaylan
 
 get_images
 create_x
-start_x >"$work/x.log" 2>&1 &
+# The server needs no window.
+if [[ ${#jobs[@]} -gt 1 ]]; then
+  start_x >"$work/x.log" 2>&1 &
+fi
 declare -A running
 for number in "${!jobs[@]}"; do
   (run_job "${jobs[number]}" "$((number + 1))") >"$work/${jobs[number]}.log" 2>&1 &
@@ -434,7 +453,7 @@ for job in "${jobs[@]}"; do
   cat "$work/$job.log"
 done
 if [[ -n $failed ]]; then
-  if [[ ! -e $work/x.ready ]]; then
+  if [[ -e $work/x.log && ! -e $work/x.ready ]]; then
     echo '=== the X server:'
     cat "$work/x.log"
   fi

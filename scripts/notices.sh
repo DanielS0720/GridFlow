@@ -73,14 +73,13 @@ while IFS= read -r line; do
       ;;
     '<!--crate '*)
       read -r name version manifest <<<"${line#'<!--crate '}"
-      # Not inside the loop below, where a failure would be lost.
-      files=$(crate_notices "${manifest%'-->'}")
-      while IFS= read -r file; do
-        [[ -n $file ]] || continue
+      crate_notices "${manifest%'-->'}"
+      # Bash 3.2, the one of macOS, takes an empty list for a variable that is not set.
+      for file in ${notice_files[@]+"${notice_files[@]}"}; do
         printf '<h3>%s %s: %s</h3>\n<pre>\n' "$name" "$version" "${file##*/}"
         escaped "$file"
         printf '</pre>\n'
-      done <<<"$files"
+      done
       ;;
     *) printf '%s\n' "$line" ;;
   esac

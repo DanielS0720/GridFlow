@@ -1,0 +1,585 @@
+# Builds everything that a version publishes and tests each package where it will be installed.
+#
+# - A tag `v*`, which only the owner makes, on `main`: it also signs the lists of updates, pushes the
+#   image of the server and leaves a DRAFT release. The owner reviews the draft and publishes it (spec
+#   section 18, item 53). docs/RELEASING.md tells how.
+# - A pull request: the same builds and tests, a signature with a key that is thrown away, and a
+#   registry that is thrown away. It has no secrets and publishes nothing.
+# - A release that the owner publishes: `latest` of the image moves to it.
+#
+# On a pull request each package is made only when what is particular to it changes: how it is made,
+# what it contains besides the code, and the parts of the app that a package runs differently (its
+# start, its folders, its log, its updates). The rest of the code is tested by ci.yml and
+# desktop-os.yml. Cargo.lock is not in the list, because many ordinary changes touch it: the lint job
+# checks its licences, and the versions that matter here are fixed in Cargo.toml.
+#
+# Every action is fixed to a commit, because this workflow can write releases. What comes from a tag, a
+# branch or a file goes to the scripts in variables, never inside `run`.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    branches: [develop, main]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name }}-${{ github.ref }}
+  # Never in the middle of a release.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  SQLX_OFFLINE: "true"
+  IMAGE: ghcr.io/daniels0720/gridflow-api
+  # How long the packages stay. A release needs them again when its last job runs again.
+  KEEP_DAYS: ${{ github.event_name == 'push' && 7 || 1 }}
+
+jobs:
+  # What to build. A tag builds everything, and what would make it fail in the last job stops it here,
+  # before the long builds. Only the secrets are left for the last job, the only one that may see them.
+  plan:
+    if: github.event_name != 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # To see whether the environment `release` exists.
+      actions: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      windows: ${{ steps.builds.outputs.windows }}
+      macos: ${{ steps.builds.outputs.macos }}
+      linux: ${{ steps.builds.outputs.linux }}
+      server: ${{ steps.builds.outputs.server }}
+      image: ${{ steps.builds.outputs.image }}
+      all: ${{ steps.builds.outputs.all }}
+    steps:
+      # A tag needs `main` to compare with. On a pull request, GitHub's merge of it and its two parents:
+      # the first one is the base branch.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
+          persist-credentials: false
+      - name: Check the tag
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/check-version.sh "$TAG"
+          if [[ ! -f packaging/update-key.pub ]]; then
+            echo '::error::packaging/update-key.pub is missing: the apps could not update. See docs/RELEASING.md'
+            exit 1
+          fi
+          # Without it GitHub would make one with no secrets and no rules when the last job starts.
+          if ! limited=$(gh api "repos/$GITHUB_REPOSITORY/environments/release" \
+            --jq '.deployment_branch_policy != null'); then
+            echo '::error::the repository has no environment "release" with the secrets MINISIGN_SECRET_KEY and MINISIGN_PASSWORD. See docs/RELEASING.md'
+            exit 1
+          fi
+          # Then a workflow of any branch could read the key.
+          if [[ $limited != true ]]; then
+            echo '::error::any branch may use the environment "release": limit it to the tags v*. See docs/RELEASING.md'
+            exit 1
+          fi
+      - name: Read the version
+        id: version
+        run: |
+          version=$(bash scripts/check-version.sh)
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+      # Here and not in `paths`, which is for the whole workflow: a change to the files of one system
+      # does not build the packages of the others.
+      - name: Choose what to build
+        id: builds
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          windows=false macos=false linux=false server=false image=false
+          everything() {
+            windows=true macos=true linux=true server=true image=true
+          }
+          if [[ $EVENT == push ]]; then
+            everything
+          else
+            files=$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD)
+            while IFS= read -r file; do
+              case $file in
+                # Only text, and the local CI. Nor what is not in any line: the lint job tests
+                # check-version.sh and draft-release.sh.
+                *.md | docker/ci.Dockerfile | docker/ci.Dockerfile.dockerignore) ;;
+                packaging/build-windows.sh | packaging/test-windows.ps1 | packaging/icon/gridflow.ico)
+                  windows=true ;;
+                packaging/build-macos.sh | packaging/test-macos.sh | packaging/icon/gridflow.icns)
+                  macos=true ;;
+                packaging/linux/* | packaging/icon/gridflow-256.png | packaging/icon/gridflow.svg)
+                  linux=true ;;
+                packaging/build-linux.sh | packaging/test-linux.sh | scripts/linux-deps.sh | \
+                  docker/release-linux.Dockerfile | docker/release-linux.Dockerfile.dockerignore)
+                  linux=true server=true ;;
+                crates/api/Cargo.toml | crates/api/src/main.rs)
+                  linux=true server=true image=true ;;
+                docker/* | deploy/* | scripts/deploy-smoke.sh)
+                  image=true ;;
+                crates/desktop/Cargo.toml | crates/desktop/build.rs | crates/desktop/build/* | \
+                  crates/desktop/src/main.rs | crates/desktop/src/files.rs | \
+                  crates/desktop/src/log_file.rs | crates/desktop/src/paths.rs | \
+                  crates/desktop/src/self_check.rs | crates/desktop/src/update/*)
+                  windows=true macos=true linux=true ;;
+                packaging/* | scripts/notices.sh | scripts/packaging-tools.sh | \
+                  scripts/push-image.sh | assets/* | LICENSE-MIT | LICENSE-APACHE | Cargo.toml | \
+                  rust-toolchain.toml | .cargo/config.toml | .github/workflows/release.yml)
+                  everything ;;
+              esac
+            done <<<"$files"
+          fi
+          all=false
+          [[ $windows$macos$linux$server$image == *false* ]] || all=true
+          printf '%s\n' "windows=$windows" "macos=$macos" "linux=$linux" "server=$server" \
+            "image=$image" "all=$all" | tee -a "$GITHUB_OUTPUT"
+
+  windows:
+    needs: plan
+    if: needs.plan.outputs.windows == 'true'
+    runs-on: windows-latest
+    # The limit of the release builds (spec section 18, item 57).
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      # No cache: the repository's 10 GB are full, and a release build would push out the ones that
+      # every pull request needs. A release must not contain what a pull request left in one, either.
+      #
+      # Only on a pull request: the packages of a release trust packaging/update-key.pub.
+      - name: Make a throwaway update key
+        if: github.event_name == 'pull_request'
+        run: |
+          bash packaging/throwaway-key.sh "$RUNNER_TEMP/update-key.pub"
+          echo "GRIDFLOW_UPDATE_KEY_FILE=$RUNNER_TEMP/update-key.pub" >>"$GITHUB_ENV"
+      - name: Build
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: time bash packaging/build-windows.sh "$VERSION" "$RUNNER_TEMP/packages"
+      - name: Install, run and remove
+        timeout-minutes: 6
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        # Windows PowerShell 5.1, the one that every Windows has.
+        run: >-
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging/test-windows.ps1
+          -Version "$VERSION" -Msi "$RUNNER_TEMP/packages/GridFlow-$VERSION-win-x64.msi"
+      # The packages are compressed already.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows
+          path: ${{ runner.temp }}/packages
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: ${{ env.KEEP_DAYS }}
+          # Here and below: when all the jobs run again, their packages take the place of the old ones.
+          overwrite: true
+      # Where the time of the release build goes.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-timings
+          path: target/cargo-timings/cargo-timing.html
+          retention-days: 7
+          overwrite: true
+
+  # Both on Apple Silicon: the Intel runners are slower, and cargo-about has no download for them.
+  macos-build:
+    name: macos-build (${{ matrix.arch }})
+    needs: plan
+    if: needs.plan.outputs.macos == 'true'
+    runs-on: macos-15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+          - arch: x64
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Make a throwaway update key
+        if: github.event_name == 'pull_request'
+        run: |
+          bash packaging/throwaway-key.sh "$RUNNER_TEMP/update-key.pub"
+          echo "GRIDFLOW_UPDATE_KEY_FILE=$RUNNER_TEMP/update-key.pub" >>"$GITHUB_ENV"
+      - name: Build
+        env:
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: bash packaging/build-macos.sh "$ARCH" "$VERSION" "$RUNNER_TEMP/packages"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-${{ matrix.arch }}
+          path: ${{ runner.temp }}/packages
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: ${{ env.KEEP_DAYS }}
+          overwrite: true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-${{ matrix.arch }}-timings
+          path: target/cargo-timings/cargo-timing.html
+          retention-days: 7
+          overwrite: true
+
+  # On a Mac of each kind that did not build the app. If only one image was made, that one is tested.
+  macos-test:
+    name: macos-test (${{ matrix.arch }})
+    needs: [plan, macos-build]
+    if: ${{ !cancelled() && needs.macos-build.result != 'skipped' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            os: macos-15
+          - arch: x64
+            os: macos-15-intel
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: packaging
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: macos-${{ matrix.arch }}
+          path: image
+      - name: Install and run
+        env:
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: bash packaging/test-macos.sh "$ARCH" "$VERSION" "image/GridFlow-$VERSION-macos-$ARCH.dmg"
+
+  linux-build:
+    needs: plan
+    if: needs.plan.outputs.linux == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Make a throwaway update key
+        if: github.event_name == 'pull_request'
+        run: |
+          bash packaging/throwaway-key.sh "$RUNNER_TEMP/update-key.pub"
+          echo "GRIDFLOW_UPDATE_KEY_FILE=$RUNNER_TEMP/update-key.pub" >>"$GITHUB_ENV"
+      - name: Make the image with the tools
+        run: docker build -f docker/release-linux.Dockerfile -t gridflow-release-linux .
+      - name: Build
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          mkdir "$RUNNER_TEMP/packages"
+          key=()
+          if [[ -n ${GRIDFLOW_UPDATE_KEY_FILE:-} ]]; then
+            key=(--env GRIDFLOW_UPDATE_KEY_FILE=/update-key.pub
+              --volume "$GRIDFLOW_UPDATE_KEY_FILE:/update-key.pub:ro")
+          fi
+          docker run --rm --env CI --env CARGO_TERM_COLOR --env CARGO_INCREMENTAL --env SQLX_OFFLINE \
+            "${key[@]}" --volume "$PWD:/src" --volume "$RUNNER_TEMP/packages:/out" \
+            gridflow-release-linux packaging/build-linux.sh "$VERSION" /out
+      # .SRCINFO is a hidden file.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-x64
+          path: ${{ runner.temp }}/packages
+          include-hidden-files: true
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: ${{ env.KEEP_DAYS }}
+          overwrite: true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-x64-timings
+          path: target/cargo-timings/cargo-timing.html
+          retention-days: 7
+          overwrite: true
+
+  linux-test:
+    needs: [plan, linux-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: packaging
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-x64
+          path: packages
+      # Ubuntu 26.04 confines fusermount3 by its path, also the one of a container that has no profile of
+      # its own, and inside a container the mount needs this capability too. Tried on a virtual machine
+      # with 26.04, outside a container and without this line: a debug AppImage mounted and passed its
+      # self-check. Not tried: a desktop session, 25.04 and 25.10. Only here, on a machine that is thrown
+      # away: test-linux.sh never changes the computer that it runs on.
+      - name: Let fusermount3 mount inside a container
+        run: |
+          if [[ -f /etc/apparmor.d/fusermount3 ]]; then
+            echo 'capability dac_override,' | sudo tee -a /etc/apparmor.d/local/fusermount3
+            sudo apparmor_parser --replace /etc/apparmor.d/fusermount3
+          fi
+      - name: Install, run and remove
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: bash packaging/test-linux.sh "$VERSION" packages
+      - name: Show what AppArmor refused
+        if: failure()
+        run: |
+          sudo grep fusermount3 /sys/kernel/security/apparmor/profiles || echo 'no profile for fusermount3'
+          sudo dmesg | grep 'apparmor="DENIED"' || echo 'no denials in dmesg'
+
+  # The server for ARM, on a machine of that kind. The one for Intel and AMD is made with the app.
+  linux-arm64:
+    needs: plan
+    if: needs.plan.outputs.server == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Make the image with the tools
+        run: docker build -f docker/release-linux.Dockerfile -t gridflow-release-linux .
+      - name: Build
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          mkdir "$RUNNER_TEMP/packages"
+          docker run --rm --env CI --env CARGO_TERM_COLOR --env CARGO_INCREMENTAL --env SQLX_OFFLINE \
+            --volume "$PWD:/src" --volume "$RUNNER_TEMP/packages:/out" \
+            gridflow-release-linux packaging/build-linux.sh --server "$VERSION" /out
+      - name: Install and run
+        timeout-minutes: 6
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: bash packaging/test-linux.sh "$VERSION" "$RUNNER_TEMP/packages" server
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-arm64
+          path: ${{ runner.temp }}/packages
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: ${{ env.KEEP_DAYS }}
+          overwrite: true
+
+  # The image of the server, on a machine of each kind. deploy-smoke.sh checks deploy/ with it.
+  image:
+    name: image (${{ matrix.arch }})
+    needs: plan
+    if: needs.plan.outputs.image == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            os: ubuntu-latest
+          - arch: arm64
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # With a builder of its own, because the one that comes with Docker does not write this archive
+      # on every version. No provenance: it would make a list of the only image.
+      - name: Build
+        env:
+          BUILDKIT: moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        run: |
+          docker buildx create --name gridflow --driver docker-container --driver-opt "image=$BUILDKIT"
+          time docker buildx build --builder gridflow --file docker/api.Dockerfile \
+            --build-arg BUILD_JOBS=4 --provenance=false --sbom=false --tag "$IMAGE:smoke" \
+            --output "type=docker,dest=$RUNNER_TEMP/image.tar" .
+      - name: Start it as docs/DEPLOYMENT.md does
+        timeout-minutes: 10
+        run: bash scripts/deploy-smoke.sh "$RUNNER_TEMP/image.tar"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: image-${{ matrix.arch }}
+          path: ${{ runner.temp }}/image.tar
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: ${{ env.KEEP_DAYS }}
+          overwrite: true
+
+  # The source of the libfuse that is inside the AppImage, which goes with every release (spec section
+  # 18, item 64).
+  library-sources:
+    needs: plan
+    if: needs.plan.outputs.all == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: bash packaging/library-sources.sh "$RUNNER_TEMP/library-sources"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: library-sources
+          path: ${{ runner.temp }}/library-sources
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: ${{ env.KEEP_DAYS }}
+          overwrite: true
+
+  # The last job of a pull request: what `draft` does, with a key and a registry that are thrown away
+  # and without a draft (scripts/test-release.sh tests that part). It has no secrets and can write
+  # nothing.
+  dry-run:
+    needs: [plan, windows, macos-build, macos-test, linux-build, linux-test, linux-arm64, image, library-sources]
+    if: github.event_name == 'pull_request' && needs.plan.outputs.all == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: artifacts
+      - name: Put the release together
+        run: bash packaging/assemble-release.sh "$VERSION" artifacts release
+      - name: Test the script that signs
+        run: bash packaging/test-sign-feeds.sh
+      - name: Sign with a throwaway key
+        run: |
+          source scripts/packaging-tools.sh
+          printf 'throwaway\nthrowaway\n' |
+            minisign -G -E -p "$RUNNER_TEMP/throwaway.pub" -s "$RUNNER_TEMP/throwaway.key" >/dev/null
+          MINISIGN_SECRET_KEY=$(<"$RUNNER_TEMP/throwaway.key") MINISIGN_PASSWORD=throwaway \
+            bash packaging/sign-feeds.sh release "$RUNNER_TEMP/throwaway.pub"
+      - name: Write SHA256SUMS
+        working-directory: release
+        run: sha256sum -- * >"$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" . && cat SHA256SUMS
+      - name: Push the image to a throwaway registry
+        env:
+          REGISTRY: registry:3@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586
+        run: |
+          docker run --detach --name registry --publish 127.0.0.1:5000:5000 "$REGISTRY"
+          # Until it answers. If it never does, the push says why.
+          for _ in {1..30}; do
+            curl -sf --max-time 5 --output /dev/null http://localhost:5000/v2/ && break
+            sleep 1
+          done
+          bash scripts/push-image.sh localhost:5000/gridflow-api "$VERSION" \
+            artifacts/image-amd64/image.tar artifacts/image-arm64/image.tar
+          docker run --rm "localhost:5000/gridflow-api:$VERSION" --help
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-dry-run
+          path: release
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  # The only job with the secrets, and only for a tag. It may run again by itself: it takes the same
+  # packages, and makes the draft again from nothing.
+  draft:
+    needs: [plan, windows, macos-build, macos-test, linux-build, linux-test, linux-arm64, image, library-sources]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+      packages: write
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - name: Check that the secrets are there
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          if [[ -z $MINISIGN_SECRET_KEY || -z $MINISIGN_PASSWORD ]]; then
+            echo '::error::the environment "release" lacks MINISIGN_SECRET_KEY or MINISIGN_PASSWORD. Add them and run only this job again, within 7 days. See docs/RELEASING.md'
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Write the notes
+        run: bash scripts/check-version.sh "$TAG" "$RUNNER_TEMP/notes.md"
+      # Before the image, whose tag would change too.
+      - name: Refuse a version that is published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/draft-release.sh check "$TAG"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: artifacts
+      - name: Put the release together
+        run: bash packaging/assemble-release.sh "$VERSION" artifacts release
+      - name: Sign, and check with the key that the apps trust
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: bash packaging/sign-feeds.sh release packaging/update-key.pub
+      - name: Write SHA256SUMS
+        working-directory: release
+        run: sha256sum -- * >"$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" . && cat SHA256SUMS
+      # The check again: the owner may have published the draft of an earlier run in the meantime.
+      - name: Push the image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry.json
+        run: |
+          bash scripts/draft-release.sh check "$TAG"
+          skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          bash scripts/push-image.sh "$IMAGE" "$VERSION" \
+            artifacts/image-amd64/image.tar artifacts/image-arm64/image.tar
+      - name: Leave the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/draft-release.sh create "$TAG" release "$RUNNER_TEMP/notes.md"
+
+  # `latest` only follows what the owner published, and never a version to try. No secrets here.
+  latest:
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      packages: write
+    steps:
+      - name: Move the tag of the image
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry.json
+        run: |
+          skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          skopeo copy --all --preserve-digests --retry-times 3 \
+            "docker://$IMAGE:${TAG#v}" "docker://$IMAGE:latest"

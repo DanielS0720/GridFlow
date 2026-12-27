@@ -686,6 +686,19 @@ fn only_ed25519_keys_and_signatures_are_accepted() {
 }
 
 #[test]
+fn a_list_signed_by_the_release_script_is_accepted() {
+    let feed = include_bytes!("../fixtures/signed-feed/releases.linux-x64.json");
+    let signature = include_str!("../fixtures/signed-feed/releases.linux-x64.json.minisig");
+    let key = include_str!("../fixtures/signed-feed/update-key.pub");
+    let key = feed::parse_key(&update_key::public_key(key).unwrap()).unwrap();
+    let list = verify_feed(feed, signature, &key).unwrap();
+    feed::check_identity(&list, "linux-x64").unwrap();
+    assert_eq!(list.Assets.len(), 1);
+    let result = verify_feed(&feed[1..], signature, &key);
+    assert!(matches!(result, Err(UpdateError::Signature)), "{result:?}");
+}
+
+#[test]
 fn download_checks_what_ends_up_on_disk() {
     let pc = Pc::new();
     let asset: VelopackAsset = serde_json::from_value(asset("0.3.1")).unwrap();

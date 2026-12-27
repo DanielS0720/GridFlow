@@ -55,14 +55,27 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/app" "$work/packages"
 
-bash scripts/notices.sh "$work/app/THIRD_PARTY_NOTICES.html"
+done_with() {
+  echo "== $1: done at $((SECONDS / 60)) min $((SECONDS % 60)) s"
+}
+done_with 'tools'
+
+# While the program is built, which for minutes at a time has work for only one processor.
+{
+  bash scripts/notices.sh "$work/app/THIRD_PARTY_NOTICES.html"
+  done_with 'notices'
+} &
+notices=$!
 cp LICENSE-MIT LICENSE-APACHE "$work/app/"
 
 # With the C library inside: a new Windows does not have Visual C++'s, and without it the program
 # does not start. RUSTFLAGS would win over this variable.
 unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
 export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS='-C target-feature=+crt-static'
-cargo build --release --locked --package gridflow-desktop --bin gridflow --target "$TARGET"
+# Its report, target/cargo-timings/cargo-timing.html, tells where the time went.
+cargo build --release --locked --package gridflow-desktop --bin gridflow --target "$TARGET" --timings
+done_with 'release build'
+wait "$notices"
 program=${CARGO_TARGET_DIR:-target}/$TARGET/release/gridflow.exe
 if grep -aqiE '(vcruntime|msvcp)[0-9_]+\.dll' "$program"; then
   echo "gridflow.exe needs the Visual C++ library" >&2
@@ -83,5 +96,6 @@ mv "$work/packages/$PACK_ID-$version-$CHANNEL-full.nupkg" "$work/packages/releas
   "$out/"
 # The rest stays behind: Setup.exe is not published, and the other lists are for old clients and
 # for `vpk upload`.
+done_with 'packages'
 echo "gridflow.exe: $(wc -c <"$program") bytes"
 ls -l "$out"
