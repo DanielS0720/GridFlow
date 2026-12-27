@@ -7,7 +7,8 @@
 #
 # The distributions get only what each package asks for, so a dependency that is missing in it makes
 # the test fail. That is why the X server is in a container of its own: it would bring its
-# libraries with it.
+# libraries with it. What an image has from the start cannot be found missing: in the one of Arch, the
+# certificates, glibc and libgcc.
 #
 # The images have no digest on purpose: the packages have to work on what people install today.
 #
@@ -23,7 +24,13 @@ readonly version=$1
 packages=$(cd "$2" && pwd)
 # What `build-linux.sh --debug` makes has other names.
 label=$version
-[[ ! -f $packages/gridflow_$version-debug_amd64.deb ]] || label=$version-debug
+if [[ -f $packages/gridflow_$version-debug_amd64.deb ]]; then
+  if [[ -n ${CI:-}${GITHUB_ACTIONS:-} ]]; then
+    echo 'refused: these packages have a debug build, and CI only tests real ones' >&2
+    exit 2
+  fi
+  label=$version-debug
+fi
 readonly label
 readonly deb=gridflow_${label}_amd64.deb
 readonly appimage=GridFlow-$label-linux-x64.AppImage
@@ -38,7 +45,9 @@ done
 
 # Git Bash would rewrite the paths that are inside the containers.
 export MSYS_NO_PATHCONV=1
-readonly run=gridflow-linux-test-$$
+# Two runs may have the same number: from Git Bash and from WSL, for example.
+run=gridflow-linux-test-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
+readonly run
 work=$(mktemp -d)
 work_native=$work
 if command -v cygpath >/dev/null; then
@@ -47,17 +56,27 @@ if command -v cygpath >/dev/null; then
 fi
 readonly jobs=(ubuntu-22.04 ubuntu-24.04 debian-12 fedora fedora-no-fuse arch server)
 
+# Only what this run created: Docker writes the id of each container in a file.
+remove_containers() {
+  local file
+  for file in "$work"/*.cid; do
+    [[ ! -s $file ]] || docker rm --force --volumes "$(<"$file")" >/dev/null 2>&1 || true
+  done
+}
+
 clean_up() {
-  local status=$? job
+  local status=$?
   trap - EXIT
-  # The jobs that are still there after an interruption.
+  trap '' INT TERM
+  # The jobs that are still there after an interruption. Each one ends when its current command does,
+  # and without the containers that is soon. One may be creating a container right now: hence the
+  # second time, once nothing else can appear.
   # shellcheck disable=SC2046
   kill $(jobs -p) 2>/dev/null || true
+  remove_containers
   wait
-  for job in x "${jobs[@]}"; do
-    docker rm --force --volumes "$run-$job" >/dev/null 2>&1 || true
-  done
-  docker volume rm "$run" >/dev/null 2>&1 || true
+  remove_containers
+  [[ ! -e $work/volume ]] || docker volume rm "$run" >/dev/null 2>&1 || true
   rm -rf "$work"
   exit "$status"
 }
@@ -73,13 +92,29 @@ ok() {
   echo "ok at $SECONDS s: $1"
 }
 
-# wait_until <what is wrong if it never happens> <command>
+# wait_until <what is wrong if it never happens> <command>, for `limit` seconds or 60.
 wait_until() {
-  local message=$1 end=$((SECONDS + 60))
+  local message=$1 seconds=${limit:-60}
+  local end=$((SECONDS + seconds))
   shift
   until "$@"; do
-    [[ $SECONDS -lt $end ]] || fail "after 60 s, $message"
+    [[ $SECONDS -lt $end ]] || fail "after $seconds s, $message"
     sleep 0.2
+  done
+}
+
+# The images that are not on this computer, before anything else: a job that is interrupted would
+# otherwise wait for its download.
+get_images() {
+  local image pulling=()
+  for image in ubuntu:22.04 ubuntu:24.04 debian:12 fedora:latest archlinux:base-devel \
+    archlinux:base; do
+    docker image inspect "$image" >/dev/null 2>&1 && continue
+    docker pull --quiet "$image" &
+    pulling+=($!)
+  done
+  for image in "${pulling[@]}"; do
+    wait "$image" || fail 'an image could not be downloaded'
   done
 }
 
@@ -117,22 +152,43 @@ PYTHON
 
 # The other containers share its memory, as programs on one computer do, so it has to be there first.
 create_x() {
+  touch "$work/volume"
   docker volume create "$run" >/dev/null
-  docker run --detach --init --name "$run-x" --ipc shareable --volume "$run:/tmp/.X11-unix" \
+  docker run --detach --init --name "$run-x" --cidfile "$work_native/x.cid" --ipc shareable --volume "$run:/tmp/.X11-unix" \
     debian:12 sleep infinity >/dev/null
 }
 
 # In the background, while the other containers install their packages.
 start_x() {
+  trap '[[ -e $work/x.ready ]] || touch "$work/x.failed"' EXIT
+  trap 'exit 143' TERM
   docker cp "$work_native/window.py" "$run-x:/window.py"
-  docker exec "$run-x" sh -ec '
+  docker exec "$run-x" timeout 240 sh -ec '
     apt-get update -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends xvfb python3-xlib'
   local number
   for number in "${!jobs[@]}"; do
     docker exec --detach "$run-x" Xvfb ":$((number + 1))" -ac -screen 0 1280x800x24
   done
+  # A real connection to each one: a program that comes earlier finds no window system and ends.
+  docker exec --interactive "$run-x" timeout 30 python3 - "${#jobs[@]}" <<'PYTHON'
+import sys, time
+from Xlib import display, error
+
+for number in range(1, int(sys.argv[1]) + 1):
+    while True:
+        try:
+            display.Display(f":{number}").close()
+            break
+        except (error.DisplayError, OSError):
+            time.sleep(0.1)
+PYTHON
   touch "$work/x.ready"
+}
+
+x_is_ready() {
+  [[ ! -e $work/x.failed ]] || fail 'the X server did not start'
+  [[ -e $work/x.ready ]]
 }
 
 # --- what every job does --------------------------------------------------------------------------
@@ -140,7 +196,8 @@ start_x() {
 start_container() {
   local image=$1
   shift
-  docker run --detach --init --name "$box" --ipc "container:$run-x" --env "DISPLAY=:$screen" \
+  docker run --detach --init --name "$box" --cidfile "$work_native/${box#"$run-"}.cid" \
+    --ipc "container:$run-x" --env "DISPLAY=:$screen" \
     --volume "$run:/tmp/.X11-unix" "$@" "$image" sleep infinity >/dev/null
 }
 
@@ -186,7 +243,8 @@ check_app() {
   as_user 'mkdir -p .config/gridflow .local/share/gridflow
     printf '\''{"mode":{"type":"local","database":"%s"}}\n'\'' ~/.local/share/gridflow/gridflow.db \
       >.config/gridflow/prefs.json'
-  wait_until 'the X server is not ready' test -e "$work/x.ready"
+  # More than what `start_x` gives to its own steps.
+  limit=300 wait_until 'the X server is not ready' x_is_ready
   docker exec --detach --user maria --workdir /home/maria --env HOME=/home/maria "$box" \
     bash -c "$1 >output 2>&1; echo \$? >code"
   trap show_app EXIT
@@ -304,8 +362,17 @@ test_arch() {
     namcap -i PKGBUILD ./*.pkg.tar.zst | tee namcap.log
     ! grep -q " E: " namcap.log' || fail 'makepkg or namcap refused the recipe'
   ok "makepkg builds it and namcap finds no error"
-  as_root 'pacman -U --noconfirm /aur/*.pkg.tar.zst >/install.log 2>&1 ||
-    { cat /install.log; exit 1; }'
+  as_root 'cat /aur/*.pkg.tar.zst' >"$work/arch.pkg.tar.zst"
+
+  # In another container, without what the tools above bring.
+  box=$box-plain
+  start_container archlinux:base
+  docker cp "$work_native/arch.pkg.tar.zst" "$box:/gridflow-bin.pkg.tar.zst"
+  as_root 'useradd --create-home maria
+    sed -i "/^NoExtract/d" /etc/pacman.conf
+    { pacman -Syu --noconfirm && pacman -U --noconfirm /gridflow-bin.pkg.tar.zst; } \
+      >/install.log 2>&1 || { cat /install.log; exit 1; }'
+  ok "installed with pacman"
   check_app gridflow
   check_files
   check_removal 'pacman -Rns --noconfirm gridflow-bin >/dev/null'
@@ -331,6 +398,8 @@ test_server() {
 
 run_job() {
   SECONDS=0
+  # Bash waits for the current command first, so no container appears after the clean-up.
+  trap 'exit 143' TERM
   job=$1 screen=$2 box=$run-$1
   case $job in
     ubuntu-*) test_deb "ubuntu:${job#*-}" ;;
@@ -349,6 +418,7 @@ run_job() {
 readonly APPIMAGE_NEEDS='fontconfig libX11 libX11-xcb libXcursor libXi libwayland-client
   libwayland-egl libxkbcommon-x11'
 
+get_images
 create_x
 start_x >"$work/x.log" 2>&1 &
 declare -A running
@@ -370,5 +440,8 @@ if [[ -n $failed ]]; then
   fi
   echo "FAILED:$failed" >&2
   exit 1
+fi
+if [[ $label != "$version" ]]; then
+  echo 'THIS WAS A DEBUG BUILD: it says nothing about the packages of a release'
 fi
 echo "linux package test passed in $SECONDS s"

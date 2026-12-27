@@ -13,7 +13,9 @@
 # GRIDFLOW_UPDATE_KEY_FILE is as in build-windows.sh.
 #
 # --debug packs a debug build, to try the packaging without the long release build. It refuses to
-# run in CI, the only place where releases are made, and `-debug` goes in the name of each file.
+# run in CI, the only place where releases are made, and `-debug` goes in the name of each package. The
+# list of updates and the recipe keep their names and the ones of the release inside, so neither finds
+# these packages.
 set -euo pipefail
 
 readonly PACK_ID=GridFlowApp
