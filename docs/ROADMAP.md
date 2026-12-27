@@ -220,6 +220,8 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 | T20 | Actualización de punta a punta en cada sistema | — | ⬜ |
 | T21 | Documentación, versión 0.3.0 y hoja de ruta | — | ⬜ |
 
+> **Fase 6 en pausa (2026-12-23)** por cambio de computadora. Estado, decisiones abiertas y cómo retomarla: [HANDOFF.md](superpowers/handoff/2026-12-23-phase-6/HANDOFF.md).
+
 ## Decisiones pendientes del dueño
 
 | Tema | Por qué importa | Cuándo decidir |
