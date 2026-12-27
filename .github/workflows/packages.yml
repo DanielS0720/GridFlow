@@ -41,7 +41,7 @@ jobs:
       - id: changes
         run: |
           windows=false macos=false
-          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          files=$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD)
           while IFS= read -r file; do
             case $file in
               packaging/build-windows.sh | packaging/test-windows.ps1 | packaging/icon/gridflow.ico)

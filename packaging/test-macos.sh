@@ -144,7 +144,19 @@ for line in Identifier=io.github.daniels0720.gridflow Signature=adhoc; do
   [[ $signature == *"$line"* ]] || fail "the signature does not say $line: $signature"
 done
 [[ $(lipo -archs "$program") == "$machine" ]] || fail "the program is for $(lipo -archs "$program")"
-echo "ok: installed in $app, complete and for $machine"
+# This Mac is newer than the oldest one that GridFlow supports, and it has Homebrew, so a program that
+# needs either would still start here. 11.0 is MACOSX_DEPLOYMENT_TARGET in build-macos.sh.
+oldest=$(vtool -show-build "$program" | awk '$1 == "minos" { print $2 }')
+[[ $oldest == 11.0 ]] || fail "the program needs macOS '$oldest', not 11.0"
+libraries=$(otool -L "$program" | awk 'NR > 1 { print $1 }')
+[[ -n $libraries ]] || fail 'otool lists no libraries'
+while IFS= read -r library; do
+  case $library in
+    /usr/lib/* | /System/Library/*) ;;
+    *) fail "the program needs $library, which a new Mac does not have" ;;
+  esac
+done <<<"$libraries"
+echo "ok: installed in $app, complete, for $machine and macOS $oldest or later"
 
 # What `installed` (crates/desktop/src/update/mod.rs) and Velopack look for.
 updater=$app/Contents/MacOS/UpdateMac
