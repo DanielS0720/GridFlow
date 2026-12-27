@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Tests check-version.sh, assemble-release.sh, draft-release.sh and the search for the notices of a
-# crate with a repository, packages, a GitHub and a crate that are not real. Needs only Git and jq, no network. The signature and the image have their
-# own test in release.yml. Usage: test-release.sh
+# Tests check-version.sh, crate_notices, assemble-release.sh, push-image.sh and draft-release.sh with a
+# repository, a crate, packages, images, a registry and a GitHub that are not real. Needs only Git and
+# jq, no network. release.yml also tests the signature, and the images with a real registry.
+# Usage: test-release.sh
 #
 # The dollars and backquotes in single quotes are the test: nothing may run them.
 # shellcheck disable=SC2016
@@ -143,6 +144,85 @@ updates macos-x64 osx-x64
 rm "$artifacts/windows/GridFlow-0.3.0-win-x64.msi"
 expect 1 'there is no windows/GridFlow-0.3.0-win-x64.msi' assemble
 echo 'ok: assemble-release.sh'
+
+# --- push-image.sh --------------------------------------------------------------------------------
+# A registry in a folder. It takes an image only if every file that it names is there and is right.
+mkdir -p "$work/bin" "$work/registry"
+export registry=$work/registry
+cat >"$work/bin/skopeo" <<'SKOPEO'
+#!/usr/bin/env bash
+set -euo pipefail
+case $1 in
+  copy)
+    layout=${*: -2:1} layout=${layout#oci:} layout=${layout%:*} target=${*: -1}
+    has() {
+      [[ $(sha256sum <"$layout/blobs/sha256/$1") == "$1 "* ]]
+    }
+    index=$(jq -r '.manifests[0].digest | ltrimstr("sha256:")' "$layout/index.json")
+    has "$index"
+    for manifest in $(jq -r '.manifests[].digest | ltrimstr("sha256:")' "$layout/blobs/sha256/$index"); do
+      has "$manifest"
+      for blob in $(jq -r '.config, .layers[] | .digest | ltrimstr("sha256:")' \
+        "$layout/blobs/sha256/$manifest"); do
+        has "$blob"
+      done
+    done
+    cp "$layout/blobs/sha256/$index" "$registry/${target##*:}" ;;
+  inspect)
+    target=${*: -1}
+    cat "$registry/${target##*:}" ;;
+  *) exit 9 ;;
+esac
+SKOPEO
+chmod +x "$work/bin/skopeo"
+
+# image <architecture>: an archive as `docker buildx build` writes it. Its files are read-only, and the
+# two images have a layer in common.
+image() {
+  local folder=$work/image-$1 layers='' text digest
+  mkdir -p "$folder/blobs/sha256"
+  # Writes a file and leaves its line in `line`.
+  add_blob() {
+    digest=$(printf '%s' "$1" | sha256sum)
+    digest=${digest%% *}
+    printf '%s' "$1" >"$folder/blobs/sha256/$digest"
+    line="{\"mediaType\":\"test\",\"digest\":\"sha256:$digest\",\"size\":${#1}}"
+  }
+  for text in 'the same layer' "the layer of $1"; do
+    add_blob "$text"
+    layers=$layers${layers:+,}$line
+  done
+  add_blob "{\"os\":\"linux\",\"architecture\":\"$1\"}"
+  add_blob "{\"config\":$line,\"layers\":[$layers]}"
+  echo "{\"manifests\":[$line]}" >"$folder/index.json"
+  chmod 444 "$folder"/blobs/sha256/*
+  tar -cf "$work/$1.tar" -C "$folder" index.json blobs
+}
+image amd64
+image arm64
+
+# Root may write on a read-only file, so it would not find that mistake: the local CI is root.
+user=()
+if [[ $(id -u) -eq 0 ]]; then
+  chmod 755 "$work"
+  chown -R 65534:65534 "$registry"
+  user=(setpriv --reuid=65534 --regid=65534 --clear-groups)
+fi
+push() {
+  "${user[@]}" env PATH="$work/bin:$PATH" bash "$root/scripts/push-image.sh" localhost:5000/test "$@"
+}
+expect 0 'for linux/amd64 and linux/arm64' push 0.3.0 "$work/amd64.tar" "$work/arm64.tar"
+[[ $(jq -r '[.manifests[].platform | .os + "/" + .architecture] | join(" ")' "$registry/0.3.0") == \
+  'linux/amd64 linux/arm64' ]] || {
+  echo 'FAILED: the image is not for the two architectures' >&2
+  exit 1
+}
+expect 1 'arm64.tar is not for linux/amd64' push 0.3.1 "$work/arm64.tar" "$work/amd64.tar"
+[[ ! -e $registry/0.3.1 ]] || {
+  echo 'FAILED: it pushed a wrong image' >&2
+  exit 1
+}
+echo 'ok: push-image.sh'
 
 # --- draft-release.sh -----------------------------------------------------------------------------
 # A GitHub in a folder: releases/<id>/{tag,draft,name,prerelease,assets/}. It writes each change in

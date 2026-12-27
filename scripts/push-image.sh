@@ -36,7 +36,8 @@ add() {
   config=$(jq --raw-output '.config.digest | ltrimstr("sha256:")' "$part/blobs/sha256/$digest")
   [[ $(jq --raw-output '.os + "/" + .architecture' "$part/blobs/sha256/$config") == "linux/$1" ]] ||
     fail "$2 is not for linux/$1"
-  cp "$part"/blobs/sha256/* "$layout/blobs/sha256/"
+  # The images have layers in common, and the files are read-only: only root could write on them again.
+  cp --remove-destination "$part"/blobs/sha256/* "$layout/blobs/sha256/"
   manifests+=("$(jq --compact-output --arg architecture "$1" \
     '. + {platform: {architecture: $architecture, os: "linux"}}' <<<"$descriptor")")
 }
