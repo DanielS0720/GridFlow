@@ -19,7 +19,8 @@ readonly VELOPACK=92d6a1c91716729d449034df5c50307dcce39493 # 1.2.161, VPK_VERSIO
 readonly UBUNTU_FONT=90abd17b4f97671435798b6147b698aa9087612f # google/fonts; the text has no versions
 # The AppImage runtime that `vpk` has, and what is linked in it. `<AppImage> --appimage-version` tells
 # the commit of the runtime; its scripts name the versions of libfuse and squashfuse, and the others
-# are the ones of Alpine 3.21. When it changes, change also the links to the source in about.hbs.
+# are the ones of Alpine 3.21. When it changes, change also the links to the
+# source in about.hbs and the files of packaging/library-sources.sh.
 readonly RUNTIME=3d17002ee2a519a288e28aeb7bc41af5f5adaf4e # 2026-03-07
 readonly LIBFUSE=6d08472ea47db895748d5ca7d3daf032c3fefcf8 # fuse-3.15.0
 readonly SQUASHFUSE=775b4cc72ab47641637897f11ce0da15d5c1f115 # 0.5.2
@@ -92,13 +93,12 @@ while IFS= read -r line; do
   case $line in
     '<!--crate '*)
       read -r name version manifest <<<"${line#'<!--crate '}"
-      files=$(crate_notices "${manifest%'-->'}")
-      while IFS= read -r file; do
-        [[ -n $file ]] || continue
+      crate_notices "${manifest%'-->'}"
+      for file in ${notice_files[@]+"${notice_files[@]}"}; do
         printf '================ %s %s: %s\n\n' "$name" "$version" "${file##*/}"
         cat "$file"
         echo
-      done <<<"$files"
+      done
       ;;
     *) printf '%s\n' "$line" ;;
   esac

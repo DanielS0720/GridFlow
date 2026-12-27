@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Checks that a tag can become a release. Usage:
+#
+#   check-version.sh                  prints the version of the workspace
+#   check-version.sh <tag> [<file>]   checks the tag, and writes the notes of the release in <file>
+#
+# The tag has to be `v` and the version of the workspace, the code that is here has to be the one of
+# the tag, it has to be on `main`, and CHANGELOG.md has to have a section for the version.
+set -euo pipefail
+
+fail() {
+  echo "FAILED: $1; see docs/RELEASING.md" >&2
+  exit 1
+}
+
+if [[ $# -gt 2 || ($# -ge 1 && -z $1) || ($# -eq 2 && -z $2) ]]; then
+  echo "usage: $0 [<tag> [<file>]]" >&2
+  exit 2
+fi
+tag=${1:-}
+notes=${2:-}
+[[ $notes == '' || $notes == /* ]] || notes=$PWD/$notes
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+# Every crate takes its version from here. Nothing else than a version may get to the names of files.
+version=$(sed -n '/^\[workspace\.package\]$/,/^\[/ s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] ||
+  fail "Cargo.toml has the version '$version', which is not 1.2.3 nor 1.2.3-rc.1"
+if [[ -z $tag ]]; then
+  echo "$version"
+  exit
+fi
+
+[[ $tag == "v$version" ]] || fail "the tag is '$tag', and Cargo.toml has the version $version"
+commit=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}") || fail "there is no tag $tag here"
+[[ $commit == "$(git rev-parse HEAD)" ]] || fail "the code that is here is not the one of $tag"
+git merge-base --is-ancestor "$commit" refs/remotes/origin/main || fail "$tag is not on main"
+
+# From the title of the version to the next one, without the empty lines around it.
+section=$(awk -v title="## [$version]" '
+  /^## / { here = index($0, title) == 1; next }
+  here && (text || NF) { print; text = 1 }' CHANGELOG.md)
+[[ -n $section ]] || fail "CHANGELOG.md has no section [$version], or it is empty"
+[[ -z $notes ]] || printf '%s\n' "$section" >"$notes"
+echo "ok: $tag is the version $version, on main and in CHANGELOG.md"

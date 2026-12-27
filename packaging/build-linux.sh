@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Linux packages, inside the image of docker/release-linux.Dockerfile, which says how to
-# run it. Usage: build-linux.sh [--debug] <version> <folder>
+# run it. Usage: build-linux.sh [--debug] [--server] <version> <folder>
 #
 # It leaves in <folder>, which must be new or empty:
 #   GridFlow-<version>-linux-x64.AppImage         one file for any distribution, which updates itself
@@ -9,6 +9,9 @@
 #   gridflow_<version>_amd64.deb                  for Ubuntu 22.04, Debian 12 and newer
 #   gridflow-api-<version>-linux-x64.tar.gz       the server alone
 #   aur/PKGBUILD, aur/.SRCINFO                    the recipe for Arch (AUR), made from the .deb
+#
+# --server makes only the archive of the server, for the processor of this computer. On ARM it is the
+# only thing to make, `gridflow-api-<version>-linux-arm64.tar.gz`: the app is for Intel and AMD.
 #
 # GRIDFLOW_UPDATE_KEY_FILE is as in build-windows.sh.
 #
@@ -27,8 +30,13 @@ if [[ ${1:-} == --debug ]]; then
   profile=debug
   shift
 fi
+server_only=false
+if [[ ${1:-} == --server ]]; then
+  server_only=true
+  shift
+fi
 if [[ $# -ne 2 || -z $1 || -z $2 ]]; then
-  echo "usage: $0 [--debug] <version> <folder>" >&2
+  echo "usage: $0 [--debug] [--server] <version> <folder>" >&2
   exit 2
 fi
 if [[ $profile == debug && -n ${CI:-}${GITHUB_ACTIONS:-} ]]; then
@@ -36,10 +44,18 @@ if [[ $profile == debug && -n ${CI:-}${GITHUB_ACTIONS:-} ]]; then
   exit 2
 fi
 # With a newer C library than the one of Ubuntu 22.04 the program would not start there.
-if [[ $(uname -m) != x86_64 || $(getconf GNU_LIBC_VERSION) != 'glibc 2.35' ]]; then
+if [[ $(getconf GNU_LIBC_VERSION) != 'glibc 2.35' ]]; then
   echo 'run this in the image of docker/release-linux.Dockerfile' >&2
   exit 1
 fi
+case $(uname -m)-$server_only in
+  x86_64-*) arch=x64 ;;
+  aarch64-true) arch=arm64 ;;
+  *)
+    echo "the app is only for Intel and AMD: use --server on $(uname -m)" >&2
+    exit 1
+    ;;
+esac
 version=$1
 label=$version
 [[ $profile == release ]] || label=$version-debug
@@ -77,8 +93,8 @@ done_with() {
 # package <app> <server> <new folder>: every package, in <folder>/out.
 package() {
   local app=$1 server=$2 folder=$3
-  local staged=$folder/target/release appdir=$folder/GridFlow.AppDir tar_folder=$folder/server
-  mkdir -p "$staged" "$appdir/usr/bin" "$folder/packages" "$tar_folder" "$folder/out/aur"
+  local staged=$folder/target/release appdir=$folder/GridFlow.AppDir
+  mkdir -p "$staged" "$appdir/usr/bin" "$folder/packages" "$folder/out/aur"
 
   # The .deb: crates/desktop/Cargo.toml says what is in it. `cargo-deb` takes the files from a
   # target folder of its own, so it never packs an older build.
@@ -110,16 +126,37 @@ package() {
     "$folder/out/$PACK_ID-$label-$CHANNEL-full.nupkg"
   mv "$folder/packages/releases.$CHANNEL.json" "$folder/out/"
 
-  # The server, with everything at the top level (docs/DEPLOYMENT.md).
-  install -m 755 "$server" "$tar_folder/gridflow-api"
-  install -m 644 "$work/THIRD_PARTY_NOTICES.html" LICENSE-MIT LICENSE-APACHE "$tar_folder/"
-  tar --create --gzip --owner=0 --group=0 --numeric-owner --directory "$tar_folder" \
-    --file "$folder/out/gridflow-api-$label-$CHANNEL.tar.gz" \
-    gridflow-api LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.html
+  package_server "$server" "$folder"
 
   bash packaging/linux/render-pkgbuild.sh "$version" "$folder/out/gridflow_${label}_amd64.deb" \
     "$folder/out/aur"
 }
+
+# package_server <server> <folder>: its archive, with everything at the top level
+# (docs/DEPLOYMENT.md), in <folder>/out.
+package_server() {
+  local server=$1 folder=$2
+  mkdir -p "$folder/server" "$folder/out"
+  install -m 755 "$server" "$folder/server/gridflow-api"
+  install -m 644 "$work/THIRD_PARTY_NOTICES.html" LICENSE-MIT LICENSE-APACHE "$folder/server/"
+  tar --create --gzip --owner=0 --group=0 --numeric-owner --directory "$folder/server" \
+    --file "$folder/out/gridflow-api-$label-linux-$arch.tar.gz" \
+    gridflow-api LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.html
+}
+
+programs=${CARGO_TARGET_DIR:-target}/$profile
+
+if [[ $server_only == true ]]; then
+  bash scripts/notices.sh "$work/THIRD_PARTY_NOTICES.html"
+  options=(--locked --package gridflow-api --bin gridflow-api)
+  [[ $profile == debug ]] || options+=(--release)
+  cargo build "${options[@]}"
+  package_server "$programs/gridflow-api" "$work/real"
+  cp -R "$work/real/out/." "$out/"
+  done_with 'server'
+  ls -l "$programs/gridflow-api" "$out"
+  exit
+fi
 
 vpk --help >/dev/null
 cargo_deb --version >/dev/null
@@ -143,7 +180,6 @@ fi
 cargo build "${options[@]}"
 done_with "$profile build"
 
-programs=${CARGO_TARGET_DIR:-target}/$profile
 package "$programs/gridflow" "$programs/gridflow-api" "$work/real"
 cp -R "$work/real/out/." "$out/"
 done_with 'packages'

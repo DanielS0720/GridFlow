@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Builds the server image and checks deploy/ with it: HTTPS, the setup code, a sale, a restart that
 # keeps the data, a clean stop, and what is not exposed. Needs only Docker (Compose 2.24 or newer)
-# and curl, and also runs in Git Bash. Usage: deploy-smoke.sh
+# and curl, and also runs in Git Bash. Usage: deploy-smoke.sh [<image>]
+#
+# <image> is an archive of the image, `ghcr.io/daniels0720/gridflow-api:smoke`, to check that one
+# instead of building it.
 #
 # Everything it creates belongs to the Compose project `gridflow-smoke`, removed at the end, also
 # after a failure. It uses free ports of 127.0.0.1, never 80 or 443, and it never pushes an image
@@ -9,6 +12,11 @@
 # so it cannot run on a machine that has one running.
 set -euo pipefail
 
+if [[ $# -gt 1 || ($# -eq 1 && ! -f $1) ]]; then
+  echo "usage: $0 [<image>]" >&2
+  exit 2
+fi
+archive=${1:+$(realpath "$1")}
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 readonly PROJECT=gridflow-smoke
@@ -158,7 +166,13 @@ ok "deploy/docker-compose.yml publishes 80 and 443 and nothing else"
 started=yes
 # What a run that was killed may have left.
 compose down --volumes --timeout 10 >/dev/null 2>&1
-docker build -f docker/api.Dockerfile -t "$IMAGE" .
+if [[ -n $archive ]]; then
+  # Not one of the same name that was here before.
+  docker image rm "$IMAGE" >/dev/null 2>&1 || true
+  docker load <"$archive"
+else
+  docker build -f docker/api.Dockerfile -t "$IMAGE" .
+fi
 user=$(docker image inspect -f '{{.Config.User}}' "$IMAGE")
 [[ $user =~ ^[1-9][0-9]*(:[0-9]+)?$ ]] || fail "the image runs as '$user', not as a numeric non-root user"
 

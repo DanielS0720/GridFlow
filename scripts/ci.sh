@@ -14,6 +14,7 @@ esac
 if [[ $stage != test ]]; then
   cargo fmt --all --check
   cargo clippy --workspace --all-targets --all-features -- -D warnings
+  bash scripts/test-release.sh
   # Fails on a licence that the packages may not contain. The packages make their own copy.
   bash scripts/notices.sh "${CARGO_TARGET_DIR:-target}/notices/THIRD_PARTY_NOTICES.html"
 fi
