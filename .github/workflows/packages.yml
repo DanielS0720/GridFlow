@@ -232,7 +232,22 @@ jobs:
         with:
           name: linux-x64
           path: packages
+      # Ubuntu 26.04 confines fusermount3 by its path, also the one of a container that has no profile of
+      # its own. Its rules let an AppImage open on Ubuntu itself, but inside a container the mount also
+      # needs this capability. Only here, on a machine that is thrown away: test-linux.sh
+      # never changes the computer that it runs on.
+      - name: Let fusermount3 mount inside a container
+        run: |
+          if [[ -f /etc/apparmor.d/fusermount3 ]]; then
+            echo 'capability dac_override,' | sudo tee -a /etc/apparmor.d/local/fusermount3
+            sudo apparmor_parser --replace /etc/apparmor.d/fusermount3
+          fi
       - name: Install, run and remove
         env:
           VERSION: ${{ needs.linux-build.outputs.version }}
         run: bash packaging/test-linux.sh "$VERSION" packages
+      - name: Show what AppArmor refused
+        if: failure()
+        run: |
+          sudo grep fusermount3 /sys/kernel/security/apparmor/profiles || echo 'no profile for fusermount3'
+          sudo dmesg | grep 'apparmor="DENIED"' || echo 'AppArmor refused nothing'
