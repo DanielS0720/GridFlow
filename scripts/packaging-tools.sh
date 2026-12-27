@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The tools that make the packages, for the scripts that source this file. Each one has an exact
 # version and is checked against its SHA-256 before it runs. They are kept in target/, and nothing
-# is installed on the system.
+# is installed on the system. What tells that a tool is there is its program and not its folder: the
+# cache of the CI can bring the folder back without its files.
 
 readonly CARGO_ABOUT_VERSION=0.9.3
 # The same version as the `velopack` crate in Cargo.toml: change both together, and read again what
@@ -40,7 +41,7 @@ unpack_zip() {
 # Prints the path of `cargo-about`.
 cargo_about() {
   local folder=$packaging_tools/cargo-about-$CARGO_ABOUT_VERSION target sha256 partial
-  if [[ ! -d $folder ]]; then
+  if [[ ! -f $folder/bin/cargo-about && ! -f $folder/bin/cargo-about.exe ]]; then
     case $(uname -s)-$(uname -m) in
       Linux-x86_64)
         target=x86_64-unknown-linux-musl
@@ -69,6 +70,7 @@ cargo_about() {
     else
       cargo install --locked --root "$partial" "cargo-about@$CARGO_ABOUT_VERSION" >&2 || return
     fi
+    rm -rf "$folder"
     mv "$partial" "$folder"
   fi
   echo "$folder/bin/cargo-about"
@@ -78,7 +80,7 @@ cargo_about() {
 # have; the runtime is enough.
 vpk() {
   local folder=$packaging_tools/vpk-$VPK_VERSION partial runtimes major
-  if [[ ! -d $folder ]]; then
+  if [[ ! -f $folder/tools/net8.0/any/vpk.dll ]]; then
     partial=$folder.partial
     rm -rf "$partial"
     mkdir -p "$partial"
@@ -86,6 +88,7 @@ vpk() {
       "$VPK_SHA256" "$partial/vpk.zip" || return
     unpack_zip "$partial/vpk.zip" "$partial" || return
     rm "$partial/vpk.zip"
+    rm -rf "$folder"
     mv "$partial" "$folder"
   fi
   runtimes=$(dotnet --list-runtimes) || return
