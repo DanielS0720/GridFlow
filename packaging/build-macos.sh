@@ -123,10 +123,30 @@ PLIST
   ditto -x -k "$folder/packages/$PACK_ID-$channel-Portable.zip" "$folder/image"
   codesign --verify --deep --strict "$folder/image/$PACK_TITLE.app"
   ln -s /Applications "$folder/image/Applications"
-  # Not `hdiutil create`: it mounts the new image, and on the GitHub runners the antivirus of macOS
-  # sometimes keeps it busy and makes that fail (actions/runner-images#7522). This mounts nothing.
-  hdiutil makehybrid -hfs -hfs-volume-name GridFlow -o "$folder/plain.dmg" "$folder/image"
-  hdiutil convert "$folder/plain.dmg" -format UDZO -o "$folder/GridFlow.dmg"
+  # Not `hdiutil makehybrid`: it gives the files old Finder attributes, and with them the signature of
+  # the copied app is not valid. `create` mounts the new image, and on the GitHub runners the antivirus
+  # of macOS sometimes keeps it busy and makes that fail (actions/runner-images#7522): hence the tries.
+  local try=1
+  until hdiutil create -volname GridFlow -fs HFS+ -format UDZO -ov -srcfolder "$folder/image" \
+    "$folder/GridFlow.dmg"; do
+    if [[ $try -ge 5 ]]; then
+      echo "hdiutil could not make the image in $try tries" >&2
+      exit 1
+    fi
+    try=$((try + 1))
+    sleep 5
+  done
+
+  # The app as a person gets it: making the image must not have changed it.
+  local valid=true
+  mkdir "$folder/mounted"
+  hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$folder/mounted" "$folder/GridFlow.dmg"
+  codesign --verify --deep --strict --verbose=2 "$folder/mounted/$PACK_TITLE.app" || valid=false
+  hdiutil detach -quiet -force "$folder/mounted"
+  if [[ $valid != true ]]; then
+    echo 'the signature of the app is not valid inside the image' >&2
+    exit 1
+  fi
 }
 
 vpk --help >/dev/null
