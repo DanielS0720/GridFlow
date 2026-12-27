@@ -142,7 +142,7 @@ jobs:
                   crates/desktop/src/main.rs | crates/desktop/src/files.rs | \
                   crates/desktop/src/log_file.rs | crates/desktop/src/paths.rs | \
                   crates/desktop/src/self_check.rs | crates/desktop/src/self_check/* | \
-                  crates/desktop/src/update/*)
+                  crates/desktop/src/update/* | packaging/check-program.sh)
                   windows=true macos=true linux=true ;;
                 packaging/* | scripts/notices.sh | scripts/packaging-tools.sh | \
                   scripts/push-image.sh | assets/* | LICENSE-MIT | LICENSE-APACHE | Cargo.toml | \
@@ -202,6 +202,19 @@ jobs:
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: time bash packaging/build-windows.sh "$VERSION" "$RUNNER_TEMP/packages"
+      # The packages of a pull request are test builds, with a key of their own, and there the check has
+      # to find the code of the update test. In the ones of a tag that is an error.
+      - name: Look for test code in the program
+        env:
+          WANTED: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+          PROGRAM: target/x86_64-pc-windows-msvc/release/gridflow.exe
+        run: |
+          found=0
+          bash packaging/check-program.sh "$PROGRAM" || found=$?
+          if [[ $found -ne $WANTED ]]; then
+            echo "::error::check-program.sh ended with $found, not $WANTED"
+            exit 1
+          fi
       - name: Install, run and remove
         timeout-minutes: 6
         env:
@@ -260,6 +273,18 @@ jobs:
           ARCH: ${{ matrix.arch }}
           VERSION: ${{ needs.plan.outputs.version }}
         run: bash packaging/build-macos.sh "$ARCH" "$VERSION" "$RUNNER_TEMP/packages"
+      # As in `windows`.
+      - name: Look for test code in the program
+        env:
+          WANTED: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+          PROGRAM: target/${{ matrix.target }}/release/gridflow
+        run: |
+          found=0
+          bash packaging/check-program.sh "$PROGRAM" || found=$?
+          if [[ $found -ne $WANTED ]]; then
+            echo "::error::check-program.sh ended with $found, not $WANTED"
+            exit 1
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: macos-${{ matrix.arch }}
@@ -334,6 +359,18 @@ jobs:
           docker run --rm --env CI --env CARGO_TERM_COLOR --env CARGO_INCREMENTAL --env SQLX_OFFLINE \
             "${key[@]}" --volume "$PWD:/src" --volume "$RUNNER_TEMP/packages:/out" \
             gridflow-release-linux packaging/build-linux.sh "$VERSION" /out
+      # As in `windows`.
+      - name: Look for test code in the program
+        env:
+          WANTED: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+          PROGRAM: target/release/gridflow
+        run: |
+          found=0
+          bash packaging/check-program.sh "$PROGRAM" || found=$?
+          if [[ $found -ne $WANTED ]]; then
+            echo "::error::check-program.sh ended with $found, not $WANTED"
+            exit 1
+          fi
       # .SRCINFO is a hidden file.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

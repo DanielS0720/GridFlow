@@ -212,27 +212,44 @@ linux_programs() {
     done' "$1"
 }
 
-# The numbers of the processes of the app, and of the updater, one in each line.
+# The numbers of the processes of the app, one in each line. It fails if it cannot know them.
 processes() {
-  local name=$1
-  case $system-$name in
-    windows-app)
-      powershell "@(Get-Process gridflow -ErrorAction Ignore | Where-Object Path -eq '$(cygpath -w "$program")').Id" ;;
-    windows-updater)
-      powershell "@(Get-Process Update -ErrorAction Ignore | Where-Object Path -eq '$(cygpath -w "$installed/Update.exe")').Id" ;;
-    macos-*-app) pgrep -f "^$program" || true ;;
-    macos-*-updater) pgrep -x UpdateMac || true ;;
-    linux-app) linux_programs /usr/bin/gridflow ;;
-    linux-updater) linux_programs /usr/bin/UpdateNix ;;
+  case $system in
+    windows)
+      powershell "@(Get-Process | Where-Object ProcessName -eq 'gridflow' |
+        Where-Object Path -eq '$(cygpath -w "$program")').Id"
+      ;;
+    # 1 is none, and more than 1 is an error.
+    macos-*) pgrep -f "^$program" || [[ $? -eq 1 ]] ;;
+    linux) linux_programs /usr/bin/gridflow ;;
   esac
 }
 
-is_running() {
-  [[ -n $(processes "$1") ]]
+no_app_is_running() {
+  local found
+  found=$(processes) || fail 'the processes of the app cannot be listed'
+  [[ -z $found ]]
 }
 
-is_not_running() {
-  ! is_running "$1"
+# The updater can be too quick to be seen among the processes, so what tells that it ran is its own
+# log, where each line starts with `[update:<number of the process>]`. These are the numbers, one for
+# each start. The folder of the log may not be there yet.
+updater_starts() {
+  here 'if [[ -e $1 ]]; then
+      sed -n "s/^\[update:\([0-9]*\)\].*Starting Velopack Updater.*/\1/p" "$1"
+    fi' "$updater_log"
+}
+
+# updater_ended <number of its process>
+updater_ended() {
+  local found
+  case $system in
+    # Windows soon gives the number to another program.
+    windows) found=$(powershell "@(Get-Process | Where-Object Id -eq $1 | Where-Object ProcessName -eq 'Update').Id") ;;
+    macos-*) found=$(ps -p "$1" -o pid= || [[ $? -eq 1 ]]) ;;
+    linux) found=$(here 'if [[ -e /proc/$1 ]]; then echo "$1"; fi' "$1") ;;
+  esac || fail 'the process of the updater cannot be looked for'
+  [[ -z $found ]]
 }
 
 # close_window <number of the process>: as its user does. On Linux, <display> instead.
@@ -350,14 +367,16 @@ refused() {
   else
     [[ $asked == *.nupkg* ]] || fail 'it never asked for the package'
   fi
-  is_not_running updater || fail 'the updater started'
-  is_not_running app || fail 'the app started'
+  no_app_is_running || fail 'the app started'
   [[ $(fingerprint) == "$before" ]] || fail 'the installed program changed'
   left=$(here 'find "$1" -name "*.partial" -o -name "*$2*"' "$updates" "$NEW")
   [[ -z $left ]] || fail "it left $left"
   # The books too: the first version opens them.
   check old
   expect_report "$OLD" "$business" '' ''
+  # After those seconds an updater would be in the log.
+  asked=$(updater_starts)
+  [[ $asked == "$earlier_starts" ]] || fail 'the updater started'
   ok "refused, and nothing was applied or left behind: $state"
 }
 
@@ -366,6 +385,8 @@ show_what_happened() {
   echo "${report:-}"
   echo '--- what was asked to the server:'
   requests
+  echo '--- the server itself:'
+  if [[ $system == linux ]]; then docker exec "$box" cat /server/output; else cat "$work/server.output"; fi
   echo '--- the updater:'
   here 'tail -n 80 "$1"' "$updater_log"
   echo '--- the app:'
@@ -397,7 +418,7 @@ clean_up() {
     # Only the container of this run: Docker writes its id in the file.
     [[ ! -s $work/box.cid ]] || docker rm --force --volumes "$(<"$work/box.cid")" >/dev/null
   else
-    for process in $(processes app); do
+    for process in $(processes); do
       if [[ $system == windows ]]; then powershell "Stop-Process -Force -Id $process"; else kill -9 "$process"; fi
     done
     [[ -z $server ]] || kill "$server"
@@ -473,7 +494,7 @@ start_server() {
   "$python" "$(native "$root/packaging/update-server.py")" "$(native "$files")" "$channel" "$NEW" 0 \
     >"$work/server.output" 2>&1 &
   server=$!
-  wait_until "the update server is not ready: $(cat "$work/server.output")" test -s "$files/port"
+  wait_until 'the update server is not ready' test -s "$files/port"
   GRIDFLOW_UPDATE_URL=https://127.0.0.1:$(<"$files/port")/
   export GRIDFLOW_UPDATE_URL
 }
@@ -498,6 +519,8 @@ run() {
       program_files=("$installed")
       updater_log=$HOME/Library/Logs/velopack_GridFlowApp.log
       refuse_to_run_here "$installed" "$HOME/Applications/GridFlow.app" "$books" "${updates%/*}"
+      # Every Mac has it, and without it the log of Velopack would be in another place.
+      mkdir -p "$HOME/Library/Logs"
       ;;
     linux)
       channel=linux-x64 installed=/home/maria/Apps/GridFlow.AppImage
@@ -524,8 +547,9 @@ run() {
   expect_report "$OLD" "$business" '' ''
   ok "installed $OLD, with the business '$business'"
 
-  local before
+  local before earlier_starts
   before=$(fingerprint)
+  earlier_starts=$(updater_starts)
   refused feed 'no valid signature'
   refused package 'not the signed one'
   refused cut 'did not give an answer'
@@ -544,7 +568,7 @@ run() {
     "$1" >other.output 2>&1 </dev/null &' "$program" "$other"
   wait_until "$OLD does not open its books" has_opened "$OLD" "$other" other.output
   [[ $(fingerprint) == "$before" ]] || fail 'a normal start changed the program'
-  process=$(processes app)
+  process=$(processes)
   [[ $process =~ ^[0-9]+$ ]] || fail 'the second GridFlow is not running'
   ok "a normal start opens $OLD"
 
@@ -552,20 +576,28 @@ run() {
   expect_report "$OLD" "$business" "$NEW" ''
   # The updater may wait 60 s for the old one.
   limit=120 wait_until "$NEW did not start by itself with the same books" has_opened "$NEW" "$books" output
-  wait_until 'the updater did not end' is_not_running updater
+  # Exactly one start more than before the attacks, and it is the one that applied the package.
+  local starts updater
+  starts=$(updater_starts)
+  updater=${starts##*$'\n'}
+  [[ $updater =~ ^[0-9]+$ && $starts == "${earlier_starts:+$earlier_starts$'\n'}$updater" ]] ||
+    fail "the updater did not start once: $starts"
+  here 'grep -F "[update:$1]" "$3" | grep -F "Package version $2 applied successfully." >/dev/null' \
+    "$updater" "$NEW" "$updater_log" || fail 'the updater does not say that it applied the package'
+  wait_until 'the updater did not end' updater_ended "$updater"
   ok "updated, and $NEW started by itself and opened the books"
 
   # On Windows the updater ends every program of its folder. On the others the old one goes on.
-  local new_process number
-  new_process=''
-  for number in $(processes app); do
+  local new_process='' number running
+  running=$(processes)
+  for number in $running; do
     [[ $'\n'$process$'\n' == *$'\n'$number$'\n'* ]] || new_process=$number
   done
   if [[ $system == windows ]]; then
-    [[ $'\n'$(processes app)$'\n' != *$'\n'$process$'\n'* ]] || fail 'the second GridFlow goes on'
+    [[ $'\n'$running$'\n' != *$'\n'$process$'\n'* ]] || fail 'the second GridFlow goes on'
     ok 'the updater closed the second GridFlow'
   else
-    [[ $'\n'$(processes app)$'\n' == *$'\n'$process$'\n'* ]] || fail 'the second GridFlow ended'
+    [[ $'\n'$running$'\n' == *$'\n'$process$'\n'* ]] || fail 'the second GridFlow ended'
     ok 'the second GridFlow goes on'
   fi
   [[ -n $new_process ]] || fail 'the new version is not running'
@@ -574,13 +606,15 @@ run() {
   if [[ $system != windows ]]; then
     wait_until 'the second GridFlow has no window to close' close_window "$process"
   fi
-  wait_until 'a GridFlow does not close' is_not_running app
+  wait_until 'a GridFlow does not close' no_app_is_running
 
+  local after
   check new
   expect_report "$NEW" "$business" '' ''
   check new "$other"
   expect_report "$NEW" "$other_business" '' ''
-  [[ $(fingerprint) != "$before" ]] || fail 'the program is the same'
+  after=$(fingerprint)
+  [[ $after != "$before" ]] || fail 'the program is the same'
   if [[ $system == macos-* ]]; then
     codesign --verify --deep --strict "$installed" || fail 'the signature of the new version is not valid'
     show_app_management
