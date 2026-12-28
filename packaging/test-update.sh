@@ -239,22 +239,22 @@ updater_ended() {
   [[ -z $found ]]
 }
 
-# close_window <number of the process>: as its user does. On Linux, <display> instead.
+# close_window <number of the process>: as its user does; on macOS it only checks the window and ends
+# the program. On Linux, <display> instead.
 close_window() {
   case $system in
     windows)
       [[ $(powershell "\$app = Get-Process -Id $1; if (\$app.MainWindowTitle -eq 'GridFlow') { \$app.CloseMainWindow() }") == True ]]
       ;;
     macos-*)
-      osascript - "$1" >/dev/null 2>"$work/window" <<'SCRIPT'
-on run {processText}
-  set processNumber to processText as integer
-  tell application "System Events"
-    set gridflow to first process whose unix id is processNumber
-    click (first button of window "GridFlow" of gridflow whose subrole is "AXCloseButton")
-  end tell
-end run
-SCRIPT
+      # A click on the button needs the permission of Accessibility, and the runners do not always give
+      # it. That the window is there can be seen without it, and then the program is told to end.
+      local status=0
+      "$work/window-of" "$1" >"$work/window" 2>&1 || status=$?
+      [[ $status -le 1 ]] || fail "the windows cannot be listed: $(<"$work/window")"
+      [[ $status -eq 0 ]] || return 1
+      cat "$work/window"
+      kill -TERM "$1"
       ;;
     linux)
       docker exec "$box" python3 /window.py "$1" look >/dev/null 2>&1 &&
@@ -385,14 +385,23 @@ show_what_happened() {
 }
 
 # Whether macOS had anything to say about a program that changes an app (Privacy & Security, App
-# Management). The machines of GitHub may allow more than a Mac at home.
+# Management). The machines of GitHub may allow more than a Mac at home. It only reads. The counts tell
+# whether there was anything to search in: without them an empty answer would mean nothing.
 show_app_management() {
-  echo '--- App Management, in the settings of this Mac and in its log:'
-  sudo sqlite3 '/Library/Application Support/com.apple.TCC/TCC.db' \
-    "select service, client, auth_value from access where service like '%AppBundles%'" || true
-  log show --last 10m --style compact \
-    --predicate 'process == "tccd" AND eventMessage CONTAINS "SystemPolicyAppBundles"' 2>/dev/null |
-    tail -n 20 || true
+  local settings='/Library/Application Support/com.apple.TCC/TCC.db' log=$work/privacy.log
+  echo '--- App Management, in the settings of this Mac:'
+  sudo sqlite3 -readonly "$settings" \
+    "select service, client, auth_value from access where service like '%AppBundles%'" 2>&1 || true
+  echo "all the permissions there: $(sudo sqlite3 -readonly "$settings" 'select count(*) from access' 2>&1)"
+  echo '--- and in its log:'
+  # Most of what it writes about permissions has the levels info and debug, which are not shown
+  # without asking. The second half is the kernel, when it stops a program.
+  log show --last 5m --info --debug --style compact --predicate \
+    'subsystem == "com.apple.TCC" OR (process == "kernel" AND eventMessage CONTAINS "System Policy")' \
+    >"$log" 2>&1 || echo 'the log cannot be read'
+  LC_ALL=C grep -aE 'AppBundles|System Policy.*(UpdateMac|gridflow)' "$log" | tail -n 20 | LC_ALL=C cut -c 1-400 || true
+  echo "lines about permissions: $(LC_ALL=C grep -ac . "$log" || true). The permissions that they name:"
+  LC_ALL=C grep -aoE 'kTCCService[A-Za-z]+' "$log" | sort | uniq -c || true
 }
 
 clean_up() {
@@ -527,6 +536,9 @@ run() {
   trap 'exit 130' INT TERM
 
   if [[ $system == linux ]]; then start_linux_box; fi
+  if [[ $system == macos-* ]]; then
+    swiftc -o "$work/window-of" "$root/packaging/macos/window.swift" || fail 'window.swift does not compile'
+  fi
   start_server
   install_old
   check old
@@ -591,9 +603,9 @@ run() {
   fi
   [[ -n $new_process ]] || fail 'the new version is not running'
   if [[ $system == linux ]]; then new_process=:1 process=:2; fi
-  wait_until 'the new version has no window to close' close_window "$new_process"
+  wait_until 'the new version has no window' close_window "$new_process"
   if [[ $system != windows ]]; then
-    wait_until 'the second GridFlow has no window to close' close_window "$process"
+    wait_until 'the second GridFlow has no window' close_window "$process"
   fi
   wait_until 'a GridFlow does not close' no_app_is_running
 

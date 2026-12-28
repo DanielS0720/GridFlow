@@ -128,7 +128,7 @@ jobs:
                   packaging/gridflow.entitlements)
                   macos=true ;;
                 # They have jobs of their own: see the next list.
-                packaging/test-update.sh | packaging/update-server.py) ;;
+                packaging/test-update.sh | packaging/update-server.py | packaging/macos/*) ;;
                 packaging/linux/* | packaging/icon/gridflow-256.png | packaging/icon/gridflow.svg)
                   linux=true ;;
                 packaging/build-linux.sh | packaging/test-linux.sh | scripts/linux-deps.sh | \
@@ -155,7 +155,8 @@ jobs:
               case $file in
                 *.md) ;;
                 packaging/build-windows.sh) update_windows=true ;;
-                packaging/build-macos.sh | packaging/gridflow.entitlements) update_macos=true ;;
+                packaging/build-macos.sh | packaging/gridflow.entitlements | packaging/macos/*)
+                  update_macos=true ;;
                 packaging/build-linux.sh | packaging/linux/* | docker/release-linux.Dockerfile)
                   update_linux=true ;;
                 crates/desktop/Cargo.toml | crates/desktop/build.rs | crates/desktop/build/* | \

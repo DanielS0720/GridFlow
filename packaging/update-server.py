@@ -4,7 +4,8 @@
 #
 # <folder> has the certificate (server.crt, server.key), the update key (update.id, its number, and
 # update.seed, its secret half), the lists `old.json` and `new.json`, which it signs, and the package of
-# the new version, `new.nupkg`. It writes there `port`, once it listens, and `requests`: what each program asked for. The file `state` says how it answers:
+# the new version, `new.nupkg`. It writes there `port`, once it listens, and `requests`: what each
+# program asked for. The file `state` says how it answers:
 #
 #   old       there is nothing newer than the first version
 #   new       the new version
