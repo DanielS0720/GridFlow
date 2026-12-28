@@ -19,6 +19,7 @@
 mod feed;
 mod folder;
 mod install;
+pub mod notes;
 mod source;
 #[cfg(test)]
 #[path = "../../tests/controllers/updates.rs"]
@@ -103,7 +104,7 @@ pub enum InstallKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Available {
     pub version: String,
-    /// Plain text of limited length, to show as it is.
+    /// The text of the list, of limited length: [`notes::in_language`] gives what to show.
     pub notes: String,
 }
 

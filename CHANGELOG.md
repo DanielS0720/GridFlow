@@ -54,6 +54,10 @@ Windows, macOS and Linux and a guide to run its server.
     can try again after a lost connection.
   - The cost of what is left of the opening inventory can be corrected without
     changing earlier sales or reports.
+  - Closing the app asks first if something typed is not recorded, also with
+    Cmd+Q, the Dock and the end of the session on a Mac.
+  - Each version has short notes in Spanish and English, which the app shows
+    before updating.
   - `gridflow-api healthcheck`, and a clean stop on `docker stop`.
 
 ### Changed

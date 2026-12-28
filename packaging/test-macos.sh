@@ -92,31 +92,15 @@ wait_until() {
   done
 }
 
-# window <process> <look|close>: whether the process shows the window of GridFlow, or a click on its
-# red button.
-window() {
-  osascript - "$1" "$2" 2>&1 <<'SCRIPT'
-on run {processText, wish}
-  set processNumber to processText as integer
-  tell application "System Events"
-    set gridflow to first process whose unix id is processNumber
-    if wish is "close" then
-      click (first button of window "GridFlow" of gridflow whose subrole is "AXCloseButton")
-      return "clicked"
-    end if
-    return exists window "GridFlow" of gridflow
-  end tell
-end run
-SCRIPT
-}
-
 # Sets `owner` to the process that shows the window.
 has_window() {
-  local process
+  local process status
   running || fail 'the app ended before its window was there'
   for process in $(app_processes); do
-    window "$process" look >"$work/window" || continue
-    if [[ $(<"$work/window") == true ]]; then
+    status=0
+    "$work/window-of" "$process" >"$work/window" 2>&1 || status=$?
+    [[ $status -le 1 ]] || fail "the windows cannot be listed: $(<"$work/window")"
+    if [[ $status -eq 0 ]]; then
       owner=$process
       return
     fi
@@ -186,6 +170,9 @@ report=$(<"$work/report.json")
 echo "ok: self-check $report"
 
 # --- a real start, in the real folders ------------------------------------------------------------
+helpers=$(cd "$(dirname "${BASH_SOURCE[0]}")/macos" && pwd)
+swiftc -o "$work/window-of" "$helpers/window.swift" || fail 'window.swift does not compile'
+swiftc -o "$work/quit" "$helpers/quit.swift" || fail 'quit.swift does not compile'
 mkdir -p "$books"
 printf '{"mode":{"type":"local","database":"%s"}}\n' "$books/gridflow.db" >"$books/prefs.json"
 : >"$work/window"
@@ -196,11 +183,17 @@ wait_until 'the window is not there' has_window
 wait_until 'there is no database' test -s "$books/gridflow.db"
 # `install_kind` only makes this folder for a copy that Velopack packed and this user can replace.
 wait_until 'the app does not see that it can update itself' test -d "$updates/packages"
-window "$owner" close >"$work/window" || fail 'the window has no button to close it'
+# What Cmd+Q, Quit in the Dock and the end of the session do. The click on the red button is not
+# covered here: it needs the permission of Accessibility.
+"$work/quit" "$owner" || fail 'the app cannot be asked to quit'
 wait_until 'the app does not close' ended
 code=0
 wait "$started" || code=$?
 [[ $code -eq 0 ]] || fail "the app ended with $code"
+# macOS ends a program that says nothing about it at once: the last line, and a database without its
+# `-wal` file, tell that the app stopped its server and closed the books first.
+[[ $(tail -n 1 "$books/gridflow.log") == *'GridFlow closed'* ]] || fail 'the app did not end in order'
+[[ ! -e $books/gridflow.db-wal ]] || fail 'the database was not closed'
 
 [[ $(head -c 15 "$books/gridflow.db") == 'SQLite format 3' ]] || fail 'the database is not one'
 echo '--- the log:'

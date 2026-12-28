@@ -144,9 +144,15 @@ El programa y tus datos están en lugares distintos: actualizar o quitar el prog
 
 Para guardar todo en otra carpeta, arranca GridFlow con la variable de entorno `GRIDFLOW_DATA_DIR` apuntando a ella.
 
+## Cerrar
+
+Cierra GridFlow como cualquier otro programa. Si algo que escribiste no está registrado, te pregunta antes y nombra los formularios. En una Mac también pregunta con Cmd+Q, con **Salir** en el Dock y al cerrar la sesión, que entonces se detiene hasta que respondas.
+
+En Windows y Linux, apagar la computadora o cerrar la sesión no pregunta: lo registrado queda a salvo, pero lo que solo está escrito se pierde.
+
 ## Actualizar
 
-Al abrir, GridFlow busca en GitHub si hay una versión nueva y, si la hay, muestra su número y sus notas, que están en inglés. Tú decides cuándo: no se instala nada sin que presiones **Actualizar GridFlow**. Puedes ocultar el aviso con **×**, apagar la búsqueda con **Buscar versiones nuevas al abrir** en **Mi cuenta**, y buscar cuando quieras con **Buscar actualizaciones**, debajo.
+Al abrir, GridFlow busca en GitHub si hay una versión nueva y, si la hay, muestra su número. Una copia que se actualiza sola también muestra sus notas, en el idioma de la app, con un botón a las completas en GitHub, que están en inglés; con el `.deb` o en Arch ves el número y la dirección de las versiones en GitHub, donde están las notas completas. Tú decides cuándo: no se instala nada sin que presiones **Actualizar GridFlow**. Puedes ocultar el aviso con **×**, apagar la búsqueda con **Buscar versiones nuevas al abrir** en **Mi cuenta**, y buscar cuando quieras con **Buscar actualizaciones**, debajo.
 
 | Cómo lo instalaste | Cómo se actualiza |
 |---|---|

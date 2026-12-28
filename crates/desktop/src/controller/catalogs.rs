@@ -766,8 +766,20 @@ pub(super) struct CatalogData {
     serials: Vec<SerialRow>,
     /// The item being edited; `None` while adding one.
     editing: Option<Uuid>,
+    /// The form as it opened, to know whether something is typed on it.
+    opened: Fields,
     /// Counts loads; a load whose number is no longer current is dropped.
     generation: u64,
+}
+
+/// What the fields of the form hold, whatever catalog is shown.
+#[derive(Debug, Default, PartialEq)]
+struct Fields {
+    texts: [SharedString; 5],
+    kind_index: i32,
+    category: Option<Uuid>,
+    serial_tracked: bool,
+    active: bool,
 }
 
 /// A catalog as the API gave it.
@@ -1262,6 +1274,8 @@ impl Controller {
         catalogs.set_active(true);
         catalogs.set_errors(CatalogErrors::default());
         catalogs.set_serials_open(false);
+        let opened = self.form_fields(&app);
+        self.lock().catalogs.opened = opened;
         catalogs.set_form_open(true);
     }
 
@@ -1341,7 +1355,32 @@ impl Controller {
         catalogs.set_editing(true);
         catalogs.set_errors(CatalogErrors::default());
         catalogs.set_serials_open(false);
+        let opened = self.form_fields(&app);
+        self.lock().catalogs.opened = opened;
         catalogs.set_form_open(true);
+    }
+
+    fn form_fields(&self, app: &AppWindow) -> Fields {
+        let catalogs = app.global::<Catalogs>();
+        Fields {
+            texts: [
+                catalogs.get_name(),
+                catalogs.get_sku(),
+                catalogs.get_unit(),
+                catalogs.get_tax_id(),
+                catalogs.get_currency(),
+            ],
+            kind_index: catalogs.get_kind_index(),
+            category: self.chosen_category(app),
+            serial_tracked: catalogs.get_serial_tracked(),
+            active: catalogs.get_active(),
+        }
+    }
+
+    /// Whether the form is open and is not as it opened.
+    pub(super) fn catalog_typed(&self, app: &AppWindow) -> bool {
+        app.global::<Catalogs>().get_form_open()
+            && self.form_fields(app) != self.lock().catalogs.opened
     }
 
     /// The form on screen and the item it edits, if any.

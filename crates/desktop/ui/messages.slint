@@ -268,6 +268,10 @@ export global Messages {
         if code == "unconfirmed" {
             return @tr("We do not know if it was recorded. Post it again: it will not be recorded twice.");
         }
+        // Refused before the server looked for the earlier try, which may be recorded.
+        if code == "unconfirmed_refused" {
+            return @tr("The server did not accept the data: {} We still do not know if your earlier try was recorded: fix the data here and post it again, and it will not be recorded twice. If you type it on an empty form, it could be.", fallback);
+        }
         // `fallback` is the key of the screen that keeps the form.
         if code == "unconfirmed_kept" {
             return @tr("We do not know if it was recorded. Go back to {} and post it again: it will not be recorded twice.", screen-title(fallback));
@@ -571,6 +575,10 @@ export global Messages {
 
     // The name of a screen, by `Screen::key`.
     pure public function screen-title(key: string) -> string {
+        // Not a screen of the menu: the form of the first run.
+        if key == "setup" {
+            return @tr("Set up your business");
+        }
         if key == "dashboard" {
             return @tr("Dashboard");
         }

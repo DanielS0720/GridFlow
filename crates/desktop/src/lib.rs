@@ -8,6 +8,8 @@ pub mod embedded;
 pub mod files;
 pub mod help;
 pub mod log_file;
+#[cfg(target_os = "macos")]
+pub mod mac_quit;
 pub mod paths;
 pub mod prefs;
 pub mod sankey_view;

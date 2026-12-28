@@ -1,0 +1,91 @@
+import { Button } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+
+// The question before GridFlow closes with something unsaved, set from Rust
+// (`controller::closing`).
+export global Closing {
+    // The forms that would be lost, while the question is on screen; empty otherwise.
+    in-out property <string> losses;
+    // One of them may already be recorded.
+    in-out property <bool> losses-doubt;
+
+    callback go-back();
+    callback confirm();
+}
+
+// Covers the window, so that nothing changes behind the question.
+export component ClosingQuestion inherits Rectangle {
+    background: #00000080;
+    TouchArea { }
+    Rectangle {
+        width: 520px;
+        height: self.preferred-height;
+        background: Theme.background;
+        border-radius: 8px;
+        accessible-role: groupbox;
+        accessible-label: @tr("Close without saving?");
+
+        FocusScope {
+            // The keyboard stays on the two buttons.
+            capture-key-pressed(event) => {
+                if event.text == Key.Escape {
+                    Closing.go-back();
+                    return accept;
+                }
+                if event.text == Key.Tab || event.text == Key.Backtab {
+                    if go-back.has-focus {
+                        lose.focus();
+                    } else {
+                        go-back.focus();
+                    }
+                    return accept;
+                }
+                return reject;
+            }
+
+            VerticalLayout {
+                padding: Theme.spacing-xl;
+                spacing: Theme.spacing-m;
+                Text {
+                    text: @tr("Close without saving?");
+                    font-size: Theme.font-size-title;
+                    font-weight: 700;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: @tr("If you close GridFlow now, you lose what you typed here: {}.", Closing.losses);
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                if Closing.losses-doubt: Text {
+                    text: @tr("Part of it may already be recorded. When you open GridFlow again, look in Operations before you type it again: you could record it twice.");
+                    color: Theme.cost-or-loss;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Theme.spacing-s;
+                    lose := Button {
+                        text: @tr("Close and lose it");
+                        accessible-label: self.text;
+                        clicked => {
+                            Closing.confirm();
+                        }
+                    }
+                    go-back := Button {
+                        text: @tr("Go back");
+                        accessible-label: self.text;
+                        primary: true;
+                        clicked => {
+                            Closing.go-back();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    init => {
+        go-back.focus();
+    }
+}

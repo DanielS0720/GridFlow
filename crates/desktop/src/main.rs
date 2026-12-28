@@ -36,6 +36,8 @@ fn main() -> ExitCode {
         eprintln!("gridflow: no window system is available: {err}");
         return ExitCode::FAILURE;
     }
+    #[cfg(target_os = "macos")]
+    gridflow_desktop::mac_quit::install();
     // Linux finds the name and the icon of a window in the `gridflow.desktop` of the packages.
     let _ = slint::set_xdg_app_id("gridflow");
     match open_and_run(paths, prefs, has_log_file) {
@@ -136,6 +138,8 @@ fn open_and_run(
     let controller = Controller::install(&app, bridge, paths, prefs, None);
     controller.keep_lock(lock);
     controller.start_updates();
+    #[cfg(target_os = "macos")]
+    ask_before_macos_ends_it(&app, &controller);
     let result = gridflow_desktop::run(&app);
     controller.finish();
     if controller.update_started() {
@@ -144,6 +148,29 @@ fn open_and_run(
         std::process::exit(0);
     }
     result.map(|()| true)
+}
+
+/// Cmd+Q, Quit in the Dock and the end of the session follow the rule of the close button. macOS ends
+/// the process without coming back to [`open_and_run`], so the last steps are done here.
+#[cfg(target_os = "macos")]
+fn ask_before_macos_ends_it(app: &AppWindow, controller: &Controller) {
+    use slint::ComponentHandle;
+
+    let window = app.as_weak();
+    let controller = controller.clone();
+    gridflow_desktop::mac_quit::set_rule(move || {
+        let may_end = controller.request_close();
+        if may_end {
+            controller.finish();
+        } else {
+            // The question, or why it has to wait, is in the window.
+            if let Some(app) = window.upgrade() {
+                app.window().set_minimized(false);
+            }
+            gridflow_desktop::mac_quit::come_to_front();
+        }
+        may_end
+    });
 }
 
 fn show_fatal(app: &AppWindow, code: &str, detail: &str) {

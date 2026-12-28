@@ -160,7 +160,7 @@ if [[ $server_only == true ]]; then
 fi
 
 # Before the long build: a version without notes fails in seconds. The app shows them.
-bash scripts/release-notes.sh "$version" >"$work/notes.md"
+bash scripts/release-notes.sh "$version" app >"$work/notes.md"
 vpk --help >/dev/null
 cargo_deb --version >/dev/null
 bash scripts/notices.sh "$work/THIRD_PARTY_NOTICES.html"

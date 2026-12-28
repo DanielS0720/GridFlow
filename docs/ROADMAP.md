@@ -241,6 +241,12 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 | ~~Plan de la Fase 4 (App de escritorio)~~ y decisiones D1–D9 | **Aprobadas el 2026-12-18 (§18 puntos 21 a 35):** D1-A (FemtoVG y, si falla, modo por software; cambiado el 2026-12-19 por D9-A: el procesador dibuja por defecto y FemtoVG es opcional, §18 punto 37), D2-B (crate `gridflow-client`), D3-B (sin almacén seguro, la sesión no se guarda; reemplaza el "archivo cifrado" del §6), D4-A (traducción con `@tr()` y archivos `.po`), D5-A (pruebas sin ventana), D6-A (montos con "." y ","; otro formato, en un fork), D7-C (agrupar en "Otros" y acomodar etiquetas: 3 %, máximo 8 nodos), D8-B (Swagger UI incluido), D9-B (≤ 150 MB en reposo, optimizando lo más posible). También: respaldo y mudanza a PostgreSQL en la Fase 4 (la mudanza pasa a la Fase 5 si la copia no puede ser exacta, T10), solo el dueño cambia contraseñas y ve y cierra todas las sesiones, ventana mínima de 1280 × 720 | Se aplican en la Fase 4; D9 se mide en T33. Detalle en el §18 del diseño. El punto 36 (panel "Mi cuenta" para todos los roles) es una propuesta del agente que el dueño aún puede vetar |
 | ~~Release v0.2.0~~ | Primera versión en `main` (fases 1 y 2) | ✅ 2026-12-18 |
 
+## A futuro, ya decidido
+
+| Tema | Qué es | Cuándo |
+|------|--------|--------|
+| "Olvidé mi contraseña" en el modo local | Una opción en la pantalla de inicio de sesión para poner una contraseña nueva sin otro programa (§18 punto 68) | Tarea propia después de la 0.3.0 |
+
 ## Cómo funciona el loop
 
 ```mermaid

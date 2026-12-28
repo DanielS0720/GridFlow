@@ -61,8 +61,8 @@ impl Bridge {
     /// The app calls it before `main` returns, whoever still has the bridge. An answer that came
     /// after the event loop ended stays in its queue, with a controller and so with the bridge,
     /// until the thread-locals of the main thread are dropped. On Windows the process has already
-    /// lost its other threads then, and a runtime that ended there would abort the program. That
-    /// also happens with `std::process::exit`.
+    /// lost its other threads then, and a runtime that ended there would abort the program or hang.
+    /// That also happens with `std::process::exit`.
     pub fn end(&self) {
         drop(self.take());
     }

@@ -1412,11 +1412,18 @@ impl FormKey {
     }
 
     /// The form was not recorded, or may not be: gives the errors to show, [marked](Self::mark).
-    pub(super) fn refused(&mut self, errors: FormErrors) -> FormErrors {
+    pub(super) fn refused(&mut self, mut errors: FormErrors) -> FormErrors {
         self.sending = false;
         match errors.get("form") {
             Some("unconfirmed") => self.doubt = Some("unconfirmed"),
             Some("idempotency_key_reused") => self.doubt = Some("idempotency_key_reused"),
+            // The server refuses what it cannot read before it looks at the key, so this says
+            // nothing about an earlier try.
+            Some("validation_error") if self.doubt == Some("unconfirmed") => {
+                errors
+                    .0
+                    .insert("form".to_owned(), "unconfirmed_refused".to_owned());
+            }
             // The server refused it, which leaves the key free: nothing was recorded with it.
             Some(_) => self.doubt = None,
             // The app found the errors itself and sent nothing.
@@ -1948,6 +1955,26 @@ impl Credit {
         }
     }
 
+    /// Whether something is typed on it, whatever its date and where its refund goes. A return
+    /// starts with the quantities that can still come back.
+    fn typed(&self) -> bool {
+        match self {
+            Credit::Return(form) => {
+                !form.memo.trim().is_empty()
+                    || form.lines.iter().any(|line| {
+                        line.quantity != line.returnable.to_string() || !line.serials.is_empty()
+                    })
+            }
+            Credit::Discount(form) => {
+                !form.memo.trim().is_empty()
+                    || form
+                        .lines
+                        .iter()
+                        .any(|line| !line.subtotal.trim().is_empty())
+            }
+        }
+    }
+
     /// The `Credits.mode` of its form.
     fn mode(&self) -> &'static str {
         match self {
@@ -2179,7 +2206,7 @@ fn credit_errors(errors: &FormErrors) -> CreditErrors {
 /// was recorded, the toast sends the user back there, because the form on view is another one.
 pub(super) fn left_behind(errors: &FormErrors, kept: Option<Screen>) -> UiError {
     match errors.get("form") {
-        Some("unconfirmed") => match kept {
+        Some("unconfirmed" | "unconfirmed_refused") => match kept {
             Some(screen) => UiError::Message {
                 code: "unconfirmed_kept".to_owned(),
                 fallback: screen.key().to_owned(),
@@ -2422,6 +2449,7 @@ impl Controller {
     /// The documents, returns and discounts typed and not recorded, on view or parked.
     pub(super) fn typed_documents(&self, app: &AppWindow) -> Vec<FormName> {
         let typed = self.document_typed(app) || self.holds_correction(CorrectionForm::Documents);
+        self.read_credit(app);
         let inner = self.lock();
         let data = &inner.documents;
         let mut forms = Vec::new();
@@ -2432,13 +2460,22 @@ impl Controller {
         ] {
             let parked = data.parked.get(&kind);
             let (document, credit) = if data.shown == Some(kind) {
-                (typed || data.key.unsettled(), data.credit.as_ref())
+                let credit = data.credit.as_ref();
+                (
+                    typed || data.key.unsettled(),
+                    credit.map(|credit| (credit, &data.credit_key)),
+                )
             } else {
                 (
                     parked.is_some_and(|parked| parked.document.is_some()),
-                    parked.and_then(|parked| Some(&parked.credit.as_ref()?.0)),
+                    parked.and_then(|parked| {
+                        parked.credit.as_ref().map(|(credit, key)| (credit, key))
+                    }),
                 )
             };
+            let credit = credit
+                .filter(|(credit, key)| credit.typed() || key.unsettled())
+                .map(|(credit, _)| credit);
             if document {
                 forms.push((kind.screen(), None));
             }
