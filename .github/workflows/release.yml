@@ -770,7 +770,8 @@ jobs:
           printf 'throwaway\nthrowaway\n' |
             minisign -G -E -p "$RUNNER_TEMP/throwaway.pub" -s "$RUNNER_TEMP/throwaway.key" >/dev/null
           MINISIGN_SECRET_KEY=$(<"$RUNNER_TEMP/throwaway.key") MINISIGN_PASSWORD=throwaway \
-            bash packaging/sign-feeds.sh release "$RUNNER_TEMP/throwaway.pub"
+          : >"$RUNNER_TEMP/nothing.pub"
+            bash packaging/sign-feeds.sh release "$RUNNER_TEMP/throwaway.pub" "$RUNNER_TEMP/nothing.pub"
       - name: Write SHA256SUMS
         working-directory: release
         run: sha256sum -- * >"$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" . && cat SHA256SUMS
@@ -837,10 +838,16 @@ jobs:
       - name: Put the release together
         run: bash packaging/assemble-release.sh "$VERSION" artifacts release
       - name: Sign, and check with the key that the apps trust
+      - name: Read the key that the installed apps trust
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash packaging/published-key.sh "$RUNNER_TEMP/published-key.pub"
         env:
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
           MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
-        run: bash packaging/sign-feeds.sh release packaging/update-key.pub
+        run: |
+          bash packaging/sign-feeds.sh release packaging/update-key.pub \
+            "$RUNNER_TEMP/published-key.pub" "$RUNNER_TEMP/notes.md"
       - name: Write SHA256SUMS
         working-directory: release
         run: sha256sum -- * >"$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" . && cat SHA256SUMS

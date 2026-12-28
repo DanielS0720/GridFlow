@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests check-version.sh, release-notes.sh, crate_notices, assemble-release.sh, push-image.sh and
-# draft-release.sh with a repository, a crate, packages, images, a registry and a GitHub that are not
+# Tests check-version.sh, release-notes.sh, crate_notices, assemble-release.sh, push-image.sh,
+# draft-release.sh and published-key.sh with a repository, a crate, packages, images, a registry and a GitHub that are not
 # real. Needs only Git and jq, no network. release.yml also tests the signature, and the images with a
 # real registry.
 # Usage: test-release.sh
@@ -393,3 +393,66 @@ expect 1 'already published' draft create v0.3.0 good notes
 }
 expect 2 usage draft create 'v0.3.0 --draft=false' good notes
 echo 'ok: draft-release.sh'
+
+# --- published-key.sh -----------------------------------------------------------------------------
+repo=$work/keys
+git init --quiet --initial-branch=main "$repo"
+cd "$repo"
+git config user.name test
+git config user.email test@localhost
+mkdir packaging
+cp "$root/packaging/published-key.sh" packaging/
+# version <version> [<second line of the key>]
+version() {
+  rm -f packaging/update-key.pub
+  [[ $# -eq 1 ]] || printf 'untrusted comment: test\n%s\n' "$2" >packaging/update-key.pub
+  git add .
+  git commit --quiet --allow-empty -m "$1"
+  git tag "v$1"
+}
+version 0.2.0
+version 0.9.0 RWQold
+version 0.10.0 RWQnew
+version 0.11.0-rc.1 RWQtry
+version 0.12.0 RWQdraft
+version 0.13.0 broken
+rm -rf "$github/releases"
+mkdir "$github/releases"
+# key_is <key>
+key_is() {
+  [[ $(sed -n 2p key.pub) == "$1" ]] || {
+    echo "FAILED: the published key is '$(<key.pub)', not '$1'" >&2
+    exit 1
+  }
+}
+published() {
+  bash packaging/published-key.sh key.pub
+}
+release_there 1 v0.12.0 true
+release_there 2 v0.11.0-rc.1 false
+expect 0 'no version is published' published
+key_is ''
+release_there 3 v0.2.0 false
+expect 0 'v0.2.0 has no packaging/update-key.pub' published
+key_is ''
+release_there 4 v0.10.0 false
+release_there 5 v0.9.0 false
+expect 0 'the key of v0.10.0' published
+key_is RWQnew
+
+# What cannot be read is not the same as nothing: no file, and sign-feeds.sh stops without it.
+no_key() {
+  [[ ! -e key.pub ]] || {
+    echo 'FAILED: it leaves a key that it could not read' >&2
+    exit 1
+  }
+}
+release_there 6 v0.13.0 false
+expect 1 'is not an Ed25519 key' published
+no_key
+release_there 7 v0.14.0 false
+expect 1 'the tag v0.14.0 cannot be read' published
+no_key
+expect 1 'the releases cannot be read' env GITHUB_REPOSITORY=owner/other bash packaging/published-key.sh key.pub
+no_key
+echo 'ok: published-key.sh'
