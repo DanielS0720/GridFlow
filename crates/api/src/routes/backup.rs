@@ -2,7 +2,9 @@
 
 use std::io;
 use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use axum::body::{Body, Bytes};
 use axum::extract::State;
@@ -17,6 +19,7 @@ use gridflow_store::StoreError;
 use serde::{Deserialize, Serialize};
 use tokio::fs::File;
 use tokio::sync::OwnedSemaphorePermit;
+use tokio::time::Instant;
 use tokio_util::io::ReaderStream;
 use utoipa::IntoParams;
 
@@ -61,7 +64,9 @@ pub fn backup_file_name(lang: Lang, date: NaiveDate) -> String {
 /// (`Cache-Control: no-store`).
 ///
 /// One backup is made at a time, download included: another request waits up to 10 s for its turn
-/// and then gets `503 server_busy` with a `Retry-After` header.
+/// and then gets `503 server_busy` with a `Retry-After` header. A download may take as long as it
+/// needs, but if the client takes nothing for 5 minutes it ends, unfinished: the connection
+/// closes before `Content-Length` bytes.
 ///
 /// A server that keeps its data in PostgreSQL answers `409 backup_not_supported`: back it up
 /// with `pg_dump -Fc` instead (see the README).
@@ -117,11 +122,12 @@ pub async fn download_backup(
     }
     let file = File::open(&target).await.map_err(io_error)?;
     let length = file.metadata().await.map_err(io_error)?.len();
-    let body = BackupBody {
-        stream: Some(ReaderStream::new(file)),
+    let download = Download {
+        stream: ReaderStream::new(file),
         _area: area,
         _permit: permit,
     };
+    let body = BackupBody::new(download, state.backup.stall());
 
     Ok((
         [
@@ -143,26 +149,90 @@ fn io_error(error: io::Error) -> ApiError {
     ApiError::Backend(format!("backup file: {error}"))
 }
 
-/// The response body: the copy, read in chunks and never whole into memory. The file is closed
-/// before its directory is removed, and only then may the next backup start (fields drop in
-/// declaration order, `stream` first).
-struct BackupBody {
-    stream: Option<ReaderStream<File>>,
+/// The copy on its way to the client. The file is closed before its directory is removed, and only
+/// then may the next backup start (fields drop in declaration order).
+struct Download {
+    stream: ReaderStream<File>,
     _area: TempArea,
     _permit: OwnedSemaphorePermit,
+}
+
+struct Progress {
+    /// `None` once the copy was read to its end, failed, or was given up.
+    download: Option<Download>,
+    given_up: bool,
+    /// When the server last asked for a piece of the copy, which it does as the client takes the
+    /// ones before.
+    asked: Instant,
+}
+
+/// The response body: the copy, read in chunks and never whole into memory.
+///
+/// The server stops asking for pieces while the client takes none, so nothing here would run
+/// again to notice it: [`give_up_when_stalled`] watches from a task of its own.
+struct BackupBody {
+    progress: Arc<Mutex<Progress>>,
+}
+
+impl BackupBody {
+    /// Sends `download`, and gives it up once the client takes nothing for `stall`.
+    fn new(download: Download, stall: Duration) -> BackupBody {
+        let progress = Arc::new(Mutex::new(Progress {
+            download: Some(download),
+            given_up: false,
+            asked: Instant::now(),
+        }));
+        tokio::spawn(give_up_when_stalled(Arc::downgrade(&progress), stall));
+        BackupBody { progress }
+    }
+}
+
+fn lock(progress: &Mutex<Progress>) -> MutexGuard<'_, Progress> {
+    progress.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Drops the download, with its copy and its turn, when no piece was asked for during `stall`.
+/// Ends when the body is dropped or the download ends.
+async fn give_up_when_stalled(progress: Weak<Mutex<Progress>>, stall: Duration) {
+    loop {
+        let left = {
+            let Some(progress) = progress.upgrade() else {
+                return;
+            };
+            let mut now = lock(&progress);
+            if now.download.is_none() {
+                return;
+            }
+            let left = stall.saturating_sub(now.asked.elapsed());
+            if left.is_zero() {
+                now.given_up = true;
+                now.download = None;
+                tracing::warn!(
+                    seconds = stall.as_secs(),
+                    "a backup download was given up: the client stopped reading it"
+                );
+                return;
+            }
+            left
+        };
+        tokio::time::sleep(left).await;
+    }
 }
 
 impl Stream for BackupBody {
     type Item = io::Result<Bytes>;
 
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let Some(stream) = self.stream.as_mut() else {
-            return Poll::Ready(None);
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let mut now = lock(&self.progress);
+        now.asked = Instant::now();
+        let Some(download) = now.download.as_mut() else {
+            // An error, and not the end, so that the connection closes and the client can tell
+            // that the file is not whole.
+            return Poll::Ready(now.given_up.then(|| Err(io::ErrorKind::TimedOut.into())));
         };
-        let next = Pin::new(stream).poll_next(cx);
-        if let Poll::Ready(None) = next {
-            // Close the file as soon as it has been read.
-            self.stream = None;
+        let next = Pin::new(&mut download.stream).poll_next(cx);
+        if let Poll::Ready(None | Some(Err(_))) = next {
+            now.download = None;
         }
         next
     }
@@ -170,7 +240,12 @@ impl Stream for BackupBody {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use futures::StreamExt;
+
     use super::*;
+    use crate::BackupLimiter;
 
     #[test]
     fn file_names_follow_the_language() {
@@ -183,5 +258,53 @@ mod tests {
             backup_file_name(Lang::En, date),
             "gridflow-backup-2027-03-05.db"
         );
+    }
+
+    const STALL: Duration = Duration::from_secs(300);
+    const PIECES: usize = 20;
+
+    /// A download of `PIECES` pieces, the limiter whose only turn it has, and its directory.
+    async fn download() -> (BackupBody, BackupLimiter, PathBuf) {
+        let limiter = BackupLimiter::new(Duration::ZERO);
+        let permit = limiter.acquire().await.unwrap();
+        let area = TempArea::new().unwrap();
+        let copy = area.copy();
+        std::fs::write(&copy, vec![7; PIECES * 4096]).unwrap();
+        let download = Download {
+            stream: ReaderStream::with_capacity(File::open(&copy).await.unwrap(), 4096),
+            _area: area,
+            _permit: permit,
+        };
+        let dir = copy.parent().unwrap().to_owned();
+        (BackupBody::new(download, STALL), limiter, dir)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_but_steady_download_ends_whole() {
+        let (mut body, limiter, dir) = download().await;
+        let started = Instant::now();
+        let mut bytes = 0;
+        while let Some(piece) = body.next().await {
+            bytes += piece.unwrap().len();
+            assert!(bytes == PIECES * 4096 || limiter.acquire().await.is_err());
+            tokio::time::sleep(STALL - Duration::from_secs(1)).await;
+        }
+        assert_eq!(bytes, PIECES * 4096);
+        assert!(started.elapsed() > STALL * 10);
+        assert!(limiter.acquire().await.is_ok());
+        assert!(!dir.exists());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_download_nobody_reads_lets_the_next_backup_start() {
+        let (mut body, limiter, dir) = download().await;
+        body.next().await.unwrap().unwrap();
+        tokio::time::sleep(STALL - Duration::from_secs(1)).await;
+        assert!(limiter.acquire().await.is_err());
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(limiter.acquire().await.is_ok());
+        assert!(!dir.exists());
+        let error = body.next().await.unwrap().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     }
 }
