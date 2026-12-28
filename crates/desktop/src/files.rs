@@ -117,7 +117,7 @@ pub fn notices_beside(program: &Path) -> Option<PathBuf> {
 }
 
 /// Opens `path` with the program that the system has for it: a folder in the file manager, a page
-/// in the browser. It does not wait for it, so an error only says that it could not start.
+/// in the browser, also one given by its address. It does not wait for it, so an error only says that it could not start.
 pub fn open_path(path: &Path) -> std::io::Result<()> {
     let mut command = open_command(path);
     let mut child = command

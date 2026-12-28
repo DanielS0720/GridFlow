@@ -6,8 +6,8 @@ use velopack::VelopackAssetFeed;
 
 use super::{Available, PACKAGE_ID, Release, UpdateError};
 
-/// The most characters of the release notes that are shown.
-pub(super) const MAX_NOTES: usize = 4_000;
+/// The most characters of the release notes that are kept, in all their languages.
+pub(super) const MAX_NOTES: usize = 20_000;
 
 /// Reads the list of packages `json` if `signature`, a minisign signature by `key`, covers
 /// exactly those bytes.
@@ -82,7 +82,7 @@ pub(super) fn newest(feed: &VelopackAssetFeed, current: &Version) -> Option<Rele
     (version > *current).then(|| Release {
         available: Available {
             version: asset.Version.clone(),
-            notes: plain_notes(&asset.NotesMarkdown),
+            notes: clean_notes(&asset.NotesMarkdown),
         },
         asset: asset.clone(),
     })
@@ -108,8 +108,8 @@ fn is_plain_file_name(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('.') && name.bytes().all(plain)
 }
 
-/// The notes as text to show: without control characters, and at most [`MAX_NOTES`] characters.
-fn plain_notes(notes: &str) -> String {
+/// The notes without control characters, and at most [`MAX_NOTES`] characters.
+fn clean_notes(notes: &str) -> String {
     let mut shown = notes
         .trim()
         .chars()

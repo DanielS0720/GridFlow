@@ -478,14 +478,14 @@ struct Inner {
     lock_released: bool,
     /// The dialogs that ask where to save a file and which one to open.
     picker: Arc<dyn FilePicker>,
-    /// Opens the data folder and the third-party licences.
+    /// Opens the data folder, the third-party licences and the notes of a new version.
     path_opener: PathOpener,
     /// Where the embedded API asks Banxico for suggested rates; `None` is Banxico's own URL.
     /// Only tests point it elsewhere ([`Controller::install_with_banxico_url`]).
     banxico_url: Option<String>,
 }
 
-/// Opens a folder or a file with the system's own program: [`open_path`], except in tests.
+/// Opens a folder, a file or a page with the system's own program: [`open_path`], except in tests.
 pub type PathOpener = Arc<dyn Fn(&Path) -> std::io::Result<()> + Send + Sync>;
 
 /// The startup flow on screen: mode picker, version check, first-run setup, login and logout.
@@ -1637,6 +1637,8 @@ impl Controller {
                 self.render_forms(app);
             }
             self.render_dashboard(app);
+            // The notes of the new version are in both languages.
+            self.show_offer(app);
             self.recheck_forms(app);
         });
         let mut inner = self.lock();

@@ -30,7 +30,7 @@ use crate::paths::{InstanceLock, PathsError};
 use crate::prefs::Mode;
 use crate::update::{
     Downloaded, InstallError, InstallKind, Release, UpdateError, UpdateOffer, UpdateService,
-    install,
+    install, notes,
 };
 use crate::{AppWindow, Help, StartupScreen, Updates};
 
@@ -151,6 +151,8 @@ impl Controller {
             this.lock().updates.cancel_download();
             this.with_window(|app| this.render_updates(app));
         });
+        let this = self.clone();
+        panel.on_open_notes(move || this.open_release_notes());
         let this = self.clone();
         panel.on_check(move || this.look_for_updates(true));
         let this = self.clone();
@@ -294,7 +296,10 @@ impl Controller {
         let panel = app.global::<Updates>();
         let (key, version, server, notes) = match offer {
             UpdateOffer::None => ("", String::new(), String::new(), String::new()),
-            UpdateOffer::Install { version, notes } => ("install", version, String::new(), notes),
+            UpdateOffer::Install { version, notes } => {
+                let notes = notes::in_language(&notes, &app.get_language());
+                ("install", version, String::new(), notes)
+            }
             UpdateOffer::Notice { version } => ("notice", version, String::new(), String::new()),
             UpdateOffer::ServerFirst { version, server } => {
                 ("server_first", version, server, String::new())
@@ -356,6 +361,20 @@ impl Controller {
     /// Whether the update is being installed: closing the window waits for the result.
     pub(super) fn installing_update(&self) -> bool {
         self.lock().updates.step == Step::Installing
+    }
+
+    /// Shows the full notes of the new version in the browser. False when it could not start.
+    fn open_release_notes(&self) -> bool {
+        let Some(app) = self.window.upgrade() else {
+            return false;
+        };
+        let page = notes::page(&app.global::<Updates>().get_version());
+        let opener = self.lock().path_opener.clone();
+        let opened = opener(Path::new(&page));
+        if let Err(error) = &opened {
+            tracing::warn!(%error, "the notes of the new version could not be shown");
+        }
+        opened.is_ok()
     }
 
     fn hide_update_notice(&self) {
@@ -440,6 +459,10 @@ impl Controller {
         if panel.get_offer() != "install" || self.lock().updates.step != Step::Idle {
             return;
         }
+        // The user is deciding whether to close GridFlow: the update stays ready.
+        if Self::asks_to_close(&app) {
+            return;
+        }
         let accepted = panel.get_losses();
         self.clear_update_messages(&app);
         if self.recording(&app) {
@@ -459,10 +482,6 @@ impl Controller {
             return;
         }
         let downloaded = self.lock().updates.downloaded.clone();
-        // The user is deciding whether to close GridFlow: the update stays ready.
-        if Self::asks_to_close(&app) {
-            return;
-        }
         match downloaded {
             Some(downloaded) => self.install_update(downloaded),
             None => self.download_update(),
@@ -635,6 +654,8 @@ impl Controller {
         let mut inner = self.lock();
         inner.generation += 1;
         inner.close_pending = true;
+        // The updates panel asked already.
+        inner.close_accepted = true;
         inner.updates.started = true;
     }
 
@@ -654,8 +675,6 @@ impl Controller {
         if !panel.get_offer().is_empty() {
             panel.set_error(code.into());
         }
-        // The updates panel asked already.
-        inner.close_accepted = true;
     }
 
     /// Whether the updater was started and waits for this process to end.

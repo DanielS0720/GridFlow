@@ -32,15 +32,20 @@ git init --quiet --initial-branch=main "$repo"
 cd "$repo"
 git config user.name test
 git config user.email test@localhost
-mkdir scripts
+mkdir -p scripts packaging/notes
 cp "$root/scripts/check-version.sh" "$root/scripts/release-notes.sh" scripts/
 
+# app_notes <version> <Spanish part> <English part>
+app_notes() {
+  printf '## Español\n\n%s\n\n## English\n\n%s\n' "$2" "$3" >"packaging/notes/$1.md"
+}
 # release <version in Cargo.toml> <version in CHANGELOG.md>
 release() {
   printf '[workspace]\nversion = "9.9.9"\n\n[workspace.package]\nversion = "%s"\nedition = "2024"\n\n[workspace.dependencies]\nversion = "8.8.8"\n' \
     "$1" >Cargo.toml
   printf '# Changelog\n\n## [%s] - 2027-01-01\n\n### Added\n\n- `$(touch bad)` and "quotes".\n\n## [0.1.0]\n\n- Old.\n' \
     "$2" >CHANGELOG.md
+  app_notes "$2" '- Nuevo.' '- New.'
   git add .
   git commit --quiet --allow-empty -m "$1"
 }
@@ -87,6 +92,26 @@ printf '## [0.5.0]\r\n\r\n- New.\r\n' >CHANGELOG.md
   echo 'FAILED: the notes keep the line ends of Windows' >&2
   exit 1
 }
+
+# What the app shows.
+printf '## [0.5.0] - 2027-01-01\n\n- New.\n' >CHANGELOG.md
+expect 1 'there is no packaging/notes/0.5.0.md' bash scripts/check-version.sh v0.5.0
+app_notes 0.5.0 '- Nuevo.' ''
+expect 1 "has nothing under '## English'" bash scripts/check-version.sh v0.5.0
+app_notes 0.5.0 'Nuevo.' '- New.'
+expect 1 "has nothing under '## Español'" bash scripts/check-version.sh v0.5.0
+printf '## English\r\n\r\n- New.\r\n\r\n## Español\r\n\r\n- Nuevo.\r\n' >packaging/notes/0.5.0.md
+expect 0 'ok: v0.5.0' bash scripts/check-version.sh v0.5.0
+[[ $(bash scripts/release-notes.sh 0.5.0 app) == $'## English\n\n- New.\n\n## Español\n\n- Nuevo.' ]] || {
+  echo 'FAILED: the notes of the app are not its file' >&2
+  exit 1
+}
+expect 2 usage bash scripts/release-notes.sh 0.5.0 other
+for title in '## [0.5.0] - Unreleased' '## [0.5.0] (unreleased)'; do
+  printf '%s\n\n- New.\n' "$title" >CHANGELOG.md
+  expect 1 'write the date' bash scripts/check-version.sh v0.5.0
+  expect 0 '- New.' bash scripts/release-notes.sh 0.5.0
+done
 release '1.0.0"$(ls)' 1.0.0
 expect 1 'which is not 1.2.3' bash scripts/check-version.sh
 echo 'ok: check-version.sh'

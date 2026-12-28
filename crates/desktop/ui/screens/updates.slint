@@ -41,6 +41,8 @@ export global Updates {
     callback update();
     callback confirm();
     callback cancel-download();
+    // The full notes of the new version, in the browser; false when it could not be opened.
+    callback open-notes() -> bool;
     callback check();
     callback set-check-on-start(bool);
 
@@ -96,6 +98,7 @@ export component UpdateDetails inherits VerticalLayout {
     in property <bool> can-work: true;
 
     property <bool> idle: Updates.step == "";
+    property <bool> notes-failed;
     property <bool> can-download: root.idle && Updates.losses == "" && !Updates.downloaded && Updates.error != "by_hand";
 
     spacing: Theme.spacing-s;
@@ -203,7 +206,7 @@ export component UpdateDetails inherits VerticalLayout {
             text: @tr("Cancelling the download…");
         }
 
-        // Last, because they can be long: the buttons stay in view.
+        // Last: the buttons stay in view.
         if Updates.losses == "" && Updates.notes != "": Text {
             text: @tr("What is new");
             font-weight: 700;
@@ -212,6 +215,20 @@ export component UpdateDetails inherits VerticalLayout {
         if Updates.losses == "" && Updates.notes != "": Line {
             text: Updates.notes;
         }
+        if Updates.losses == "": HorizontalLayout {
+            alignment: start;
+            Button {
+                text: @tr("Full notes on GitHub");
+                accessible-label: self.text;
+                clicked => {
+                    root.notes-failed = !Updates.open-notes();
+                }
+            }
+        }
+        if Updates.losses == "" && root.notes-failed: Problem {
+            text: @tr("The page could not be opened. Look for this version in:");
+        }
+        if Updates.losses == "" && root.notes-failed: ReleasesAddress { }
     }
 }
 

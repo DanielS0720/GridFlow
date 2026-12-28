@@ -130,8 +130,8 @@ NOTICES
     ours && /^version = / { $0 = "version = \"" version "\"" }
     { ours = $0 ~ /^name = "gridflow-/; print }' "$root/Cargo.lock" >"$source/Cargo.lock"
   # These versions are only for the test, so their notes are too.
-  printf '# Changelog\n\n## [%s]\n\n- The notes of the test version %s.\n' "$version" "$version" \
-    >"$source/CHANGELOG.md"
+  printf '## Español\n\n- Notas de la versión de prueba %s.\n\n## English\n\n- The notes of the test version %s.\n' \
+    "$version" "$version" >"$source/packaging/notes/$version.md"
   # What takes long in a release is the optimisation. Without it, but still a release build: with no
   # debug assertions, its log in a file and, on Windows, without a console. The passwords and the
   # SHA-256 would be too slow.

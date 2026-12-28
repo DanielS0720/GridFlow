@@ -56,7 +56,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/app" "$work/packages"
 
 # Before the long build: a version without notes fails in seconds. The app shows them.
-bash scripts/release-notes.sh "$version" >"$work/notes.md"
+bash scripts/release-notes.sh "$version" app >"$work/notes.md"
 
 done_with() {
   echo "== $1: done at $((SECONDS / 60)) min $((SECONDS % 60)) s"
