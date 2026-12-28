@@ -152,7 +152,7 @@ En Windows y Linux, apagar la computadora o cerrar la sesión no pregunta: lo re
 
 ## Actualizar
 
-Al abrir, GridFlow busca en GitHub si hay una versión nueva y, si la hay, muestra su número. Una copia que se actualiza sola también muestra sus notas, en el idioma de la app, con un botón a las completas en GitHub, que están en inglés; con el `.deb` o en Arch solo ves el número. Tú decides cuándo: no se instala nada sin que presiones **Actualizar GridFlow**. Puedes ocultar el aviso con **×**, apagar la búsqueda con **Buscar versiones nuevas al abrir** en **Mi cuenta**, y buscar cuando quieras con **Buscar actualizaciones**, debajo.
+Al abrir, GridFlow busca en GitHub si hay una versión nueva y, si la hay, muestra su número. Una copia que se actualiza sola también muestra sus notas, en el idioma de la app, con un botón a las completas en GitHub, que están en inglés; con el `.deb` o en Arch ves el número y la dirección de las versiones en GitHub, donde están las notas completas. Tú decides cuándo: no se instala nada sin que presiones **Actualizar GridFlow**. Puedes ocultar el aviso con **×**, apagar la búsqueda con **Buscar versiones nuevas al abrir** en **Mi cuenta**, y buscar cuando quieras con **Buscar actualizaciones**, debajo.
 
 | Cómo lo instalaste | Cómo se actualiza |
 |---|---|

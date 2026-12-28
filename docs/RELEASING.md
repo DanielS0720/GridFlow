@@ -101,7 +101,7 @@ They must show `tag v*` and `release tags: owner only: active`. The first job of
 **1. Prepare `develop`** with a small pull request, `chore: release 0.3.0`:
 
 - `Cargo.toml`: the version, in `[workspace.package]`, and `Cargo.lock` with it (any `cargo` command writes it).
-- `CHANGELOG.md`: change `Unreleased` for the date of today: `## [0.3.0] - 2027-01-31`. This section becomes the text of the release on GitHub. The tag is refused while the title says `Unreleased`.
+- `CHANGELOG.md`: change `Unreleased` for the date of today: `## [0.3.0] - 2027-01-31`. This section becomes the text of the release on GitHub. The tag is refused if the title does not end in a date like that one.
 - `packaging/notes/0.3.0.md`: what the app shows before it updates. Two parts, `## Español` and `## English`, each with 3 to 5 bullets for a person who uses the app: one line that starts with `- ` for each, and no other marks, links or titles. The app shows the part of its language and adds a button to the full notes. No package is built, and the tag is refused, without this file or with an empty part. To read it as the packages will have it: `bash scripts/release-notes.sh 0.3.0 app`.
 - The version in the examples of `README.md`, `README.es.md`, `docs/DEPLOYMENT.md`, `docs/es/DESPLIEGUE.md`, `docs/INSTALLING.md`, `docs/es/INSTALAR.md`, and in `deploy/.env.example`.
 
@@ -263,6 +263,7 @@ The [server guide](DEPLOYMENT.md) uses the exact number and never `latest`, so o
 2. Make a new key and keep it safe, with **steps 1 to 3 only** of [Once](#once-the-signing-key). Do not give it to GitHub yet: that would replace the old one, which the next step still needs.
 3. Publish a version **signed with the old key** that carries the new public half in `packaging/update-key.pub`: the installed apps trust only the old one. Leave the secrets as they are. The workflow accepts the old key in this version only: it compares with the `update-key.pub` of the highest version that is published. **Read the draft:** at its end it must say that it is signed with the OLD key. If it says NEW, do not publish it, because no app would accept it. Delete that paragraph and publish.
 4. Then replace the two secrets by the ones of the new key, with step 4 of [Once](#once-the-signing-key), and delete the folder as in step 6. From the next version on, everything is signed with it: if you forget, the workflow stops, as it no longer accepts the old one. Who skipped the version in between has to install by hand.
+5. **Publish the next version soon**, even if it changes little. Until then, the version of step 3 finds its own list on GitHub, which has the old signature that it no longer accepts. So who looks for updates by hand reads that GridFlow could not confirm that the new version is genuine. Nothing is wrong and nothing is installed, but it alarms, and more so while people hear of a stolen key: say it in the notes of that version.
 
 The job `draft` stops if it cannot read which key the installed apps trust (`packaging/published-key.sh`). Run it again. None of this has run with a real release: the scripts were tested with throwaway keys.
 
