@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-16-gridflow-design.md` (Spanish; cited as §N), especially §4, §7.1, §7.4, §7.5, §7.6, §7.7, §8.2, §11, §14 item 5, §15, §17, §18.
 
-**Carried over from the Phase 4 final review** (`docs/superpowers/handoff/2026-12-19-phase-4-fix-wave/final-review.md`), subject to D11:
+**Carried over from the Phase 4 final review** (`docs/superpowers/handoff/2026-12-19-phase-4-fix-wave/final-review.md`, removed after Phase 6; still in git history at `d07d8b7`), subject to D11:
 - Structured `details.line` on stock and serial `409`s, and a `before_source_date` code (Task 2).
 - `/health` `capabilities` and `document_date` on open items (Task 3).
 - Sankey label width checked in core (M9, Task 4).

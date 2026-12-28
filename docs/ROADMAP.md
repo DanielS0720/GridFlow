@@ -229,6 +229,8 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 - Conservar también los formularios de catálogos (productos, contactos, cuentas, categorías) cuando la sesión expira.
 - Probar en una Mac de una persona: los avisos de la primera instalación, la actualización, y salir con Cmd+Q con algo escrito.
 - El instalador de Windows tarda entre 16 y 26 minutos en compilarse, con un límite de 30.
+- Mudanza a PostgreSQL (revisión final de la Fase 4): si la copia termina bien pero el servidor local no vuelve a arrancar, la app no dice que los datos ya se copiaron ni dónde quedó el respaldo; solo queda en el registro. Muy raro.
+- Detalles visuales de la Fase 4: la barra de progreso de esa mudanza muestra los nombres internos de las tablas, y las ventanas para guardar o abrir archivos no quedan ligadas a la ventana de la app.
 
 ## Decisiones pendientes del dueño
 
