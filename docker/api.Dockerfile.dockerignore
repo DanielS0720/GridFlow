@@ -22,3 +22,6 @@
 **/*.db-shm
 **/*.db-wal
 crates/*/tests
+# Not the files right in those folders: Cargo reads no manifest whose `[[test]]` names a file that is
+# not there (crates/desktop/Cargo.toml).
+!crates/*/tests/*.rs
