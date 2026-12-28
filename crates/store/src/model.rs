@@ -902,17 +902,19 @@ pub struct CostAdjustment {
     pub amount: i64,
 }
 
-/// A cost correction of a layer or a serial item that counted on some day: one still active, or one
-/// cancelled on a later day than its own, whose change was in force from `corrected_on` until the
-/// day before `back_on`.
+/// What a purchase discount or a cost correction did to the cost of a layer or a serial item, when
+/// it counted on some day: an operation still active, or one cancelled on a later day than its
+/// own, whose change was in force from `changed_on` until the day before `back_on`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CostCorrection {
+pub struct CostChange {
     pub operation_id: Uuid,
     pub target: CostTarget,
     /// The date of the operation.
-    pub corrected_on: NaiveDate,
-    /// The date of the cancellation, after `corrected_on`; `None` for an active operation.
+    pub changed_on: NaiveDate,
+    /// The date of the cancellation, after `changed_on`; `None` for an active operation.
     pub back_on: Option<NaiveDate>,
+    /// What came off the cost, as in [`CostAdjustment::amount`].
+    pub amount: i64,
 }
 
 /// An operation recorded with an idempotency key (spec §18, point 50): the same request sent again

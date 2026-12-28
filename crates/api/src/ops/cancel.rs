@@ -15,12 +15,14 @@
 //!   (`409 insufficient_stock_at_date`, `409 serial_unavailable_at_date`): until that date they
 //!   were not there to take out;
 //! - cost it took off layers or serial units (a purchase discount) is added back, while they are
-//!   untouched or in stock;
+//!   untouched or in stock. It cannot post before the last day those goods moved
+//!   (`409 insufficient_stock_at_date`, `409 serial_unavailable_at_date`), or that cost would be
+//!   added on days without goods;
 //! - a cost correction is undone while its goods are exactly as it left them: the same quantity
 //!   and cost, and no later correction still active (`409 layer_consumed`). It cannot post before
 //!   the last day those goods moved or changed cost (`409 insufficient_stock_at_date`,
-//!   `409 serial_unavailable_at_date`), nor can the cancellation of an opening or a customer
-//!   return, which take out goods that can be corrected;
+//!   `409 serial_unavailable_at_date`), nor can the cancellation of an opening, a
+//!   purchase or a customer return, which take out goods whose cost can change;
 //! - its own open items become inactive with nothing outstanding; what it settled of other open
 //!   items (collections, payments, returns, discounts) is added back as stored;
 //! - its money movements get negated copies under the cancellation, so balances stay sums;
@@ -368,12 +370,16 @@ pub async fn cancel(
             product: name_of(&products, layer.product_id)?.to_owned(),
             date,
             available,
+            cost_changed_on: reserved.cost_changed_on([layer]),
         });
     }
-    // Only an opening's goods are corrected, and only an opening or a customer return brings
-    // them in. `reserved` already withholds the layers.
-    let corrections = match target.kind {
-        OperationKind::Opening | OperationKind::CustomerReturn | OperationKind::CostCorrection => {
+    // Only the goods of an opening or a purchase change cost, and only those two or a customer
+    // return bring them in. `reserved` already withholds the layers.
+    let cost_changes = match target.kind {
+        OperationKind::Opening
+        | OperationKind::Purchase
+        | OperationKind::CustomerReturn
+        | OperationKind::CostCorrection => {
             let ids: Vec<Uuid> = products.iter().map(|product| product.id).collect();
             CostChanges::read(&mut ctx, &ids, Some(id)).await?
         }
@@ -403,7 +409,12 @@ pub async fn cancel(
                 }
                 check_arrival(&arrivals, unit, date)?;
                 let name = name_of(&products, unit.product_id)?;
-                corrections.check(CostTarget::SerialItem(unit.id), name, date)?;
+                cost_changes.check(
+                    CostTarget::SerialItem(unit.id),
+                    name,
+                    Some(&unit.serial),
+                    date,
+                )?;
                 if target.kind == OperationKind::CustomerReturn {
                     SerialStatus::Sold
                 } else {
@@ -425,7 +436,8 @@ pub async fn cancel(
     let mut recosted: BTreeSet<Uuid> = BTreeSet::new();
     let correction = target.kind == OperationKind::CostCorrection;
     for adjustment in &adjustments {
-        if corrections.corrected_since(adjustment.target, id) {
+        // Discounts add up in any order, but a later correction set the whole cost anew.
+        if correction && cost_changes.changed_since(adjustment.target, id) {
             return consumed();
         }
         match adjustment.target {
@@ -433,17 +445,20 @@ pub async fn cancel(
                 let layer = layers
                     .get_mut(&layer_id)
                     .ok_or_else(|| ApiError::Backend("layers_by_id skipped a layer".into()))?;
-                if correction {
-                    if !as_corrected(layer, &lines) {
-                        return consumed();
-                    }
-                    let name = name_of(&products, layer.product_id)?;
-                    if ctx.tx.layer_last_moved(layer_id).await? > Some(date) {
-                        return Err(none_at_date(name, date));
-                    }
-                    corrections.check(adjustment.target, name, date)?;
-                } else if !untouched(layer) {
+                let as_left = if correction {
+                    as_corrected(layer, &lines)
+                } else {
+                    untouched(layer)
+                };
+                if !as_left {
                     return consumed();
+                }
+                let name = name_of(&products, layer.product_id)?;
+                if ctx.tx.layer_last_moved(layer_id).await? > Some(date) {
+                    return Err(none_at_date(name, date));
+                }
+                if correction {
+                    cost_changes.check(adjustment.target, name, None, date)?;
                 }
                 layer.cost_in = add(layer.cost_in, adjustment.amount)?;
                 layer.cost_remaining = add(layer.cost_remaining, adjustment.amount)?;
@@ -456,10 +471,10 @@ pub async fn cancel(
                 if unit.status != SerialStatus::InStock {
                     return consumed();
                 }
+                check_arrival(&arrivals, unit, date)?;
                 if correction {
-                    check_arrival(&arrivals, unit, date)?;
                     let name = name_of(&products, unit.product_id)?;
-                    corrections.check(adjustment.target, name, date)?;
+                    cost_changes.check(adjustment.target, name, Some(&unit.serial), date)?;
                 }
                 unit.cost = add(unit.cost, adjustment.amount)?;
                 recosted.insert(unit_id);

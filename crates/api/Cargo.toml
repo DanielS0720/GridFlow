@@ -54,5 +54,5 @@ uuid = { workspace = true }
 [dev-dependencies]
 hypher = "0.1"
 sqlx = { workspace = true, features = ["postgres", "sqlite"] }
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["test-util", "time"] }
 url = "2"

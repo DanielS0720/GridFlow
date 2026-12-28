@@ -18,7 +18,7 @@ mod tx;
 
 pub use model::{
     AdjustmentKind, AssetStatus, BusinessProfile, BusinessSettings, Category, Consumption, Contact,
-    ContactKind, CostAdjustment, CostCorrection, CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD,
+    ContactKind, CostAdjustment, CostChange, CostTarget, DEFAULT_MXN_SERIAL_THRESHOLD,
     DEFAULT_VAT_RATES_BP, Direction, FixedAsset, IdempotencyRecord, InventoryLayer,
     LaterConsumption, ListedOperation, Logo, MoneyAccount, MoneyAccountKind, MoneyMovement,
     NewCategory, NewContact, NewMoneyAccount, NewProduct, NewRecipe, NewUser, OpenItem,

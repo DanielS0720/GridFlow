@@ -70,23 +70,49 @@ impl RenderLimiter {
 /// The limit of one backup download at a time. Each one is a whole copy of the database on the
 /// server's disk until the client has read it. Cheap to clone: clones share the same permit.
 #[derive(Clone)]
-pub struct BackupLimiter(RenderLimiter);
+pub struct BackupLimiter {
+    turns: RenderLimiter,
+    stall: Duration,
+}
+
+/// How long a backup download may go without the client taking any of it.
+///
+/// It is not a limit on the whole download: a slow client that keeps advancing finishes. The
+/// server learns that a client took something only when the system's send buffer has room again,
+/// and on Linux that can be after more than 1 MB: at 5 minutes, a client reading only 5 KB/s still
+/// counts as reading (an estimate). It also outlasts a short loss of the network, while a client
+/// that hung up without closing the connection holds the turn of the others for minutes and not for
+/// hours.
+const DEFAULT_STALL: Duration = Duration::from_secs(5 * 60);
 
 impl BackupLimiter {
     /// A limiter that waits at most `wait` for the backup in progress to end.
     pub fn new(wait: Duration) -> BackupLimiter {
-        BackupLimiter(RenderLimiter::new(1, wait))
+        BackupLimiter {
+            turns: RenderLimiter::new(1, wait),
+            stall: DEFAULT_STALL,
+        }
+    }
+
+    /// The same limiter for downloads that end once the client takes nothing for `stall`.
+    pub fn with_stall(self, stall: Duration) -> BackupLimiter {
+        BackupLimiter { stall, ..self }
+    }
+
+    /// How long a download may go without the client taking any of it.
+    pub fn stall(&self) -> Duration {
+        self.stall
     }
 
     /// Waits for the turn of a backup, which lasts until the permit is dropped
     /// ([`ApiError::Busy`] when it does not come in time).
     pub async fn acquire(&self) -> Result<OwnedSemaphorePermit, ApiError> {
-        self.0.acquire().await
+        self.turns.acquire().await
     }
 }
 
 impl Default for BackupLimiter {
-    /// Waits at most 10 s.
+    /// Waits at most 10 s, for downloads that may stall for 5 minutes.
     fn default() -> Self {
         BackupLimiter::new(DEFAULT_WAIT)
     }
@@ -126,7 +152,7 @@ mod tests {
         let limiter = RenderLimiter::default();
         assert_eq!(limiter.permits.available_permits(), permits);
         assert_eq!(limiter.wait, Duration::from_secs(10));
-        let backups = BackupLimiter::default().0;
+        let backups = BackupLimiter::default().turns;
         assert_eq!(backups.permits.available_permits(), 1);
         assert_eq!(backups.wait, Duration::from_secs(10));
     }

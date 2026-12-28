@@ -98,10 +98,10 @@ export global Messages {
             return @tr("There is not enough stock: {}", fallback);
         }
         if code == "insufficient_stock_at_date" && fallback != "" {
-            return @tr("There is not enough stock on that date. Product, date and quantity available that day: {}. Goods that came in, came back or had their cost corrected later do not count, even if a report shows them on that date: use a later date, or first cancel the operation that used them.", fallback);
+            return @tr("There is not enough stock on that date. Product, date and quantity available that day: {}. Goods that came in, came back or had their cost changed later, by a correction or a purchase discount, do not count, even if a report shows them on that date: use a later date, or first cancel the operation that used them.", fallback);
         }
         if code == "insufficient_stock_at_date" {
-            return @tr("There is not enough stock on that date. Goods that came in, came back or had their cost corrected later do not count, even if a report shows them on that date: use a later date, or first cancel the operation that used them.");
+            return @tr("There is not enough stock on that date. Goods that came in, came back or had their cost changed later, by a correction or a purchase discount, do not count, even if a report shows them on that date: use a later date, or first cancel the operation that used them.");
         }
         if code == "serial_unavailable_at_date" && fallback != "" {
             return @tr("A unit was not in stock on that date. Serial number and date: {}. It came in or came back later: use a later date, or first cancel the operation that used it.", fallback);

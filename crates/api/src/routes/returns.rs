@@ -35,10 +35,10 @@ use crate::routes::purchases::{PostedOperationResponse, RecordedResponse, record
     params(IdempotencyHeader),
     request_body = CustomerReturnRequest,
     responses(
-        (status = 201, description = "The return was recorded", body = PostedOperationResponse),
+        (status = 201, description = "The return was recorded", body = PostedOperationResponse, headers(("Idempotency-Replayed" = bool, description = "`true` when this `Idempotency-Key` had already recorded the operation, which is the one in the body; absent otherwise"))),
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
-        (status = 409, description = "The date is in a closed period (`period_closed`), the sale is cancelled (`already_cancelled`), a serial-tracked unit was already returned or is not sold (`serial_unavailable`), or the business has not been set up yet (`not_initialized`). A stock or serial number error names its line in `details.line`", body = ErrorBody),
+        (status = 409, description = "The date is in a closed period (`period_closed`), the sale is cancelled (`already_cancelled`), a serial-tracked unit was already returned or is not sold (`serial_unavailable`), or the business has not been set up yet (`not_initialized`). A stock or serial number error names its line in `details.line`. The `Idempotency-Key` may also have recorded another request (`idempotency_key_reused`)", body = ErrorBody),
         (status = 422, description = "A field is invalid: lines, quantities above what is left to return, serial numbers that are not units of the line, an unknown sale or one that is not a sale, an unknown, inactive or other-currency refund account or a missing one when a refund is due, a date before the opening balance, or a body that is not the expected JSON (`validation_error`); or the date is before the sale (`before_source_date`). A serial number error names its line in `details.line`", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )
@@ -65,7 +65,8 @@ pub async fn create_customer_return(
 /// customer returns. Goods without serial numbers leave the purchase line's
 /// own layer at its remaining unit cost (`409 layer_consumed` if the layer has less left,
 /// `409 insufficient_stock_at_date` if it has enough only with goods that a cancellation dated
-/// after the return brought back);
+/// after the return brought back, or if a discount, or its cancellation, changed the cost of the
+/// goods after that date);
 /// serial-tracked units must be in stock and become `returned`. Inventory is credited with that
 /// cost and any difference to the returned subtotal goes to Cost of sales. The purchase's payable
 /// is reduced first, taking its pending VAT off pending input VAT; whatever exceeds what is still
@@ -79,10 +80,10 @@ pub async fn create_customer_return(
     params(IdempotencyHeader),
     request_body = SupplierReturnRequest,
     responses(
-        (status = 201, description = "The return was recorded", body = PostedOperationResponse),
+        (status = 201, description = "The return was recorded", body = PostedOperationResponse, headers(("Idempotency-Replayed" = bool, description = "`true` when this `Idempotency-Key` had already recorded the operation, which is the one in the body; absent otherwise"))),
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
-        (status = 409, description = "The date is in a closed period (`period_closed`), the purchase is cancelled (`already_cancelled`), the purchase line's layer has less left than the return (`layer_consumed`) or has enough only with goods that a later cancellation brought back (`insufficient_stock_at_date`), a serial-tracked unit is not in stock (`serial_unavailable`) or came back into stock only after the return's date (`serial_unavailable_at_date`), or the business has not been set up yet (`not_initialized`). A stock or serial number error names its line in `details.line`", body = ErrorBody),
+        (status = 409, description = "The date is in a closed period (`period_closed`), the purchase is cancelled (`already_cancelled`), the purchase line's layer has less left than the return (`layer_consumed`) or has enough only with goods that a later cancellation brought back, or a discount changed the cost of the goods after the return's date (`insufficient_stock_at_date`), a serial-tracked unit is not in stock (`serial_unavailable`) or came back into stock only after the return's date (`serial_unavailable_at_date`), or the business has not been set up yet (`not_initialized`). A stock or serial number error names its line in `details.line`. The `Idempotency-Key` may also have recorded another request (`idempotency_key_reused`)", body = ErrorBody),
         (status = 422, description = "A field is invalid: lines, quantities above what is left to return, serial numbers that are not units of the line, an unknown purchase or one that is not a purchase, an unknown, inactive or other-currency refund account or a missing one when a refund is due, a date before the opening balance, or a body that is not the expected JSON (`validation_error`); or the date is before the purchase (`before_source_date`). A serial number error names its line in `details.line`", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )

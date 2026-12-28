@@ -1,5 +1,8 @@
 //! Copies of the database: the automatic backup before pending migrations run (spec §12.1) and
 //! the owner's backup download (spec §9), both made by [`vacuum_into`].
+//!
+//! Neither the log nor an error says in which folder a copy is, as that path often holds the name
+//! of the person: the automatic backup is next to the database, and the log gives its file name.
 
 use std::path::{Path, PathBuf};
 
@@ -39,18 +42,18 @@ pub async fn backup_before_migrating(
 
     let mut file_name = path
         .file_name()
-        .ok_or_else(|| StoreError::Backend(format!("database path {path:?} has no file name")))?
+        .ok_or_else(|| StoreError::Backend("the database path has no file name".to_owned()))?
         .to_os_string();
     file_name.push(format!(
         ".backup-v{current}-{}.db",
         Utc::now().format(STAMP_FORMAT)
     ));
-    let target = path.with_file_name(file_name);
+    let target = path.with_file_name(&file_name);
     vacuum_into(pool, &target).await?;
     tracing::info!(
-        backup = %target.display(),
+        backup = %file_name.display(),
         version = current,
-        "backed up the database before applying pending migrations"
+        "backed up the database, in its own folder, before applying pending migrations"
     );
     Ok(Some(target))
 }
@@ -62,14 +65,15 @@ pub async fn backup_before_migrating(
 /// copy or wholly absent. It works for in-memory databases too. A `target` that already exists is
 /// refused and left untouched, and a partial copy left by a failure is removed.
 pub async fn vacuum_into(pool: &SqlitePool, target: &Path) -> Result<(), StoreError> {
-    let target_text = target
-        .to_str()
-        .ok_or_else(|| StoreError::Backend(format!("backup path {target:?} is not valid UTF-8")))?;
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    let target_text = target.to_str().ok_or_else(|| {
+        StoreError::Backend(format!("the path of backup {name:?} is not valid UTF-8"))
+    })?;
     // `VACUUM INTO` refuses an existing non-empty file. Checking first keeps the cleanup below
     // from ever deleting a file this call did not create.
     if target.exists() {
         return Err(StoreError::Backend(format!(
-            "backup file {target:?} already exists"
+            "backup file {name:?} already exists"
         )));
     }
     if let Err(error) = sqlx::query("VACUUM INTO ?")
@@ -79,7 +83,9 @@ pub async fn vacuum_into(pool: &SqlitePool, target: &Path) -> Result<(), StoreEr
     {
         // A failure can leave a partial copy behind; it must not pass for a usable backup.
         let _ = std::fs::remove_file(target);
-        return Err(backend(error));
+        // SQLite can name the file it could not open, with its folder.
+        let detail = error.to_string().replace(target_text, &name);
+        return Err(StoreError::Backend(detail));
     }
     Ok(())
 }
@@ -155,6 +161,21 @@ mod tests {
             "{outcome:?}"
         );
         assert_eq!(std::fs::read(&target).unwrap(), b"not a database");
+        pool.close().await;
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_failed_copy_does_not_say_its_folder() {
+        let dir = scratch_dir();
+        let pool = file_pool(&dir.join("source.db")).await;
+        std::fs::write(dir.join("taken.db"), b"a file").unwrap();
+        for target in ["taken.db", "missing-folder/copy.db"] {
+            let error = vacuum_into(&pool, &dir.join(target)).await.unwrap_err();
+            let message = error.to_string();
+            let folder = dir.file_name().unwrap().to_str().unwrap();
+            assert!(!message.contains(folder), "{message}");
+        }
         pool.close().await;
         std::fs::remove_dir_all(&dir).ok();
     }

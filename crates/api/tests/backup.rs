@@ -286,13 +286,13 @@ async fn backup_leaves_no_temp_files() {
     response.bytes().await.unwrap();
     let mut left = backup_dirs();
     for _ in 0..100 {
-        if left == before {
+        if left.is_subset(&before) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
         left = backup_dirs();
     }
-    assert_eq!(left, before);
+    assert!(left.is_subset(&before), "{left:?}");
 
     let mut abandoned = download(&app, "", Some(&token)).await;
     assert_eq!(abandoned.status(), 200);
@@ -300,13 +300,44 @@ async fn backup_leaves_no_temp_files() {
     drop(abandoned);
     let mut left = backup_dirs();
     for _ in 0..250 {
-        if left == before {
+        if left.is_subset(&before) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
         left = backup_dirs();
     }
-    assert_eq!(left, before);
+    assert!(left.is_subset(&before), "{left:?}");
+}
+
+async fn add_filler(app: &TestApp) {
+    let options = SqliteConnectOptions::new().filename(app.sqlite_path());
+    let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+    sqlx::raw_sql("CREATE TABLE filler AS SELECT randomblob(33554432) AS bytes")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    conn.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_stops_reading_does_not_block_other_backups() {
+    let _serial = SERIAL.lock().await;
+    let app = spawn_app_with(ServerOptions {
+        backup: BackupLimiter::new(Duration::from_secs(20)).with_stall(Duration::from_secs(1)),
+        ..ServerOptions::default()
+    })
+    .await;
+    let token = app.owner_token().await;
+    add_filler(&app).await;
+
+    let mut stalled = download(&app, "", Some(&token)).await;
+    assert_eq!(stalled.status(), 200);
+    stalled.chunk().await.unwrap();
+    let second = download(&app, "", Some(&token)).await;
+    assert_eq!(second.status(), 200);
+    let length = second.content_length().unwrap();
+    assert_eq!(second.bytes().await.unwrap().len() as u64, length);
+    assert!(stalled.bytes().await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -319,13 +350,7 @@ async fn second_backup_waits_then_is_busy() {
     })
     .await;
     let token = app.owner_token().await;
-    let options = SqliteConnectOptions::new().filename(app.sqlite_path());
-    let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
-    sqlx::raw_sql("CREATE TABLE filler AS SELECT randomblob(33554432) AS bytes")
-        .execute(&mut conn)
-        .await
-        .unwrap();
-    conn.close().await.unwrap();
+    add_filler(&app).await;
 
     let mut first = download(&app, "", Some(&token)).await;
     assert_eq!(first.status(), 200);

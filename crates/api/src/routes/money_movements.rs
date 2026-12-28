@@ -38,10 +38,10 @@ use crate::routes::purchases::{PostedOperationResponse, RecordedResponse, record
     params(IdempotencyHeader),
     request_body = TransferRequest,
     responses(
-        (status = 201, description = "The transfer was recorded", body = PostedOperationResponse),
+        (status = 201, description = "The transfer was recorded", body = PostedOperationResponse, headers(("Idempotency-Replayed" = bool, description = "`true` when this `Idempotency-Key` had already recorded the operation, which is the one in the body; absent otherwise"))),
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
-        (status = 409, description = "The date is in a closed period (`period_closed`), or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 409, description = "The date is in a closed period (`period_closed`), or the business has not been set up yet (`not_initialized`). The `Idempotency-Key` may also have recorded another request (`idempotency_key_reused`)", body = ErrorBody),
         (status = 422, description = "A field is invalid: the same account on both sides, an unknown or inactive money account, the amounts, the received amount (required between currencies, refused within one), the rate (required only when neither account is in the base currency), the memo, a date before the opening balance, or a body that is not the expected JSON (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )
@@ -73,10 +73,10 @@ pub async fn create_transfer(
     params(IdempotencyHeader),
     request_body = OwnerMovementRequest,
     responses(
-        (status = 201, description = "The contribution was recorded", body = PostedOperationResponse),
+        (status = 201, description = "The contribution was recorded", body = PostedOperationResponse, headers(("Idempotency-Replayed" = bool, description = "`true` when this `Idempotency-Key` had already recorded the operation, which is the one in the body; absent otherwise"))),
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
-        (status = 409, description = "The date is in a closed period (`period_closed`), or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 409, description = "The date is in a closed period (`period_closed`), or the business has not been set up yet (`not_initialized`). The `Idempotency-Key` may also have recorded another request (`idempotency_key_reused`)", body = ErrorBody),
         (status = 422, description = "A field is invalid: an unknown or inactive money account, the amount, the rate, the memo, a date before the opening balance, or a body that is not the expected JSON (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )
@@ -107,10 +107,10 @@ pub async fn create_owner_contribution(
     params(IdempotencyHeader),
     request_body = OwnerMovementRequest,
     responses(
-        (status = 201, description = "The withdrawal was recorded", body = PostedOperationResponse),
+        (status = 201, description = "The withdrawal was recorded", body = PostedOperationResponse, headers(("Idempotency-Replayed" = bool, description = "`true` when this `Idempotency-Key` had already recorded the operation, which is the one in the body; absent otherwise"))),
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
-        (status = 409, description = "The date is in a closed period (`period_closed`), or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 409, description = "The date is in a closed period (`period_closed`), or the business has not been set up yet (`not_initialized`). The `Idempotency-Key` may also have recorded another request (`idempotency_key_reused`)", body = ErrorBody),
         (status = 422, description = "A field is invalid: an unknown or inactive money account, the amount, the rate, the memo, a date before the opening balance, or a body that is not the expected JSON (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )

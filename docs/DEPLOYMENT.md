@@ -353,6 +353,8 @@ journalctl -u gridflow-api
 
 **Back up.** With a SQLite file, an owner makes the backup from the app, in **Settings → Backup and sessions → Make a backup…**. With PostgreSQL, use `pg_dump`.
 
+The app's backups are made one at a time, and each can take as long as it needs while it keeps advancing, at about 5 KB per second or more. If the computer that asked for one takes nothing for 5 minutes, for example because it went to sleep, the server ends that download, so that it does not hold up the others: make the backup again. A copy that was half done when the server stopped is deleted when it starts again, if at least a minute has passed.
+
 **Restore** a backup of the SQLite file. The files of now are not deleted: they go to a new folder. Write the name of your backup, and then restore it; each command runs only if the one before went well:
 
 ```sh

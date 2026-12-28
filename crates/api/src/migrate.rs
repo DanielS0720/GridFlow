@@ -447,6 +447,16 @@ fn target_error(error: StoreError, secrets: &Secrets) -> MigrateError {
     }
 }
 
+/// [`target_error`] for a report read from the target. It is computed as a server does, so a lock
+/// that was waited for too long comes as the text of an internal error.
+fn report_error(error: ApiError, secrets: &Secrets) -> MigrateError {
+    let detail = api_detail(error);
+    if detail.starts_with(gridflow_store_postgres::LOCK_TIMED_OUT) {
+        return MigrateError::TargetInUse;
+    }
+    MigrateError::Target(secrets.hide(detail))
+}
+
 fn backup_path(path: &Path) -> Result<PathBuf, MigrateError> {
     let mut name = path
         .file_name()
@@ -645,7 +655,7 @@ async fn compare_reports(
             .map_err(|error| MigrateError::Source(secrets.hide(api_detail(error))))?;
         let actual = json_reports(&pg_state, query)
             .await
-            .map_err(|error| MigrateError::Target(secrets.hide(api_detail(error))))?;
+            .map_err(|error| report_error(error, secrets))?;
         for (name, report) in &expected {
             if actual.get(name) != Some(report) {
                 return Err(MigrateError::Mismatch(format!("{name} {year}")));
@@ -678,9 +688,17 @@ mod tests {
 
     #[test]
     fn errors_after_the_commit_say_the_rows_stay() {
+        let secrets = Secrets::of("postgres://user@host/db");
+        let backend = |detail: String| report_error(ApiError::Backend(detail), &secrets);
+        let waited = backend(format!("{}55P03", gridflow_store_postgres::LOCK_TIMED_OUT));
+        assert_eq!(waited, MigrateError::TargetInUse);
+        let in_use = after_commit(waited).to_string();
+        assert!(in_use.contains("another program is using"), "{in_use}");
+        assert!(!in_use.contains("nothing was copied"), "{in_use}");
         for error in [
             after_commit(MigrateError::Source("disk".to_owned())),
-            after_commit(MigrateError::Target("gone".to_owned())),
+            after_commit(backend("gone".to_owned())),
+            after_commit(MigrateError::TargetInUse),
             MigrateError::Mismatch("vat 2027".to_owned()),
         ] {
             let message = error.to_string();

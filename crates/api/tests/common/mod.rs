@@ -20,6 +20,7 @@ use gridflow_api::fx::{FxSource, install_crypto_provider};
 use gridflow_api::{
     AppState, BackupLimiter, LoginLimiter, RenderLimiter, SetupGate, TrustedProxies, serve,
 };
+use gridflow_core::{AccountRef, SystemAccount};
 use gridflow_store::Store;
 use gridflow_store_postgres::PgStore;
 use gridflow_store_sqlite::SqliteStore;
@@ -547,6 +548,26 @@ pub async fn stock(app: &TestApp, token: &str, id: &str) -> (String, i64) {
         product["on_hand"].as_str().unwrap().to_owned(),
         product["stock_value_base"].as_i64().unwrap(),
     )
+}
+
+/// Checks on every day of `from..=to`, and at the end of 2027, that the inventory report adds up
+/// to the Inventory account and shows no product with value but no goods, or with less than none.
+pub async fn check_inventory_on_every_day(app: &TestApp, from: NaiveDate, to: NaiveDate) {
+    let engine = app.engine;
+    let account = AccountRef::System(SystemAccount::Inventory);
+    let last = NaiveDate::from_ymd_opt(2027, 12, 31).unwrap();
+    let days = from.iter_days().take_while(|on| *on <= to).chain([last]);
+    let mut reader = app.store().read_snapshot().await.unwrap();
+    for on in days {
+        let rows = reader.stock_at(on).await.unwrap();
+        let total: i64 = rows.iter().map(|row| row.value_base).sum();
+        let booked = app.store().account_balance(&account, on).await.unwrap();
+        assert_eq!(total, booked, "{engine}: {on}");
+        for row in rows {
+            assert!(row.value_base >= 0, "{engine}: {on}: {row:?}");
+            assert!(row.on_hand.is_positive(), "{engine}: {on}: {row:?}");
+        }
+    }
 }
 
 pub async fn operations(app: &TestApp, token: &str) -> Vec<Value> {

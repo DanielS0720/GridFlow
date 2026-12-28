@@ -726,11 +726,11 @@ msgstr "{} (inactiva)"
 msgid "There is not enough stock: {}"
 msgstr "No hay existencias suficientes: {}"
 
-msgid "There is not enough stock on that date. Product, date and quantity available that day: {}. Goods that came in, came back or had their cost corrected later do not count, even if a report shows them on that date: use a later date, or first cancel the operation that used them."
-msgstr "No hay existencias suficientes en esa fecha. Producto, fecha y cantidad disponible ese día: {}. Lo que entró, regresó o cambió de costo después no cuenta, aunque un reporte lo muestre en esa fecha: usa una fecha posterior o cancela primero la operación que lo usó."
+msgid "There is not enough stock on that date. Product, date and quantity available that day: {}. Goods that came in, came back or had their cost changed later, by a correction or a purchase discount, do not count, even if a report shows them on that date: use a later date, or first cancel the operation that used them."
+msgstr "No hay existencias suficientes en esa fecha. Producto, fecha y cantidad disponible ese día: {}. Lo que entró, regresó o cambió de costo después, por una corrección o un descuento de compra, no cuenta, aunque un reporte lo muestre en esa fecha: usa una fecha posterior o cancela primero la operación que lo usó."
 
-msgid "There is not enough stock on that date. Goods that came in, came back or had their cost corrected later do not count, even if a report shows them on that date: use a later date, or first cancel the operation that used them."
-msgstr "No hay existencias suficientes en esa fecha. Lo que entró, regresó o cambió de costo después no cuenta, aunque un reporte lo muestre en esa fecha: usa una fecha posterior o cancela primero la operación que lo usó."
+msgid "There is not enough stock on that date. Goods that came in, came back or had their cost changed later, by a correction or a purchase discount, do not count, even if a report shows them on that date: use a later date, or first cancel the operation that used them."
+msgstr "No hay existencias suficientes en esa fecha. Lo que entró, regresó o cambió de costo después, por una corrección o un descuento de compra, no cuenta, aunque un reporte lo muestre en esa fecha: usa una fecha posterior o cancela primero la operación que lo usó."
 
 msgid "A unit was not in stock on that date. Serial number and date: {}. It came in or came back later: use a later date, or first cancel the operation that used it."
 msgstr "Una pieza no estaba en existencia en esa fecha. Número de serie y fecha: {}. Entró o regresó después: usa una fecha posterior o cancela primero la operación que la usó."
