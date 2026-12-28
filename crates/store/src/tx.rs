@@ -42,7 +42,7 @@ use gridflow_core::{Currency, ExchangeRate, JournalEntry, Quantity};
 use uuid::Uuid;
 
 use crate::{
-    AssetStatus, BusinessSettings, Category, Consumption, Contact, CostAdjustment, CostCorrection,
+    AssetStatus, BusinessSettings, Category, Consumption, Contact, CostAdjustment, CostChange,
     FixedAsset, IdempotencyRecord, InventoryLayer, LaterConsumption, MoneyAccount, MoneyMovement,
     OpenItem, Operation, OperationKind, OperationLine, OperationStatus, Product, Recipe,
     SerialItem, SerialMovement, SerialStatus, SettlementRow, StoreError,
@@ -365,15 +365,13 @@ pub trait StoreTx: Send {
     /// [`StoreTx::open_layers`].
     async fn layer_last_moved(&mut self, layer_id: Uuid) -> Result<Option<NaiveDate>, StoreError>;
 
-    /// What `cost_correction` operations did to the open layers (active, with something remaining)
-    /// and the units in stock of `product_id`, by operation id and then target. One cancelled on
-    /// its own date never counted and is left out, as in [`StoreTx::later_consumptions`].
+    /// What purchase discounts and cost corrections did to the cost of the open layers (active,
+    /// with something remaining) and the units in stock of `product_id`, by operation id and then
+    /// target. One cancelled on its own date never counted and is left out, as in
+    /// [`StoreTx::later_consumptions`].
     ///
     /// A plain read: the caller holds the product's lock, as for [`StoreTx::open_layers`].
-    async fn cost_corrections(
-        &mut self,
-        product_id: Uuid,
-    ) -> Result<Vec<CostCorrection>, StoreError>;
+    async fn cost_changes(&mut self, product_id: Uuid) -> Result<Vec<CostChange>, StoreError>;
 
     /// The items of `product_id` whose serial is in `serials`, in the order of `serials`: for each
     /// serial, the live item (`in_stock` or `sold`) if there is one, else the newest item by id

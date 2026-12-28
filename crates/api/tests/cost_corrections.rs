@@ -5,10 +5,9 @@ use std::collections::BTreeMap;
 use chrono::{Duration, NaiveDate};
 use common::bakery::{add, input};
 use common::{
-    TestApp, assert_error, cancel, cancelled, consumptions, created, engines_at, get, net,
-    operation_id, operations, post, product, stock,
+    TestApp, assert_error, cancel, cancelled, check_inventory_on_every_day, consumptions, created,
+    engines_at, get, net, operation_id, operations, post, product, stock,
 };
-use gridflow_core::{AccountRef, SystemAccount};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -161,24 +160,7 @@ impl Books {
     }
 
     async fn check_every_day(&self) {
-        let engine = self.app.engine;
-        let store = self.app.store();
-        let account = AccountRef::System(SystemAccount::Inventory);
-        let days = day("2027-01-01")
-            .iter_days()
-            .take_while(|on| *on <= day("2027-04-01"))
-            .chain([day("2027-12-31")]);
-        let mut reader = store.read_snapshot().await.unwrap();
-        for on in days {
-            let rows = reader.stock_at(on).await.unwrap();
-            let total: i64 = rows.iter().map(|row| row.value_base).sum();
-            let booked = store.account_balance(&account, on).await.unwrap();
-            assert_eq!(total, booked, "{engine}: {on}");
-            for row in rows {
-                assert!(row.value_base >= 0, "{engine}: {on}: {row:?}");
-                assert!(row.on_hand.is_positive(), "{engine}: {on}: {row:?}");
-            }
-        }
+        check_inventory_on_every_day(&self.app, day("2027-01-01"), day("2027-04-01")).await;
     }
 }
 
@@ -362,7 +344,9 @@ async fn backdated_exit_cannot_use_the_raised_layer() {
             assert_eq!(answer["details"]["line"], 0, "{path}");
             assert_eq!(
                 answer["message"],
-                "insufficient stock for Flour on 2027-02-09: 0 available"
+                "insufficient stock for Flour on 2027-02-09: 0 available; a purchase discount or \
+                 a cost correction changed the cost of some of its goods: use 2027-02-10 or a \
+                 later date"
             );
         }
         let bought = json!({

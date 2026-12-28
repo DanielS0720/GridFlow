@@ -866,7 +866,7 @@ async fn a_purchase_of_a_returned_unit_cannot_be_cancelled_before_the_return() {
 }
 
 #[tokio::test]
-async fn a_layer_made_cheaper_after_its_goods_came_back_never_gives_a_negative_cost() {
+async fn a_layer_made_cheaper_after_its_goods_came_back_gives_nothing_before_that() {
     for app in engines_at(year_end()).await {
         let token = app.owner_token().await;
         let cable = product(&app, &token, "Cable", false).await;
@@ -879,10 +879,12 @@ async fn a_layer_made_cheaper_after_its_goods_came_back_never_gives_a_negative_c
             "lines": [{ "source_line_no": 0, "subtotal": 700 }],
         });
         created(&app, "/purchase-discounts", &token, "operation", &discount).await;
-        let gap = sell(&app, &token, &cable, "2027-11-10", 6).await;
-        assert_eq!(consumptions(&app, &gap).await, [(0, "6".to_owned(), 0)]);
-        assert_eq!(stock(&app, &token, &cable).await, ("4".to_owned(), 300));
-        sell(&app, &token, &cable, "2027-12-21", 4).await;
+        let (path, early) = request(1, &cable, "2027-11-10".parse().unwrap(), 6);
+        let answer = post(&app, path, &token, &early).await;
+        assert_error(&app, answer, 409, "insufficient_stock_at_date");
+        assert_eq!(stock(&app, &token, &cable).await, ("10".to_owned(), 300));
+        let sold = sell(&app, &token, &cable, "2027-12-21", 10).await;
+        assert_eq!(consumptions(&app, &sold).await, [(0, "10".to_owned(), 300)]);
         assert_eq!(stock(&app, &token, &cable).await, ("0".to_owned(), 0));
     }
 }

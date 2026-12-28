@@ -9,8 +9,8 @@ use std::sync::Arc;
 use chrono::NaiveDate;
 use gridflow_core::{AccountRef, EntryBuilder, Money, SystemAccount, split_paid};
 use gridflow_store::{
-    CostAdjustment, InventoryLayer, MoneyAccount, OperationLine, OperationStatus, Product,
-    SerialItem, SerialStatus, Store,
+    CostAdjustment, CostTarget as StockTarget, InventoryLayer, MoneyAccount, OperationLine,
+    OperationStatus, Product, SerialItem, SerialStatus, Store,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -20,7 +20,7 @@ use crate::error::ApiError;
 use crate::ops::document::{check_memo_and_lines, invalid};
 use crate::ops::returns::{Side, Taken, taken_by_line};
 use crate::ops::settlement::{plan_reduction, write_settlement};
-use crate::ops::stock::moves_stock;
+use crate::ops::stock::{CostChanges, moves_stock};
 use crate::ops::{Actor, Posted, PostingContext, checked_sum, referenced};
 
 /// A discount (credit note) on a sale or a purchase, with no goods moving.
@@ -79,12 +79,13 @@ pub async fn purchase_discount(
 
 /// Where a purchase discount's base subtotal goes.
 enum CostTarget {
-    /// The untouched layer of the line, by purchase line number: Inventory.
+    /// The whole layer of the line, by purchase line number: Inventory.
     Layer(i32),
     /// Each serial item of the line, with its new cost and the part of the discount it takes:
     /// Inventory.
     Serials(Vec<(Uuid, i64, i64)>),
-    /// The goods were partly or wholly sold, returned or are services: Cost of sales.
+    /// Some of the goods were sold or returned by the discount's date or later, or they are
+    /// services: Cost of sales.
     CostOfSales,
 }
 
@@ -225,6 +226,11 @@ async fn record_discount(
         }
     }
 
+    let history = match side {
+        Side::Customer => History::default(),
+        Side::Supplier => History::read(&mut ctx, request.date, &products, &layers, &units).await?,
+    };
+
     let mut op = ctx.new_operation(
         side.discount_kind(),
         request.date,
@@ -287,6 +293,7 @@ async fn record_discount(
                     product,
                     layers.get(&src.line_no),
                     units.get(&src.line_no).map(Vec::as_slice),
+                    &history,
                     subtotal_base,
                 )?;
                 let account = match target {
@@ -371,7 +378,7 @@ async fn record_discount(
         {
             adjustments.push(CostAdjustment {
                 operation_id: op.id,
-                target: gridflow_store::CostTarget::Layer(layer.id),
+                target: StockTarget::Layer(layer.id),
                 amount,
             });
         }
@@ -380,7 +387,7 @@ async fn record_discount(
         if part > 0 {
             adjustments.push(CostAdjustment {
                 operation_id: op.id,
-                target: gridflow_store::CostTarget::SerialItem(id),
+                target: StockTarget::SerialItem(id),
                 amount: part,
             });
         }
@@ -392,17 +399,70 @@ async fn record_discount(
     ctx.finish(op.id).await
 }
 
+/// What happened after a purchase discount's own date to the goods it is about.
+#[derive(Default)]
+struct History {
+    /// The lowest cost, on any day from it on, of the layers and units that did not move after it.
+    lowest: HashMap<StockTarget, i64>,
+}
+
+impl History {
+    /// Reads it for a discount dated `date`. The products must be locked first.
+    async fn read(
+        ctx: &mut PostingContext,
+        date: NaiveDate,
+        products: &HashMap<Uuid, Product>,
+        layers: &HashMap<i32, InventoryLayer>,
+        units: &HashMap<i32, Vec<SerialItem>>,
+    ) -> Result<History, ApiError> {
+        let mut still = Vec::new();
+        for layer in layers.values() {
+            if products.contains_key(&layer.product_id)
+                && ctx.tx.layer_last_moved(layer.id).await? <= Some(date)
+            {
+                still.push((StockTarget::Layer(layer.id), layer.cost_remaining));
+            }
+        }
+        let units: Vec<&SerialItem> = units.values().flatten().collect();
+        let ids: Vec<Uuid> = units.iter().map(|unit| unit.id).collect();
+        let arrivals = ctx.tx.serial_stock_dates(&ids).await?;
+        for unit in units {
+            if arrivals.get(&unit.id) <= Some(&date) {
+                still.push((StockTarget::SerialItem(unit.id), unit.cost));
+            }
+        }
+        let products: Vec<Uuid> = products.keys().copied().collect();
+        let changes = CostChanges::read(ctx, &products, None).await?;
+        let mut lowest = HashMap::with_capacity(still.len());
+        for (target, now) in still {
+            lowest.insert(target, changes.lowest_cost(target, date, now)?);
+        }
+        Ok(History { lowest })
+    }
+
+    /// Whether `target` did not move and was worth at least `amount` on every day.
+    fn covers(&self, target: StockTarget, amount: i64) -> bool {
+        self.lowest
+            .get(&target)
+            .is_some_and(|lowest| *lowest >= amount)
+    }
+}
+
 /// Where a purchase discount worth `amount` (base currency) on one line goes (§7.7): goods that
-/// are all still in stock carry it, so their cost goes down; otherwise it goes to Cost of sales.
+/// were all in stock from its date until now carry it, so their cost goes down; otherwise it goes
+/// to Cost of sales, whole, as for a line already used in part.
 ///
-/// A layer is used when it is active and untouched (`qty_remaining == qty_in`) and its cost
-/// covers `amount`. Serial items are used when the line has some, all are `in_stock` with a
-/// positive cost, and their costs cover `amount`; each takes its [`split_paid`] share, by
-/// ascending id, in proportion to its cost, so no cost goes negative.
+/// A layer is used when it is active and untouched (`qty_remaining == qty_in`). Serial items are
+/// used when the line has some and all are `in_stock` with a positive cost; each takes its
+/// [`split_paid`] share, by ascending id, in proportion to its cost. Either way `history` must
+/// cover it: goods that were away on some day after the discount's date, or that cost less then
+/// than the discount takes off (another discount, cancelled since, was in force), would end that
+/// day with a negative value.
 fn cost_target(
     product: Option<&Product>,
     layer: Option<&InventoryLayer>,
     units: Option<&[SerialItem]>,
+    history: &History,
     amount: i64,
 ) -> Result<CostTarget, ApiError> {
     let Some(product) = product.filter(|product| moves_stock(product)) else {
@@ -425,6 +485,13 @@ fn cost_target(
             return Ok(CostTarget::CostOfSales);
         }
         let parts = split_paid(amount, &costs)?;
+        if units
+            .iter()
+            .zip(&parts)
+            .any(|(unit, part)| !history.covers(StockTarget::SerialItem(unit.id), *part))
+        {
+            return Ok(CostTarget::CostOfSales);
+        }
         return Ok(CostTarget::Serials(
             units
                 .iter()
@@ -438,7 +505,7 @@ fn cost_target(
             if layer.active
                 && layer.qty_remaining == layer.qty_in
                 && layer.cost_in >= amount
-                && layer.cost_remaining >= amount =>
+                && history.covers(StockTarget::Layer(layer.id), amount) =>
         {
             Ok(CostTarget::Layer(layer.line_no))
         }

@@ -528,8 +528,8 @@ pub async fn get_operation(
 /// production order cancels like the rest: its inputs go back on their layers and the layer of the
 /// goods it made must be untouched, so once any of them was sold, written off or used by another
 /// order it is `409 layer_consumed`. Goods brought back by a cancellation are in stock again only
-/// from its date, so an operation whose goods came back that way cannot be cancelled on an earlier
-/// one (`409 insufficient_stock_at_date`, `409 serial_unavailable_at_date`). A cost correction
+/// from its date, so an operation whose goods came back that way, or a discount on them, cannot be
+/// cancelled on an earlier one (`409 insufficient_stock_at_date`, `409 serial_unavailable_at_date`). A cost correction
 /// gives the goods their earlier cost back, while they are exactly as it left them; otherwise it
 /// is `409 layer_consumed`.
 /// Operations that depend on it (returns, discounts, cost corrections, payments and collections of its open items,

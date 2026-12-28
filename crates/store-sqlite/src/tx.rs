@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use chrono::NaiveDate;
 use gridflow_core::{Currency, ExchangeRate, JournalEntry, Quantity};
 use gridflow_store::{
-    AssetStatus, BusinessSettings, Category, Consumption, Contact, CostAdjustment, CostCorrection,
+    AssetStatus, BusinessSettings, Category, Consumption, Contact, CostAdjustment, CostChange,
     FixedAsset, IdempotencyRecord, InventoryLayer, LaterConsumption, MoneyAccount, MoneyMovement,
     OpenItem, Operation, OperationKind, OperationLine, OperationStatus, Product,
     REVERSED_ENTRY_NOT_FOUND, Recipe, SerialItem, SerialMovement, SerialStatus, SettlementRow,
@@ -293,11 +293,8 @@ impl StoreTx for SqliteTx {
         inventory::layer_last_moved(&mut *self.tx, layer_id).await
     }
 
-    async fn cost_corrections(
-        &mut self,
-        product_id: Uuid,
-    ) -> Result<Vec<CostCorrection>, StoreError> {
-        inventory::cost_corrections(&mut *self.tx, product_id).await
+    async fn cost_changes(&mut self, product_id: Uuid) -> Result<Vec<CostChange>, StoreError> {
+        inventory::cost_changes(&mut *self.tx, product_id).await
     }
 
     async fn serial_items(

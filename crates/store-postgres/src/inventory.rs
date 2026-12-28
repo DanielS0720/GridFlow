@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap};
 use chrono::NaiveDate;
 use gridflow_core::Quantity;
 use gridflow_store::{
-    Consumption, CostAdjustment, CostCorrection, CostTarget, Direction, InventoryLayer,
+    Consumption, CostAdjustment, CostChange, CostTarget, Direction, InventoryLayer,
     LaterConsumption, SerialItem, SerialMovement, SerialStatus, StockLeft, StockRow, StoreError,
 };
 use sqlx::error::ErrorKind;
@@ -347,14 +347,14 @@ fn decode_target(
     }
 }
 
-pub(crate) async fn cost_corrections<'e>(
+pub(crate) async fn cost_changes<'e>(
     executor: impl Executor<'e, Database = Postgres>,
     product_id: Uuid,
-) -> Result<Vec<CostCorrection>, StoreError> {
+) -> Result<Vec<CostChange>, StoreError> {
     sqlx::query!(
         r#"SELECT o.id AS operation_id, a.layer_id AS "layer_id?",
-                a.serial_item_id AS "serial_item_id?", o.op_date AS corrected_on,
-                back.op_date AS "back_on?"
+                a.serial_item_id AS "serial_item_id?", o.op_date AS changed_on,
+                back.op_date AS "back_on?", a.amount AS "amount!"
          FROM (SELECT adjusted.* FROM inventory_layers l
                JOIN cost_adjustments adjusted ON adjusted.layer_id = l.id
                WHERE l.product_id = $1 AND l.active AND l.qty_remaining > 0
@@ -364,8 +364,7 @@ pub(crate) async fn cost_corrections<'e>(
                WHERE i.product_id = $1 AND i.status = 'in_stock') a
          JOIN operations o ON o.id = a.operation_id
          LEFT JOIN operations back ON back.cancels_id = o.id
-         WHERE o.kind = 'cost_correction'
-               AND (o.status = 'active' OR back.op_date > o.op_date)
+         WHERE o.status = 'active' OR back.op_date > o.op_date
          ORDER BY o.id, a.layer_id, a.serial_item_id"#,
         product_id
     )
@@ -374,11 +373,12 @@ pub(crate) async fn cost_corrections<'e>(
     .map_err(backend)?
     .into_iter()
     .map(|row| {
-        Ok(CostCorrection {
+        Ok(CostChange {
             operation_id: row.operation_id,
             target: decode_target(row.operation_id, row.layer_id, row.serial_item_id)?,
-            corrected_on: row.corrected_on,
+            changed_on: row.changed_on,
             back_on: row.back_on,
+            amount: row.amount,
         })
     })
     .collect()

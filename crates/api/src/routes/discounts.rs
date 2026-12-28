@@ -61,8 +61,13 @@ pub async fn create_sale_discount(
 /// discounts. Where the discount's base subtotal goes depends on the line's goods: if the line's
 /// layer is untouched (nothing sold or returned from it), its cost goes down by the discount;
 /// if all the line's serial-tracked units are still in stock, each unit's cost goes down by its
-/// share, in proportion to its cost; either way Inventory is credited. Otherwise, and for
-/// services, Cost of sales is credited (§7.7). The purchase's payable is reduced first, taking
+/// share, in proportion to its cost; either way Inventory is credited. Otherwise, also when the
+/// goods were away on some day after the discount's date and came back, and for services, Cost of
+/// sales is credited (§7.7).
+///
+/// Afterwards, sales and other exits dated before `date` cannot use the goods whose cost went
+/// down: they take others or are refused (`409 insufficient_stock_at_date`). If the discount is
+/// cancelled on a later day, the same holds until that day. The purchase's payable is reduced first, taking
 /// its pending VAT off pending input VAT; whatever exceeds what is still owed is refunded into
 /// `refund_account_id`, taking its VAT off paid input VAT. `warnings` is always empty.
 #[utoipa::path(

@@ -9,8 +9,8 @@ use std::sync::Arc;
 use chrono::NaiveDate;
 use gridflow_core::{AccountRef, EntryBuilder, Quantity, SystemAccount, share};
 use gridflow_store::{
-    Consumption, Direction, InventoryLayer, MoneyAccount, OpenItemKind, Operation, OperationKind,
-    OperationLine, OperationStatus, Product, SerialMovement, SerialStatus, Store,
+    Consumption, CostTarget, Direction, InventoryLayer, MoneyAccount, OpenItemKind, Operation,
+    OperationKind, OperationLine, OperationStatus, Product, SerialMovement, SerialStatus, Store,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::error::ApiError;
 use crate::ops::document::{check_memo_and_lines, check_serials, distinct_serials, invalid};
 use crate::ops::settlement::{plan_reduction, write_settlement};
-use crate::ops::stock::{Reserved, Units, check_arrival, moves_stock};
+use crate::ops::stock::{CostChanges, Reserved, Units, check_arrival, moves_stock};
 use crate::ops::{Actor, Posted, PostingContext, checked_sum, referenced};
 use crate::validate;
 
@@ -395,14 +395,18 @@ async fn record_return(
     }
     let source_units = source_units(&mut ctx, side, &source, &previous).await?;
     let units = lock_line_units(&mut ctx, &source_units, &matched).await?;
-    let arrivals = match side {
-        Side::Customer => BTreeMap::new(),
+    let (arrivals, unit_costs) = match side {
+        Side::Customer => (BTreeMap::new(), CostChanges::default()),
         Side::Supplier => {
             let unit_ids: Vec<Uuid> = units
                 .values()
                 .flat_map(|found| found.values().map(|item| item.id))
                 .collect();
-            ctx.tx.serial_stock_dates(&unit_ids).await?
+            let tracked: Vec<Uuid> = units.keys().copied().collect();
+            (
+                ctx.tx.serial_stock_dates(&unit_ids).await?,
+                CostChanges::read(&mut ctx, &tracked, None).await?,
+            )
         }
     };
 
@@ -509,7 +513,7 @@ async fn record_return(
             }
             Side::Supplier => {
                 let cost = if product.serial_tracked {
-                    let unit = (&units, &arrivals, header.date);
+                    let unit = (&units, &arrivals, &unit_costs, header.date);
                     goods
                         .serials_out(unit, &source_units, op.id, line_no, product, line)
                         .map_err(|error| error.at_line(index))?
@@ -728,11 +732,17 @@ impl Goods {
     /// unknown or was not bought on that line is a `422`; one that is not in stock is
     /// `409 serial_unavailable`; one that came back into stock only after the return's date
     /// (a customer returned it later, or a later cancellation brought it back) is
-    /// `409 serial_unavailable_at_date`. The first argument is the units read, the dates they last
-    /// came in and the return's date.
+    /// `409 serial_unavailable_at_date`, and one whose cost changed after that date is
+    /// `409 insufficient_stock_at_date`. The first argument is the units read, the dates they last
+    /// came in, what changed their cost and the return's date.
     fn serials_out(
         &mut self,
-        (units, arrivals, date): (&Units, &BTreeMap<Uuid, NaiveDate>, NaiveDate),
+        (units, arrivals, unit_costs, date): (
+            &Units,
+            &BTreeMap<Uuid, NaiveDate>,
+            &CostChanges,
+            NaiveDate,
+        ),
         bought: &SourceUnits,
         op_id: Uuid,
         line_no: i32,
@@ -746,6 +756,7 @@ impl Goods {
                 return Err(ApiError::Conflict("serial_unavailable"));
             }
             check_arrival(arrivals, item, date)?;
+            unit_costs.check(CostTarget::SerialItem(item.id), &product.name, date)?;
             costs.push(item.cost);
             self.units
                 .push((item.id, SerialStatus::Returned, item.cost));
@@ -762,8 +773,8 @@ impl Goods {
 
     /// Takes `quantity` from the purchase line's own layer at its remaining unit cost; a layer
     /// with less left is `409 layer_consumed`. A layer that has enough now but had less on
-    /// some day from the return's `date` on, because a later cancellation brought goods back, is
-    /// `409 insufficient_stock_at_date`, about `product`.
+    /// some day from the return's `date` on, because a later cancellation brought goods back, or
+    /// whose cost changed after that date, is `409 insufficient_stock_at_date`, about `product`.
     fn take_from_layer(
         &mut self,
         (layer, reserved): (&mut InventoryLayer, &Reserved),
@@ -781,6 +792,7 @@ impl Goods {
                 product: product.name.clone(),
                 date,
                 available: free.qty_remaining,
+                cost_changed_on: reserved.cost_changed_on([&*layer]),
             });
         }
         let cost = share(free.cost_remaining, quantity, free.qty_remaining)?;

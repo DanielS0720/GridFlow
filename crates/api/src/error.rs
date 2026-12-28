@@ -85,11 +85,17 @@ pub enum ApiError {
     /// came back, and a cost correction, or the cancellation of one, dated before the last day
     /// its goods were used or corrected. It names the product, the date and what was available
     /// on it.
-    #[error("insufficient stock for {product} on {date}: {available} available")]
+    /// `cost_changed_on` is the last day a purchase discount or a cost correction, or the
+    /// cancellation of one, changed the cost of goods that are there but cannot be used on `date`.
+    #[error(
+        "insufficient stock for {product} on {date}: {available} available{}",
+        cost_reason(.cost_changed_on)
+    )]
     InsufficientStockAtDate {
         product: String,
         date: NaiveDate,
         available: Quantity,
+        cost_changed_on: Option<NaiveDate>,
     },
     /// `409 serial_unavailable_at_date`: a serial unit is in stock now but came in, or was
     /// brought back by a cancellation, only after the date of the operation that takes it out. It
@@ -143,6 +149,16 @@ pub enum ApiError {
     Backend(String),
 }
 
+/// How the reason of a refusal starts when the cost of the goods changed later.
+const COST_REASON: &str =
+    "; a purchase discount or a cost correction changed the cost of some of its goods: use ";
+
+fn cost_reason(changed_on: &Option<NaiveDate>) -> String {
+    changed_on.map_or_else(String::new, |day| {
+        format!("{COST_REASON}{day} or a later date")
+    })
+}
+
 /// What a refusal by date is about ([`ApiError::InsufficientStockAtDate`] and
 /// [`ApiError::SerialUnavailableAtDate`]), read back from its message, so that a client can say
 /// it in the user's language.
@@ -166,6 +182,10 @@ impl MissingAtDate {
         match code {
             "insufficient_stock_at_date" => {
                 // The product's name may hold any text, so the rest is read from the end.
+                let message = match message.strip_suffix(" or a later date") {
+                    Some(reasoned) => reasoned.rsplit_once(COST_REASON)?.0,
+                    None => message,
+                };
                 let rest = message.strip_prefix("insufficient stock for ")?;
                 let (rest, available) = rest.strip_suffix(" available")?.rsplit_once(": ")?;
                 let (product, date) = rest.rsplit_once(" on ")?;
@@ -357,20 +377,24 @@ mod tests {
     fn refusals_by_date_are_read_back_from_their_message() {
         let date = NaiveDate::from_ymd_opt(2027, 11, 10).unwrap();
         let name = "Kit on 2026-01-01: 2 available";
-        let stock = ApiError::InsufficientStockAtDate {
+        let refused = |cost_changed_on| ApiError::InsufficientStockAtDate {
             product: name.into(),
             date,
             available: Quantity::from_milli(2_500),
+            cost_changed_on,
         };
+        let stock = refused(None);
         let code = "insufficient_stock_at_date";
-        assert_eq!(
-            MissingAtDate::parse(code, &stock.to_string()),
-            Some(MissingAtDate::Stock {
-                product: name.into(),
-                date,
-                available: Quantity::from_milli(2_500),
-            })
-        );
+        for error in [&stock, &refused(NaiveDate::from_ymd_opt(2027, 12, 1))] {
+            assert_eq!(
+                MissingAtDate::parse(code, &error.to_string()),
+                Some(MissingAtDate::Stock {
+                    product: name.into(),
+                    date,
+                    available: Quantity::from_milli(2_500),
+                })
+            );
+        }
         let serial = "A was not in stock on B";
         let unit = ApiError::SerialUnavailableAtDate {
             serial: serial.into(),
@@ -520,10 +544,24 @@ mod tests {
     #[tokio::test]
     async fn error_maps_to_409_with_date() {
         let date = NaiveDate::from_ymd_opt(2027, 1, 5).unwrap();
+        let (_, body) = render(ApiError::InsufficientStockAtDate {
+            product: "USB cable".into(),
+            date,
+            available: Quantity::ZERO,
+            cost_changed_on: NaiveDate::from_ymd_opt(2027, 3, 10),
+        })
+        .await;
+        assert_eq!(
+            body["message"],
+            "insufficient stock for USB cable on 2027-01-05: 0 available; a purchase discount or \
+             a cost correction changed the cost of some of its goods: use 2027-03-10 or a later \
+             date"
+        );
         let (status, body) = render(ApiError::InsufficientStockAtDate {
             product: "USB cable".into(),
             date,
             available: Quantity::from_milli(2500),
+            cost_changed_on: None,
         })
         .await;
         assert_eq!(status.as_u16(), 409);
