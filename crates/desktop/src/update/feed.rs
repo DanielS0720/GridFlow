@@ -68,13 +68,16 @@ pub(super) fn check_identity(feed: &VelopackAssetFeed, channel: &str) -> Result<
     Ok(())
 }
 
-/// The newest full package of `feed`, if it is newer than `current`.
+/// The newest full package of `feed`, if it is newer than `current`. A version to try (`0.4.0-rc.1`)
+/// is only for who runs one already: GitHub does not offer them, unless its mark is taken off by
+/// mistake.
 pub(super) fn newest(feed: &VelopackAssetFeed, current: &Version) -> Option<Release> {
     let (version, asset) = feed
         .Assets
         .iter()
         .filter(|asset| asset.Type.eq_ignore_ascii_case("Full"))
         .filter_map(|asset| Some((parse_version(&asset.Version)?, asset)))
+        .filter(|(version, _)| version.pre.is_empty() || !current.pre.is_empty())
         .max_by(|(a, _), (b, _)| a.cmp(b))?;
     (version > *current).then(|| Release {
         available: Available {
