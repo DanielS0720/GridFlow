@@ -65,7 +65,8 @@ Windows, macOS and Linux and a guide to run its server.
 - The log of the app is cut at 5 MB, and one older file is kept. It names the
   automatic backup without its folder.
 - A backup download that the other side stops reading for 5 minutes ends, so
-  that it does not hold up other backups. A slow one always finishes.
+  that it does not hold up other backups. A slow one that keeps advancing, at about
+  5 KB per second or more, finishes.
 - Codes and names of products do not tell upper from lower case, and the serial
   number of a returned or written-off unit can be used again.
 

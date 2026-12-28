@@ -65,8 +65,9 @@ pub fn backup_file_name(lang: Lang, date: NaiveDate) -> String {
 ///
 /// One backup is made at a time, download included: another request waits up to 10 s for its turn
 /// and then gets `503 server_busy` with a `Retry-After` header. A download may take as long as it
-/// needs, but if the client takes nothing for 5 minutes it ends, unfinished: the connection
-/// closes before `Content-Length` bytes.
+/// needs while it keeps advancing, at about 5 KB per second or more. If the client takes nothing
+/// for 5 minutes, the server gives it up and the next backup can start; the client gets less than
+/// `Content-Length` and a closed connection when it reads again.
 ///
 /// A server that keeps its data in PostgreSQL answers `409 backup_not_supported`: back it up
 /// with `pg_dump -Fc` instead (see the README).

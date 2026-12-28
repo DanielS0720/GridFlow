@@ -77,10 +77,10 @@ pub struct BackupLimiter {
 
 /// How long a backup download may go without the client taking any of it.
 ///
-/// It is not a limit on the whole download: a slow client that keeps reading always finishes. The
+/// It is not a limit on the whole download: a slow client that keeps advancing finishes. The
 /// server learns that a client took something only when the system's send buffer has room again,
 /// and on Linux that can be after more than 1 MB: at 5 minutes, a client reading only 5 KB/s still
-/// counts as reading. It also outlasts a short loss of the network, while a client that hung up
+/// counts as reading (an estimate). It also outlasts a short loss of the network, while a client that hung up
 /// without closing the connection holds the turn of the others for minutes and not for hours.
 const DEFAULT_STALL: Duration = Duration::from_secs(5 * 60);
 
