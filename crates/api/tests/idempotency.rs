@@ -301,6 +301,11 @@ async fn every_recording_route_documents_the_header() {
                 recording += 1;
                 assert_eq!(header["in"], "header", "{path}");
                 assert_eq!(header["required"], false, "{path}");
+                let answers = &operation["responses"];
+                let replayed = &answers["201"]["headers"]["Idempotency-Replayed"];
+                assert_eq!(replayed["schema"]["type"], "boolean", "{path}");
+                let conflict = answers["409"]["description"].as_str().unwrap();
+                assert!(conflict.contains("`idempotency_key_reused`"), "{path}");
                 let path = path.strip_prefix("/api/v1").unwrap().replace("{id}", NIL);
                 let bad = send(&app, &path, &token, "not-a-uuid", &json!({})).await;
                 let message = bad.body["message"].as_str().unwrap().to_owned();

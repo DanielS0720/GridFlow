@@ -125,10 +125,10 @@ pub async fn list_fixed_assets(
     params(IdempotencyHeader),
     request_body = AssetPurchaseRequest,
     responses(
-        (status = 201, description = "The asset purchase was recorded", body = PostedOperationResponse),
+        (status = 201, description = "The asset purchase was recorded", body = PostedOperationResponse, headers(("Idempotency-Replayed" = bool, description = "`true` when this `Idempotency-Key` had already recorded the operation, which is the one in the body; absent otherwise"))),
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
-        (status = 409, description = "The date is in a closed period (`period_closed`), or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 409, description = "The date is in a closed period (`period_closed`), or the business has not been set up yet (`not_initialized`). The `Idempotency-Key` may also have recorded another request (`idempotency_key_reused`)", body = ErrorBody),
         (status = 422, description = "A field is invalid: the name, category, subtotal, tax, rate of depreciation, an in-service date before the date, the currency and rate, the payment, an unknown or inactive contact or money account, a date before the opening balance, or a body that is not the expected JSON (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )
@@ -164,11 +164,11 @@ pub async fn create_fixed_asset(
     params(("id" = Uuid, Path, description = "The id of the fixed asset"), IdempotencyHeader),
     request_body = DisposalRequest,
     responses(
-        (status = 201, description = "The disposal was recorded", body = DisposalResponse),
+        (status = 201, description = "The disposal was recorded", body = DisposalResponse, headers(("Idempotency-Replayed" = bool, description = "`true` when this `Idempotency-Key` had already recorded the operation, which is the one in the body; absent otherwise"))),
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
         (status = 404, description = "There is no such fixed asset (`not_found`)", body = ErrorBody),
-        (status = 409, description = "The date, or a month of depreciation still due, is in a closed period (`period_closed`); the asset is already disposed or its purchase was cancelled (`asset_not_active`); or the business has not been set up yet (`not_initialized`)", body = ErrorBody),
+        (status = 409, description = "The date, or a month of depreciation still due, is in a closed period (`period_closed`); the asset is already disposed or its purchase was cancelled (`asset_not_active`); or the business has not been set up yet (`not_initialized`). The `Idempotency-Key` may also have recorded another request (`idempotency_key_reused`)", body = ErrorBody),
         (status = 422, description = "A field is invalid: the memo, a negative subtotal, the tax, an unknown or inactive money account or one not in the base currency, a date before the asset purchase, on or before the last month depreciated or before the opening balance, or a body that is not the expected JSON (`validation_error`)", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )

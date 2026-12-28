@@ -61,10 +61,10 @@ pub(crate) async fn recorded(
     params(IdempotencyHeader),
     request_body = PurchaseRequest,
     responses(
-        (status = 201, description = "The purchase was recorded", body = PostedOperationResponse),
+        (status = 201, description = "The purchase was recorded", body = PostedOperationResponse, headers(("Idempotency-Replayed" = bool, description = "`true` when this `Idempotency-Key` had already recorded the operation, which is the one in the body; absent otherwise"))),
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is a viewer (`forbidden`)", body = ErrorBody),
-        (status = 409, description = "The date is in a closed period (`period_closed`), a unit in stock or sold already has a serial number (`serial_taken`), or the business has not been set up yet (`not_initialized`). A stock or serial number error names its line in `details.line`", body = ErrorBody),
+        (status = 409, description = "The date is in a closed period (`period_closed`), a unit in stock or sold already has a serial number (`serial_taken`), or the business has not been set up yet (`not_initialized`). A stock or serial number error names its line in `details.line`. The `Idempotency-Key` may also have recorded another request (`idempotency_key_reused`)", body = ErrorBody),
         (status = 422, description = "A field is invalid: lines, quantities, prices, tax, serial numbers, the currency and rate, the payment, an unknown or inactive product, contact or money account, a date before the opening balance, or a body that is not the expected JSON (`validation_error`). A serial number error names its line in `details.line`", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )

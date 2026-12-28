@@ -37,10 +37,10 @@ use crate::routes::purchases::{PostedOperationResponse, RecordedResponse, record
     params(IdempotencyHeader),
     request_body = CostCorrectionRequest,
     responses(
-        (status = 201, description = "The cost correction was recorded", body = PostedOperationResponse),
+        (status = 201, description = "The cost correction was recorded", body = PostedOperationResponse, headers(("Idempotency-Replayed" = bool, description = "`true` when this `Idempotency-Key` had already recorded the operation, which is the one in the body; absent otherwise"))),
         (status = 401, description = "The token is missing or not valid (`unauthenticated`)", body = ErrorBody),
         (status = 403, description = "The caller is not an owner (`forbidden`)", body = ErrorBody),
-        (status = 409, description = "There is no active opening (`no_opening`), nothing is left of a line or a unit is not in stock (`layer_consumed`), the date is before the last day the goods were used, came back or changed cost (`insufficient_stock_at_date`, or `serial_unavailable_at_date` for a unit that came back later), the date is in a closed period (`period_closed`), or the business has not been set up yet (`not_initialized`). An error about one line names it in `details.line`", body = ErrorBody),
+        (status = 409, description = "There is no active opening (`no_opening`), nothing is left of a line or a unit is not in stock (`layer_consumed`), the date is before the last day the goods were used, came back or changed cost (`insufficient_stock_at_date`, or `serial_unavailable_at_date` for a unit that came back later), the date is in a closed period (`period_closed`), or the business has not been set up yet (`not_initialized`). An error about one line names it in `details.line`. The `Idempotency-Key` may also have recorded another request (`idempotency_key_reused`)", body = ErrorBody),
         (status = 422, description = "A field is invalid: an unknown or repeated line, a missing, unknown or unexpected serial number, a negative cost, no line that changes a cost, a date before the opening, or a body that is not the expected JSON (`validation_error`). An error about one line names it in `details.line`", body = ErrorBody),
         (status = 500, description = "The storage backend failed", body = ErrorBody),
     )
