@@ -30,9 +30,9 @@ use crate::paths::{InstanceLock, PathsError};
 use crate::prefs::Mode;
 use crate::update::{
     Downloaded, InstallError, InstallKind, Release, UpdateError, UpdateOffer, UpdateService,
-    install,
+    install, notes,
 };
-use crate::{AppWindow, Catalogs, Help, StartupScreen, Updates};
+use crate::{AppWindow, Help, StartupScreen, Updates};
 
 /// What is running.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -151,6 +151,8 @@ impl Controller {
             this.lock().updates.cancel_download();
             this.with_window(|app| this.render_updates(app));
         });
+        let this = self.clone();
+        panel.on_open_notes(move || this.open_release_notes());
         let this = self.clone();
         panel.on_check(move || this.look_for_updates(true));
         let this = self.clone();
@@ -294,7 +296,10 @@ impl Controller {
         let panel = app.global::<Updates>();
         let (key, version, server, notes) = match offer {
             UpdateOffer::None => ("", String::new(), String::new(), String::new()),
-            UpdateOffer::Install { version, notes } => ("install", version, String::new(), notes),
+            UpdateOffer::Install { version, notes } => {
+                let notes = notes::in_language(&notes, &app.get_language());
+                ("install", version, String::new(), notes)
+            }
             UpdateOffer::Notice { version } => ("notice", version, String::new(), String::new()),
             UpdateOffer::ServerFirst { version, server } => {
                 ("server_first", version, server, String::new())
@@ -356,6 +361,20 @@ impl Controller {
     /// Whether the update is being installed: closing the window waits for the result.
     pub(super) fn installing_update(&self) -> bool {
         self.lock().updates.step == Step::Installing
+    }
+
+    /// Shows the full notes of the new version in the browser. False when it could not start.
+    fn open_release_notes(&self) -> bool {
+        let Some(app) = self.window.upgrade() else {
+            return false;
+        };
+        let page = notes::page(&app.global::<Updates>().get_version());
+        let opener = self.lock().path_opener.clone();
+        let opened = opener(Path::new(&page));
+        if let Err(error) = &opened {
+            tracing::warn!(%error, "the notes of the new version could not be shown");
+        }
+        opened.is_ok()
     }
 
     fn hide_update_notice(&self) {
@@ -440,6 +459,10 @@ impl Controller {
         if panel.get_offer() != "install" || self.lock().updates.step != Step::Idle {
             return;
         }
+        // The user is deciding whether to close GridFlow: the update stays ready.
+        if Self::asks_to_close(&app) {
+            return;
+        }
         let accepted = panel.get_losses();
         self.clear_update_messages(&app);
         if self.recording(&app) {
@@ -479,49 +502,6 @@ impl Controller {
             forms.push((Screen::Operations, Some(OperationKind::Cancellation)));
         }
         Self::form_names(app, forms)
-    }
-
-    /// The names of the forms that closing GridFlow would lose, and whether one of them may
-    /// already be recorded.
-    fn losses(&self, app: &AppWindow) -> (String, bool) {
-        let mut forms = self.typed_documents(app);
-        forms.extend(self.typed_settlements(app));
-        forms.extend(self.typed_assets(app));
-        for (typed, screen, kind) in [
-            (Self::adjustment_typed(app), Screen::Adjustments, None),
-            (
-                self.recipe_typed(app) || self.order_typed(app),
-                Screen::Production,
-                None,
-            ),
-            (self.opening_typed(app), Screen::Opening, None),
-            (
-                self.opening_cost_typed(app),
-                Screen::Operations,
-                Some(OperationKind::CostCorrection),
-            ),
-            (self.settings_typed(app), Screen::Settings, None),
-            (Self::users_typed(app), Screen::Users, None),
-        ] {
-            if typed {
-                forms.push((screen, kind));
-            }
-        }
-        if app.global::<Catalogs>().get_form_open() {
-            forms.extend(Screen::from_key(&app.get_current_screen()).map(|screen| (screen, None)));
-        }
-        let (staged, cancelling) = {
-            let operations = &self.lock().operations;
-            (operations.staged_screens(), operations.in_doubt())
-        };
-        forms.extend(staged.into_iter().map(|screen| (screen, None)));
-        if cancelling {
-            forms.push((Screen::Operations, Some(OperationKind::Cancellation)));
-        }
-        let doubtful = self.every_doubtful_form(app);
-        let in_doubt = cancelling || !doubtful.is_empty();
-        forms.extend(doubtful.iter().map(|form| (form.screen, form.kind)));
-        (Self::form_names(app, forms), in_doubt)
     }
 
     fn download_update(&self) {
@@ -674,6 +654,8 @@ impl Controller {
         let mut inner = self.lock();
         inner.generation += 1;
         inner.close_pending = true;
+        // The updates panel asked already.
+        inner.close_accepted = true;
         inner.updates.started = true;
     }
 

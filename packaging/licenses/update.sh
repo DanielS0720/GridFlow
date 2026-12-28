@@ -16,6 +16,7 @@ source scripts/packaging-tools.sh
 readonly HYPHER=d81cc506416bffef2a75ee2dc969d4b41bc36613 # v0.1.8
 readonly TWO_FACE=4f766bcb4499f6340e8d6dd715ab64f52c6e8ca4 # v0.4.5
 readonly VELOPACK=92d6a1c91716729d449034df5c50307dcce39493 # 1.2.161, VPK_VERSION
+readonly LICENSE_LIST=31ba1a50e5397e00a304dbadc76531740e89ee48 # spdx/license-list-data v3.29.0
 readonly UBUNTU_FONT=90abd17b4f97671435798b6147b698aa9087612f # google/fonts; the text has no versions
 # The AppImage runtime that `vpk` has, and what is linked in it. `<AppImage> --appimage-version` tells
 # the commit of the runtime; its scripts name the versions of libfuse and squashfuse, and the others
@@ -52,6 +53,12 @@ for file in "$work"/hypher/patterns/*.tex; do
   tr -d '\r' <"$file" | sed -e '/^[[:space:]]*[^%[:space:]]/,$d' -e '/^% Bulgarian hyphenation patterns$/,$d'
   echo
 done >packaging/licenses/hypher.txt
+# The texts that they only link: the LaTeX Project Public License, in its last version, because most of
+# them take any later one, and the Mozilla Public License of Hungarian.
+for licence in LPPL-1.3c MPL-1.1; do
+  get "raw.githubusercontent.com/spdx/license-list-data/$LICENSE_LIST/text/$licence.txt" licence.txt
+  tr -d '\r' <"$work/licence.txt" >"packaging/licenses/$licence.txt"
+done
 
 # --- the syntaxes of two-face; its themes are not in the program
 get "raw.githubusercontent.com/CosmicHorrorDev/two-face/$TWO_FACE/generated/acknowledgements_full.md" two-face.md

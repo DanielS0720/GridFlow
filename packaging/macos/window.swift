@@ -1,5 +1,5 @@
-// Whether a process shows a window of the size of GridFlow's, for test-update.sh. It asks the window
-// server for the list of windows, which needs no permission of macOS: neither Accessibility nor, as it
+// Whether a process shows a window of the size of GridFlow's, for test-macos.sh and
+// test-update.sh. It asks the window server for the list of windows, which needs no permission of macOS: neither Accessibility nor, as it
 // does not use the titles, Screen Recording. Usage: window <number of the process>
 //
 // It ends with 0 if there is one, 1 if there is none yet, and 2 if it cannot know.

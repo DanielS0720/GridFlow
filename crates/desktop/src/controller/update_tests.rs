@@ -215,6 +215,40 @@ fn notice_appears_and_can_be_dismissed() {
 }
 
 #[test]
+fn notes_follow_the_language_and_open_the_page_of_their_version() {
+    on_ui_thread(|| {
+        let fake = Fake::new();
+        let notes = "## Español\n\n- Reportes **rápidos**.\n\n## English\n\n- Fast `reports`.\n";
+        *fake.release.lock().unwrap() = Some(Release::fake(NEW, notes, 1));
+        let (_dir, app, controller) = offered(&fake);
+        let opened = Arc::new(Mutex::new(Vec::new()));
+        let pages = opened.clone();
+        controller.set_path_opener(Arc::new(move |page| {
+            let mut pages = pages.lock().unwrap();
+            pages.push(page.to_string_lossy().into_owned());
+            if pages.len() == 1 {
+                return Ok(());
+            }
+            Err(std::io::ErrorKind::NotFound.into())
+        }));
+        let failed = "The page could not be opened. Look for this version in:";
+        assert!(visible_text(&app, "• Fast reports."));
+        app.invoke_switch_language("es".into());
+        assert!(visible_text(&app, "• Reportes rápidos."));
+        press(&app, "Notas completas en GitHub");
+        app.invoke_switch_language("en".into());
+        assert!(visible_text(&app, "• Fast reports."));
+        assert!(!visible_text(&app, failed));
+        press(&app, "Full notes on GitHub");
+        assert!(visible_text(&app, failed));
+        assert!(visible_text(&app, RELEASES));
+        let page = "https://github.com/DanielS0720/GridFlow/releases/tag/v99.0.1";
+        assert_eq!(*opened.lock().unwrap(), [page, page]);
+        controller.shutdown();
+    });
+}
+
+#[test]
 fn update_waits_for_a_recording() {
     on_ui_thread(|| {
         let fake = Fake::new();
@@ -370,6 +404,7 @@ fn what_changed_during_the_download_is_seen_before_installing() {
 
         desk.open("products");
         app.global::<Catalogs>().invoke_new_item();
+        app.global::<Catalogs>().set_name("Taladro".into());
         press(app, "Install and restart");
         assert_eq!(panel(app).get_losses(), "Products");
         press(app, "Go back without updating");
@@ -474,7 +509,7 @@ fn closing_the_window_while_installing_waits_for_the_result() {
         press(&app, "Update and lose it");
         wait_until(&app, |app| panel(app).get_downloaded());
         press(&app, "Update and lose it");
-        assert!(controller.hold_close());
+        assert!(!controller.request_close());
         release.send(()).unwrap();
         wait_until(&app, |app| panel(app).get_error() == "install");
         assert!(app.window().is_visible());
@@ -725,6 +760,7 @@ fn server_first_shows_no_button() {
         assert_eq!(panel(&app).get_offer(), "server_first");
         assert!(visible_text(&app, "GridFlow 99.0.1 is available"));
         assert!(!button(&app, "Update GridFlow"));
+        assert!(!button(&app, "Full notes on GitHub"));
         panel(&app).invoke_update();
         assert_eq!(fake.counts(), (1, 0, 0));
         server_is("99.1.0");
@@ -742,7 +778,9 @@ fn packaged_copy_says_how_to_get_the_new_version() {
         let fake = Fake::of(InstallKind::Packaged);
         let (_dir, app, controller) = offered(&fake);
         assert!(visible_text(&app, RELEASES));
+        assert_eq!(panel(&app).get_offer(), "notice");
         assert!(!button(&app, "Update GridFlow"));
+        assert!(!button(&app, "Full notes on GitHub"));
         panel(&app).invoke_update();
         assert_eq!(fake.counts(), (1, 0, 0));
         controller.shutdown();

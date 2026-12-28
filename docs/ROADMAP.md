@@ -10,7 +10,7 @@ flowchart LR
     F2 --> F3["3 · Reportes<br/>✅"]:::done
     F3 --> F4["4 · App de escritorio<br/>✅"]:::done
     F4 --> F5["5 · Producción<br/>✅"]:::done
-    F5 --> F6["6 · Distribución<br/>🔄"]:::doing
+    F5 --> F6["6 · Distribución<br/>✅"]:::done
     classDef done fill:#1f883d,color:#fff,stroke:#1f883d
     classDef doing fill:#bf8700,color:#fff,stroke:#bf8700
     classDef todo fill:#6e7781,color:#fff,stroke:#6e7781
@@ -25,7 +25,7 @@ flowchart LR
 | 3 | **Reportes** | Estado de resultados, Sankey, PDF con Typst, marca del negocio, comparativos, reporte de IVA, régimen fiscal con ISR estimado, y los pendientes de la Fase 2 (fechas de salidas de inventario, avisos, series reutilizables, paginación) | [phase-3-reports](superpowers/plans/2026-12-17-phase-3-reports.md) | ✅ 25/25 tareas |
 | 4 | **App de escritorio** | Slint, modo local (API incrustada) y remoto, todas las pantallas, ayuda contextual, español/inglés, respaldo, sesiones de todos los usuarios para el dueño, mudanza de SQLite a PostgreSQL, y los pendientes de la Fase 3 (reportes sin caché, límite de renders, etiquetas del Sankey, `/docs` sin internet) | [phase-4-desktop](superpowers/plans/2026-12-18-phase-4-desktop.md) | ✅ 34/34 tareas |
 | 5 | **Producción** | Materias primas, recetas, órdenes de producción, mermas, unidades de medida, y los pendientes de la Fase 4 (línea exacta en errores de existencia, código `before_source_date`, capacidades en `/health`, fechas de cuentas pendientes, ancho de etiquetas del Sankey, ayudante de reinicio, CI) | [phase-5-production](superpowers/plans/2026-12-21-phase-5-production.md) | ✅ 19/19 tareas; revisión final hecha |
-| 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue, README, y los pendientes de la Fase 4 que pasaron aquí (D11, §18 punto 48): límite de intentos de login, código `tls` en los errores de conexión, rotación del log, límite de respaldos simultáneos y `lock_timeout` de la mudanza, dependencias de los paquetes de Linux, avisos de licencias de terceros y Swagger comprimido. **La siguiente versión debe ser 0.3.0:** la Fase 5 cambia el esquema de la base de datos y la API, y el código ya dice 0.3.0 desde la Tarea 21 (las versiones las publica el dueño: [RELEASING.md](RELEASING.md)) | [phase-6-distribution](superpowers/plans/2026-12-22-phase-6-distribution.md) | 🔄 21/21 tareas; falta la revisión final |
+| 6 | **Distribución** | Instaladores (Windows, macOS, Linux), Docker, documentación de despliegue, README, y los pendientes de la Fase 4 que pasaron aquí (D11, §18 punto 48): límite de intentos de login, código `tls` en los errores de conexión, rotación del log, límite de respaldos simultáneos y `lock_timeout` de la mudanza, dependencias de los paquetes de Linux, avisos de licencias de terceros y Swagger comprimido. **La siguiente versión debe ser 0.3.0:** la Fase 5 cambia el esquema de la base de datos y la API, y el código ya dice 0.3.0 desde la Tarea 21 (las versiones las publica el dueño: [RELEASING.md](RELEASING.md)) | [phase-6-distribution](superpowers/plans/2026-12-22-phase-6-distribution.md) | ✅ 21/21 tareas; revisión final hecha |
 
 Cada plan se escribe cuando la fase anterior ya está en `develop`, y el loop no lo ejecuta hasta que el dueño lo aprueba.
 
@@ -221,6 +221,15 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 | T20 | Actualización de punta a punta en cada sistema | [#155](https://github.com/DanielS0720/GridFlow/pull/155) | ✅ |
 | T21 | Documentación, versión 0.3.0 y hoja de ruta | [#156](https://github.com/DanielS0720/GridFlow/pull/156) | ✅ |
 
+**Revisión final de la Fase 6:** hecha sobre toda la fase por dos revisores, uno para los libros y otro para la distribución, sin hallazgos críticos en lo ya integrado. Las correcciones van en dos PR: [#157](https://github.com/DanielS0720/GridFlow/pull/157) (preguntar antes de cerrar, notas cortas por versión, cambio de la llave de actualizaciones) y [#158](https://github.com/DanielS0720/GridFlow/pull/158) (descuentos de compra y salidas con fecha atrasada, respaldos detenidos). Las decisiones del dueño están en §18 puntos 65 a 68.
+
+**Pendientes que quedan para después de la 0.3.0:**
+
+- "Olvidé mi contraseña" en la pantalla de inicio de sesión del modo local (§18 punto 68).
+- Conservar también los formularios de catálogos (productos, contactos, cuentas, categorías) cuando la sesión expira.
+- Probar en una Mac de una persona: los avisos de la primera instalación, la actualización, y salir con Cmd+Q con algo escrito.
+- El instalador de Windows tarda entre 16 y 26 minutos en compilarse, con un límite de 30.
+
 ## Decisiones pendientes del dueño
 
 | Tema | Por qué importa | Cuándo decidir |
@@ -240,6 +249,12 @@ Ahorro aplicado: el modo local usa 2 conexiones a SQLite con 512 KiB de caché c
 | ~~Plan de la Fase 3 (Reportes)~~ y decisiones D1–D7 | **Aprobadas el 2026-12-18:** D1-A (salidas con fecha atrasada solo de capas con fecha ≤ la de la salida), D2-B (aviso de tipo de cambio contra el último registrado, 10 %), D3-A (con ISR estimado, la utilidad neta usa solo el estimado), D4-A (la BD suma, Rust arma el reporte), D5-A (fuente Inter), D6-A (logo dentro de la BD), D7-A (siempre calcular al pedir) | Aplicadas en la Fase 3. D7-A medido en T25 y en la revisión final (compilación release, SQLite / PostgreSQL). Con los índices de la migración 0010, con ~1 año de una tienda (2,000 líneas de compra y 20,000 de venta) el reporte de inventario tarda 0.10 s / 0.04 s y el paquete PDF anual 0.45 s / 0.26 s; con 4 veces ese volumen (8,000 y 80,000 líneas), 0.63 s / 0.44 s y 1.6 s / 0.9 s: el paquete en SQLite ya se acerca a los 2 s. Sin esos índices, el inventario tardaba 2.8 s / 5.7 s con 1 año y 215 s / 130 s con 4 |
 | ~~Plan de la Fase 4 (App de escritorio)~~ y decisiones D1–D9 | **Aprobadas el 2026-12-18 (§18 puntos 21 a 35):** D1-A (FemtoVG y, si falla, modo por software; cambiado el 2026-12-19 por D9-A: el procesador dibuja por defecto y FemtoVG es opcional, §18 punto 37), D2-B (crate `gridflow-client`), D3-B (sin almacén seguro, la sesión no se guarda; reemplaza el "archivo cifrado" del §6), D4-A (traducción con `@tr()` y archivos `.po`), D5-A (pruebas sin ventana), D6-A (montos con "." y ","; otro formato, en un fork), D7-C (agrupar en "Otros" y acomodar etiquetas: 3 %, máximo 8 nodos), D8-B (Swagger UI incluido), D9-B (≤ 150 MB en reposo, optimizando lo más posible). También: respaldo y mudanza a PostgreSQL en la Fase 4 (la mudanza pasa a la Fase 5 si la copia no puede ser exacta, T10), solo el dueño cambia contraseñas y ve y cierra todas las sesiones, ventana mínima de 1280 × 720 | Se aplican en la Fase 4; D9 se mide en T33. Detalle en el §18 del diseño. El punto 36 (panel "Mi cuenta" para todos los roles) es una propuesta del agente que el dueño aún puede vetar |
 | ~~Release v0.2.0~~ | Primera versión en `main` (fases 1 y 2) | ✅ 2026-12-18 |
+
+## A futuro, ya decidido
+
+| Tema | Qué es | Cuándo |
+|------|--------|--------|
+| "Olvidé mi contraseña" en el modo local | Una opción en la pantalla de inicio de sesión para poner una contraseña nueva sin otro programa (§18 punto 68) | Tarea propia después de la 0.3.0 |
 
 ## Cómo funciona el loop
 

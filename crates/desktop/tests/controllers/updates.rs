@@ -495,7 +495,21 @@ fn offer_of(current: &str, new: &str, kind: InstallKind, server: Option<&str>) -
 }
 
 #[test]
-fn notes_are_short_plain_text() {
+fn a_version_to_try_is_only_for_who_runs_one() {
+    let mut pc = Pc::new();
+    pc.server
+        .put_feed(&pc.signer, &[asset("0.3.1"), asset("0.4.0-rc.2")]);
+    let newest = |pc: &Pc| pc.updater.check().unwrap().unwrap().available.version;
+    assert_eq!(newest(&pc), "0.3.1");
+    pc.updater.current = Version::parse("0.4.0-rc.1").unwrap();
+    assert_eq!(newest(&pc), "0.4.0-rc.2");
+    pc.server
+        .put_feed(&pc.signer, &[asset("0.4.0-rc.2"), asset("0.4.0")]);
+    assert_eq!(newest(&pc), "0.4.0");
+}
+
+#[test]
+fn notes_are_kept_short_and_clean() {
     let pc = Pc::new();
     let long = with(asset("0.3.1"), "NotesMarkdown", "é".repeat(100_000));
     pc.server.put_feed(&pc.signer, &[long]);

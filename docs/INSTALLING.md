@@ -144,9 +144,15 @@ The program and your data are in different places: updating or removing the prog
 
 To keep everything in another folder, start GridFlow with the environment variable `GRIDFLOW_DATA_DIR` set to it.
 
+## Closing
+
+Close GridFlow as any other program. If something that you typed is not recorded, it asks first and names the forms. On a Mac it also asks with Cmd+Q, **Quit** in the Dock and when you log out, which then stops until you answer.
+
+On Windows and Linux, shutting down the computer or signing out of it does not ask: what is recorded is safe, but what is only typed is lost.
+
 ## Updating
 
-When it opens, GridFlow looks on GitHub for a new version and, if there is one, shows its number and its notes, which are in English. You decide when: nothing is installed without your pressing **Update GridFlow**. You can hide the notice with **×**, turn the search off with **Look for new versions at start** in **My account**, and search at any time with **Look for updates**, below it.
+When it opens, GridFlow looks on GitHub for a new version and, if there is one, shows its number. A copy that updates itself also shows its notes, in the language of the app, with a button to the full ones on GitHub, which are in English; with the `.deb` or on Arch you see the number and the address of the releases on GitHub, where the full notes are. You decide when: nothing is installed without your pressing **Update GridFlow**. You can hide the notice with **×**, turn the search off with **Look for new versions at start** in **My account**, and search at any time with **Look for updates**, below it.
 
 | How you installed it | How it updates |
 |---|---|

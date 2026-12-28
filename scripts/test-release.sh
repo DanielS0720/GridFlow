@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests check-version.sh, release-notes.sh, crate_notices, assemble-release.sh, push-image.sh and
-# draft-release.sh with a repository, a crate, packages, images, a registry and a GitHub that are not
+# Tests check-version.sh, release-notes.sh, crate_notices, assemble-release.sh, push-image.sh,
+# draft-release.sh and published-key.sh with a repository, a crate, packages, images, a registry and a GitHub that are not
 # real. Needs only Git and jq, no network. release.yml also tests the signature, and the images with a
 # real registry.
 # Usage: test-release.sh
@@ -32,15 +32,20 @@ git init --quiet --initial-branch=main "$repo"
 cd "$repo"
 git config user.name test
 git config user.email test@localhost
-mkdir scripts
+mkdir -p scripts packaging/notes
 cp "$root/scripts/check-version.sh" "$root/scripts/release-notes.sh" scripts/
 
+# app_notes <version> <Spanish part> <English part>
+app_notes() {
+  printf '## Español\n\n%s\n\n## English\n\n%s\n' "$2" "$3" >"packaging/notes/$1.md"
+}
 # release <version in Cargo.toml> <version in CHANGELOG.md>
 release() {
   printf '[workspace]\nversion = "9.9.9"\n\n[workspace.package]\nversion = "%s"\nedition = "2024"\n\n[workspace.dependencies]\nversion = "8.8.8"\n' \
     "$1" >Cargo.toml
   printf '# Changelog\n\n## [%s] - 2027-01-01\n\n### Added\n\n- `$(touch bad)` and "quotes".\n\n## [0.1.0]\n\n- Old.\n' \
     "$2" >CHANGELOG.md
+  app_notes "$2" '- Nuevo.' '- New.'
   git add .
   git commit --quiet --allow-empty -m "$1"
 }
@@ -87,6 +92,27 @@ printf '## [0.5.0]\r\n\r\n- New.\r\n' >CHANGELOG.md
   echo 'FAILED: the notes keep the line ends of Windows' >&2
   exit 1
 }
+
+# What the app shows.
+printf '## [0.5.0] - 2027-01-01\r\n\r\n- New.\r\n' >CHANGELOG.md
+expect 1 'there is no packaging/notes/0.5.0.md' bash scripts/check-version.sh v0.5.0
+app_notes 0.5.0 '- Nuevo.' ''
+expect 1 "has nothing under '## English'" bash scripts/check-version.sh v0.5.0
+app_notes 0.5.0 'Nuevo.' '- New.'
+expect 1 "has nothing under '## Español'" bash scripts/check-version.sh v0.5.0
+printf '## English\r\n\r\n- New.\r\n\r\n## Español\r\n\r\n- Nuevo.\r\n' >packaging/notes/0.5.0.md
+expect 0 'ok: v0.5.0' bash scripts/check-version.sh v0.5.0
+[[ $(bash scripts/release-notes.sh 0.5.0 app) == $'## English\n\n- New.\n\n## Español\n\n- Nuevo.' ]] || {
+  echo 'FAILED: the notes of the app are not its file' >&2
+  exit 1
+}
+expect 2 usage bash scripts/release-notes.sh 0.5.0 other
+for title in '## [0.5.0] - Unreleased' '## [0.5.0]' '## [0.5.0] 2027-01-01' '## [0.5.0] - 2027-1-1' \
+  '## [0.5.0] - 2027-02-30' '## [0.5.0] - tomorrow' '## [0.5.0] - 2027-01-01 (Unreleased)'; do
+  printf '%s\n\n- New.\n' "$title" >CHANGELOG.md
+  expect 1 'and a date such as 2027-01-31' bash scripts/check-version.sh v0.5.0
+  expect 0 '- New.' bash scripts/release-notes.sh 0.5.0
+done
 release '1.0.0"$(ls)' 1.0.0
 expect 1 'which is not 1.2.3' bash scripts/check-version.sh
 echo 'ok: check-version.sh'
@@ -368,3 +394,66 @@ expect 1 'already published' draft create v0.3.0 good notes
 }
 expect 2 usage draft create 'v0.3.0 --draft=false' good notes
 echo 'ok: draft-release.sh'
+
+# --- published-key.sh -----------------------------------------------------------------------------
+repo=$work/keys
+git init --quiet --initial-branch=main "$repo"
+cd "$repo"
+git config user.name test
+git config user.email test@localhost
+mkdir packaging
+cp "$root/packaging/published-key.sh" packaging/
+# version <version> [<second line of the key>]
+version() {
+  rm -f packaging/update-key.pub
+  [[ $# -eq 1 ]] || printf 'untrusted comment: test\n%s\n' "$2" >packaging/update-key.pub
+  git add .
+  git commit --quiet --allow-empty -m "$1"
+  git tag "v$1"
+}
+version 0.2.0
+version 0.9.0 RWQold
+version 0.10.0 RWQnew
+version 0.11.0-rc.1 RWQtry
+version 0.12.0 RWQdraft
+version 0.13.0 broken
+rm -rf "$github/releases"
+mkdir "$github/releases"
+# key_is <key>
+key_is() {
+  [[ $(sed -n 2p key.pub) == "$1" ]] || {
+    echo "FAILED: the published key is '$(<key.pub)', not '$1'" >&2
+    exit 1
+  }
+}
+published() {
+  bash packaging/published-key.sh key.pub
+}
+release_there 1 v0.12.0 true
+release_there 2 v0.11.0-rc.1 false
+expect 0 'no version is published' published
+key_is ''
+release_there 3 v0.2.0 false
+expect 0 'v0.2.0 has no packaging/update-key.pub' published
+key_is ''
+release_there 4 v0.10.0 false
+release_there 5 v0.9.0 false
+expect 0 'the key of v0.10.0' published
+key_is RWQnew
+
+# What cannot be read is not the same as nothing: no file, and sign-feeds.sh stops without it.
+no_key() {
+  [[ ! -e key.pub ]] || {
+    echo 'FAILED: it leaves a key that it could not read' >&2
+    exit 1
+  }
+}
+release_there 6 v0.13.0 false
+expect 1 'is not an Ed25519 key' published
+no_key
+release_there 7 v0.14.0 false
+expect 1 'the tag v0.14.0 cannot be read' published
+no_key
+expect 1 'the releases cannot be read' env GITHUB_REPOSITORY=owner/other bash packaging/published-key.sh key.pub
+no_key
+echo 'ok: published-key.sh'
