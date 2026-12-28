@@ -67,19 +67,19 @@ fn refusals_by_date_are_complete_in_spanish() {
         };
         assert_eq!(
             text("insufficient_stock_at_date", "Harina · 2026-04-20 · 3"),
-            "No hay existencias suficientes en esa fecha. Producto, fecha y cantidad disponible ese día: Harina · 2026-04-20 · 3. Lo que entró, regresó o cambió de costo después no cuenta, aunque un reporte lo muestre en esa fecha: usa una fecha posterior o cancela primero la operación que lo usó."
+            "No hay existencias suficientes en esa fecha. Producto, fecha y cantidad disponible ese día: Harina · 2026-04-20 · 3. Lo que entró, regresó o cambió de costo después, por una corrección o un descuento de compra, no cuenta, aunque un reporte lo muestre en esa fecha: usa una fecha posterior o cancela primero la operación que lo usó."
         );
         assert_eq!(
             text("insufficient_stock_at_date", ""),
-            "No hay existencias suficientes en esa fecha. Lo que entró, regresó o cambió de costo después no cuenta, aunque un reporte lo muestre en esa fecha: usa una fecha posterior o cancela primero la operación que lo usó."
+            "No hay existencias suficientes en esa fecha. Lo que entró, regresó o cambió de costo después, por una corrección o un descuento de compra, no cuenta, aunque un reporte lo muestre en esa fecha: usa una fecha posterior o cancela primero la operación que lo usó."
         );
         assert_eq!(
             text("serial_unavailable_at_date", "SN1 · 2026-04-20"),
-            "Una pieza no estaba en existencia en esa fecha. Número de serie y fecha: SN1 · 2026-04-20. Entró o regresó después: usa una fecha posterior o cancela primero la operación que la usó."
+            "Una pieza no estaba en existencia en esa fecha. Número de serie y fecha: SN1 · 2026-04-20. Entró, regresó o cambió de costo después: usa una fecha posterior o cancela primero la operación que la usó."
         );
         assert_eq!(
             text("serial_unavailable_at_date", ""),
-            "Una pieza no estaba en existencia en esa fecha. Entró o regresó después: usa una fecha posterior o cancela primero la operación que la usó."
+            "Una pieza no estaba en existencia en esa fecha. Entró, regresó o cambió de costo después: usa una fecha posterior o cancela primero la operación que la usó."
         );
         assert_eq!(
             text("order_without_cost", ""),
