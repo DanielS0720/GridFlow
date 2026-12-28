@@ -70,8 +70,20 @@ async fn apply_migrations(pool: &PgPool) -> Result<(), sqlx::Error> {
     Ok(sqlx::migrate!().run(pool).await?)
 }
 
+/// The SQLSTATE of a statement that waited longer than `lock_timeout`.
+const LOCK_NOT_AVAILABLE: &str = "55P03";
+
+/// How the [`StoreError::Backend`] text of a statement that waited too long for a lock starts,
+/// whatever the language of the server's own message, which follows it.
+pub const LOCK_TIMED_OUT: &str = "a lock was not given in time: ";
+
 fn backend(error: sqlx::Error) -> StoreError {
-    StoreError::Backend(error.to_string())
+    let code = error.as_database_error().and_then(|error| error.code());
+    StoreError::Backend(if code.as_deref() == Some(LOCK_NOT_AVAILABLE) {
+        format!("{LOCK_TIMED_OUT}{error}")
+    } else {
+        error.to_string()
+    })
 }
 
 fn corrupt(what: &str, value: &str, reason: impl Display) -> StoreError {

@@ -12,7 +12,7 @@ use sqlx::query_builder::Separated;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, Postgres, QueryBuilder, Row};
 use uuid::Uuid;
 
-use crate::{PgStore, apply_migrations};
+use crate::{LOCK_NOT_AVAILABLE, PgStore, apply_migrations};
 
 /// The [`StoreError::Conflict`] code of [`copy_all`] when the target is no longer empty once its
 /// tables are locked.
@@ -25,9 +25,6 @@ pub const TARGET_IN_USE: &str = "target_in_use";
 /// How long each statement of a move waits for a lock on the target, as PostgreSQL reads it. Only
 /// the connections that this module opens have it, never those of a running server.
 const LOCK_TIMEOUT: &str = "SET lock_timeout = '10s'";
-
-/// The SQLSTATE of a statement that waited longer than `lock_timeout`.
-const LOCK_NOT_AVAILABLE: &str = "55P03";
 
 fn backend(error: sqlx::Error) -> StoreError {
     let mut cause = &error;

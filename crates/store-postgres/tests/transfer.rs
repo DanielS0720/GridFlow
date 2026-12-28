@@ -1,11 +1,11 @@
 use gridflow_core::Currency;
 use gridflow_store::transfer::{SESSIONS_TABLE, TABLES};
 use gridflow_store::{BusinessSettings, NewUser, Role, Store, StoreError};
-use gridflow_store_postgres::PgStore;
 use gridflow_store_postgres::transfer::{
     TARGET_NOT_EMPTY, TargetState, column_types, copy_all, foreign_key_targets, probe, read_all,
     table_names,
 };
+use gridflow_store_postgres::{LOCK_TIMED_OUT, PgStore};
 use gridflow_store_sqlite::SqliteStore;
 use gridflow_store_sqlite::transfer::declared_columns;
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
@@ -184,5 +184,30 @@ async fn copy_refuses_a_target_that_is_no_longer_empty() {
     assert_eq!(outcome, Err(StoreError::Conflict(TARGET_NOT_EMPTY)));
     assert_eq!(probe(&database.url).await.unwrap(), TargetState::NotEmpty);
     drop(store);
+    database.drop().await;
+}
+
+#[tokio::test]
+async fn a_read_that_waits_too_long_for_a_lock_says_so() {
+    let Some(admin_url) = admin_url() else {
+        return;
+    };
+    let database = Database::create(&admin_url).await;
+    PgStore::connect(&database.url).await.unwrap().close().await;
+    let mut url = Url::parse(&database.url).unwrap();
+    url.query_pairs_mut()
+        .append_pair("options", "-c lock_timeout=200ms");
+    let store = PgStore::connect(url.as_str()).await.unwrap();
+    let mut other = PgConnection::connect(&database.url).await.unwrap();
+    sqlx::raw_sql("BEGIN; LOCK TABLE settings IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut other)
+        .await
+        .unwrap();
+    let Err(StoreError::Backend(detail)) = store.settings().await else {
+        panic!("the table is locked");
+    };
+    assert!(detail.starts_with(LOCK_TIMED_OUT), "{detail}");
+    other.close().await.unwrap();
+    store.close().await;
     database.drop().await;
 }
