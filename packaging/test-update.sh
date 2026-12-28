@@ -244,8 +244,8 @@ updater_ended() {
   [[ -z $found ]]
 }
 
-# close_window <number of the process>: as its user does; on macOS it only checks the window and ends
-# the program. On Linux, <display> instead.
+# close_window <number of the process>: as its user does; on macOS it checks the window and asks the app
+# to quit, as the Dock does. On Linux, <display> instead.
 close_window() {
   case $system in
     windows)
@@ -253,13 +253,13 @@ close_window() {
       ;;
     macos-*)
       # A click on the button needs the permission of Accessibility, and the runners do not always give
-      # it. That the window is there can be seen without it, and then the program is told to end.
+      # it. Neither of these two programs does.
       local status=0
       "$work/window-of" "$1" >"$work/window" 2>&1 || status=$?
       [[ $status -le 1 ]] || fail "the windows cannot be listed: $(<"$work/window")"
       [[ $status -eq 0 ]] || return 1
       cat "$work/window"
-      kill -TERM "$1"
+      "$work/quit" "$1" || fail 'the app cannot be asked to quit'
       ;;
     linux)
       docker exec "$box" python3 /window.py "$1" look >/dev/null 2>&1 &&
@@ -347,6 +347,14 @@ fingerprint() {
 has_opened() {
   here '{ cat "$2/gridflow.log" "$3" 2>/dev/null || true; } | sed "s/$(printf "\033")\[[0-9;]*m//g" |
     grep -F "the server answers app=\"$1\" has_business=true" >/dev/null' "$1" "$2" "$3"
+}
+
+# closed_in_order <folder of the log> <what it wrote to the terminal>: whether the last window that
+# opened those books said that it ended, and left the database without its `-wal` file.
+closed_in_order() {
+  here '[[ -z $(find "$1" -name "*-wal") ]] &&
+    { cat "$1/gridflow.log" "$2" 2>/dev/null || true; } |
+      grep -E "the server answers|GridFlow closed" | tail -n 1 | grep -F "GridFlow closed" >/dev/null' "$1" "$2"
 }
 
 refused() {
@@ -543,6 +551,7 @@ run() {
   if [[ $system == linux ]]; then start_linux_box; fi
   if [[ $system == macos-* ]]; then
     swiftc -o "$work/window-of" "$root/packaging/macos/window.swift" || fail 'window.swift does not compile'
+    swiftc -o "$work/quit" "$root/packaging/macos/quit.swift" || fail 'quit.swift does not compile'
   fi
   start_server
   install_old
@@ -613,6 +622,10 @@ run() {
     wait_until 'the second GridFlow has no window' close_window "$process"
   fi
   wait_until 'a GridFlow does not close' no_app_is_running
+  closed_in_order "$books" output || fail "$NEW did not end in order"
+  # On Windows the updater ended the second one, which could do nothing about it.
+  [[ $system == windows ]] || closed_in_order "$other" other.output ||
+    fail 'the second GridFlow did not end in order'
 
   local after
   check new
