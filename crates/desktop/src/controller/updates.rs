@@ -32,7 +32,7 @@ use crate::update::{
     Downloaded, InstallError, InstallKind, Release, UpdateError, UpdateOffer, UpdateService,
     install,
 };
-use crate::{AppWindow, Catalogs, Help, StartupScreen, Updates};
+use crate::{AppWindow, Help, StartupScreen, Updates};
 
 /// What is running.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -459,6 +459,10 @@ impl Controller {
             return;
         }
         let downloaded = self.lock().updates.downloaded.clone();
+        // The user is deciding whether to close GridFlow: the update stays ready.
+        if Self::asks_to_close(&app) {
+            return;
+        }
         match downloaded {
             Some(downloaded) => self.install_update(downloaded),
             None => self.download_update(),
@@ -479,49 +483,6 @@ impl Controller {
             forms.push((Screen::Operations, Some(OperationKind::Cancellation)));
         }
         Self::form_names(app, forms)
-    }
-
-    /// The names of the forms that closing GridFlow would lose, and whether one of them may
-    /// already be recorded.
-    fn losses(&self, app: &AppWindow) -> (String, bool) {
-        let mut forms = self.typed_documents(app);
-        forms.extend(self.typed_settlements(app));
-        forms.extend(self.typed_assets(app));
-        for (typed, screen, kind) in [
-            (Self::adjustment_typed(app), Screen::Adjustments, None),
-            (
-                self.recipe_typed(app) || self.order_typed(app),
-                Screen::Production,
-                None,
-            ),
-            (self.opening_typed(app), Screen::Opening, None),
-            (
-                self.opening_cost_typed(app),
-                Screen::Operations,
-                Some(OperationKind::CostCorrection),
-            ),
-            (self.settings_typed(app), Screen::Settings, None),
-            (Self::users_typed(app), Screen::Users, None),
-        ] {
-            if typed {
-                forms.push((screen, kind));
-            }
-        }
-        if app.global::<Catalogs>().get_form_open() {
-            forms.extend(Screen::from_key(&app.get_current_screen()).map(|screen| (screen, None)));
-        }
-        let (staged, cancelling) = {
-            let operations = &self.lock().operations;
-            (operations.staged_screens(), operations.in_doubt())
-        };
-        forms.extend(staged.into_iter().map(|screen| (screen, None)));
-        if cancelling {
-            forms.push((Screen::Operations, Some(OperationKind::Cancellation)));
-        }
-        let doubtful = self.every_doubtful_form(app);
-        let in_doubt = cancelling || !doubtful.is_empty();
-        forms.extend(doubtful.iter().map(|form| (form.screen, form.kind)));
-        (Self::form_names(app, forms), in_doubt)
     }
 
     fn download_update(&self) {
@@ -693,6 +654,8 @@ impl Controller {
         if !panel.get_offer().is_empty() {
             panel.set_error(code.into());
         }
+        // The updates panel asked already.
+        inner.close_accepted = true;
     }
 
     /// Whether the updater was started and waits for this process to end.

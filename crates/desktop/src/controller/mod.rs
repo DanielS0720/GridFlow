@@ -3,6 +3,9 @@
 
 pub mod assets;
 pub mod catalogs;
+#[cfg(test)]
+mod close_tests;
+mod closing;
 pub mod dashboard;
 pub mod documents;
 #[cfg(test)]
@@ -428,6 +431,9 @@ struct Inner {
     /// The user asked to close the window while the local server was restarting or the mode was
     /// changing: it closes when that ends.
     close_pending: bool,
+    /// The user accepted to lose what is typed, in the question about closing or in the updates
+    /// panel: nothing is asked again.
+    close_accepted: bool,
     /// Counts sign-ins and sign-outs; a shell result (refresh, logo) whose number is no longer
     /// current belongs to a session that has ended.
     shell_generation: u64,
@@ -583,6 +589,7 @@ impl Controller {
                 connecting: Vec::new(),
                 closing: false,
                 close_pending: false,
+                close_accepted: false,
                 shell_generation: 0,
                 catalogs: catalogs::CatalogData::default(),
                 documents: documents::DocumentData::default(),
@@ -665,6 +672,7 @@ impl Controller {
         self.wire_my_account(app);
         self.wire_maintenance(app);
         self.wire_updates(app);
+        self.wire_closing(app);
         let this = self.clone();
         app.window()
             .on_close_requested(move || this.close_requested());
@@ -676,8 +684,8 @@ impl Controller {
         app.on_recheck_forms(move || this.with_window(|app| this.recheck_forms(app)));
         let this = self.clone();
         app.on_quit(move || {
-            if !this.hold_close() {
-                let _ = slint::quit_event_loop();
+            if this.request_close() {
+                this.with_window(|app| this.close_window(app));
             }
         });
     }
@@ -710,13 +718,12 @@ impl Controller {
         opened.is_ok()
     }
 
-    /// The window's close button: the window closes, unless the local server is restarting or the
-    /// mode is changing.
+    /// The window's close button ([`Controller::request_close`]).
     fn close_requested(&self) -> slint::CloseRequestResponse {
-        if self.hold_close() {
-            slint::CloseRequestResponse::KeepWindowShown
-        } else {
+        if self.request_close() {
             slint::CloseRequestResponse::HideWindow
+        } else {
+            slint::CloseRequestResponse::KeepWindowShown
         }
     }
 
@@ -724,21 +731,16 @@ impl Controller {
     /// changes (a switch to a server, "Change mode" in My account), closing would leave the app
     /// running without a window until the work ends, still holding the data folder. The window
     /// stays, says why, and closes once the work ends.
-    fn hold_close(&self) -> bool {
-        let Some(app) = self.window.upgrade() else {
-            return false;
-        };
-        if !self.restarting() {
-            return false;
-        }
+    fn wait_to_close(&self) {
         if self.installing_update() {
             // The window closes by itself if it goes well; if not, the user has to see why.
-            return true;
+            return;
         }
         self.lock().close_pending = true;
-        app.set_toast_detail("".into());
-        app.set_toast_code("wait_to_close".into());
-        true
+        self.with_window(|app| {
+            app.set_toast_detail("".into());
+            app.set_toast_code("wait_to_close".into());
+        });
     }
 
     /// Whether the embedded API is restarting or the mode is changing: navigation and the other
@@ -749,13 +751,12 @@ impl Controller {
             .is_some_and(|app| app.get_restarting())
     }
 
-    /// The work of [`Controller::with_backend`] ended: the window closes now if the user asked to
-    /// close it meanwhile. Closing the window ends the event loop, and the app then shuts down.
+    /// The work of [`Controller::with_backend`] ended and its result is on screen: the window
+    /// closes now if the user asked to close it meanwhile, by the same rule as then.
     fn restart_ended(&self, app: &AppWindow) {
-        app.set_restarting(false);
         let close = std::mem::take(&mut self.lock().close_pending);
-        if close && let Err(error) = app.hide() {
-            tracing::warn!(%error, "the window could not be closed");
+        if close && self.request_close() {
+            self.close_window(app);
         }
     }
 
@@ -1035,8 +1036,9 @@ impl Controller {
                         this.server_lost();
                     }
                 }
-                this.with_window(|app| this.restart_ended(app));
+                this.with_window(|app| app.set_restarting(false));
                 done(&this, value);
+                this.with_window(|app| this.restart_ended(app));
             },
         );
         self.lock().connecting.push(handle);
@@ -1060,6 +1062,7 @@ impl Controller {
         if lost {
             self.server_lost();
         }
+        app.set_restarting(false);
         self.restart_ended(&app);
     }
 
@@ -1353,12 +1356,13 @@ impl Controller {
     }
 
     /// Works out again what is on view about the forms: the toast that sends the user to the ones
-    /// in doubt, and the updates panel. A form that is recorded or cleared must not be named: the
+    /// in doubt, the updates panel and the question about closing. A form that is recorded or cleared must not be named: the
     /// user would record it a second time. The one place for this: the window calls it when a
     /// request ends and while such a message shows, and the screens when another form is on view.
     fn recheck_forms(&self, app: &AppWindow) {
         self.refresh_doubt_toast(app);
         self.recheck_update(app);
+        self.recheck_closing(app);
     }
 
     /// The part of [`Controller::recheck_forms`] about the toast: it names the forms that are off
@@ -1831,6 +1835,8 @@ impl Controller {
         }
     }
 }
+        // The last line of a clean end: packaging/test-macos.sh and test-update.sh look for it.
+        tracing::info!("GridFlow closed");
 
 /// Waits until every connect in `connecting` has ended.
 async fn wait_for_connects(connecting: Vec<JoinHandle<()>>) {
@@ -1964,7 +1970,7 @@ mod tests {
     }
 
     /// The app on a new local database, on the first-run setup screen.
-    fn open_app(secrets: Arc<GateStore>) -> (tempfile::TempDir, AppWindow, Controller) {
+    pub(super) fn open_app(secrets: Arc<GateStore>) -> (tempfile::TempDir, AppWindow, Controller) {
         let dir = tempfile::TempDir::new().unwrap();
         let paths = AppPaths::at(dir.path());
         let app = AppWindow::new().unwrap();
@@ -2011,7 +2017,8 @@ mod tests {
                 secrets.set_open(false);
                 action();
                 assert!(controller.restarting() && app.get_busy());
-                assert!(controller.hold_close());
+                assert!(!controller.request_close());
+                assert!(controller.lock().close_pending);
                 controller.lock().close_pending = false;
                 secrets.set_open(true);
                 wait_restarted(&controller);
@@ -2133,11 +2140,11 @@ mod tests {
                 },
                 |_, ()| panic!("work that panicked has no result"),
             );
-            assert!(controller.hold_close());
+            assert!(!controller.request_close());
             drop(release);
             wait_restarted(&controller);
             assert!(!app.window().is_visible());
-            assert!(!app.get_busy() && !controller.hold_close());
+            assert!(!app.get_busy() && controller.may_close() == closing::MayClose::Close);
             assert_eq!(app.get_screen(), StartupScreen::Unreachable);
             assert!(controller.client().is_none());
             controller.shutdown();
@@ -2183,7 +2190,7 @@ mod tests {
             let url = "https://gridflow.example.com/";
             controller.lock().mode = Some(Mode::Remote { url: url.into() });
             abort_mode_change(&controller);
-            assert!(!app.get_busy() && !controller.hold_close());
+            assert!(!app.get_busy() && controller.may_close() == closing::MayClose::Close);
             assert_eq!(app.get_screen(), StartupScreen::Mode);
             assert_eq!(app.get_server_url(), url);
             assert_eq!(app.get_mode_error_code(), "change_interrupted");
@@ -2225,7 +2232,7 @@ mod tests {
 
             assert_eq!(tab.get_switch_error(), "");
             assert_eq!(app.get_screen(), StartupScreen::Login);
-            assert!(!app.get_busy() && !controller.hold_close());
+            assert!(!app.get_busy() && controller.may_close() == closing::MayClose::Close);
             let remote = Mode::Remote {
                 url: server.base_url().to_string(),
             };

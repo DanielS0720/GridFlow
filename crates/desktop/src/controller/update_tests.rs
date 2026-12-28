@@ -404,6 +404,7 @@ fn failed_download_leaves_the_app_working() {
         let fake = Fake::new();
         let (_dir, app, controller) = offered(&fake);
         for (error, code) in [
+        app.global::<Catalogs>().set_name("Taladro".into());
             (UpdateError::Network("dns".into()), "network"),
             (UpdateError::Package, "package"),
             (UpdateError::File(std::io::ErrorKind::StorageFull), "file"),
@@ -474,7 +475,7 @@ fn closing_the_window_while_installing_waits_for_the_result() {
         press(&app, "Update and lose it");
         wait_until(&app, |app| panel(app).get_downloaded());
         press(&app, "Update and lose it");
-        assert!(controller.hold_close());
+        assert!(!controller.request_close());
         release.send(()).unwrap();
         wait_until(&app, |app| panel(app).get_error() == "install");
         assert!(app.window().is_visible());

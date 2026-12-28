@@ -9,7 +9,7 @@ build = "build.rs"
 
 # The workspace forbids unsafe code; the code Slint generates from the .slint files needs
 # `#[allow(unsafe_code)]` in two places, which `forbid` does not allow. `deny` keeps unsafe code
-# out of everything written by hand in this crate.
+# out of everything written by hand in this crate but `src/mac_quit.rs` (spec section 18, item 66).
 [lints.rust]
 unsafe_code = "deny"
 
@@ -78,6 +78,11 @@ usvg = { workspace = true }
 uuid = { workspace = true }
 velopack = { workspace = true }
 
+# `src/mac_quit.rs`. Slint's own versions, so that nothing else is built.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6.5", default-features = false, features = ["std"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
+
 [build-dependencies]
 minisign-verify = { workspace = true }
 slint-build = "=1.19.1"
@@ -85,6 +90,11 @@ slint-build = "=1.19.1"
 # Puts the icon and the version in `gridflow.exe`.
 [target.'cfg(windows)'.build-dependencies]
 winresource = { version = "0.1.34", default-features = false }
+
+# It runs on the main thread, as AppKit asks: the test programs of cargo do not.
+[[test]]
+name = "mac_quit"
+harness = false
 
 [dev-dependencies]
 axum = { workspace = true }

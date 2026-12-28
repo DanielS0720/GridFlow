@@ -410,6 +410,8 @@ pub(super) struct ProductionData {
     /// The ids behind the product drop-downs after their first entry ("Choose a product").
     output_ids: Vec<Uuid>,
     input_ids: Vec<Uuid>,
+    /// The recipe as its form opened, to know whether something is typed on it.
+    opened: RecipeForm,
     /// Counts loads; a load whose number is no longer current is dropped.
     generation: u64,
 }
@@ -711,6 +713,8 @@ impl Controller {
         self.show_recipe_choices(app, form);
         recipes.set_errors(RecipeErrors::default());
         recipes.set_confirming_delete(false);
+        let opened = self.read_recipe(app);
+        self.lock().production.opened = opened;
         recipes.set_form_open(true);
     }
 
@@ -735,18 +739,10 @@ impl Controller {
         }
     }
 
-    /// Whether a recipe is open to change it or has something typed.
+    /// Whether the recipe's form is open and is not as it opened.
     pub(super) fn recipe_typed(&self, app: &AppWindow) -> bool {
-        let recipes = app.global::<Recipes>();
-        if !recipes.get_form_open() {
-            return false;
-        }
-        let form = self.read_recipe(app);
-        recipes.get_editing()
-            || form.product_id.is_some()
-            || !form.yield_quantity.trim().is_empty()
-            || !form.notes.trim().is_empty()
-            || form.lines.iter().any(|line| !line.is_blank())
+        app.global::<Recipes>().get_form_open()
+            && self.read_recipe(app) != self.lock().production.opened
     }
 
     /// Goes back to the list, which opens with no row highlighted.

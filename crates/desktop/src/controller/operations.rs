@@ -806,6 +806,11 @@ impl OperationsData {
         !self.unanswered.is_empty()
     }
 
+    /// [`OperationsData::in_doubt`], also while one is being sent.
+    pub(super) fn may_be_cancelled(&self) -> bool {
+        self.in_doubt() || self.sending.is_some()
+    }
+
     /// The screens of the corrected forms that wait for them, oldest first.
     pub(super) fn staged_screens(&self) -> Vec<Screen> {
         let screens = self.staged.iter().map(|staged| staged.draft.screen());

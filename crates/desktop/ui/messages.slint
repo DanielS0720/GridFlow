@@ -575,6 +575,10 @@ export global Messages {
 
     // The name of a screen, by `Screen::key`.
     pure public function screen-title(key: string) -> string {
+        // Not a screen of the menu: the form of the first run.
+        if key == "setup" {
+            return @tr("Set up your business");
+        }
         if key == "dashboard" {
             return @tr("Dashboard");
         }
