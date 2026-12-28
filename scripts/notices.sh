@@ -89,7 +89,7 @@ done < <(tr -d '\r' <"$work/raw.html") >"$work/notices.html"
 for needed in 'id="LicenseRef-Slint-Royalty-free-2.0"' 'The Inter Project Authors' \
   'SmartBear Software' 'option-ext-' 'hyph-hu.tex' 'syntaxes/02_Extra/' '^zstd-sys ' \
   '>typst-assets [0-9.]*: NOTICE<' 'id="Apache-2.0"' 'Understanding Limited' \
-  'UBUNTU FONT LICENCE' 'GNU LESSER GENERAL PUBLIC LICENSE' 'fuse-3.15.0.tar.xz'; do
+  'The LaTeX Project Public License' 'Mozilla Public License Version 1.1' 'UBUNTU FONT LICENCE' 'GNU LESSER GENERAL PUBLIC LICENSE' 'fuse-3.15.0.tar.xz'; do
   grep -q -- "$needed" "$work/notices.html" || {
     echo "FAILED: the notices do not have: $needed" >&2
     exit 1

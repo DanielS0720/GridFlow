@@ -209,6 +209,8 @@ try {
     Write-Host 'windows package test passed'
 }
 catch {
+    # First, because what comes next may fail too.
+    Write-Host "FAILED: $_"
     # What the app and Windows know about it. A crash of the app is not in its own log.
     $log = Join-Path $books 'data\gridflow.log'
     Write-Host "--- the log of the app:`n$(Read-Shared $log)"

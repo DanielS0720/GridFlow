@@ -1835,10 +1835,10 @@ impl Controller {
         } else {
             self.bridge.end();
         }
-    }
-}
         // The last line of a clean end: packaging/test-macos.sh and test-update.sh look for it.
         tracing::info!("GridFlow closed");
+    }
+}
 
 /// Waits until every connect in `connecting` has ended.
 async fn wait_for_connects(connecting: Vec<JoinHandle<()>>) {
@@ -2077,9 +2077,11 @@ mod tests {
         ends_with_a_late_answer(Controller::close_for_update);
     }
 
-    /// Runs the test that calls it again, in a program of its own that must end well.
+    /// Runs the test that calls it again, in a program of its own that must end well and in time. It
+    /// says that it got to the end: a name that finds no test ends well too.
     fn ends_with_a_late_answer(before_the_end: fn(&Controller)) {
         const CHILD: &str = "GRIDFLOW_TEST_LATE_ANSWER";
+        const AT_THE_END: &str = "the window has closed";
         thread_local! {
             static QUEUE: std::cell::OnceCell<Controller> = const { std::cell::OnceCell::new() };
         }
@@ -2090,16 +2092,38 @@ mod tests {
                 before_the_end(&controller);
                 controller.finish();
                 drop((controller, app, dir));
+                println!("{AT_THE_END}");
                 std::process::exit(0);
             });
         }
         let name = std::thread::current().name().unwrap().to_owned();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        let written = tempfile::NamedTempFile::new().unwrap();
+        let output = written.reopen().unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", &name, "--nocapture"])
             .env(CHILD, "1")
-            .output()
+            .stdout(output.try_clone().unwrap())
+            .stderr(output)
+            .spawn()
             .unwrap();
-        assert!(output.status.success(), "{output:?}");
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let status = loop {
+            match child.try_wait().unwrap() {
+                Some(status) => break Some(status),
+                None if std::time::Instant::now() > limit => {
+                    child.kill().unwrap();
+                    child.wait().unwrap();
+                    break None;
+                }
+                None => std::thread::sleep(std::time::Duration::from_millis(20)),
+            }
+        };
+        let written = std::fs::read(written.path()).unwrap();
+        let written = String::from_utf8_lossy(&written);
+        assert!(
+            status.is_some_and(|status| status.success()) && written.contains(AT_THE_END),
+            "{status:?} (none is no end in 60 s): {written}"
+        );
     }
 
     #[test]
