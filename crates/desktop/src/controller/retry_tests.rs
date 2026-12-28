@@ -529,6 +529,37 @@ fn collection_with_a_lost_answer_survives_leaving_its_screen() {
 }
 
 #[test]
+fn a_refusal_of_the_data_does_not_settle_the_earlier_try() {
+    on_ui_thread(|| {
+        let desk = Desk::new();
+        desk.product("Afilado", ProductKind::Service);
+        desk.account("Caja");
+        desk.app.show().unwrap();
+        desk.type_sale("1,800.00");
+        desk.lose(post_document_form, document_error);
+        for _ in 0..2 {
+            desk.proxy.refuse_next(422);
+            desk.post(post_document_form);
+            assert_eq!(document_error(&desk.app), "unconfirmed_refused");
+        }
+        assert!(visible_text(
+            &desk.app,
+            "The server did not accept the data: date: out of range. We still do not know if your earlier try was recorded: fix the data here and post it again, and it will not be recorded twice. If you type it on an empty form, it could be."
+        ));
+        desk.post(post_document_form);
+        assert_eq!(document_error(&desk.app), "");
+        desk.replayed();
+        assert_eq!(desk.recorded(OperationKind::Sale), 1);
+
+        desk.type_sale("90.00");
+        desk.proxy.refuse_next(422);
+        desk.post(post_document_form);
+        assert_eq!(document_error(&desk.app), "validation_error");
+        desk.controller.shutdown();
+    });
+}
+
+#[test]
 fn edited_form_points_at_operations_until_it_is_cleared() {
     on_ui_thread(|| {
         let desk = Desk::new();

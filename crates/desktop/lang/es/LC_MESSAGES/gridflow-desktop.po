@@ -2978,3 +2978,6 @@ msgstr "Actualizaciones"
 
 msgid "The update was not installed, and GridFlow cannot use its data folder now: another GridFlow may be open. Close it and try again."
 msgstr "La actualización no se instaló y GridFlow no puede usar ahora su carpeta de datos: quizá haya otro GridFlow abierto. Ciérralo e inténtalo de nuevo."
+
+msgid "The server did not accept the data: {} We still do not know if your earlier try was recorded: fix the data here and post it again, and it will not be recorded twice. If you type it on an empty form, it could be."
+msgstr "El servidor no aceptó los datos: {} Todavía no sabemos si tu intento anterior se registró: corrige los datos aquí y vuelve a registrarlo, y no se registrará dos veces. Si lo escribes en un formulario vacío, sí podría pasar."

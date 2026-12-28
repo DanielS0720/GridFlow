@@ -1412,11 +1412,18 @@ impl FormKey {
     }
 
     /// The form was not recorded, or may not be: gives the errors to show, [marked](Self::mark).
-    pub(super) fn refused(&mut self, errors: FormErrors) -> FormErrors {
+    pub(super) fn refused(&mut self, mut errors: FormErrors) -> FormErrors {
         self.sending = false;
         match errors.get("form") {
             Some("unconfirmed") => self.doubt = Some("unconfirmed"),
             Some("idempotency_key_reused") => self.doubt = Some("idempotency_key_reused"),
+            // The server refuses what it cannot read before it looks at the key, so this says
+            // nothing about an earlier try.
+            Some("validation_error") if self.doubt == Some("unconfirmed") => {
+                errors
+                    .0
+                    .insert("form".to_owned(), "unconfirmed_refused".to_owned());
+            }
             // The server refused it, which leaves the key free: nothing was recorded with it.
             Some(_) => self.doubt = None,
             // The app found the errors itself and sent nothing.
@@ -2179,7 +2186,7 @@ fn credit_errors(errors: &FormErrors) -> CreditErrors {
 /// was recorded, the toast sends the user back there, because the form on view is another one.
 pub(super) fn left_behind(errors: &FormErrors, kept: Option<Screen>) -> UiError {
     match errors.get("form") {
-        Some("unconfirmed") => match kept {
+        Some("unconfirmed" | "unconfirmed_refused") => match kept {
             Some(screen) => UiError::Message {
                 code: "unconfirmed_kept".to_owned(),
                 fallback: screen.key().to_owned(),

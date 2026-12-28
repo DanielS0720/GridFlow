@@ -98,7 +98,12 @@ impl Proxy {
             None
         };
         if let Some(status) = refused {
-            let body = r#"{"code":"too_many_requests","message":"too many requests"}"#;
+            let body = match status {
+                StatusCode::UNPROCESSABLE_ENTITY => {
+                    r#"{"code":"validation_error","message":"date: out of range."}"#
+                }
+                _ => r#"{"code":"too_many_requests","message":"too many requests"}"#,
+            };
             return (status, body).into_response();
         }
         let (parts, body) = request.into_parts();
