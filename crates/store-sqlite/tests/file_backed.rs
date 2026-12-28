@@ -695,6 +695,11 @@ async fn backfill_logs_a_warning_naming_each_renamed_product() {
         "{}",
         logs.text()
     );
+    let backups = backups_in(&dir);
+    let name = backups[0].file_name().unwrap().to_str().unwrap();
+    assert!(logs.text().contains(name), "{}", logs.text());
+    let folder = dir.file_name().unwrap().to_str().unwrap();
+    assert!(!logs.text().contains(folder), "{}", logs.text());
 
     drop(SqliteStore::connect(&url(&path)).await.unwrap());
     assert_eq!(warned(9002), 1, "a second start warns about nothing");
