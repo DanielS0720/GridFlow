@@ -45,6 +45,8 @@ take_updates() {
         .PackageId == "GridFlowApp" and .Version == $version and .Type == "Full" and
         .FileName == $package and (.SHA256 | ascii_downcase) == $sha256 and .Size == $size)
     ' "$out/$feed" >/dev/null || fail "$feed is not the list of $package"
+  jq --exit-status '.Assets[0].NotesMarkdown // "" | test("\\S")' "$out/$feed" >/dev/null ||
+    fail "$feed has no release notes, which the app shows"
 }
 
 take "windows/GridFlow-$version-win-x64.msi"

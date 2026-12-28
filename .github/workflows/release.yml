@@ -145,8 +145,9 @@ jobs:
                   crates/desktop/src/update/* | packaging/check-program.sh)
                   windows=true macos=true linux=true ;;
                 packaging/* | scripts/notices.sh | scripts/packaging-tools.sh | \
-                  scripts/push-image.sh | assets/* | LICENSE-MIT | LICENSE-APACHE | Cargo.toml | \
-                  rust-toolchain.toml | .cargo/config.toml | .github/workflows/release.yml)
+                  scripts/release-notes.sh | scripts/push-image.sh | assets/* | LICENSE-MIT | \
+                  LICENSE-APACHE | Cargo.toml | rust-toolchain.toml | .cargo/config.toml | \
+                  .github/workflows/release.yml)
                   everything ;;
               esac
               # What the update is made of: the updater of the app and what it needs to let the books go,

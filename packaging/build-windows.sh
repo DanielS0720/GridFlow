@@ -55,6 +55,9 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/app" "$work/packages"
 
+# Before the long build: a version without notes fails in seconds. The app shows them.
+bash scripts/release-notes.sh "$version" >"$work/notes.md"
+
 done_with() {
   echo "== $1: done at $((SECONDS / 60)) min $((SECONDS % 60)) s"
 }
@@ -89,6 +92,7 @@ vpk --yes --skip-updates pack \
   --packVersion "$version" --packDir "$(cygpath -wl "$work/app")" --mainExe gridflow.exe \
   --icon packaging/icon/gridflow.ico --channel "$CHANNEL" --runtime win-x64 \
   --msi --instLocation PerUser --noPortable --delta None \
+  --releaseNotes "$(cygpath -wl "$work/notes.md")" \
   --outputDir "$(cygpath -wl "$work/packages")"
 
 mv "$work/packages/$PACK_ID-$CHANNEL.msi" "$out/GridFlow-$version-$CHANNEL.msi"

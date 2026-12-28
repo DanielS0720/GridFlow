@@ -36,10 +36,6 @@ commit=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}") || fail "ther
 [[ $commit == "$(git rev-parse HEAD)" ]] || fail "the code that is here is not the one of $tag"
 git merge-base --is-ancestor "$commit" refs/remotes/origin/main || fail "$tag is not on main"
 
-# From the title of the version to the next one, without the empty lines around it.
-section=$(awk -v title="## [$version]" '
-  /^## / { here = index($0, title) == 1; next }
-  here && (text || NF) { print; text = 1 }' CHANGELOG.md)
-[[ -n $section ]] || fail "CHANGELOG.md has no section [$version], or it is empty"
+section=$(bash scripts/release-notes.sh "$version")
 [[ -z $notes ]] || printf '%s\n' "$section" >"$notes"
 echo "ok: $tag is the version $version, on main and in CHANGELOG.md"
