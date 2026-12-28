@@ -732,11 +732,11 @@ msgstr "No hay existencias suficientes en esa fecha. Producto, fecha y cantidad 
 msgid "There is not enough stock on that date. Goods that came in, came back or had their cost changed later, by a correction or a purchase discount, do not count, even if a report shows them on that date: use a later date, or first cancel the operation that used them."
 msgstr "No hay existencias suficientes en esa fecha. Lo que entró, regresó o cambió de costo después, por una corrección o un descuento de compra, no cuenta, aunque un reporte lo muestre en esa fecha: usa una fecha posterior o cancela primero la operación que lo usó."
 
-msgid "A unit was not in stock on that date. Serial number and date: {}. It came in, came back or had its cost changed later: use a later date, or first cancel the operation that used it."
-msgstr "Una pieza no estaba en existencia en esa fecha. Número de serie y fecha: {}. Entró, regresó o cambió de costo después: usa una fecha posterior o cancela primero la operación que la usó."
+msgid "A unit was not in stock on that date. Serial number and date: {}. It came in or came back later: use a later date, or first cancel the operation that used it."
+msgstr "Una pieza no estaba en existencia en esa fecha. Número de serie y fecha: {}. Entró o regresó después: usa una fecha posterior o cancela primero la operación que la usó."
 
-msgid "A unit was not in stock on that date. It came in, came back or had its cost changed later: use a later date, or first cancel the operation that used it."
-msgstr "Una pieza no estaba en existencia en esa fecha. Entró, regresó o cambió de costo después: usa una fecha posterior o cancela primero la operación que la usó."
+msgid "A unit was not in stock on that date. It came in or came back later: use a later date, or first cancel the operation that used it."
+msgstr "Una pieza no estaba en existencia en esa fecha. Entró o regresó después: usa una fecha posterior o cancela primero la operación que la usó."
 
 msgid "The ingredients of this order have no cost. If they came in with an inventory adjustment and you have used nothing that came in with it, cancel it in Operations and record it again in Inventory adjustments, with their cost and the date of the cancellation. If they came in with the Opening balances, do not cancel those: an owner can correct their cost in Operations, with “Correct opening cost” on the opening, and the order must not be dated before that correction."
 msgstr "Los ingredientes de esta orden no tienen costo. Si entraron con un ajuste de inventario y no has usado nada de lo que entró con él, cancélalo en Operaciones y regístralo otra vez en Ajustes de inventario, con su costo y la fecha de la cancelación. Si entraron en Saldos iniciales, no los canceles: un dueño puede corregir su costo en Operaciones, con «Corregir costo inicial» en la apertura, y la orden no puede llevar una fecha anterior a esa corrección."
