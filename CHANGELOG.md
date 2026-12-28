@@ -62,12 +62,24 @@ Windows, macOS and Linux and a guide to run its server.
   internet.
 - Forms keep what was typed when the session expires or another operation is
   corrected.
-- The log of the app is cut at 5 MB, and one older file is kept.
+- The log of the app is cut at 5 MB, and one older file is kept. It names the
+  automatic backup without its folder.
+- A backup download that the other side stops reading for 5 minutes ends, so
+  that it does not hold up other backups. A slow one always finishes.
 - Codes and names of products do not tell upper from lower case, and the serial
   number of a returned or written-off unit can be used again.
 
+### Fixed
+
+- A sale or another exit dated before a purchase discount, but recorded after
+  it, took the discounted cost, and the days in between showed value without
+  goods. It now takes other goods or is refused. Books that already have such a
+  sale are not changed: cancel it and record it again.
+
 ### Security
 
+- Copies of the database that a backup left half done, when the server was
+  stopped, are deleted when it starts again.
 - Failed sign-ins are limited by address and by user (`429`).
 - A stranger cannot create the business on a new server without its setup code.
 

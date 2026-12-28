@@ -353,6 +353,8 @@ journalctl -u gridflow-api
 
 **Respaldar.** Con un archivo SQLite, un dueño hace el respaldo desde la app, en **Configuración → Respaldo y sesiones → Hacer un respaldo…**. Con PostgreSQL, usa `pg_dump`.
 
+Los respaldos de la app se hacen de uno en uno, y cada uno puede tardar lo que necesite. Si la computadora que lo pidió no recibe nada durante 5 minutos, por ejemplo porque se suspendió, el servidor corta esa descarga para no detener las demás: haz el respaldo otra vez. Una copia que quedó a medias porque el servidor se detuvo se borra cuando arranca de nuevo, si ya pasó al menos un minuto.
+
 **Restaurar** un respaldo del archivo SQLite. Los archivos de ahora no se borran: van a una carpeta nueva. Escribe el nombre de tu respaldo y después restáuralo; cada comando se ejecuta solo si el anterior salió bien:
 
 ```sh
