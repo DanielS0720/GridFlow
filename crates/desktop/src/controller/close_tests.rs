@@ -52,7 +52,7 @@ fn shown_desk() -> Desk {
 }
 
 #[test]
-fn a_minimized_window_comes_back_to_ask_only_once() {
+fn only_a_request_to_close_brings_a_minimized_window_back() {
     on_ui_thread(|| {
         let desk = shown_desk();
         let app = &desk.app;
@@ -64,6 +64,8 @@ fn a_minimized_window_comes_back_to_ask_only_once() {
         app.invoke_switch_language("es".into());
         wait_until(app, |app| asked(app) == "Ventas");
         assert!(app.window().is_minimized());
+        asks(app, "Ventas");
+        assert!(!app.window().is_minimized());
         desk.controller.shutdown();
     });
 }

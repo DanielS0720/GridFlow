@@ -778,7 +778,9 @@ fn packaged_copy_says_how_to_get_the_new_version() {
         let fake = Fake::of(InstallKind::Packaged);
         let (_dir, app, controller) = offered(&fake);
         assert!(visible_text(&app, RELEASES));
+        assert_eq!(panel(&app).get_offer(), "notice");
         assert!(!button(&app, "Update GridFlow"));
+        assert!(!button(&app, "Full notes on GitHub"));
         panel(&app).invoke_update();
         assert_eq!(fake.counts(), (1, 0, 0));
         controller.shutdown();
