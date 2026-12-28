@@ -15,7 +15,7 @@ const WORKERS: usize = 2;
 #[derive(Debug)]
 pub struct Bridge {
     handle: Handle,
-    /// `None` once [`Bridge::end`] ran.
+    /// `None` once [`Bridge::end`] or [`Bridge::abandon`] ran.
     rt: Mutex<Option<Runtime>>,
 }
 
@@ -61,13 +61,24 @@ impl Bridge {
     /// The app calls it before `main` returns, whoever still has the bridge. An answer that came
     /// after the event loop ended stays in its queue, with a controller and so with the bridge,
     /// until the thread-locals of the main thread are dropped. On Windows the process has already
-    /// lost its other threads then, and a runtime that ended there would abort the program.
+    /// lost its other threads then, and a runtime that ended there would abort the program. That
+    /// also happens with `std::process::exit`.
     pub fn end(&self) {
-        let runtime = self
-            .rt
+        drop(self.take());
+    }
+
+    /// [`Bridge::end`] without waiting for the blocking work: what is still running is lost when
+    /// the program ends, which has to be soon.
+    pub fn abandon(&self) {
+        if let Some(runtime) = self.take() {
+            runtime.shutdown_background();
+        }
+    }
+
+    fn take(&self) -> Option<Runtime> {
+        self.rt
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        drop(runtime);
+            .take()
     }
 }

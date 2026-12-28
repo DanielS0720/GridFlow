@@ -5,6 +5,10 @@
 //! or 1. The packaging tests run it. A release build has no console on Windows, so the file and
 //! the exit code are the result; stderr only helps a person. It reads nothing of the user:
 //! `main` calls it before it looks for the data folder, the preferences or the keyring.
+//!
+//! `--self-check <FILE> --update` updates the installed program without a window. It is another
+//! thing, in the module `update`, and only in the builds made with `GRIDFLOW_UPDATE_KEY_FILE`, so
+//! nobody can update an installed release in silence from a command line.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -21,7 +25,12 @@ use crate::controller::dashboard::month_query;
 use crate::embedded::EmbeddedApi;
 use crate::files::write_file;
 
+#[cfg(gridflow_update_test_build)]
+mod update;
+
 const FLAG: &str = "--self-check";
+#[cfg(gridflow_update_test_build)]
+const UPDATE_FLAG: &str = "--update";
 
 /// How long the whole check may take, so a stuck one still reports.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(120);
@@ -37,22 +46,41 @@ struct Report {
     ok: bool,
 }
 
-/// What the arguments of the program say: `None` when they do not ask for a self-check, and the
-/// file of the report otherwise (`Some(None)` when it is missing).
-pub fn requested(args: impl IntoIterator<Item = OsString>) -> Option<Option<PathBuf>> {
-    let mut args = args.into_iter().skip(1).skip_while(|arg| arg != FLAG);
-    args.next()?;
-    Some(args.next().filter(|file| !file.is_empty()).map(Into::into))
+/// A self-check that the arguments of the program ask for.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Request {
+    /// The file of the report; `None` when it is missing.
+    file: Option<PathBuf>,
+    /// What comes after it.
+    rest: Vec<OsString>,
 }
 
-/// Runs the check and writes its report to `file`. Success only when both worked.
-pub fn run(file: Option<&Path>) -> ExitCode {
-    let Some(file) = file else {
+/// What the arguments of the program say: `None` when they do not ask for a self-check.
+pub fn requested(args: impl IntoIterator<Item = OsString>) -> Option<Request> {
+    let mut args = args.into_iter().skip(1).skip_while(|arg| arg != FLAG);
+    args.next()?;
+    Some(Request {
+        file: args.next().filter(|file| !file.is_empty()).map(Into::into),
+        rest: args.collect(),
+    })
+}
+
+/// Runs the check and writes its report to the file. Success only when both worked.
+pub fn run(request: &Request) -> ExitCode {
+    let Some(file) = &request.file else {
         eprintln!("gridflow: {FLAG} needs the file to write its report to");
         return ExitCode::FAILURE;
     };
     // A script that waits for the report must not read the one of an earlier run.
     let _ = std::fs::remove_file(file);
+    #[cfg(gridflow_update_test_build)]
+    if request.rest == [UPDATE_FLAG] {
+        return update::run(file);
+    }
+    if let Some(unknown) = request.rest.first() {
+        eprintln!("gridflow: {FLAG} does not know {}", unknown.display());
+        return ExitCode::FAILURE;
+    }
     let mut report = Report {
         version: env!("CARGO_PKG_VERSION"),
         schema_version: None,
@@ -62,13 +90,18 @@ pub fn run(file: Option<&Path>) -> ExitCode {
         Ok(()) => report.ok = true,
         Err(error) => eprintln!("gridflow: the self-check failed: {error}"),
     }
-    let written = serde_json::to_vec(&report)
+    finish(file, &report, report.ok)
+}
+
+/// Writes `report` to `file`. Success only when that worked and the check was `ok`.
+fn finish(file: &Path, report: &impl Serialize, ok: bool) -> ExitCode {
+    let written = serde_json::to_vec(report)
         .map_err(std::io::Error::from)
         .and_then(|json| write_file(file, &json));
     if let Err(error) = &written {
         eprintln!("gridflow: could not write {}: {error}", file.display());
     }
-    if report.ok && written.is_ok() {
+    if ok && written.is_ok() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -168,19 +201,30 @@ fn remove(folder: TempDir) {
 mod tests {
     use super::*;
 
-    fn asked(args: &[&str]) -> Option<Option<PathBuf>> {
+    fn asked(args: &[&str]) -> Option<Request> {
         requested(args.iter().map(OsString::from))
+    }
+
+    fn request(file: Option<&str>, rest: &[&str]) -> Option<Request> {
+        Some(Request {
+            file: file.map(Into::into),
+            rest: rest.iter().map(OsString::from).collect(),
+        })
     }
 
     #[test]
     fn the_flag_is_found_and_a_missing_file_is_not_a_normal_start() {
         assert_eq!(asked(&["gridflow"]), None);
         assert_eq!(asked(&["gridflow", "report.json"]), None);
-        assert_eq!(asked(&["gridflow", FLAG]), Some(None));
-        assert_eq!(asked(&["gridflow", FLAG, ""]), Some(None));
+        assert_eq!(asked(&["gridflow", FLAG]), request(None, &[]));
+        assert_eq!(asked(&["gridflow", FLAG, ""]), request(None, &[]));
         assert_eq!(
             asked(&["gridflow", FLAG, "report.json"]),
-            Some(Some("report.json".into()))
+            request(Some("report.json"), &[])
+        );
+        assert_eq!(
+            asked(&["gridflow", FLAG, "report.json", "--update"]),
+            request(Some("report.json"), &["--update"])
         );
     }
 }

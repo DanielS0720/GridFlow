@@ -1820,10 +1820,13 @@ impl Controller {
 
 impl Controller {
     /// The last step of the app: [`Controller::shutdown`], and then the end of the background work
-    /// ([`Bridge::end`]). An update does not wait for that work: the caller ends the process.
+    /// ([`Bridge::end`]). An update does not wait for that work ([`Bridge::abandon`]): the caller
+    /// ends the process.
     pub fn finish(&self) {
         self.shutdown();
-        if !self.update_started() {
+        if self.update_started() {
+            self.bridge.abandon();
+        } else {
             self.bridge.end();
         }
     }
@@ -2056,14 +2059,26 @@ mod tests {
     /// by then.
     #[test]
     fn a_late_answer_does_not_break_the_end_of_the_program() {
+        ends_with_a_late_answer(|_| {});
+    }
+
+    /// The same when the updater waits for the program, which then ends at once.
+    #[test]
+    fn a_late_answer_does_not_break_the_end_for_an_update() {
+        ends_with_a_late_answer(Controller::close_for_update);
+    }
+
+    /// Runs the test that calls it again, in a program of its own that must end well.
+    fn ends_with_a_late_answer(before_the_end: fn(&Controller)) {
         const CHILD: &str = "GRIDFLOW_TEST_LATE_ANSWER";
         thread_local! {
             static QUEUE: std::cell::OnceCell<Controller> = const { std::cell::OnceCell::new() };
         }
         if std::env::var_os(CHILD).is_some() {
-            on_ui_thread(|| {
+            on_ui_thread(move || {
                 let (dir, app, controller) = open_app(GateStore::new());
                 assert!(QUEUE.with(|queue| queue.set(controller.clone()).is_ok()));
+                before_the_end(&controller);
                 controller.finish();
                 drop((controller, app, dir));
                 std::process::exit(0);

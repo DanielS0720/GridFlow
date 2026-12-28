@@ -60,6 +60,9 @@ jobs:
       server: ${{ steps.builds.outputs.server }}
       image: ${{ steps.builds.outputs.image }}
       all: ${{ steps.builds.outputs.all }}
+      update_windows: ${{ steps.builds.outputs.update_windows }}
+      update_macos: ${{ steps.builds.outputs.update_macos }}
+      update_linux: ${{ steps.builds.outputs.update_linux }}
     steps:
       # A tag needs `main` to compare with. On a pull request, GitHub's merge of it and its two parents:
       # the first one is the base branch.
@@ -102,8 +105,13 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           windows=false macos=false linux=false server=false image=false
+          update_windows=false update_macos=false update_linux=false
           everything() {
             windows=true macos=true linux=true server=true image=true
+          }
+          # The jobs that update an installed app from one version to the next, never for a tag.
+          every_update() {
+            update_windows=true update_macos=true update_linux=true
           }
           if [[ $EVENT == push ]]; then
             everything
@@ -116,8 +124,11 @@ jobs:
                 *.md | docker/ci.Dockerfile | docker/ci.Dockerfile.dockerignore) ;;
                 packaging/build-windows.sh | packaging/test-windows.ps1 | packaging/icon/gridflow.ico)
                   windows=true ;;
-                packaging/build-macos.sh | packaging/test-macos.sh | packaging/icon/gridflow.icns)
+                packaging/build-macos.sh | packaging/test-macos.sh | packaging/icon/gridflow.icns | \
+                  packaging/gridflow.entitlements)
                   macos=true ;;
+                # They have jobs of their own: see the next list.
+                packaging/test-update.sh | packaging/update-server.py | packaging/macos/*) ;;
                 packaging/linux/* | packaging/icon/gridflow-256.png | packaging/icon/gridflow.svg)
                   linux=true ;;
                 packaging/build-linux.sh | packaging/test-linux.sh | scripts/linux-deps.sh | \
@@ -130,19 +141,40 @@ jobs:
                 crates/desktop/Cargo.toml | crates/desktop/build.rs | crates/desktop/build/* | \
                   crates/desktop/src/main.rs | crates/desktop/src/files.rs | \
                   crates/desktop/src/log_file.rs | crates/desktop/src/paths.rs | \
-                  crates/desktop/src/self_check.rs | crates/desktop/src/update/*)
+                  crates/desktop/src/self_check.rs | crates/desktop/src/self_check/* | \
+                  crates/desktop/src/update/* | packaging/check-program.sh)
                   windows=true macos=true linux=true ;;
                 packaging/* | scripts/notices.sh | scripts/packaging-tools.sh | \
                   scripts/push-image.sh | assets/* | LICENSE-MIT | LICENSE-APACHE | Cargo.toml | \
                   rust-toolchain.toml | .cargo/config.toml | .github/workflows/release.yml)
                   everything ;;
               esac
+              # What the update is made of: the updater of the app and what it needs to let the books go,
+              # how a package is made, the tools that make it (with the version of Velopack) and the
+              # test. Not the texts that go in the packages.
+              case $file in
+                *.md) ;;
+                packaging/build-windows.sh) update_windows=true ;;
+                packaging/build-macos.sh | packaging/gridflow.entitlements | packaging/macos/*)
+                  update_macos=true ;;
+                packaging/build-linux.sh | packaging/linux/* | docker/release-linux.Dockerfile)
+                  update_linux=true ;;
+                crates/desktop/Cargo.toml | crates/desktop/build.rs | crates/desktop/build/* | \
+                  crates/desktop/src/main.rs | crates/desktop/src/bridge.rs | \
+                  crates/desktop/src/embedded.rs | crates/desktop/src/paths.rs | \
+                  crates/desktop/src/self_check.rs | crates/desktop/src/self_check/* | \
+                  crates/desktop/src/update/* | packaging/test-update.sh | \
+                  packaging/update-server.py | scripts/packaging-tools.sh | Cargo.toml | \
+                  .cargo/config.toml | .github/workflows/release.yml)
+                  every_update ;;
+              esac
             done <<<"$files"
           fi
           all=false
           [[ $windows$macos$linux$server$image == *false* ]] || all=true
           printf '%s\n' "windows=$windows" "macos=$macos" "linux=$linux" "server=$server" \
-            "image=$image" "all=$all" | tee -a "$GITHUB_OUTPUT"
+            "image=$image" "all=$all" "update_windows=$update_windows" \
+            "update_macos=$update_macos" "update_linux=$update_linux" | tee -a "$GITHUB_OUTPUT"
 
   windows:
     needs: plan
@@ -171,6 +203,19 @@ jobs:
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: time bash packaging/build-windows.sh "$VERSION" "$RUNNER_TEMP/packages"
+      # The packages of a pull request are test builds, with a key of their own, and there the check has
+      # to find the code of the update test. In the ones of a tag that is an error.
+      - name: Look for test code in the program
+        env:
+          WANTED: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+          PROGRAM: target/x86_64-pc-windows-msvc/release/gridflow.exe
+        run: |
+          found=0
+          bash packaging/check-program.sh "$PROGRAM" || found=$?
+          if [[ $found -ne $WANTED ]]; then
+            echo "::error::check-program.sh ended with $found, not $WANTED"
+            exit 1
+          fi
       - name: Install, run and remove
         timeout-minutes: 6
         env:
@@ -229,6 +274,18 @@ jobs:
           ARCH: ${{ matrix.arch }}
           VERSION: ${{ needs.plan.outputs.version }}
         run: bash packaging/build-macos.sh "$ARCH" "$VERSION" "$RUNNER_TEMP/packages"
+      # As in `windows`.
+      - name: Look for test code in the program
+        env:
+          WANTED: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+          PROGRAM: target/${{ matrix.target }}/release/gridflow
+        run: |
+          found=0
+          bash packaging/check-program.sh "$PROGRAM" || found=$?
+          if [[ $found -ne $WANTED ]]; then
+            echo "::error::check-program.sh ended with $found, not $WANTED"
+            exit 1
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: macos-${{ matrix.arch }}
@@ -303,6 +360,18 @@ jobs:
           docker run --rm --env CI --env CARGO_TERM_COLOR --env CARGO_INCREMENTAL --env SQLX_OFFLINE \
             "${key[@]}" --volume "$PWD:/src" --volume "$RUNNER_TEMP/packages:/out" \
             gridflow-release-linux packaging/build-linux.sh "$VERSION" /out
+      # As in `windows`.
+      - name: Look for test code in the program
+        env:
+          WANTED: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+          PROGRAM: target/release/gridflow
+        run: |
+          found=0
+          bash packaging/check-program.sh "$PROGRAM" || found=$?
+          if [[ $found -ne $WANTED ]]; then
+            echo "::error::check-program.sh ended with $found, not $WANTED"
+            exit 1
+          fi
       # .SRCINFO is a hidden file.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -449,6 +518,227 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ env.KEEP_DAYS }}
           overwrite: true
+
+  # An installed app updates itself from one version to the next (packaging/test-update.sh, which tells
+  # what it proves and what not). Only on a pull request. These are tests and not release builds, so the
+  # limit is 15 minutes: the two versions of Windows and Linux are built side by side.
+  #
+  # The keys are for this run, and only the packages of these jobs trust them.
+  update-keys:
+    needs: plan
+    if: >-
+      needs.plan.outputs.update_windows == 'true' || needs.plan.outputs.update_macos == 'true' ||
+      needs.plan.outputs.update_linux == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: packaging
+          persist-credentials: false
+      - run: bash packaging/test-update.sh keys "$RUNNER_TEMP/update"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: update-keys
+          path: ${{ runner.temp }}/update/keys
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  update-windows-build:
+    name: update-windows-build (${{ matrix.version }})
+    needs: [plan, update-keys]
+    if: needs.plan.outputs.update_windows == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        version: [old, new]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: update-keys
+          path: ${{ runner.temp }}/update/keys
+      - name: Build
+        env:
+          WHICH: ${{ matrix.version }}
+        run: bash packaging/test-update.sh build windows "$RUNNER_TEMP/update" "$WHICH"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: update-windows-${{ matrix.version }}
+          path: ${{ runner.temp }}/update/packages
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  update-windows:
+    needs: update-windows-build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: packaging
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: update-keys
+          path: ${{ runner.temp }}/update/keys
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: update-windows-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/update/packages
+      - name: Install and update
+        run: bash packaging/test-update.sh run windows "$RUNNER_TEMP/update"
+
+  update-linux-build:
+    name: update-linux-build (${{ matrix.version }})
+    needs: [plan, update-keys]
+    if: needs.plan.outputs.update_linux == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        version: [old, new]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: update-keys
+          path: ${{ runner.temp }}/update/keys
+      - name: Make the image with the tools
+        run: docker build -f docker/release-linux.Dockerfile -t gridflow-release-linux .
+      - name: Build
+        env:
+          WHICH: ${{ matrix.version }}
+        run: |
+          docker run --rm --env CI --env CARGO_TERM_COLOR --env CARGO_INCREMENTAL --env SQLX_OFFLINE \
+            --volume "$PWD:/src" --volume "$RUNNER_TEMP/update:/update" \
+            gridflow-release-linux packaging/test-update.sh build linux /update "$WHICH"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: update-linux-${{ matrix.version }}
+          path: ${{ runner.temp }}/update/packages
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  update-linux:
+    needs: update-linux-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: packaging
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: update-keys
+          path: ${{ runner.temp }}/update/keys
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: update-linux-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/update/packages
+      # As in linux-test.
+      - name: Let fusermount3 mount inside a container
+        run: |
+          if [[ -f /etc/apparmor.d/fusermount3 ]]; then
+            echo 'capability dac_override,' | sudo tee -a /etc/apparmor.d/local/fusermount3
+            sudo apparmor_parser --replace /etc/apparmor.d/fusermount3
+          fi
+      - name: Install and update
+        run: bash packaging/test-update.sh run linux "$RUNNER_TEMP/update"
+
+  # Few Macs, because GitHub often has none free: each one builds both versions, in about
+  # 12 of its 15 minutes, so the update has a job of its own.
+  update-macos:
+    name: update-macos (${{ matrix.arch }})
+    needs: [plan, update-keys]
+    if: needs.plan.outputs.update_macos == 'true'
+    runs-on: macos-15
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+          - arch: x64
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: update-keys
+          path: ${{ runner.temp }}/update/keys
+      - name: Build
+        env:
+          SYSTEM: macos-${{ matrix.arch }}
+        run: bash packaging/test-update.sh build "$SYSTEM" "$RUNNER_TEMP/update"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: update-macos-${{ matrix.arch }}
+          path: ${{ runner.temp }}/update/packages
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  # As macos-test: also when only one of the two was built, and then the other one fails at its download.
+  update-macos-test:
+    name: update-macos-test (${{ matrix.arch }})
+    needs: update-macos
+    if: ${{ !cancelled() && needs.update-macos.result != 'skipped' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            os: macos-15
+          - arch: x64
+            os: macos-15-intel
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: packaging
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: update-keys
+          path: ${{ runner.temp }}/update/keys
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          # By its name: a pattern that finds nothing is not an error.
+          name: update-macos-${{ matrix.arch }}
+          path: ${{ runner.temp }}/update/packages
+      - name: Install and update
+        env:
+          SYSTEM: macos-${{ matrix.arch }}
+        run: bash packaging/test-update.sh run "$SYSTEM" "$RUNNER_TEMP/update"
 
   # The last job of a pull request: what `draft` does, with a key and a registry that are thrown away
   # and without a draft (scripts/test-release.sh tests that part). It has no secrets and can write

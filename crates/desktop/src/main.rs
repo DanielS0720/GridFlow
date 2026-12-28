@@ -23,8 +23,8 @@ fn main() -> ExitCode {
     // wait for it to end.
     gridflow_desktop::update::run_velopack_app();
     // Before anything touches the data folder, the log, the keyring or the window system.
-    if let Some(report) = self_check::requested(std::env::args_os()) {
-        return self_check::run(report.as_deref());
+    if let Some(request) = self_check::requested(std::env::args_os()) {
+        return self_check::run(&request);
     }
     let paths = AppPaths::from_os().and_then(|paths| paths.ensure().map(|()| paths));
     let has_log_file = init_tracing(paths.as_ref().ok());
