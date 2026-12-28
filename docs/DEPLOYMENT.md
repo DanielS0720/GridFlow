@@ -60,7 +60,7 @@ sed -i '/^POSTGRES_PASSWORD=$/d' .env
 grep -q '^POSTGRES_PASSWORD=' .env || printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" >> .env
 ```
 
-`GRIDFLOW_BANXICO_TOKEN` is optional: with a [free Banxico token](../README.md#exchange-rate-suggestions-banxico), GridFlow suggests the exchange rate of the dollar.
+`GRIDFLOW_BANXICO_TOKEN` is optional: with a [free Banxico token](API.md#exchange-rate-suggestions-banxico), GridFlow suggests the exchange rate of the dollar.
 
 **6. Start it:**
 
@@ -293,7 +293,7 @@ GRIDFLOW_TRUSTED_PROXIES=127.0.0.1
 END
 ```
 
-The other variables are in the [README](../README.md#run-the-api-locally). To use a PostgreSQL server of yours, put its address in `GRIDFLOW_DATABASE_URL` instead: `postgres://user:password@host/database`.
+The other variables are in [the API page](API.md#run-the-api-locally). To use a PostgreSQL server of yours, put its address in `GRIDFLOW_DATABASE_URL` instead: `postgres://user:password@host/database`.
 
 **3. Create the service** `/etc/systemd/system/gridflow-api.service`:
 

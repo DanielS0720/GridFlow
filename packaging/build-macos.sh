@@ -71,6 +71,9 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# Before the long build: a version without notes fails in seconds. The app shows them.
+bash scripts/release-notes.sh "$version" >"$work/notes.md"
+
 done_with() {
   echo "== $1: done at $((SECONDS / 60)) min $((SECONDS % 60)) s"
 }
@@ -120,7 +123,7 @@ PLIST
     --packVersion "$version" --packDir "$folder/bundle/GridFlow.app" --mainExe gridflow \
     --channel "$channel" --runtime "$channel" --signAppIdentity=- \
     --signEntitlements packaging/gridflow.entitlements --noInst --delta None \
-    --outputDir "$folder/packages"
+    --releaseNotes "$work/notes.md" --outputDir "$folder/packages"
 
   # The app exactly as `vpk` packed it.
   ditto -x -k "$folder/packages/$PACK_ID-$channel-Portable.zip" "$folder/image"

@@ -129,6 +129,9 @@ NOTICES
   awk -v version="$version" '
     ours && /^version = / { $0 = "version = \"" version "\"" }
     { ours = $0 ~ /^name = "gridflow-/; print }' "$root/Cargo.lock" >"$source/Cargo.lock"
+  # These versions are only for the test, so their notes are too.
+  printf '# Changelog\n\n## [%s]\n\n- The notes of the test version %s.\n' "$version" "$version" \
+    >"$source/CHANGELOG.md"
   # What takes long in a release is the optimisation. Without it, but still a release build: with no
   # debug assertions, its log in a file and, on Windows, without a console. The passwords and the
   # SHA-256 would be too slow.
@@ -161,7 +164,9 @@ TOML
       fi
       ;;
   esac
-  ok "built $version"
+  grep -qF "The notes of the test version $version." "$out"/releases.*.json ||
+    fail "the list of updates of $version does not have its notes"
+  ok "built $version, and its list has the notes"
 }
 
 # --- what `run` needs from each system ------------------------------------------------------------

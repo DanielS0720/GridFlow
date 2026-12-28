@@ -120,7 +120,8 @@ package() {
   vpk --yes --skip-updates pack \
     --packId "$PACK_ID" --packTitle "$PACK_TITLE" --packAuthors 'GridFlow contributors' \
     --packVersion "$version" --packDir "$appdir" --mainExe gridflow \
-    --channel "$CHANNEL" --runtime "$CHANNEL" --delta None --outputDir "$folder/packages"
+    --channel "$CHANNEL" --runtime "$CHANNEL" --delta None \
+    --releaseNotes "$work/notes.md" --outputDir "$folder/packages"
   mv "$folder/packages/$PACK_ID-$CHANNEL.AppImage" "$folder/out/GridFlow-$label-$CHANNEL.AppImage"
   mv "$folder/packages/$PACK_ID-$version-$CHANNEL-full.nupkg" \
     "$folder/out/$PACK_ID-$label-$CHANNEL-full.nupkg"
@@ -158,6 +159,8 @@ if [[ $server_only == true ]]; then
   exit
 fi
 
+# Before the long build: a version without notes fails in seconds. The app shows them.
+bash scripts/release-notes.sh "$version" >"$work/notes.md"
 vpk --help >/dev/null
 cargo_deb --version >/dev/null
 bash scripts/notices.sh "$work/THIRD_PARTY_NOTICES.html"

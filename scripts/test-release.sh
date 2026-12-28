@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Tests check-version.sh, crate_notices, assemble-release.sh, push-image.sh and draft-release.sh with a
-# repository, a crate, packages, images, a registry and a GitHub that are not real. Needs only Git and
-# jq, no network. release.yml also tests the signature, and the images with a real registry.
+# Tests check-version.sh, release-notes.sh, crate_notices, assemble-release.sh, push-image.sh and
+# draft-release.sh with a repository, a crate, packages, images, a registry and a GitHub that are not
+# real. Needs only Git and jq, no network. release.yml also tests the signature, and the images with a
+# real registry.
 # Usage: test-release.sh
 #
 # The dollars and backquotes in single quotes are the test: nothing may run them.
@@ -32,7 +33,7 @@ cd "$repo"
 git config user.name test
 git config user.email test@localhost
 mkdir scripts
-cp "$root/scripts/check-version.sh" scripts/
+cp "$root/scripts/check-version.sh" "$root/scripts/release-notes.sh" scripts/
 
 # release <version in Cargo.toml> <version in CHANGELOG.md>
 release() {
@@ -78,6 +79,14 @@ git tag v0.5.0
 expect 1 'no section [0.5.0]' bash scripts/check-version.sh v0.5.0
 printf '## [0.5.0]\n\n## [0.4.0]\n\n- Old.\n' >CHANGELOG.md
 expect 1 'no section [0.5.0]' bash scripts/check-version.sh v0.5.0
+expect 1 'no section [0.5.0]' bash scripts/release-notes.sh 0.5.0
+expect 0 '- Old.' bash scripts/release-notes.sh 0.4.0
+expect 2 usage bash scripts/release-notes.sh ''
+printf '## [0.5.0]\r\n\r\n- New.\r\n' >CHANGELOG.md
+[[ $(bash scripts/release-notes.sh 0.5.0) == '- New.' ]] || {
+  echo 'FAILED: the notes keep the line ends of Windows' >&2
+  exit 1
+}
 release '1.0.0"$(ls)' 1.0.0
 expect 1 'which is not 1.2.3' bash scripts/check-version.sh
 echo 'ok: check-version.sh'
@@ -109,7 +118,7 @@ updates() {
   echo "package of $2" >"$artifacts/$1/$package"
   sum=$(sha256sum <"$artifacts/$1/$package")
   sum=${sum%% *}
-  printf '{"Assets":[{"PackageId":"GridFlowApp","Version":"0.3.0","Type":"Full","FileName":"%s","SHA1":"","SHA256":"%s","Size":%s}]}' \
+  printf '{"Assets":[{"PackageId":"GridFlowApp","Version":"0.3.0","Type":"Full","FileName":"%s","SHA1":"","SHA256":"%s","Size":%s,"NotesMarkdown":"\\n- New.\\n"}]}' \
     "$package" "${sum^^}" "$(wc -c <"$artifacts/$1/$package")" >"$artifacts/$1/releases.$2.json"
 }
 updates windows win-x64
@@ -140,6 +149,12 @@ expect 1 'releases.osx-x64.json is not the list' assemble
 updates macos-x64 osx-x64
 cp "$artifacts/windows/releases.win-x64.json" "$artifacts/macos-x64/releases.osx-x64.json"
 expect 1 'releases.osx-x64.json is not the list' assemble
+updates macos-x64 osx-x64
+for notes in '"\n"' null; do
+  jq --argjson notes "$notes" '.Assets[0].NotesMarkdown = $notes' "$work/good/releases.osx-x64.json" \
+    >"$artifacts/macos-x64/releases.osx-x64.json"
+  expect 1 'releases.osx-x64.json has no release notes' assemble
+done
 updates macos-x64 osx-x64
 rm "$artifacts/windows/GridFlow-0.3.0-win-x64.msi"
 expect 1 'there is no windows/GridFlow-0.3.0-win-x64.msi' assemble
