@@ -94,17 +94,18 @@ gh api repos/DanielS0720/GridFlow/environments/release/deployment-branch-policie
 gh api repos/DanielS0720/GridFlow/rulesets --jq '.[] | .name + ": " + .enforcement'
 ```
 
-They must show `tag v*` and `release tags: owner only: active`. The agents use your GitHub account today, so the second rule does not stop them: only `AGENTS.md` does.
+They must show `tag v*` and `release tags: owner only: active`. The first job of a tag checks only that the environment is limited to names that you chose, and not to which. The agents use your GitHub account today, so the second rule does not stop them: only `AGENTS.md` does.
 
 ## Each release
 
 **1. Prepare `develop`** with a small pull request, `chore: release 0.3.0`:
 
 - `Cargo.toml`: the version, in `[workspace.package]`, and `Cargo.lock` with it (any `cargo` command writes it).
-- `CHANGELOG.md`: change `Unreleased` for the date of today: `## [0.3.0] - 2027-01-31`. This section becomes the notes of the release, and goes in the signed lists of updates, where the app reads it. The app shows at most the first 4000 characters, as plain text in a narrow panel: the marks of Markdown (`###`, `**`) are seen as they are, and each line of the file ends where it ends there. So put what matters to a user first, and keep it short. Without the section no package is built. Nothing checks that the word `Unreleased` is gone.
+- `CHANGELOG.md`: change `Unreleased` for the date of today: `## [0.3.0] - 2027-01-31`. This section becomes the text of the release on GitHub. The tag is refused while the title says `Unreleased`.
+- `packaging/notes/0.3.0.md`: what the app shows before it updates. Two parts, `## Español` and `## English`, each with 3 to 5 bullets for a person who uses the app: one line that starts with `- ` for each, and no other marks, links or titles. The app shows the part of its language and adds a button to the full notes. No package is built, and the tag is refused, without this file or with an empty part. To read it as the packages will have it: `bash scripts/release-notes.sh 0.3.0 app`.
 - The version in the examples of `README.md`, `README.es.md`, `docs/DEPLOYMENT.md`, `docs/es/DESPLIEGUE.md`, `docs/INSTALLING.md`, `docs/es/INSTALAR.md`, and in `deploy/.env.example`.
 
-Before 1.0, a change that makes the app and the server incompatible, or that changes the database, raises the second number: 0.3 → 0.4. A version with a hyphen, such as `0.4.0-rc.1`, is one to try: it is published as a pre-release, and no app offers it.
+Before 1.0, a change that makes the app and the server incompatible, or that changes the database, raises the second number: 0.3 → 0.4. A version with a hyphen, such as `0.4.0-rc.1`, is one to try: it is published as a pre-release, and no app offers it, except one that is itself a version to try.
 
 **2. Open the pull request from `develop` to `main`** and wait until it is green. It builds and tests every package without publishing anything, so problems show up here and not in the tag.
 
@@ -136,7 +137,7 @@ git tag -a v0.3.0 origin/main -m "GridFlow 0.3.0"
 git push origin v0.3.0
 ```
 
-**4. Wait for the workflow** `release` in the **Actions** tab. Its first job checks that the tag is the version of `Cargo.toml`, that it is on `main`, that the changelog has its section, and that the public key and the environment are there. Its last one, `draft`, signs, uploads the image of the server and leaves the draft.
+**4. Wait for the workflow** `release` in the **Actions** tab. Its first job checks that the tag is the version of `Cargo.toml`, that it is on `main`, that the changelog has its section with a date, that the app has its notes in both languages, and that the public key and the environment are there. Its last one, `draft`, signs, uploads the image of the server and leaves the draft.
 
 **5. Look at the draft** in **Releases**. If its title says `(incomplete: do not publish)`, do not publish it: see [If the build fails](#if-the-build-fails). It must have 24 files besides the source code that GitHub adds:
 
@@ -187,7 +188,7 @@ No app has updated itself from GitHub yet either: the tests used a server of the
 
 ## After publishing
 
-- The job `latest` moves the image `latest` to the new version. It does not run for a pre-release.
+- The job `latest` moves the image `latest` to the new version, if GitHub marks that release as **Latest**. It does not run for a pre-release.
 - Update your own server with the [server guide](DEPLOYMENT.md#update), backup first, before the apps.
 - Upload the recipe to the AUR, below.
 
@@ -244,24 +245,26 @@ Suppose that you publish 0.3.9 after 0.4.0, to fix something for those who stay 
 
 - **The commit of 0.3.9 has to be on `main` first**, or the first job refuses the tag. Start a branch from the tag of the last 0.3, with the fix, the version and the changelog, and merge it into `main` with **Create a merge commit**. It will have conflicts: keep what `main` has, so that `main` stays on 0.4. Then put the tag on the commit that has the version 0.3.9, and not on the merge: `git tag -a v0.3.9 <commit>`.
 - In the draft, **untick Set as the latest release**. The apps look only at the one with that mark.
-- **The image `latest` moves to 0.3.9 anyway:** the job `latest` follows whatever was published last. Put it back at once, signed in to `ghcr.io` with a token that can write packages:
+- The image `latest` stays on 0.4: the job `latest` only moves it to the release with that mark. If you left the mark on 0.3.9 by mistake, give it back to 0.4.0 in its release, and move the image, signed in to `ghcr.io` with a token that can write packages:
 
 ```sh
 docker buildx imagetools create --tag ghcr.io/daniels0720/gridflow-api:latest ghcr.io/daniels0720/gridflow-api:0.4.0
 ```
 
-The [server guide](DEPLOYMENT.md) uses the exact number and never `latest`, so only those who chose `latest` by themselves are affected: their server could go back to a version that cannot open its database. This command has not been tried yet.
+The [server guide](DEPLOYMENT.md) uses the exact number and never `latest`, so only those who chose `latest` by themselves would notice. This command has not been tried yet.
 
 ## The key is lost or stolen
 
-**Lost** (the file, or its password). The installed apps accept no other key, so they can never update themselves again. Make a new key, change the secrets and `packaging/update-key.pub`, publish a version, and tell everybody to download it and install it by hand over the old one, once. Their data stays.
+**Lost** (the file, or its password). The installed apps accept no other key, so they can never update themselves again. Make a new key, change the secrets and `packaging/update-key.pub`, publish a version, and tell everybody to download it and install it by hand over the old one, once. Their data stays. The workflow accepts it, and warns in the draft that no installed app will.
 
 **Stolen, or you suspect it.** Whoever has it and also manages to publish on this repository could send a program of theirs to every app. The key alone is not enough: the apps look only at the releases of this repository. At once:
 
 1. Change the password of your GitHub account, close its other sessions, check its two-factor sign-in, and delete the tokens you do not know. Look for releases, tags and secrets that you did not make.
 2. Make a new key and keep it safe, with **steps 1 to 3 only** of [Once](#once-the-signing-key). Do not give it to GitHub yet: that would replace the old one, which the next step still needs.
-3. Publish a version **signed with the old key** that carries the new public half in `packaging/update-key.pub`: the installed apps trust only the old one. The workflow does not do this as it is, because it checks the signature with the same `update-key.pub` that goes inside the apps, and stops. It needs a change for that one release; ask for it and review it well.
-4. Then replace the two secrets by the ones of the new key, with step 4 of [Once](#once-the-signing-key), and delete the folder as in step 6. From the next version on, everything is signed with it. Who skipped the version in between has to install by hand.
+3. Publish a version **signed with the old key** that carries the new public half in `packaging/update-key.pub`: the installed apps trust only the old one. Leave the secrets as they are. The workflow accepts the old key in this version only: it compares with the `update-key.pub` of the highest version that is published. **Read the draft:** at its end it must say that it is signed with the OLD key. If it says NEW, do not publish it, because no app would accept it. Delete that paragraph and publish.
+4. Then replace the two secrets by the ones of the new key, with step 4 of [Once](#once-the-signing-key), and delete the folder as in step 6. From the next version on, everything is signed with it: if you forget, the workflow stops, as it no longer accepts the old one. Who skipped the version in between has to install by hand.
+
+The job `draft` stops if it cannot read which key the installed apps trust (`packaging/published-key.sh`). Run it again. None of this has run with a real release: the scripts were tested with throwaway keys.
 
 If you cannot trust the old key at all, do as if it was lost.
 
