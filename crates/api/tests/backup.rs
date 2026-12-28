@@ -286,13 +286,13 @@ async fn backup_leaves_no_temp_files() {
     response.bytes().await.unwrap();
     let mut left = backup_dirs();
     for _ in 0..100 {
-        if left == before {
+        if left.is_subset(&before) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
         left = backup_dirs();
     }
-    assert_eq!(left, before);
+    assert!(left.is_subset(&before), "{left:?}");
 
     let mut abandoned = download(&app, "", Some(&token)).await;
     assert_eq!(abandoned.status(), 200);
@@ -300,13 +300,13 @@ async fn backup_leaves_no_temp_files() {
     drop(abandoned);
     let mut left = backup_dirs();
     for _ in 0..250 {
-        if left == before {
+        if left.is_subset(&before) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
         left = backup_dirs();
     }
-    assert_eq!(left, before);
+    assert!(left.is_subset(&before), "{left:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

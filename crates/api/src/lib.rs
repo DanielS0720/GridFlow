@@ -30,6 +30,7 @@ pub mod ops;
 pub mod reports;
 pub mod routes;
 pub mod setup_code;
+mod temp_area;
 pub(crate) mod validate;
 
 pub use auth::limiter::LoginLimiter;
@@ -80,11 +81,15 @@ pub fn build_router(state: AppState) -> Router {
 /// Serves [`build_router`] on `listener` until `shutdown` completes, then stops accepting
 /// connections and lets in-flight requests finish. Handlers learn each connection's peer address,
 /// which [`client_ip::ClientIp`] needs.
+///
+/// The first call of a process also removes, in the background, the temporary backup copies that
+/// servers no longer running left behind.
 pub async fn serve(
     listener: TcpListener,
     state: AppState,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
+    temp_area::remove_abandoned_once();
     let app = build_router(state).into_make_service_with_connect_info::<SocketAddr>();
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown)

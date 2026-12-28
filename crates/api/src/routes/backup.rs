@@ -1,10 +1,8 @@
 //! `/api/v1/backup`: a full copy of a SQLite database, for owners only (spec §9).
 
 use std::io;
-use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::task::{Context, Poll};
-use std::time::Duration;
 
 use axum::body::{Body, Bytes};
 use axum::extract::State;
@@ -27,14 +25,7 @@ use crate::auth::extract::OwnerOnly;
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::ApiQuery;
 use crate::reports::i18n::Lang;
-
-/// The prefix of the private temporary directory each download is written to.
-pub const TEMP_DIR_PREFIX: &str = "gridflow-backup-";
-
-/// How often, and how many times, a temporary directory that could not be removed at once (a
-/// file in it still open, as on Windows) is tried again in the background.
-const RETRY_EVERY: Duration = Duration::from_millis(200);
-const RETRIES: u32 = 300;
+use crate::temp_area::TempArea;
 
 /// The query of the backup download.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, IntoParams)]
@@ -108,7 +99,7 @@ pub async fn download_backup(
     }
     let permit = state.backup.acquire().await?;
     let area = TempArea::new()?;
-    let target = area.path().join("backup.db");
+    let target = area.copy();
     // On a task of its own, which goes on if the client hangs up, as the copy itself does: the
     // permit and the directory must outlive the copy.
     let store = state.store.clone();
@@ -152,59 +143,6 @@ fn io_error(error: io::Error) -> ApiError {
     ApiError::Backend(format!("backup file: {error}"))
 }
 
-/// A private temporary directory (owner-only permissions where the platform has them, outside
-/// any served path) that is deleted, with everything in it, when this is dropped: when the
-/// download ends, when the client goes away, or when the request fails or is cancelled first.
-#[derive(Debug)]
-struct TempArea {
-    path: PathBuf,
-}
-
-impl TempArea {
-    fn new() -> Result<TempArea, ApiError> {
-        let dir = tempfile::Builder::new()
-            .prefix(TEMP_DIR_PREFIX)
-            .tempdir()
-            .map_err(|error| ApiError::Backend(format!("backup temporary directory: {error}")))?;
-        Ok(TempArea { path: dir.keep() })
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TempArea {
-    fn drop(&mut self) {
-        if remove(&self.path) {
-            return;
-        }
-        // A file in it is still open: on Windows a copy that a cancelled request is still
-        // writing, or a read in flight when the client went away. Try again in the background,
-        // on a detached thread rather than Tokio's blocking pool: a runtime waits for its
-        // blocking tasks when it shuts down, and this retry must not hold up the embedded API's
-        // stop or the app's exit.
-        let path = std::mem::take(&mut self.path);
-        drop(std::thread::spawn(move || {
-            for _ in 0..RETRIES {
-                std::thread::sleep(RETRY_EVERY);
-                if remove(&path) {
-                    return;
-                }
-            }
-            tracing::warn!(path = %path.display(), "could not remove a backup temporary directory");
-        }));
-    }
-}
-
-/// Whether `path` is gone, removing it if it is there.
-fn remove(path: &Path) -> bool {
-    match std::fs::remove_dir_all(path) {
-        Ok(()) => true,
-        Err(error) => error.kind() == io::ErrorKind::NotFound,
-    }
-}
-
 /// The response body: the copy, read in chunks and never whole into memory. The file is closed
 /// before its directory is removed, and only then may the next backup start (fields drop in
 /// declaration order, `stream` first).
@@ -245,21 +183,5 @@ mod tests {
             backup_file_name(Lang::En, date),
             "gridflow-backup-2027-03-05.db"
         );
-    }
-
-    #[test]
-    fn temp_area_is_removed_on_drop() {
-        let area = TempArea::new().unwrap();
-        let path = area.path().to_path_buf();
-        std::fs::write(path.join("backup.db"), b"copy").unwrap();
-        assert!(
-            path.file_name()
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .starts_with(TEMP_DIR_PREFIX)
-        );
-        drop(area);
-        assert!(!path.exists());
     }
 }
