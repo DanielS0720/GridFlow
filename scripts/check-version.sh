@@ -38,8 +38,11 @@ commit=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}") || fail "ther
 git merge-base --is-ancestor "$commit" refs/remotes/origin/main || fail "$tag is not on main"
 
 section=$(bash scripts/release-notes.sh "$version")
-title=$(awk -v title="## [$version]" 'index($0, title) == 1 { print; exit }' CHANGELOG.md)
-! grep -qi unreleased <<<"$title" || fail "CHANGELOG.md still says '$title': write the date"
+title=$(awk -v title="## [$version]" '{ sub(/\r$/, "") } index($0, title) == 1 { print; exit }' CHANGELOG.md)
+day=${title#"## [$version] - "}
+# `date` alone takes words such as `tomorrow`, and the pattern alone takes February 30.
+[[ $day =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && $(date -d "$day" +%F 2>/dev/null) == "$day" ]] ||
+  fail "CHANGELOG.md says '$title', and not '## [$version] - ' and a date such as 2027-01-31"
 bash scripts/release-notes.sh "$version" app >/dev/null
 [[ -z $notes ]] || printf '%s\n' "$section" >"$notes"
 echo "ok: $tag is the version $version, on main, in CHANGELOG.md and with its notes for the app"

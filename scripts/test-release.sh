@@ -94,7 +94,7 @@ printf '## [0.5.0]\r\n\r\n- New.\r\n' >CHANGELOG.md
 }
 
 # What the app shows.
-printf '## [0.5.0] - 2027-01-01\n\n- New.\n' >CHANGELOG.md
+printf '## [0.5.0] - 2027-01-01\r\n\r\n- New.\r\n' >CHANGELOG.md
 expect 1 'there is no packaging/notes/0.5.0.md' bash scripts/check-version.sh v0.5.0
 app_notes 0.5.0 '- Nuevo.' ''
 expect 1 "has nothing under '## English'" bash scripts/check-version.sh v0.5.0
@@ -107,9 +107,10 @@ expect 0 'ok: v0.5.0' bash scripts/check-version.sh v0.5.0
   exit 1
 }
 expect 2 usage bash scripts/release-notes.sh 0.5.0 other
-for title in '## [0.5.0] - Unreleased' '## [0.5.0] (unreleased)'; do
+for title in '## [0.5.0] - Unreleased' '## [0.5.0]' '## [0.5.0] 2027-01-01' '## [0.5.0] - 2027-1-1' \
+  '## [0.5.0] - 2027-02-30' '## [0.5.0] - tomorrow' '## [0.5.0] - 2027-01-01 (Unreleased)'; do
   printf '%s\n\n- New.\n' "$title" >CHANGELOG.md
-  expect 1 'write the date' bash scripts/check-version.sh v0.5.0
+  expect 1 'and a date such as 2027-01-31' bash scripts/check-version.sh v0.5.0
   expect 0 '- New.' bash scripts/release-notes.sh 0.5.0
 done
 release '1.0.0"$(ls)' 1.0.0
