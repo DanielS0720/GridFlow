@@ -344,9 +344,9 @@ async fn backdated_exit_cannot_use_the_raised_layer() {
             assert_eq!(answer["details"]["line"], 0, "{path}");
             assert_eq!(
                 answer["message"],
-                "insufficient stock for Flour on 2027-02-09: 0 available; a purchase discount or \
-                 a cost correction changed the cost of some of its goods: use 2027-02-10 or a \
-                 later date"
+                "insufficient stock for Flour on 2027-02-09: 0 available; some of its goods \
+                 cannot be used before 2027-02-10, as a purchase discount or a cost correction \
+                 changed their cost"
             );
         }
         let bought = json!({

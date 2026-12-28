@@ -149,15 +149,15 @@ impl Shop {
         ] {
             let message = self.refused(path, &body, AT_DATE).await;
             let expected = format!(
-                "insufficient stock for Flour on {date}: 0 available; a purchase discount or a \
-                 cost correction changed the cost of some of its goods: use {changed} or a later \
-                 date"
+                "insufficient stock for Flour on {date}: 0 available; some of its goods cannot \
+                 be used before {changed}, as a purchase discount or a cost correction changed \
+                 their cost"
             );
             assert_eq!(message, expected, "{path}");
         }
     }
 
-    async fn no_exit_of_phone(&self, date: &str, purchase: &Value) {
+    async fn no_exit_of_phone(&self, date: &str, purchase: &Value, changed: &str) {
         let serials = ["A"];
         for (path, body) in [
             (
@@ -173,7 +173,12 @@ impl Shop {
                 supplier_return(date, purchase, "1", &serials),
             ),
         ] {
-            self.refused(path, &body, AT_DATE).await;
+            let message = self.refused(path, &body, AT_DATE).await;
+            let expected = format!(
+                "serial A of Phone cannot be used on {date}, nor on any day before {changed}, as a \
+                 purchase discount or a cost correction changed its cost"
+            );
+            assert_eq!(message, expected, "{path}");
         }
     }
 
@@ -259,6 +264,32 @@ async fn an_exit_before_a_discount_takes_other_goods() {
 }
 
 #[tokio::test]
+async fn a_refusal_does_not_promise_a_date_for_the_whole_exit() {
+    for shop in shops().await {
+        let first = shop.buy_flour("2027-01-05", 10_000).await;
+        shop.discounted("2027-03-10", &first, 70_000).await;
+        shop.buy_flour("2027-04-01", 10_000).await;
+        for (date, expected) in [
+            (
+                "2027-02-10",
+                "insufficient stock for Flour on 2027-02-10: 0 available; some of its goods \
+                 cannot be used before 2027-03-10, as a purchase discount or a cost correction \
+                 changed their cost",
+            ),
+            (
+                "2027-03-10",
+                "insufficient stock for Flour on 2027-03-10: 10 available",
+            ),
+        ] {
+            let body = document(date, &shop.flour, "15", 20_000, &[]);
+            assert_eq!(shop.refused("/sales", &body, AT_DATE).await, expected);
+        }
+        shop.sell("2027-04-01", "15").await;
+        shop.check().await;
+    }
+}
+
+#[tokio::test]
 async fn goods_do_not_leave_while_a_cancelled_discount_was_in_force() {
     for shop in shops().await {
         let bought = shop.buy_flour("2027-01-05", 10_000).await;
@@ -304,12 +335,15 @@ async fn a_discount_dated_before_its_goods_came_back_goes_to_cost_of_sales() {
 async fn units_follow_the_same_rules() {
     for shop in shops().await {
         let bought = shop.buy_phone("2027-01-05", "A").await;
+        shop.buy_phone("2027-01-05", "C").await;
         let less = shop.discounted("2027-03-10", &bought, 70_000).await;
-        shop.no_exit_of_phone("2027-02-10", &bought).await;
-        assert_eq!(shop.on(&shop.phone, "2027-02-28").await, (1, 100_000));
+        shop.no_exit_of_phone("2027-02-10", &bought, "2027-03-10")
+            .await;
+        assert_eq!(shop.on(&shop.phone, "2027-02-28").await, (2, 200_000));
         shop.close("2027-03-31").await;
         shop.undo(&less, "2027-04-20").await;
-        shop.no_exit_of_phone("2027-04-10", &bought).await;
+        shop.no_exit_of_phone("2027-04-10", &bought, "2027-04-20")
+            .await;
         shop.cancel_refused(&bought, "2027-04-10", AT_DATE).await;
         let sold = shop.sell_phone("2027-04-20", "A").await;
         assert_eq!(net(&sold, "cost_of_sales"), 100_000);

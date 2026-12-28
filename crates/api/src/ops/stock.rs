@@ -117,24 +117,35 @@ impl CostChanges {
         self.0.get(&target).map_or(&[], Vec::as_slice)
     }
 
-    /// Checks that the cost of `target`, goods of `product`, did not change after `date`:
+    /// Checks that the cost of `target`, goods of `product` (the unit `serial`, if it is one), did
+    /// not change after `date`:
     /// `409 insufficient_stock_at_date` otherwise, as anything done with them at today's cost
     /// would give a wrong value to the days in between.
     pub fn check(
         &self,
         target: CostTarget,
         product: &str,
+        serial: Option<&str>,
         date: NaiveDate,
     ) -> Result<(), ApiError> {
-        match last_change(self.of(target)) {
-            Some(last) if last > date => Err(ApiError::InsufficientStockAtDate {
-                product: product.to_owned(),
+        let Some(last) = last_change(self.of(target)).filter(|last| *last > date) else {
+            return Ok(());
+        };
+        let product = product.to_owned();
+        Err(match serial {
+            Some(serial) => ApiError::SerialCostChangedLater {
+                product,
+                serial: serial.to_owned(),
+                date,
+                changed_on: last,
+            },
+            None => ApiError::InsufficientStockAtDate {
+                product,
                 date,
                 available: Quantity::ZERO,
                 cost_changed_on: Some(last),
-            }),
-            _ => Ok(()),
-        }
+            },
+        })
     }
 
     /// Whether an operation recorded after `operation_id` that changed the cost of `target` is
@@ -522,7 +533,8 @@ impl StockOut {
                     .ok_or(ApiError::Conflict("serial_unavailable"))?;
                 check_arrival(&self.arrivals, item, self.date)?;
                 let target = CostTarget::SerialItem(item.id);
-                self.unit_costs.check(target, &product.name, self.date)?;
+                self.unit_costs
+                    .check(target, &product.name, Some(serial), self.date)?;
                 costs.push(item.cost);
                 self.taken_units.push(item.id);
                 self.movements.push(SerialMovement {

@@ -409,7 +409,12 @@ pub async fn cancel(
                 }
                 check_arrival(&arrivals, unit, date)?;
                 let name = name_of(&products, unit.product_id)?;
-                cost_changes.check(CostTarget::SerialItem(unit.id), name, date)?;
+                cost_changes.check(
+                    CostTarget::SerialItem(unit.id),
+                    name,
+                    Some(&unit.serial),
+                    date,
+                )?;
                 if target.kind == OperationKind::CustomerReturn {
                     SerialStatus::Sold
                 } else {
@@ -453,7 +458,7 @@ pub async fn cancel(
                     return Err(none_at_date(name, date));
                 }
                 if correction {
-                    cost_changes.check(adjustment.target, name, date)?;
+                    cost_changes.check(adjustment.target, name, None, date)?;
                 }
                 layer.cost_in = add(layer.cost_in, adjustment.amount)?;
                 layer.cost_remaining = add(layer.cost_remaining, adjustment.amount)?;
@@ -469,7 +474,7 @@ pub async fn cancel(
                 check_arrival(&arrivals, unit, date)?;
                 if correction {
                     let name = name_of(&products, unit.product_id)?;
-                    cost_changes.check(adjustment.target, name, date)?;
+                    cost_changes.check(adjustment.target, name, Some(&unit.serial), date)?;
                 }
                 unit.cost = add(unit.cost, adjustment.amount)?;
                 recosted.insert(unit_id);

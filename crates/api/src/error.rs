@@ -97,6 +97,19 @@ pub enum ApiError {
         available: Quantity,
         cost_changed_on: Option<NaiveDate>,
     },
+    /// `409 insufficient_stock_at_date` for one serial unit that was in stock on `date`, but whose
+    /// cost a purchase discount or a cost correction, or the cancellation of one, changed on
+    /// `changed_on`, after it. It says no quantity, as other units may be free.
+    #[error(
+        "serial {serial} of {product} cannot be used on {date}, nor on any day before \
+         {changed_on}, as a purchase discount or a cost correction changed its cost"
+    )]
+    SerialCostChangedLater {
+        product: String,
+        serial: String,
+        date: NaiveDate,
+        changed_on: NaiveDate,
+    },
     /// `409 serial_unavailable_at_date`: a serial unit is in stock now but came in, or was
     /// brought back by a cancellation, only after the date of the operation that takes it out. It
     /// names the serial number, the owner's own data.
@@ -149,13 +162,16 @@ pub enum ApiError {
     Backend(String),
 }
 
-/// How the reason of a refusal starts when the cost of the goods changed later.
-const COST_REASON: &str =
-    "; a purchase discount or a cost correction changed the cost of some of its goods: use ";
+/// The reason of a refusal when the cost of the goods changed later: what is before and after the
+/// day of the change. It promises no date for the operation, which may need goods that came later.
+const COST_REASON: (&str, &str) = (
+    "; some of its goods cannot be used before ",
+    ", as a purchase discount or a cost correction changed their cost",
+);
 
 fn cost_reason(changed_on: &Option<NaiveDate>) -> String {
     changed_on.map_or_else(String::new, |day| {
-        format!("{COST_REASON}{day} or a later date")
+        format!("{}{day}{}", COST_REASON.0, COST_REASON.1)
     })
 }
 
@@ -177,13 +193,14 @@ pub enum MissingAtDate {
 
 impl MissingAtDate {
     /// Reads the `message` of an error with `code`: the inverse of the texts of [`ApiError`].
-    /// `None` for any other code or text.
+    /// `None` for any other code or text, such as [`ApiError::SerialCostChangedLater`], which has
+    /// no quantity.
     pub fn parse(code: &str, message: &str) -> Option<MissingAtDate> {
         match code {
             "insufficient_stock_at_date" => {
                 // The product's name may hold any text, so the rest is read from the end.
-                let message = match message.strip_suffix(" or a later date") {
-                    Some(reasoned) => reasoned.rsplit_once(COST_REASON)?.0,
+                let message = match message.strip_suffix(COST_REASON.1) {
+                    Some(reasoned) => reasoned.rsplit_once(COST_REASON.0)?.0,
                     None => message,
                 };
                 let rest = message.strip_prefix("insufficient stock for ")?;
@@ -287,7 +304,7 @@ impl ApiError {
             ApiError::Conflict(code) => (StatusCode::CONFLICT, code),
             ApiError::OpeningExists(_) => (StatusCode::CONFLICT, "opening_exists"),
             ApiError::InsufficientStock { .. } => (StatusCode::CONFLICT, "insufficient_stock"),
-            ApiError::InsufficientStockAtDate { .. } => {
+            ApiError::InsufficientStockAtDate { .. } | ApiError::SerialCostChangedLater { .. } => {
                 (StatusCode::CONFLICT, "insufficient_stock_at_date")
             }
             ApiError::SerialUnavailableAtDate { .. } => {
@@ -407,6 +424,13 @@ mod tests {
                 date,
             })
         );
+        let recosted = ApiError::SerialCostChangedLater {
+            product: name.into(),
+            serial: serial.into(),
+            date,
+            changed_on: date,
+        };
+        assert_eq!(MissingAtDate::parse(code, &recosted.to_string()), None);
         assert_eq!(MissingAtDate::parse(code, "something else"), None);
         assert_eq!(MissingAtDate::parse("not_found", &stock.to_string()), None);
     }
@@ -553,9 +577,9 @@ mod tests {
         .await;
         assert_eq!(
             body["message"],
-            "insufficient stock for USB cable on 2027-01-05: 0 available; a purchase discount or \
-             a cost correction changed the cost of some of its goods: use 2027-03-10 or a later \
-             date"
+            "insufficient stock for USB cable on 2027-01-05: 0 available; some of its goods \
+             cannot be used before 2027-03-10, as a purchase discount or a cost correction \
+             changed their cost"
         );
         let (status, body) = render(ApiError::InsufficientStockAtDate {
             product: "USB cable".into(),

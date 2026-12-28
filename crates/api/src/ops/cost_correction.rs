@@ -203,8 +203,12 @@ impl Opened {
                 },
             }
         };
-        self.corrections
-            .check(change.target(), &product.name, self.date)?;
+        self.corrections.check(
+            change.target(),
+            &product.name,
+            serial.map(String::as_str),
+            self.date,
+        )?;
         Ok(Some(change))
     }
 }

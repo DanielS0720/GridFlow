@@ -756,7 +756,12 @@ impl Goods {
                 return Err(ApiError::Conflict("serial_unavailable"));
             }
             check_arrival(arrivals, item, date)?;
-            unit_costs.check(CostTarget::SerialItem(item.id), &product.name, date)?;
+            unit_costs.check(
+                CostTarget::SerialItem(item.id),
+                &product.name,
+                Some(serial),
+                date,
+            )?;
             costs.push(item.cost);
             self.units
                 .push((item.id, SerialStatus::Returned, item.cost));
