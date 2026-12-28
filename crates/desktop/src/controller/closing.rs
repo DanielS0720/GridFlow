@@ -64,6 +64,10 @@ impl Controller {
     /// Shows the question. It takes the place of the one of the updates panel: there is never more
     /// than one.
     fn ask_to_close(&self, app: &AppWindow) {
+        if !Self::asks_to_close(app) {
+            // From the taskbar a minimized window can be closed too, and nobody would see it ask.
+            app.window().set_minimized(false);
+        }
         let updates = app.global::<Updates>();
         updates.set_losses("".into());
         if app.get_toast_code() == "wait_to_close" {

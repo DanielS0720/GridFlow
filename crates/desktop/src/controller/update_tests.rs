@@ -760,6 +760,7 @@ fn server_first_shows_no_button() {
         assert_eq!(panel(&app).get_offer(), "server_first");
         assert!(visible_text(&app, "GridFlow 99.0.1 is available"));
         assert!(!button(&app, "Update GridFlow"));
+        assert!(!button(&app, "Full notes on GitHub"));
         panel(&app).invoke_update();
         assert_eq!(fake.counts(), (1, 0, 0));
         server_is("99.1.0");

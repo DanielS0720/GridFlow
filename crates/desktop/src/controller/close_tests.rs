@@ -52,6 +52,23 @@ fn shown_desk() -> Desk {
 }
 
 #[test]
+fn a_minimized_window_comes_back_to_ask_only_once() {
+    on_ui_thread(|| {
+        let desk = shown_desk();
+        let app = &desk.app;
+        desk.type_sale("90.00");
+        app.window().set_minimized(true);
+        asks(app, "Sales");
+        assert!(!app.window().is_minimized());
+        app.window().set_minimized(true);
+        app.invoke_switch_language("es".into());
+        wait_until(app, |app| asked(app) == "Ventas");
+        assert!(app.window().is_minimized());
+        desk.controller.shutdown();
+    });
+}
+
+#[test]
 fn a_typed_form_is_asked_about_and_kept() {
     on_ui_thread(|| {
         let desk = shown_desk();

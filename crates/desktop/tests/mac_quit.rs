@@ -27,6 +27,9 @@ fn main() {
     may_end.set(true);
     assert_eq!(answer(), NSApplicationTerminateReply::TerminateNow);
 
+    mac_quit::set_rule(|| panic!("the rule fails on purpose"));
+    assert_eq!(answer(), NSApplicationTerminateReply::TerminateNow);
+
     mac_quit::install();
     assert_eq!(application.delegate().unwrap(), before);
     assert_eq!(answer(), NSApplicationTerminateReply::TerminateNow);

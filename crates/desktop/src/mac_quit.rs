@@ -9,6 +9,7 @@
 #![allow(unsafe_code)]
 
 use std::cell::RefCell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use objc2::ffi::class_addMethod;
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
@@ -96,10 +97,18 @@ extern "C-unwind" fn should_terminate(
     _selector: Sel,
     _application: &NSApplication,
 ) -> NSApplicationTerminateReply {
-    let may_end = RULE.with(|rule| match rule.try_borrow() {
-        Ok(rule) => rule.as_ref().is_none_or(|rule| rule()),
-        // The rule is being set: it is the start of the app.
-        Err(_) => true,
+    let ask = || {
+        RULE.with(|rule| match rule.try_borrow() {
+            Ok(rule) => rule.as_ref().is_none_or(|rule| rule()),
+            // The rule is being set: it is the start of the app.
+            Err(_) => true,
+        })
+    };
+    // Nobody knows what AppKit does with a panic that goes through it. The app ends, as it would
+    // without this module, and nothing in it is used again.
+    let may_end = catch_unwind(AssertUnwindSafe(ask)).unwrap_or_else(|_| {
+        tracing::error!("the app failed while it was deciding whether it can end: it ends");
+        true
     });
     if may_end {
         NSApplicationTerminateReply::TerminateNow
