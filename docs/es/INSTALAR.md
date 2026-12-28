@@ -66,7 +66,7 @@ chmod +x ~/Applications/GridFlow.AppImage
 
 No agrega nada al menú de aplicaciones. Si dice que no encuentra `fusermount` o FUSE, instala el paquete `fuse3` de tu distribución, o arráncalo con `--appimage-extract-and-run` al final de la última línea.
 
-Se probó en Ubuntu 22.04 y 24.04, Debian 12, Fedora y Arch.
+Se probó en Fedora y Debian 12.
 
 ## Ubuntu y Debian
 
@@ -76,7 +76,7 @@ En la carpeta del archivo que descargaste:
 sudo apt install ./gridflow_*_amd64.deb
 ```
 
-El `./` es necesario. Después GridFlow está en el menú de aplicaciones, y en la terminal como `gridflow`. Este paquete no se actualiza solo: consulta [Actualizar](#actualizar).
+El `./` es necesario. Después GridFlow está en el menú de aplicaciones, y en la terminal como `gridflow`. Este paquete no se actualiza solo: consulta [Actualizar](#actualizar). Se probó en Ubuntu 22.04 y 24.04 y en Debian 12.
 
 ## Arch Linux
 
@@ -86,6 +86,8 @@ Cada versión trae la receta del paquete `gridflow-bin`, que instala el mismo pr
 mv gridflow-bin-*.PKGBUILD PKGBUILD
 makepkg -si
 ```
+
+La receta se probó en Arch.
 
 ## Revisar el archivo que descargaste
 
@@ -144,7 +146,7 @@ Para guardar todo en otra carpeta, arranca GridFlow con la variable de entorno `
 
 ## Actualizar
 
-Al abrir, GridFlow busca en GitHub si hay una versión nueva y, si la hay, muestra su número y sus notas. Tú decides cuándo: no se instala nada sin que presiones **Actualizar GridFlow**. Puedes ocultar el aviso con **×**, apagar la búsqueda con **Buscar versiones nuevas al abrir** en **Mi cuenta**, y buscar cuando quieras con **Buscar actualizaciones**, debajo.
+Al abrir, GridFlow busca en GitHub si hay una versión nueva y, si la hay, muestra su número y sus notas, que están en inglés. Tú decides cuándo: no se instala nada sin que presiones **Actualizar GridFlow**. Puedes ocultar el aviso con **×**, apagar la búsqueda con **Buscar versiones nuevas al abrir** en **Mi cuenta**, y buscar cuando quieras con **Buscar actualizaciones**, debajo.
 
 | Cómo lo instalaste | Cómo se actualiza |
 |---|---|

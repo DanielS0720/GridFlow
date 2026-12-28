@@ -66,7 +66,7 @@ chmod +x ~/Applications/GridFlow.AppImage
 
 It adds nothing to the menu of applications. If it says that it cannot find `fusermount` or FUSE, install the package `fuse3` of your distribution, or start it with `--appimage-extract-and-run` at the end of the last line.
 
-It was tested on Ubuntu 22.04 and 24.04, Debian 12, Fedora and Arch.
+It was tested on Fedora and Debian 12.
 
 ## Ubuntu and Debian
 
@@ -76,7 +76,7 @@ In the folder of the downloaded file:
 sudo apt install ./gridflow_*_amd64.deb
 ```
 
-The `./` is needed. GridFlow is then in the menu of applications, and in the terminal as `gridflow`. This package does not update itself: see [Updating](#updating).
+The `./` is needed. GridFlow is then in the menu of applications, and in the terminal as `gridflow`. This package does not update itself: see [Updating](#updating). It was tested on Ubuntu 22.04 and 24.04 and on Debian 12.
 
 ## Arch Linux
 
@@ -86,6 +86,8 @@ Each release has the recipe of the package `gridflow-bin`, which installs the sa
 mv gridflow-bin-*.PKGBUILD PKGBUILD
 makepkg -si
 ```
+
+The recipe was tested on Arch.
 
 ## Check the file you downloaded
 
@@ -144,7 +146,7 @@ To keep everything in another folder, start GridFlow with the environment variab
 
 ## Updating
 
-When it opens, GridFlow looks on GitHub for a new version and, if there is one, shows its number and its notes. You decide when: nothing is installed without your pressing **Update GridFlow**. You can hide the notice with **×**, turn the search off with **Look for new versions at start** in **My account**, and search at any time with **Look for updates**, below it.
+When it opens, GridFlow looks on GitHub for a new version and, if there is one, shows its number and its notes, which are in English. You decide when: nothing is installed without your pressing **Update GridFlow**. You can hide the notice with **×**, turn the search off with **Look for new versions at start** in **My account**, and search at any time with **Look for updates**, below it.
 
 | How you installed it | How it updates |
 |---|---|

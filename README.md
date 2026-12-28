@@ -33,13 +33,13 @@ VERSION=0.3.0
 URL=https://raw.githubusercontent.com/DanielS0720/GridFlow/v$VERSION/deploy
 curl -fLO "$URL/docker-compose.yml"
 curl -fLO "$URL/Caddyfile"
-printf '%s\n' GRIDFLOW_DOMAIN=gridflow.example.com "GRIDFLOW_VERSION=$VERSION" > .env
-(umask 077 && printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" >> .env)
+test -e .env || (umask 077 && PASSWORD=$(openssl rand -hex 24) &&
+  printf '%s\n' GRIDFLOW_DOMAIN=gridflow.example.com "GRIDFLOW_VERSION=$VERSION" "POSTGRES_PASSWORD=$PASSWORD" > .env)
 docker compose up -d --wait
 docker compose logs api
 ```
 
-The last command shows the setup code that the app asks for when you create the business. The [server guide](docs/DEPLOYMENT.md) explains each step, and also backups, updates, and the server without Docker.
+The settings and a random password for the database stay in `.env`, which only `root` can read. Running this again keeps that file as it is. The last command shows the setup code that the app asks for when you create the business. The [server guide](docs/DEPLOYMENT.md) explains each step, and also backups, updates, and the server without Docker.
 
 ## Guides
 
